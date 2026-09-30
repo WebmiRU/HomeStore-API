@@ -1,0 +1,1930 @@
+[
+  {
+    "name": "Радиоэлектроника",
+    "children": [
+      {
+        "name": "Материалы для пайки",
+        "children": [
+          {
+            "name": "Припои",
+            "children": [
+              {
+                "name": "Свинцовые",
+                "children": []
+              },
+              {
+                "name": "Бессвинцовые",
+                "children": []
+              },
+              {
+                "name": "Низкотемпературные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Флюсы",
+            "children": [
+              {
+                "name": "Жидкие",
+                "children": []
+              },
+              {
+                "name": "Гелеобразные",
+                "children": []
+              },
+              {
+                "name": "Твёрдые",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Паяльные пасты",
+            "children": [
+              {
+                "name": "Свинцовые",
+                "children": []
+              },
+              {
+                "name": "Бессвинцовые",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Материалы для демонтажа",
+            "children": [
+              {
+                "name": "Медные оплётки",
+                "children": []
+              },
+              {
+                "name": "Демонтажные сплавы",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Средства очистки",
+            "children": [
+              {
+                "name": "Смывки флюса",
+                "children": []
+              },
+              {
+                "name": "Обезжириватели",
+                "children": []
+              },
+              {
+                "name": "Очистители жала",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Средства защиты",
+            "children": [
+              {
+                "name": "Защитные лаки",
+                "children": []
+              },
+              {
+                "name": "Паяльные маски",
+                "children": []
+              },
+              {
+                "name": "Каптоновый скотч",
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Платы и материалы для их изготовления",
+        "children": [
+          {
+            "name": "Макетные платы",
+            "children": [
+              {
+                "name": "Перфорированные односторонние",
+                "children": []
+              },
+              {
+                "name": "Перфорированные двусторонние",
+                "children": []
+              },
+              {
+                "name": "С полосовыми контактами",
+                "children": []
+              },
+              {
+                "name": "Беспаечные (Breadboard)",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Фольгированные материалы",
+            "children": [
+              {
+                "name": "Стеклотекстолит",
+                "children": [
+                  {
+                    "name": "Односторонний",
+                    "children": []
+                  },
+                  {
+                    "name": "Двусторонний",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "Гетинакс",
+                "children": []
+              },
+              {
+                "name": "Алюминиевые основания",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Нефольгированные материалы",
+            "children": [
+              {
+                "name": "Стеклотекстолит",
+                "children": []
+              },
+              {
+                "name": "Гетинакс",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Платы-переходники",
+            "children": [
+              {
+                "name": "SOP — DIP",
+                "children": []
+              },
+              {
+                "name": "TSSOP — DIP",
+                "children": []
+              },
+              {
+                "name": "QFP — DIP",
+                "children": []
+              },
+              {
+                "name": "SOT — DIP",
+                "children": []
+              },
+              {
+                "name": "Универсальные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Готовые печатные платы",
+            "children": []
+          },
+          {
+            "name": "Материалы для изготовления плат",
+            "children": [
+              {
+                "name": "Реактивы для травления",
+                "children": []
+              },
+              {
+                "name": "Фоторезисты",
+                "children": []
+              },
+              {
+                "name": "Материалы для лужения",
+                "children": []
+              },
+              {
+                "name": "Заклёпки металлизации отверстий",
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Пассивные компоненты",
+        "children": [
+          {
+            "name": "Резисторы",
+            "children": [
+              {
+                "name": "Постоянные",
+                "children": [
+                  {
+                    "name": "Металлоплёночные",
+                    "children": []
+                  },
+                  {
+                    "name": "Углеродистые",
+                    "children": []
+                  },
+                  {
+                    "name": "Толстоплёночные",
+                    "children": []
+                  },
+                  {
+                    "name": "Тонкоплёночные",
+                    "children": []
+                  },
+                  {
+                    "name": "Проволочные",
+                    "children": []
+                  },
+                  {
+                    "name": "Токовые шунты",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "Переменные",
+                "children": [
+                  {
+                    "name": "Потенциометры",
+                    "children": []
+                  },
+                  {
+                    "name": "Подстроечные",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "Терморезисторы",
+                "children": [
+                  {
+                    "name": "NTC",
+                    "children": []
+                  },
+                  {
+                    "name": "PTC",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "Фоторезисторы",
+                "children": []
+              },
+              {
+                "name": "Варисторы",
+                "children": []
+              },
+              {
+                "name": "Резисторные сборки",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Конденсаторы",
+            "children": [
+              {
+                "name": "Керамические",
+                "children": []
+              },
+              {
+                "name": "Алюминиевые электролитические",
+                "children": []
+              },
+              {
+                "name": "Танталовые",
+                "children": []
+              },
+              {
+                "name": "Полимерные",
+                "children": []
+              },
+              {
+                "name": "Плёночные",
+                "children": []
+              },
+              {
+                "name": "Слюдяные",
+                "children": []
+              },
+              {
+                "name": "Переменные",
+                "children": []
+              },
+              {
+                "name": "Подстроечные",
+                "children": []
+              },
+              {
+                "name": "Ионисторы",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Индуктивные компоненты",
+            "children": [
+              {
+                "name": "Катушки индуктивности",
+                "children": []
+              },
+              {
+                "name": "Дроссели",
+                "children": []
+              },
+              {
+                "name": "Трансформаторы",
+                "children": []
+              },
+              {
+                "name": "Ферритовые бусины",
+                "children": []
+              },
+              {
+                "name": "Ферритовые сердечники",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Частотозадающие компоненты",
+            "children": [
+              {
+                "name": "Кварцевые резонаторы",
+                "children": []
+              },
+              {
+                "name": "Керамические резонаторы",
+                "children": []
+              },
+              {
+                "name": "Пассивные фильтры",
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Полупроводниковые компоненты",
+        "children": [
+          {
+            "name": "Диоды",
+            "children": [
+              {
+                "name": "Выпрямительные",
+                "children": []
+              },
+              {
+                "name": "Импульсные",
+                "children": []
+              },
+              {
+                "name": "Диоды Шоттки",
+                "children": []
+              },
+              {
+                "name": "Стабилитроны",
+                "children": []
+              },
+              {
+                "name": "Защитные (TVS)",
+                "children": []
+              },
+              {
+                "name": "Варикапы",
+                "children": []
+              },
+              {
+                "name": "Диодные мосты",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Транзисторы",
+            "children": [
+              {
+                "name": "Биполярные (BJT)",
+                "children": [
+                  {
+                    "name": "NPN",
+                    "children": []
+                  },
+                  {
+                    "name": "PNP",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "Полевые (MOSFET)",
+                "children": [
+                  {
+                    "name": "N-канальные",
+                    "children": [
+                      {
+                        "name": "Стандартные",
+                        "children": []
+                      },
+                      {
+                        "name": "Logic Level",
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "P-канальные",
+                    "children": [
+                      {
+                        "name": "Стандартные",
+                        "children": []
+                      },
+                      {
+                        "name": "Logic Level",
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "Полевые (JFET)",
+                "children": []
+              },
+              {
+                "name": "IGBT",
+                "children": []
+              },
+              {
+                "name": "Сборки транзисторов",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Тиристоры",
+            "children": []
+          },
+          {
+            "name": "Симисторы",
+            "children": []
+          },
+          {
+            "name": "Динисторы",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Микросхемы",
+        "children": [
+          {
+            "name": "Микроконтроллеры",
+            "children": [
+              {
+                "name": "AVR",
+                "children": [
+                  {
+                    "name": "ATmega",
+                    "children": []
+                  },
+                  {
+                    "name": "ATtiny",
+                    "children": []
+                  },
+                  {
+                    "name": "LGT8F",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "ARM",
+                "children": [
+                  {
+                    "name": "STM32",
+                    "children": []
+                  },
+                  {
+                    "name": "PY32",
+                    "children": []
+                  },
+                  {
+                    "name": "RP2040 / RP2350",
+                    "children": []
+                  },
+                  {
+                    "name": "NXP",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "RISC-V",
+                "children": [
+                  {
+                    "name": "CH32V",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "ESP8266 / ESP32",
+                "children": []
+              },
+              {
+                "name": "PIC",
+                "children": []
+              },
+              {
+                "name": "8051",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Аналоговые микросхемы",
+            "children": [
+              {
+                "name": "Операционные усилители",
+                "children": []
+              },
+              {
+                "name": "Компараторы",
+                "children": []
+              },
+              {
+                "name": "Инструментальные усилители",
+                "children": []
+              },
+              {
+                "name": "Источники опорного напряжения",
+                "children": []
+              },
+              {
+                "name": "Аналоговые коммутаторы",
+                "children": []
+              },
+              {
+                "name": "Таймеры и генераторы",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Логические микросхемы",
+            "children": [
+              {
+                "name": "Логические элементы",
+                "children": []
+              },
+              {
+                "name": "Триггеры",
+                "children": []
+              },
+              {
+                "name": "Регистры",
+                "children": []
+              },
+              {
+                "name": "Счётчики",
+                "children": []
+              },
+              {
+                "name": "Дешифраторы",
+                "children": []
+              },
+              {
+                "name": "Мультиплексоры",
+                "children": []
+              },
+              {
+                "name": "Преобразователи логических уровней",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Микросхемы питания",
+            "children": [
+              {
+                "name": "Линейные стабилизаторы",
+                "children": [
+                  {
+                    "name": "Фиксированные",
+                    "children": []
+                  },
+                  {
+                    "name": "Регулируемые",
+                    "children": []
+                  },
+                  {
+                    "name": "LDO",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "Импульсные преобразователи",
+                "children": [
+                  {
+                    "name": "Понижающие (Buck)",
+                    "children": []
+                  },
+                  {
+                    "name": "Повышающие (Boost)",
+                    "children": []
+                  },
+                  {
+                    "name": "Повышающе-понижающие",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "ШИМ-контроллеры",
+                "children": []
+              },
+              {
+                "name": "Контроллеры зарядки",
+                "children": []
+              },
+              {
+                "name": "Контроллеры защиты аккумуляторов",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Микросхемы памяти",
+            "children": [
+              {
+                "name": "EEPROM",
+                "children": []
+              },
+              {
+                "name": "Flash",
+                "children": []
+              },
+              {
+                "name": "SRAM",
+                "children": []
+              },
+              {
+                "name": "DRAM",
+                "children": []
+              },
+              {
+                "name": "FRAM",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Преобразователи данных",
+            "children": [
+              {
+                "name": "АЦП",
+                "children": []
+              },
+              {
+                "name": "ЦАП",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Драйверы",
+            "children": [
+              {
+                "name": "MOSFET и IGBT",
+                "children": []
+              },
+              {
+                "name": "Двигателей постоянного тока",
+                "children": []
+              },
+              {
+                "name": "Шаговых двигателей",
+                "children": []
+              },
+              {
+                "name": "Светодиодов",
+                "children": []
+              },
+              {
+                "name": "Дисплеев",
+                "children": []
+              },
+              {
+                "name": "Силовых нагрузок",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Аудиомикросхемы",
+            "children": [
+              {
+                "name": "Усилители мощности",
+                "children": []
+              },
+              {
+                "name": "Предусилители",
+                "children": []
+              },
+              {
+                "name": "Аудиопроцессоры",
+                "children": []
+              },
+              {
+                "name": "Аудиокодеки",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Радиочастотные микросхемы",
+            "children": [
+              {
+                "name": "Радиоприёмники",
+                "children": []
+              },
+              {
+                "name": "Радиопередатчики",
+                "children": []
+              },
+              {
+                "name": "Трансиверы",
+                "children": []
+              },
+              {
+                "name": "Радиочастотные усилители",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Интерфейсные микросхемы",
+            "children": [
+              {
+                "name": "USB",
+                "children": []
+              },
+              {
+                "name": "UART",
+                "children": []
+              },
+              {
+                "name": "RS-232",
+                "children": []
+              },
+              {
+                "name": "RS-485",
+                "children": []
+              },
+              {
+                "name": "CAN",
+                "children": []
+              },
+              {
+                "name": "Ethernet",
+                "children": []
+              },
+              {
+                "name": "Расширители GPIO",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Часы реального времени (RTC)",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Датчики",
+        "children": [
+          {
+            "name": "Магнитные",
+            "children": [
+              {
+                "name": "Датчики Холла",
+                "children": [
+                  {
+                    "name": "Аналоговые",
+                    "children": []
+                  },
+                  {
+                    "name": "Цифровые",
+                    "children": []
+                  },
+                  {
+                    "name": "С выходом PWM",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "Герконы",
+                "children": []
+              },
+              {
+                "name": "Магниторезистивные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Оптические",
+            "children": [
+              {
+                "name": "Фотодиоды",
+                "children": []
+              },
+              {
+                "name": "Фототранзисторы",
+                "children": []
+              },
+              {
+                "name": "Оптические пары",
+                "children": []
+              },
+              {
+                "name": "Датчики освещённости",
+                "children": []
+              },
+              {
+                "name": "Датчики цвета",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Индуктивные",
+            "children": []
+          },
+          {
+            "name": "Ёмкостные",
+            "children": []
+          },
+          {
+            "name": "Температуры",
+            "children": []
+          },
+          {
+            "name": "Влажности",
+            "children": []
+          },
+          {
+            "name": "Давления",
+            "children": []
+          },
+          {
+            "name": "Расстояния",
+            "children": [
+              {
+                "name": "Ультразвуковые",
+                "children": []
+              },
+              {
+                "name": "Инфракрасные",
+                "children": []
+              },
+              {
+                "name": "Лазерные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Положения и перемещения",
+            "children": [
+              {
+                "name": "Линейные",
+                "children": []
+              },
+              {
+                "name": "Угловые",
+                "children": []
+              },
+              {
+                "name": "Энкодеры",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Силы и веса",
+            "children": [
+              {
+                "name": "Тензодатчики",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Расхода",
+            "children": [
+              {
+                "name": "Жидкости",
+                "children": []
+              },
+              {
+                "name": "Газа",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Уровня жидкости",
+            "children": []
+          },
+          {
+            "name": "Движения",
+            "children": []
+          },
+          {
+            "name": "Ускорения и ориентации",
+            "children": [
+              {
+                "name": "Акселерометры",
+                "children": []
+              },
+              {
+                "name": "Гироскопы",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Газа и дыма",
+            "children": []
+          },
+          {
+            "name": "Тока",
+            "children": []
+          },
+          {
+            "name": "Напряжения",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Оптоэлектроника и индикация",
+        "children": [
+          {
+            "name": "Светодиоды",
+            "children": [
+              {
+                "name": "Одноцветные",
+                "children": []
+              },
+              {
+                "name": "Многоцветные",
+                "children": []
+              },
+              {
+                "name": "RGB",
+                "children": []
+              },
+              {
+                "name": "Адресные",
+                "children": []
+              },
+              {
+                "name": "Инфракрасные",
+                "children": []
+              },
+              {
+                "name": "Ультрафиолетовые",
+                "children": []
+              },
+              {
+                "name": "Мощные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Индикаторы",
+            "children": [
+              {
+                "name": "Семисегментные",
+                "children": []
+              },
+              {
+                "name": "Матричные",
+                "children": []
+              },
+              {
+                "name": "Шкальные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Дисплеи",
+            "children": [
+              {
+                "name": "LCD символьные",
+                "children": []
+              },
+              {
+                "name": "LCD графические",
+                "children": []
+              },
+              {
+                "name": "OLED",
+                "children": []
+              },
+              {
+                "name": "TFT",
+                "children": []
+              },
+              {
+                "name": "E-Ink",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Оптроны",
+            "children": [
+              {
+                "name": "Транзисторные",
+                "children": []
+              },
+              {
+                "name": "Симисторные",
+                "children": []
+              },
+              {
+                "name": "Логические",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Лазерные диоды",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Разъёмы и соединители",
+        "children": [
+          {
+            "name": "Штыревые разъёмы",
+            "children": [
+              {
+                "name": "PLS (папа)",
+                "children": []
+              },
+              {
+                "name": "PBS (мама)",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Панельки для микросхем",
+            "children": [
+              {
+                "name": "DIP",
+                "children": []
+              },
+              {
+                "name": "ZIF",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Клеммники",
+            "children": [
+              {
+                "name": "Винтовые",
+                "children": []
+              },
+              {
+                "name": "Пружинные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Разъёмы питания",
+            "children": [
+              {
+                "name": "DC Jack",
+                "children": []
+              },
+              {
+                "name": "XT",
+                "children": []
+              },
+              {
+                "name": "Батарейные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Сигнальные разъёмы",
+            "children": [
+              {
+                "name": "JST",
+                "children": []
+              },
+              {
+                "name": "Molex",
+                "children": []
+              },
+              {
+                "name": "Dupont",
+                "children": []
+              },
+              {
+                "name": "IDC",
+                "children": []
+              },
+              {
+                "name": "FFC / FPC",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "USB",
+            "children": []
+          },
+          {
+            "name": "Аудиоразъёмы",
+            "children": []
+          },
+          {
+            "name": "Радиочастотные разъёмы",
+            "children": [
+              {
+                "name": "SMA",
+                "children": []
+              },
+              {
+                "name": "BNC",
+                "children": []
+              },
+              {
+                "name": "U.FL / IPEX",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Сетевые разъёмы",
+            "children": []
+          },
+          {
+            "name": "Контакты для обжима",
+            "children": []
+          },
+          {
+            "name": "Перемычки (джамперы)",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Провода и монтажные материалы",
+        "children": [
+          {
+            "name": "Монтажные провода",
+            "children": [
+              {
+                "name": "Одножильные",
+                "children": []
+              },
+              {
+                "name": "Многожильные",
+                "children": []
+              },
+              {
+                "name": "Силиконовые",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Обмоточные провода",
+            "children": [
+              {
+                "name": "Эмалированные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Кабели",
+            "children": [
+              {
+                "name": "Силовые",
+                "children": []
+              },
+              {
+                "name": "Сигнальные",
+                "children": []
+              },
+              {
+                "name": "Коаксиальные",
+                "children": []
+              },
+              {
+                "name": "Экранированные",
+                "children": []
+              },
+              {
+                "name": "Ленточные шлейфы",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Готовые соединительные провода",
+            "children": []
+          },
+          {
+            "name": "Термоусадочные трубки",
+            "children": []
+          },
+          {
+            "name": "Изоляционные трубки",
+            "children": []
+          },
+          {
+            "name": "Изоляционные ленты",
+            "children": []
+          },
+          {
+            "name": "Кабельные наконечники",
+            "children": []
+          },
+          {
+            "name": "Кабельные стяжки",
+            "children": []
+          },
+          {
+            "name": "Кабельные вводы",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Электромеханические компоненты",
+        "children": [
+          {
+            "name": "Кнопки",
+            "children": [
+              {
+                "name": "Тактовые",
+                "children": []
+              },
+              {
+                "name": "Без фиксации",
+                "children": []
+              },
+              {
+                "name": "С фиксацией",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Переключатели",
+            "children": [
+              {
+                "name": "Тумблеры",
+                "children": []
+              },
+              {
+                "name": "Ползунковые",
+                "children": []
+              },
+              {
+                "name": "Клавишные",
+                "children": []
+              },
+              {
+                "name": "Галетные",
+                "children": []
+              },
+              {
+                "name": "DIP-переключатели",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Концевые выключатели",
+            "children": []
+          },
+          {
+            "name": "Реле",
+            "children": [
+              {
+                "name": "Электромагнитные",
+                "children": []
+              },
+              {
+                "name": "Твердотельные",
+                "children": []
+              },
+              {
+                "name": "Герконовые",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Электродвигатели",
+            "children": [
+              {
+                "name": "Коллекторные",
+                "children": []
+              },
+              {
+                "name": "Бесколлекторные",
+                "children": []
+              },
+              {
+                "name": "Шаговые",
+                "children": []
+              },
+              {
+                "name": "Мотор-редукторы",
+                "children": []
+              },
+              {
+                "name": "Сервоприводы",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Соленоиды",
+            "children": []
+          },
+          {
+            "name": "Электромагниты",
+            "children": []
+          },
+          {
+            "name": "Насосы",
+            "children": []
+          },
+          {
+            "name": "Электромагнитные клапаны",
+            "children": []
+          },
+          {
+            "name": "Вентиляторы",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Акустические компоненты",
+        "children": [
+          {
+            "name": "Динамики",
+            "children": [
+              {
+                "name": "Широкополосные",
+                "children": []
+              },
+              {
+                "name": "Низкочастотные",
+                "children": []
+              },
+              {
+                "name": "Среднечастотные",
+                "children": []
+              },
+              {
+                "name": "Высокочастотные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Микрофоны",
+            "children": [
+              {
+                "name": "Электретные",
+                "children": []
+              },
+              {
+                "name": "Динамические",
+                "children": []
+              },
+              {
+                "name": "MEMS",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Зуммеры",
+            "children": [
+              {
+                "name": "Активные",
+                "children": []
+              },
+              {
+                "name": "Пассивные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Пьезоизлучатели",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Электропитание и защита",
+        "children": [
+          {
+            "name": "Аккумуляторы",
+            "children": [
+              {
+                "name": "Li-ion",
+                "children": []
+              },
+              {
+                "name": "Li-Po",
+                "children": []
+              },
+              {
+                "name": "LiFePO4",
+                "children": []
+              },
+              {
+                "name": "Ni-MH",
+                "children": []
+              },
+              {
+                "name": "Свинцово-кислотные",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Батарейки",
+            "children": []
+          },
+          {
+            "name": "Держатели батарей и аккумуляторов",
+            "children": []
+          },
+          {
+            "name": "Блоки питания",
+            "children": []
+          },
+          {
+            "name": "Зарядные устройства",
+            "children": []
+          },
+          {
+            "name": "Предохранители",
+            "children": [
+              {
+                "name": "Плавкие",
+                "children": []
+              },
+              {
+                "name": "Самовосстанавливающиеся",
+                "children": []
+              },
+              {
+                "name": "Термопредохранители",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Держатели предохранителей",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Электронные модули",
+        "children": [
+          {
+            "name": "Отладочные платы",
+            "children": [
+              {
+                "name": "Arduino",
+                "children": []
+              },
+              {
+                "name": "STM32",
+                "children": []
+              },
+              {
+                "name": "ESP8266",
+                "children": []
+              },
+              {
+                "name": "ESP32",
+                "children": []
+              },
+              {
+                "name": "PY32",
+                "children": []
+              },
+              {
+                "name": "CH32",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Модули беспроводной связи",
+            "children": [
+              {
+                "name": "Wi-Fi",
+                "children": []
+              },
+              {
+                "name": "Bluetooth",
+                "children": []
+              },
+              {
+                "name": "Zigbee",
+                "children": []
+              },
+              {
+                "name": "LoRa",
+                "children": []
+              },
+              {
+                "name": "RF",
+                "children": []
+              },
+              {
+                "name": "GSM / LTE",
+                "children": []
+              },
+              {
+                "name": "GPS / GNSS",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Модули питания",
+            "children": [
+              {
+                "name": "DC-DC преобразователи",
+                "children": []
+              },
+              {
+                "name": "AC-DC преобразователи",
+                "children": []
+              },
+              {
+                "name": "Стабилизаторы напряжения",
+                "children": []
+              },
+              {
+                "name": "Модули зарядки",
+                "children": []
+              },
+              {
+                "name": "BMS",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Измерительные модули",
+            "children": [
+              {
+                "name": "АЦП",
+                "children": []
+              },
+              {
+                "name": "ЦАП",
+                "children": []
+              },
+              {
+                "name": "Усилители тензодатчиков",
+                "children": []
+              },
+              {
+                "name": "Измерители тока",
+                "children": []
+              },
+              {
+                "name": "Измерители напряжения",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Модули датчиков",
+            "children": []
+          },
+          {
+            "name": "Модули управления",
+            "children": [
+              {
+                "name": "Релейные",
+                "children": []
+              },
+              {
+                "name": "Транзисторные",
+                "children": []
+              },
+              {
+                "name": "Драйверы двигателей",
+                "children": []
+              },
+              {
+                "name": "Расширители GPIO",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Аудиомодули",
+            "children": [
+              {
+                "name": "Усилители",
+                "children": []
+              },
+              {
+                "name": "Радиоприёмники",
+                "children": []
+              },
+              {
+                "name": "MP3-плееры",
+                "children": []
+              },
+              {
+                "name": "Аудиодекодеры",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Модули памяти",
+            "children": []
+          },
+          {
+            "name": "Модули индикации",
+            "children": []
+          },
+          {
+            "name": "Модули RTC",
+            "children": []
+          },
+          {
+            "name": "Интерфейсные преобразователи",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Конструкционные материалы",
+        "children": [
+          {
+            "name": "Корпуса",
+            "children": [
+              {
+                "name": "Пластиковые",
+                "children": []
+              },
+              {
+                "name": "Металлические",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Радиаторы",
+            "children": []
+          },
+          {
+            "name": "Теплопроводящие материалы",
+            "children": [
+              {
+                "name": "Термопасты",
+                "children": []
+              },
+              {
+                "name": "Термопрокладки",
+                "children": []
+              },
+              {
+                "name": "Термоклеи",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Монтажные стойки",
+            "children": [
+              {
+                "name": "Металлические",
+                "children": []
+              },
+              {
+                "name": "Пластиковые",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Изолирующие прокладки",
+            "children": []
+          },
+          {
+            "name": "Крепёж электронных компонентов",
+            "children": []
+          },
+          {
+            "name": "Магниты",
+            "children": []
+          },
+          {
+            "name": "Экранирующие материалы",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Инструменты и оборудование",
+        "children": [
+          {
+            "name": "Паяльное оборудование",
+            "children": [
+              {
+                "name": "Паяльники",
+                "children": []
+              },
+              {
+                "name": "Паяльные станции",
+                "children": []
+              },
+              {
+                "name": "Термофены",
+                "children": []
+              },
+              {
+                "name": "Паяльные жала",
+                "children": []
+              },
+              {
+                "name": "Насадки термофенов",
+                "children": []
+              },
+              {
+                "name": "Оловоотсосы",
+                "children": []
+              },
+              {
+                "name": "Подставки",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Измерительные приборы",
+            "children": [
+              {
+                "name": "Мультиметры",
+                "children": []
+              },
+              {
+                "name": "LCR-метры",
+                "children": []
+              },
+              {
+                "name": "Осциллографы",
+                "children": []
+              },
+              {
+                "name": "Логические анализаторы",
+                "children": []
+              },
+              {
+                "name": "Генераторы сигналов",
+                "children": []
+              },
+              {
+                "name": "Тестеры компонентов",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Программаторы и отладчики",
+            "children": [
+              {
+                "name": "AVR ISP",
+                "children": []
+              },
+              {
+                "name": "ST-Link",
+                "children": []
+              },
+              {
+                "name": "J-Link",
+                "children": []
+              },
+              {
+                "name": "WCH-Link",
+                "children": []
+              },
+              {
+                "name": "USB-UART",
+                "children": []
+              },
+              {
+                "name": "Универсальные программаторы",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Лабораторные блоки питания",
+            "children": []
+          },
+          {
+            "name": "Ручные инструменты",
+            "children": [
+              {
+                "name": "Пинцеты",
+                "children": []
+              },
+              {
+                "name": "Бокорезы",
+                "children": []
+              },
+              {
+                "name": "Пассатижи",
+                "children": []
+              },
+              {
+                "name": "Стрипперы",
+                "children": []
+              },
+              {
+                "name": "Кримперы",
+                "children": []
+              },
+              {
+                "name": "Отвёртки",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Оптическое оборудование",
+            "children": [
+              {
+                "name": "Микроскопы",
+                "children": []
+              },
+              {
+                "name": "Лупы",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "Антистатическое оборудование",
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+]
