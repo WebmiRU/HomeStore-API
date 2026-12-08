@@ -4,7 +4,7 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 84 обработчика вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
+- 138 API route/method пар, 135 защищённых. 85 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 54 маршрута не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 53 маршрута не перенесены.
 
 ## Следующие задачи
 
@@ -76,3 +76,5 @@ Item PUT integrated: field-presence patch, nullable fields, destination rights, 
 CI 48175831437 and 48175831298: item update and native binaries successful. POST /operation implemented: scoped UUID variants, ambiguous code resolution, edit authorization, ordinary/coded/partial movement, exact simultaneous property batch, atomic stock/journal/audit, overdraw rollback. Coded replenishment requires new codes in card; unlike legacy, bare numeric replenishment cannot inflate code count. Combined property balances must fit legacy representation; impossible final states rejected. Tests and live ordinary movement added, new CI pending. Reversal and correction remain.
 
 Selective operation reversal implemented: inverse delta against current stock, own source rows, current edit rights, per-row return caps, atomic combined partial return, duplicate selection rejection, reversal-of-reversal rejection, code restoration only when still free. Rejects coded replenishment reversal without selected code and changed incompatible accounting mode; safer than legacy silent code/quantity mismatch. Tests ordinary partial return after later replenish (10→0→5→9→15), over-return, final code restore, live ordinary reversal. New CI pending; full partial return parity pending.
+
+Correction API: actual ordinary/partial quantities, shared signed batch calculation, mixed signs supported in one journal entry with predominant direction as legacy, reversal chooses each row's actual inverse direction (intentional fix to legacy mixed-correction reversal). Per-row audit uses actual direction. Reject duplicate items/properties, coded manual quantity, and impossible final representations. SQLite mixed correction/reversal test and live ordinary correction. New CI pending.

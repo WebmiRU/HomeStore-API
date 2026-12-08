@@ -423,7 +423,7 @@
     "method": "POST",
     "path": "/operation/correction",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

@@ -75,3 +75,5 @@ Item update: ordinary quantity and journal, omitted code preserved, norm preview
 CI 48175831437 + 48175831298 passed item update and portable. Operation: SQLite multi-row rollback, private code rejection, repeated same-item stock, audit, final coded release, partial stock, exact combined property batch; live ordinary writeoff. Concurrency and full partial/code differential fixtures remain pending. New CI pending.
 
 Reversal: SQLite current balance rather than old snapshot, incremental partial returns and cap, final released code restored; live ordinary selective reverse. Pending combined partial/coded collision/concurrency full coverage. CI pending.
+
+Correction: mixed ordinary balances 10→5 and 10→13 then reversal restores both to 10, not the legacy global sign; live ordinary correction. Signed partial batches supported; mixed partial and full reversal live tests pending.

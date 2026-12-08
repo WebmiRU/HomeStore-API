@@ -77,3 +77,33 @@ func reverseOperationHandler(repo store.Repository)http.HandlerFunc{
 		jsonResponse(w,200,map[string]any{"data":out})
 	}
 }
+
+func correctionHandler(repo store.Repository)http.HandlerFunc{
+	return func(w http.ResponseWriter,r *http.Request){
+		s,ok:=repo.(store.OperationRepository);if !ok{internalError(w,errors.New("operation repository unavailable"));return}
+		actor:=r.Context().Value(ownerKey{}).(int64)
+		b,ok:=requestMap(w,r);if !ok{return}
+		comment,ok:=operationComment(w,b);if !ok{return}
+		list,ok:=b["payload"].([]any);if !ok||len(list)==0||len(list)>50{dictionaryValidation(w,"payload","Invalid correction payload.");return}
+		input:=[]store.CorrectionInput{}
+		for i,raw:=range list{
+			key:=fmt.Sprintf("payload.%d",i);m,ok:=raw.(map[string]any);if !ok{dictionaryValidation(w,key,"Invalid row.");return}
+			id,ok:=intInput(m["item_id"]);if !ok{dictionaryValidation(w,key+".item_id","Invalid item id.");return}
+			row:=store.CorrectionInput{ItemID:id}
+			if raw,exists:=m["quantity"];exists{n,ok:=signedIntInput(raw);if !ok||n<0{dictionaryValidation(w,key+".quantity","Invalid quantity.");return};row.Quantity=&n}
+			if raw,exists:=m["properties"];exists{
+				parts,ok:=raw.([]any);if !ok||len(parts)>100{dictionaryValidation(w,key+".properties","Invalid properties.");return}
+				for j,raw:=range parts{
+					k:=fmt.Sprintf("%s.properties.%d",key,j);p,ok:=raw.(map[string]any);if !ok{dictionaryValidation(w,k,"Invalid property.");return}
+					id,ok:=intInput(p["property_id"]);if !ok{dictionaryValidation(w,k+".property_id","Invalid property id.");return}
+					actual,ok:=operationDecimal(p["actual"]);if !ok||actual.Cmp(stock.Int(0))<0{dictionaryValidation(w,k+".actual","Укажите, сколько на самом деле");return}
+					row.Properties=append(row.Properties,store.OperationPart{PropertyID:id,Amount:actual})
+				}
+			}
+			input=append(input,row)
+		}
+		out,err:=s.CorrectStock(r.Context(),actor,comment,input,clientIP(r),r.UserAgent())
+		if err!=nil{var v *store.OperationValidation;switch{case errors.Is(err,store.ErrNotFound):jsonResponse(w,404,map[string]string{"message":"Not Found"});case errors.Is(err,store.ErrForbidden):jsonResponse(w,403,map[string]string{"message":"Forbidden"});case errors.As(err,&v)||errors.Is(err,store.ErrCodedReplenishment)||errors.Is(err,store.ErrInvalidQuantity):dictionaryValidation(w,"payload",err.Error());default:internalError(w,err)};return}
+		jsonResponse(w,200,map[string]any{"data":out})
+	}
+}

@@ -62,15 +62,19 @@ func(d *DB) applyOrdinaryDelta(ctx context.Context,tx *sql.Tx,x store.ItemView,q
 }
 func(d *DB) applyPartialDelta(ctx context.Context,tx *sql.Tx,x store.ItemView,c partialConfig,parts []store.OperationPart,writeoff bool)([]store.MovementRow,error){
 	amounts:=map[int64]stock.Decimal{};for _,p:=range parts{if _,ok:=amounts[p.PropertyID];ok{return nil,operationInvalid("Свойство с id %d указано дважды — объедините расход в одну сумму",p.PropertyID)};amounts[p.PropertyID]=p.Amount}
+	for id,amount:=range amounts{if amount.Cmp(stock.Int(0))<=0{return nil,operationInvalid("Расход должен быть больше нуля")};if writeoff{amounts[id]=stock.Int(0).Sub(amount)}}
+	return d.applyPartialChanges(ctx,tx,x,c,parts,amounts)
+}
+func(d *DB) applyPartialChanges(ctx context.Context,tx *sql.Tx,x store.ItemView,c partialConfig,parts []store.OperationPart,amounts map[int64]stock.Decimal)([]store.MovementRow,error){
 	before:=effectiveQuantity(x.Quantity)
-	state,err:=stock.ApplyPartialBatch(before,c.Settings,amounts,writeoff);if err!=nil{return nil,operationInvalid("Предмет «%s»: %s",x.Title,err.Error())}
+	state,err:=stock.ApplySignedPartialBatch(before,c.Settings,amounts);if err!=nil{return nil,operationInvalid("Предмет «%s»: %s",x.Title,err.Error())}
 	if err=d.writeRemainders(ctx,tx,x.ID,stock.NormResult{Quantity:state.Quantity,Remaining:state.Remaining});err!=nil{return nil,err}
 	if err=d.updateQuantity(ctx,tx,x.ID,state.Quantity);err!=nil{return nil,err}
 	byID:=map[int64]stock.PartialSetting{};for _,s:=range c.Settings{byID[s.PropertyID]=s}
 	out:=[]store.MovementRow{};delta:=state.Quantity-before;if delta<0{delta=-delta}
 	for i,p:=range parts{
 		s:=byID[p.PropertyID];old:=s.Norm;if s.Remaining!=nil{old=*s.Remaining}
-		amount,err:=p.Amount.Float64();if err!=nil{return nil,err}
+		absolute:=amounts[p.PropertyID];if absolute.Cmp(stock.Int(0))<0{absolute=stock.Int(0).Sub(absolute)};amount,err:=absolute.Float64();if err!=nil{return nil,err}
 		b,err:=stock.Total(before,s.Norm,old).Float64();if err!=nil{return nil,err}
 		a,err:=stock.Total(state.Quantity,s.Norm,state.Remaining[p.PropertyID]).Float64();if err!=nil{return nil,err}
 		id,title:=p.PropertyID,c.Titles[p.PropertyID];quantity:=int64(0);if i==len(parts)-1{quantity=delta}
@@ -85,7 +89,9 @@ func(d *DB) operationAudit(ctx context.Context,tx *sql.Tx,actor,id int64,directi
 	for i,r:=range rows{
 		m:=map[string]any{"code":codes[i],"title":r.ItemTitle,"delta":*r.After-*r.Before,"before":r.Before,"after":r.After,"property_id":r.PropertyID,"property_title":r.PropertyTitle,"amount":r.Amount,"property_before":r.PropertyBefore,"property_after":r.PropertyAfter,"operation_id":id,"comment":comment,"entity_type":"item","entity_id":r.ItemID}
 		data,err:=json.Marshal(m);if err!=nil{return err}
-		if _,err=tx.ExecContext(ctx,stmt,actor,r.OwnerID,r.ItemID,"operation."+direction,string(data),address,agent);err!=nil{return err}
+		rowDirection:=direction
+		if r.PropertyBefore!=nil&&r.PropertyAfter!=nil{if *r.PropertyAfter<*r.PropertyBefore{rowDirection="writeoff"}else if *r.PropertyAfter>*r.PropertyBefore{rowDirection="replenish"}}else if *r.After<*r.Before{rowDirection="writeoff"}else if *r.After>*r.Before{rowDirection="replenish"}
+		if _,err=tx.ExecContext(ctx,stmt,actor,r.OwnerID,r.ItemID,"operation."+rowDirection,string(data),address,agent);err!=nil{return err}
 	}
 	return nil
 }

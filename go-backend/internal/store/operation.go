@@ -14,6 +14,9 @@ var ErrCodedReplenishment=errors.New("У предмета, который жив
 type OperationRepository interface{
 	ApplyOperation(context.Context,int64,string,*string,[]OperationInput,string,string)(OperationResult,error)
 	ReverseOperation(context.Context,int64,int64,*string,[]ReverseSelection)(map[string]any,error)
+	CorrectStock(context.Context,int64,*string,[]CorrectionInput,string,string)(map[string]any,error)
 }
 
 type ReverseSelection struct{RowID,Quantity int64;Amount *stock.Decimal}
+
+type CorrectionInput struct{ItemID int64; Quantity *int64; Properties []OperationPart}

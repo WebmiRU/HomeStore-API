@@ -64,3 +64,5 @@ Item PUT added; next apply stock operation batches and reversals under same lock
 POST /operation added, stock and audit transactional. Next reverse selected rows against current balance, restore released code only if still available, correction. Multi-property simultaneous changes can succeed when final common quantity fits; impossible balances still require schema decision.
 
 Selective reverse added; next correction, stock exact lookup and contents. Incompatible code restoration returns error rather than creates phantom stock. Keep tracking parity gaps in STATUS.
+
+Correction implemented; all three movement mutation routes now in code. Next exact code lookup, contents, search, labels/images and remaining reporting. Verify new CI, expand concurrency and mixed partial tests.

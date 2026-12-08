@@ -87,6 +87,12 @@ func ApplyPartial(quantity int64,settings []PartialSetting,propertyID int64,amou
 // ApplyPartialBatch validates the final combined balance, not an intermediate
 // balance that need not be representable while several properties change.
 func ApplyPartialBatch(quantity int64,settings []PartialSetting,amounts map[int64]Decimal,writeoff bool)(PartialState,error){
+	signed:=map[int64]Decimal{}
+	for id,amount:=range amounts{if amount.Cmp(Decimal{})<=0{return PartialState{},ErrInvalidAmount};if writeoff{amount=Decimal{}.Sub(amount)};signed[id]=amount}
+	return ApplySignedPartialBatch(quantity,settings,signed)
+}
+// Signed changes support correcting several actual balances at once.
+func ApplySignedPartialBatch(quantity int64,settings []PartialSetting,amounts map[int64]Decimal)(PartialState,error){
 	out:=PartialState{}
 	if len(amounts)==0{return out,ErrInvalidAmount}
 	if quantity<0{return out,errors.New("negative quantity")}
@@ -100,12 +106,9 @@ func ApplyPartialBatch(quantity int64,settings []PartialSetting,amounts map[int6
 		balances[s.PropertyID]=Total(quantity,s.Norm,remaining)
 	}
 	for propertyID,amount:=range amounts{
-		if amount.Cmp(Decimal{})<=0{return out,ErrInvalidAmount}
 		if _,ok:=norms[propertyID];!ok{return out,ErrInvalidNorm}
-		if writeoff{
-			if balances[propertyID].Cmp(amount)<0{return out,ErrInsufficient}
-			balances[propertyID]=balances[propertyID].Sub(amount)
-		}else{balances[propertyID]=balances[propertyID].Add(amount)}
+		balances[propertyID]=balances[propertyID].Add(amount)
+		if balances[propertyID].Cmp(Decimal{})<0{return out,ErrInsufficient}
 	}
 	next:=int64(0);reasons:=0
 	for _,s:=range settings{if s.FullReason{n,err:=PiecesInStock(balances[s.PropertyID],s.Norm);if err!=nil{return out,err};next=max(next,n);reasons++}}

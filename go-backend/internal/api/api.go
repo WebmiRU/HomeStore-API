@@ -80,6 +80,8 @@ func New(repo store.Repository) http.Handler {
 			h=itemWriteHandler(repo)
 		case "POST /stock-operation/{model}/reverse":
 			h=reverseOperationHandler(repo)
+		case "POST /operation/correction":
+			h=correctionHandler(repo)
 		case "POST /operation":
 			h=operationHandler(repo)
 		case "GET /option", "PUT /option":
