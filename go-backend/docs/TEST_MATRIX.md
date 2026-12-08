@@ -43,3 +43,5 @@ CI 48165217108 успешен для dictionaries. User: SQLite bootstrap/duplic
 Warehouse/access: SQLite owner, implicit view, grant union, edit vs delete, unauthorized transfer/revoke, soft delete; live создание/выдача/редактирование/отзыв/удаление. Новый CI не подтверждён, содержимое склада и каскад store/item pending.
 
 Vendor: SQLite lifecycle, duplicate, cross-owner, nullable description, reuse title after soft delete, audit; live CRUD на двух БД. Новый CI не подтверждён; логотипы отдельно.
+
+CI 48167124501: warehouse/access успешно. Category: SQLite дерево, дубли, запрет цикла, cross-owner, откат при неверном изображении, счётчик видимых items и каскадное удаление без потери предметов, аудит; live lifecycle. Новый CI не подтверждён.

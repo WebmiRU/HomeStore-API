@@ -46,3 +46,5 @@ User routes: 6 из 7, кроме avatar; локальный bootstrap пуст�
 Warehouse CRUD и access grants добавлены, SQLite v7. Дерево contents зависит от store/item; следующий этап — их перенос и каскад прав. Проверить CI и ADR-007.
 
 Vendor CRUD перенесён, SQLite v8; операции с логотипами и очистка файлов отдельно. Category зависит от корректного счётчика доступных предметов и общей схемы store/item, поэтому переносится вместе с ними.
+
+Category CRUD и база store/item добавлены, SQLite v9. Category properties будет реализован вместе с item properties. Далее полноценный store и item CRUD, коды, вложенность и складские операции.
