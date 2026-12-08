@@ -57,3 +57,5 @@ Store: SQLite UUIDv7, explicit code, duplicate visible conflict and rollback, ne
 Item property domain: pure normalization/typed values and SQLite transactional replacement with rollback; no public item route yet. Exact extreme float formatting and PG generated-column equivalence need further tests. CI pending.
 
 CI 48171655117 + 48171655435 successful: store CRUD, both DB parity and native builds. Codes: SQLite orphan age and delete safety, label/foreign/attached preservation, visible shared conflicts, dedup and pagination; live UUID shape, orphan responses, conflict data/group total. New CI pending.
+
+Partial domain: 2×1000 → spend 1100 → spend 900 → replenish 1100; repeated 0.1 without drift; 40001/10000→5; multi reasons; overdraw and unrepresentable state reject; norm keep/recalculate. Pending CI and live stock persistence tests.
