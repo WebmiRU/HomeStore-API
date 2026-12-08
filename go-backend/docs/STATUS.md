@@ -4,7 +4,7 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 94 обработчика вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse, access, vendor (без logo), category.
+- 138 API route/method пар, 135 защищённых. 105 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse, access, vendor (без logo), category.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 44 маршрута не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 33 маршрута не перенесены.
 
 ## Следующие задачи
 
@@ -86,3 +86,5 @@ Contents tree and direct items (3 routes): scoped recursive CTE, cycle protectio
 Exact code search added: UUID variants, accessible active store priority, item collisions (owner, latest non-reversed replenishment, code id), free owned code with optional label set. SQLite v13 label tables/font/pivots/audit foundation; code label FK deferred until table rebuild (existing tests deliberately use placeholder IDs). Label CRUD/PDF still pending. CI 48190206447 found correction status also 201 in Laravel, fixed Go and tests. New CI pending.
 
 Label preset CRUD (5 routes), system read-only preset, layout, font metadata, soft-delete preserving lists, owner scope and audit. SQLite v14 seeds 76 original font catalog entries and mini preset (187/page); this is metadata, not proof all fonts are supported by future Go PDF generator. Title uniqueness scoped to owner and system, avoiding cross-user leakage; numeric fields capped at 100000. Live CRUD/system test and SQLite lifecycle added. CI pending.
+
+CI 48190780913/48190780878: successful on both DBs and portable, all 89 previous routes. Label lists (11 non-PDF routes) implemented: owner-scoped CRUD, nested preset including soft-deleted reference, visible item/store links, idempotent attach/detach, code counts and atomic UUIDv7 blank sheet generation (cap 10000). Soft delete preserves original printed codes. Nested resource field shape still requires broader live differential coverage; PDF not implemented. New CI pending.

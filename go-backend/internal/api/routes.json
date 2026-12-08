@@ -675,13 +675,13 @@
     "method": "GET",
     "path": "/label-list",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/label-list/all",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
@@ -693,55 +693,55 @@
     "method": "GET",
     "path": "/label-list/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/label-list",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/label-list/blank",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
     "path": "/label-list/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/label-list/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/label-list/{labelList}/item/{item}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/label-list/{labelList}/item/{item}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/label-list/{labelList}/store/{store}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/label-list/{labelList}/store/{store}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

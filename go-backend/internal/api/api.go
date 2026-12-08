@@ -66,6 +66,8 @@ func New(repo store.Repository) http.Handler {
 			h=categoryHandler(repo,route.Path=="/category/all")
 		case "GET /store", "GET /store/all", "GET /store/{model}", "POST /store", "PUT /store/{model}", "DELETE /store/{model}":
 			h=storageHandler(repo,route.Path=="/store/all")
+		case "GET /label-list", "GET /label-list/all", "GET /label-list/{model}", "POST /label-list", "POST /label-list/blank", "PUT /label-list/{model}", "DELETE /label-list/{model}", "POST /label-list/{labelList}/item/{item}", "DELETE /label-list/{labelList}/item/{item}", "POST /label-list/{labelList}/store/{store}", "DELETE /label-list/{labelList}/store/{store}":
+			h=labelListHandler(repo,route.Path)
 		case "GET /label-preset", "GET /label-preset/{model}", "POST /label-preset", "PUT /label-preset/{model}", "DELETE /label-preset/{model}":
 			h=labelPresetHandler(repo)
 		case "GET /code/search":

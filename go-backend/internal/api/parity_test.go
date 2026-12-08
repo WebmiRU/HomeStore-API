@@ -162,6 +162,20 @@ func TestLiveParity(t *testing.T){
 		}
 		check("GET","/item/11",tokenOld,tokenNew,404)
 	})
+	t.Run("label-lists",func(t *testing.T){
+		check("GET","/label-list/10",tokenOld,tokenNew,200)
+		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{
+			a:=callBody(t,client,e.base,"POST","/label-list",e.token,`{"title":"Test list","label_preset_id":1}`,"ru")
+			if a.status!=201{t.Fatal(a.status,a.json)}
+			id:=a.json.(map[string]any)["data"].(map[string]any)["id"].(json.Number).String()
+			b:=callBody(t,client,e.base,"POST","/label-list/"+id+"/item/10",e.token,"{}","ru");if b.status!=200{t.Fatal(b.status,b.json)}
+			c:=call(t,client,e.base,"GET","/label-list/"+id,e.token);if c.status!=200||len(c.json.(map[string]any)["data"].(map[string]any)["items"].([]any))!=1{t.Fatal(c.status,c.json)}
+			c=call(t,client,e.base,"DELETE","/label-list/"+id+"/item/10",e.token);if c.status!=200{t.Fatal(c.status,c.json)}
+			c=call(t,client,e.base,"DELETE","/label-list/"+id,e.token);if c.status!=204{t.Fatal(c.status,c.json)}
+			d:=callBody(t,client,e.base,"POST","/label-list/blank",e.token,`{"label_preset_id":1}`,"ru");if d.status!=201{t.Fatal(d.status,d.json)}
+			m:=d.json.(map[string]any)["data"].(map[string]any);if m["codes_count"]!=json.Number("187"){t.Fatal(m)}
+		}
+	})
 	t.Run("label-presets",func(t *testing.T){
 		check("GET","/label-preset/1",tokenOld,tokenNew,200)
 		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{
