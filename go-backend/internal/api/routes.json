@@ -645,31 +645,31 @@
     "method": "GET",
     "path": "/label-preset",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/label-preset/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/label-preset",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
     "path": "/label-preset/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/label-preset/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

@@ -121,7 +121,7 @@ func warehouseSnapshot(w store.Warehouse,deleted bool)map[string]any{
 	if deleted{m["deleted_at"]=nil};return m
 }
 func(d *DB) entityAudit(ctx context.Context,tx *sql.Tx,entity,action string,actor int64,owner *int64,id int64,ip,agent string,payload map[string]any)error{
-	if !slices.Contains([]string{"warehouse","access_grant","store","item","category","vendor"},entity){return errors.New("invalid audit entity")}
+	if !slices.Contains([]string{"warehouse","access_grant","store","item","category","vendor","label_preset","label_list"},entity){return errors.New("invalid audit entity")}
 	payload["entity_type"]=entity;payload["entity_id"]=id
 	data,err:=json.Marshal(payload);if err!=nil{return err}
 	var address any;if net.ParseIP(ip)!=nil{address=ip}

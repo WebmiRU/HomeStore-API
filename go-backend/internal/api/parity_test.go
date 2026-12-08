@@ -162,6 +162,19 @@ func TestLiveParity(t *testing.T){
 		}
 		check("GET","/item/11",tokenOld,tokenNew,404)
 	})
+	t.Run("label-presets",func(t *testing.T){
+		check("GET","/label-preset/1",tokenOld,tokenNew,200)
+		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{
+			a:=callBody(t,client,e.base,"POST","/label-preset",e.token,`{"title":"Fixture preset","barcode_position":"left","show_text":true,"page_width":210,"page_height":297,"page_margin_top":10,"page_margin_right":10,"page_margin_bottom":10,"page_margin_left":10,"cell_width":95,"cell_height":20,"cell_pad_top":2,"cell_pad_right":2,"cell_pad_bottom":2,"cell_pad_left":2,"barcode_text_gap":2,"barcode_size":13,"font_size_min":5,"font_size_max":24,"font_size_step":0.5,"line_height_factor":1.25}`,"ru")
+			if a.status!=201{t.Fatal(a.status,a.json)}
+			x:=a.json.(map[string]any)["data"].(map[string]any);id:=x["id"].(json.Number).String()
+			if x["labels_per_sheet"]!=json.Number("26"){t.Fatal(x)}
+			b:=callBody(t,client,e.base,"PUT","/label-preset/"+id,e.token,`{"title":"Renamed preset","show_text":false}`,"ru")
+			if b.status!=200||b.json.(map[string]any)["data"].(map[string]any)["show_text"]!=false{t.Fatal(b.status,b.json)}
+			if c:=call(t,client,e.base,"DELETE","/label-preset/"+id,e.token);c.status!=204{t.Fatal(c.status,c.json)}
+			if c:=call(t,client,e.base,"DELETE","/label-preset/1",e.token);c.status!=403{t.Fatal(c.status,c.json)}
+		}
+	})
 	t.Run("codes",func(t *testing.T){
 		check("GET","/code/search?q=short",tokenOld,tokenNew,400)
 		check("GET","/code/search?q=foreign-orphan",tokenOld,tokenNew,404)

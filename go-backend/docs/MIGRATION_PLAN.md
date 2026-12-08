@@ -70,3 +70,5 @@ Correction implemented; all three movement mutation routes now in code. Next exa
 Contents API implemented; next code search incl. free labels and collision ordering, then search and image pipeline.
 
 Exact code search and label schema v13 added; next full label preset/list CRUD and PDF, general search and images. Code label-list FK still deferred; do not silently drop old codes on migration.
+
+Label preset CRUD and SQLite v14 seed catalog completed in code. Next list CRUD/blank labels, then actual PDF renderer; font metadata does not imply rendering support. Validate print geometry and full layout parity before release.

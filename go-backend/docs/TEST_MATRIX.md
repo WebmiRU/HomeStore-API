@@ -83,3 +83,5 @@ Correction/reversal CI 48184790923: live reverse returned 201 from reference, te
 Contents: nested deleted branch, preview cap and counts, full direct list, owner/view/edit permissions SQLite; live empty warehouse/store trees and item list. Nonempty live tree and image fixtures pending.
 
 Exact code: SQLite collision priority, UUID equivalence, blank label link, foreign code denied; live blank/orphan/not-found/length and collision order. Correction HTTP 201 fixed after CI 48190206447. New CI pending.
+
+Label presets: SQLite seeded system layout 187, protected update/delete, custom layout 26, owner scope, duplicate title, update, soft delete preserves list; live system resource and CRUD. CI pending.
