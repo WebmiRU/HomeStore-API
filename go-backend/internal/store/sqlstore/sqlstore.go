@@ -40,6 +40,8 @@ func Open(ctx context.Context, dialect store.Dialect, dsn string) (*DB, error) {
 		// DSN options apply to every physical connection.
 		db.SetMaxOpenConns(1)
 		db.SetMaxIdleConns(1)
+		if _,err=db.ExecContext(ctx,"PRAGMA foreign_keys=ON");err!=nil{db.Close();return nil,err}
+		if _,err=db.ExecContext(ctx,"PRAGMA busy_timeout=5000");err!=nil{db.Close();return nil,err}
 	} else {
 		db.SetMaxOpenConns(10)
 		db.SetMaxIdleConns(5)

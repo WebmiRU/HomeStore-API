@@ -8,6 +8,7 @@ import (
 )
 
 var ErrUnauthorized = errors.New("invalid or expired token")
+var ErrCredentials = errors.New("invalid credentials")
 
 type Dialect string
 
@@ -39,6 +40,25 @@ func LaravelTime(t time.Time) string {
 // Repository is the first vertical slice. Extend with focused interfaces
 // for inventory, access, files, audit and search as they are ported.
 type Repository interface {
+	Login(ctx context.Context, email, password, ip, agent string) (LoginResult, error)
+	Logout(ctx context.Context, ownerID int64, token, ip, agent string) error
 	Authenticate(ctx context.Context, token, ip, agent string) (int64, error)
 	Units(ctx context.Context, ownerID int64) ([]Unit, error)
+}
+
+type User struct {
+	ID int64 `json:"id"`
+	Name string `json:"name"`
+	Email string `json:"email"`
+	AvatarURL *string `json:"avatar_url"`
+	AvatarSHA *string `json:"avatar_sha"`
+	AvatarWidth *int64 `json:"avatar_width"`
+	AvatarHeight *int64 `json:"avatar_height"`
+	AvatarThumbs map[string]int64 `json:"avatar_thumbs"`
+	CreatedAt *string `json:"created_at"`
+	UpdatedAt *string `json:"updated_at"`
+}
+type LoginResult struct {
+	Token string `json:"token"`
+	User User `json:"user"`
 }

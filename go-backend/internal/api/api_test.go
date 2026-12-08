@@ -13,6 +13,8 @@ import (
 )
 
 type fakeRepo struct{ owner int64 }
+func (f *fakeRepo) Login(_ context.Context,email,password,_,_ string)(store.LoginResult,error){if password!="correct"{return store.LoginResult{},store.ErrCredentials};return store.LoginResult{Token:"valid",User:store.User{ID:42,Email:email}},nil}
+func (f *fakeRepo) Logout(_ context.Context,_ int64,_,_,_ string)error{return nil}
 func (f *fakeRepo) Authenticate(_ context.Context,token,_,_ string)(int64,error){
 	if token!="valid"{return 0,store.ErrUnauthorized}
 	return 42,nil

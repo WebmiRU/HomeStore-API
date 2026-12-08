@@ -1,0 +1,36 @@
+package sqlstore
+
+import (
+	"context"
+	"errors"
+
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
+)
+
+// MigrateSQLite initializes only the migrated schema slice. Do not use this
+// as an importer or run it on a Laravel database.
+func (d *DB) MigrateSQLite(ctx context.Context)error{
+	if d.dialect!=store.SQLite{return errors.New("SQLite migrations only; PostgreSQL currently uses the Laravel schema")}
+	tx,err:=d.SQL.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+	if _,err=tx.ExecContext(ctx,"CREATE TABLE IF NOT EXISTS homestore_go_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");err!=nil{return err}
+	var version int
+	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
+	if err!=nil{return err}
+	if version>1{return errors.New("database schema is newer than this binary")}
+	if version==1{return tx.Commit()}
+	for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+	if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
+	return tx.Commit()
+}
+var migration1=[]string{
+	"CREATE TABLE image (id INTEGER PRIMARY KEY, path TEXT NOT NULL, sha256 TEXT NOT NULL UNIQUE, mime TEXT NOT NULL, width INTEGER, height INTEGER, original_name TEXT, size INTEGER, created_at TIMESTAMP, updated_at TIMESTAMP)",
+	"CREATE TABLE \"user\" (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password TEXT, avatar_id INTEGER REFERENCES image(id) ON DELETE SET NULL ON UPDATE CASCADE, created_at TIMESTAMP, updated_at TIMESTAMP, deleted_at TIMESTAMP)",
+	"CREATE TABLE user_token (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES \"user\"(id) ON DELETE CASCADE ON UPDATE CASCADE, name TEXT, token TEXT NOT NULL UNIQUE, abilities TEXT, expires_at TIMESTAMP, revoked_at TIMESTAMP, last_used_at TIMESTAMP, last_used_ip TEXT, user_agent TEXT, created_at TIMESTAMP, updated_at TIMESTAMP)",
+	"CREATE INDEX user_token_user_id_index ON user_token(user_id)",
+	"CREATE TABLE audit_log (id INTEGER PRIMARY KEY, actor_id INTEGER REFERENCES \"user\"(id) ON DELETE SET NULL, owner_id INTEGER REFERENCES \"user\"(id) ON DELETE SET NULL, target_user_id INTEGER REFERENCES \"user\"(id) ON DELETE SET NULL, action TEXT NOT NULL, payload TEXT CHECK(payload IS NULL OR json_valid(payload)), client_ip TEXT, user_agent TEXT, created_at TIMESTAMP)",
+	"CREATE INDEX audit_log_owner_created_idx ON audit_log(owner_id,created_at)",
+	"CREATE TABLE unit (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES \"user\"(id) ON DELETE CASCADE ON UPDATE CASCADE, title_short TEXT NOT NULL CHECK(length(title_short)<=16), title_full TEXT NOT NULL CHECK(length(title_full)<=255), created_at TIMESTAMP, updated_at TIMESTAMP, deleted_at TIMESTAMP)",
+	"CREATE UNIQUE INDEX unit_user_id_title_short_unique ON unit(user_id,title_short) WHERE deleted_at IS NULL",
+	// Property is a read-support stub; its full migration follows the catalog module.
+	"CREATE TABLE property (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES \"user\"(id) ON DELETE CASCADE, unit_id INTEGER REFERENCES unit(id) ON DELETE SET NULL, deleted_at TIMESTAMP)",
+}

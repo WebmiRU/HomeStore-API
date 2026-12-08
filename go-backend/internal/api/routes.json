@@ -15,13 +15,13 @@
     "method": "POST",
     "path": "/login",
     "auth": false,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/logout",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

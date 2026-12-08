@@ -34,11 +34,16 @@ type ownerKey struct{}
 
 func New(repo store.Repository) http.Handler {
 	mux:=http.NewServeMux()
+	limiter:=&loginLimiter{windows:make(map[string]loginWindow)}
 	for _,route:=range Routes(){
 		var h http.HandlerFunc
 		switch route.Method+" "+route.Path {
 		case "GET /health":
 			h=func(w http.ResponseWriter,r *http.Request){jsonResponse(w,200,map[string]string{"status":"ok","version":"1.0.0"})}
+		case "POST /login":
+			h=loginHandler(repo,limiter)
+		case "POST /logout":
+			h=logoutHandler(repo)
 		case "GET /unit/all":
 			h=func(w http.ResponseWriter,r *http.Request){
 				owner:=r.Context().Value(ownerKey{}).(int64)
