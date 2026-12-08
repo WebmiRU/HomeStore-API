@@ -54,3 +54,26 @@ func operationHandler(repo store.Repository)http.HandlerFunc{
 		jsonResponse(w,200,map[string]any{"type":typ,"comment":comment,"operation":out.Operation,"payload":payload,"rows":out.Rows})
 	}
 }
+
+func reverseOperationHandler(repo store.Repository)http.HandlerFunc{
+	return func(w http.ResponseWriter,r *http.Request){
+		s,ok:=repo.(store.OperationRepository);if !ok{internalError(w,errors.New("operation repository unavailable"));return}
+		actor:=r.Context().Value(ownerKey{}).(int64)
+		id,ok:=inputID(r,"model");if !ok||id<=0{jsonResponse(w,404,map[string]string{"message":"Not Found"});return}
+		b,ok:=requestMap(w,r);if !ok{return}
+		comment,ok:=operationComment(w,b);if !ok{return}
+		list,ok:=b["rows"].([]any);if !ok||len(list)==0||len(list)>1000{dictionaryValidation(w,"rows","The rows field is required.");return}
+		rows:=[]store.ReverseSelection{}
+		for i,raw:=range list{
+			key:=fmt.Sprintf("rows.%d",i);m,ok:=raw.(map[string]any);if !ok{dictionaryValidation(w,key,"Invalid row.");return}
+			rowID,ok:=intInput(m["row_id"]);if !ok{dictionaryValidation(w,key+".row_id","Invalid row id.");return}
+			quantity,ok:=signedIntInput(m["quantity"]);if !ok||quantity<1{dictionaryValidation(w,key+".quantity","The quantity must be at least 1.");return}
+			s:=store.ReverseSelection{RowID:rowID,Quantity:quantity}
+			if raw,exists:=m["amount"];exists{a,ok:=operationDecimal(raw);if !ok||a.Cmp(stock.Int(0))<=0{dictionaryValidation(w,key+".amount","The amount must be positive.");return};s.Amount=&a}
+			rows=append(rows,s)
+		}
+		out,err:=s.ReverseOperation(r.Context(),actor,id,comment,rows)
+		if err!=nil{var v *store.OperationValidation;switch{case errors.Is(err,store.ErrNotFound):jsonResponse(w,404,map[string]string{"message":"No query results for model [App\\Models\\StockOperation] "+r.PathValue("model")});case errors.Is(err,store.ErrForbidden):jsonResponse(w,403,map[string]string{"message":"Forbidden"});case errors.As(err,&v):dictionaryValidation(w,"operation",err.Error());default:internalError(w,err)};return}
+		jsonResponse(w,200,map[string]any{"data":out})
+	}
+}

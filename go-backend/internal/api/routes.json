@@ -447,7 +447,7 @@
     "method": "POST",
     "path": "/stock-operation/{model}/reverse",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

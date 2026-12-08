@@ -73,3 +73,5 @@ Norm change domain: mandatory decision, preserve 1900 ml via recalculate 2→4 p
 Item update: ordinary quantity and journal, omitted code preserved, norm preview rollback, recalculate preserves total, manual partial count rejected, foreign access denied; live ordinary update and two history movements. Full partial/custom differential fixtures still pending.
 
 CI 48175831437 + 48175831298 passed item update and portable. Operation: SQLite multi-row rollback, private code rejection, repeated same-item stock, audit, final coded release, partial stock, exact combined property batch; live ordinary writeoff. Concurrency and full partial/code differential fixtures remain pending. New CI pending.
+
+Reversal: SQLite current balance rather than old snapshot, incremental partial returns and cap, final released code restored; live ordinary selective reverse. Pending combined partial/coded collision/concurrency full coverage. CI pending.

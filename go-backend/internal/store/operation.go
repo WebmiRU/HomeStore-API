@@ -13,4 +13,7 @@ func(e *OperationValidation)Error()string{return e.Message}
 var ErrCodedReplenishment=errors.New("У предмета, который живёт по кодам, количество считается по кодам — добавьте коды в карточке")
 type OperationRepository interface{
 	ApplyOperation(context.Context,int64,string,*string,[]OperationInput,string,string)(OperationResult,error)
+	ReverseOperation(context.Context,int64,int64,*string,[]ReverseSelection)(map[string]any,error)
 }
+
+type ReverseSelection struct{RowID,Quantity int64;Amount *stock.Decimal}
