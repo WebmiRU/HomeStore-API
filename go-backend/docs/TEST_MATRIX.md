@@ -53,3 +53,5 @@ CI 48168289548/48168566167: категории и предыдущие срез�
 Category properties: SQLite descendant traversal, deduplication, cross-owner rejection, unrelated/hidden item exclusion and deleted child; live non-empty fixtures on both databases. CI pending.
 
 Store: SQLite UUIDv7, explicit code, duplicate visible conflict and rollback, nested rights, forbidden destination/cycle, root propagation, stale grant rejection, unbind, soft delete preserves items; live standalone CRUD/code. Native build and real PG schema tests remain pending for this slice.
+
+Item property domain: pure normalization/typed values and SQLite transactional replacement with rollback; no public item route yet. Exact extreme float formatting and PG generated-column equivalence need further tests. CI pending.
