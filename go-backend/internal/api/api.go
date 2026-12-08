@@ -78,6 +78,8 @@ func New(repo store.Repository) http.Handler {
 			h=movementReadHandler(repo,route.Path)
 		case "POST /item", "PUT /item/{model}", "DELETE /item/{model}":
 			h=itemWriteHandler(repo)
+		case "POST /operation":
+			h=operationHandler(repo)
 		case "GET /option", "PUT /option":
 			h=optionsHandler(repo)
 		case "GET /unit/all":

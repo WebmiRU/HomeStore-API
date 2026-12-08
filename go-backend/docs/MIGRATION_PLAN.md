@@ -60,3 +60,5 @@ Movement read API and journal schema v12, transaction recording helper added. Ne
 Item create/delete added with initial journal record. Next item PUT including norm decisions/custom and atomic operation/reversal. Intentional rejection of negative quantity and mutually incompatible modes rather than silently dropping a mode; document final acceptance.
 
 Item PUT added; next apply stock operation batches and reversals under same lock, exact code lookup, contents, audit views. Partial/custom full endpoint parity requires broader fixtures and decision on multi-property representation.
+
+POST /operation added, stock and audit transactional. Next reverse selected rows against current balance, restore released code only if still available, correction. Multi-property simultaneous changes can succeed when final common quantity fits; impossible balances still require schema decision.

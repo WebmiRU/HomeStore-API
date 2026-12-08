@@ -133,6 +133,9 @@ func TestLiveParity(t *testing.T){
 			updated:=u.json.(map[string]any)["data"].(map[string]any);if updated["payload"].(map[string]any)["quantity"]!=json.Number("5")||updated["code"]!="fixture-item-code"{t.Fatal(updated)}
 			b:=call(t,client,e.base,"GET","/item/"+id+"/movements",e.token)
 			if b.status!=200||len(b.json.(map[string]any)["data"].([]any))!=2{t.Fatal(b.status,b.json)}
+			op:=callBody(t,client,e.base,"POST","/operation",e.token,`{"type":"operation.writeoff","payload":[{"code":"fixture-item-code","quantity":2}]}`,"ru")
+			if op.status!=200{t.Fatal(op.status,op.json)}
+			remaining:=call(t,client,e.base,"GET","/item/"+id,e.token);if remaining.status!=200||remaining.json.(map[string]any)["data"].(map[string]any)["payload"].(map[string]any)["quantity"]!=json.Number("3"){t.Fatal(remaining.status,remaining.json)}
 			if c:=call(t,client,e.base,"DELETE","/item/"+id,e.token);c.status!=204{t.Fatal(c.status,c.json)}
 			if c:=call(t,client,e.base,"GET","/item/"+id,e.token);c.status!=404{t.Fatal(c.status,c.json)}
 		}

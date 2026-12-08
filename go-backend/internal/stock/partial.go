@@ -82,10 +82,15 @@ func PiecesInStock(total,norm Decimal)(int64,error){
 // represented by a common count plus a bounded remainder, reject rather than
 // silently discard or invent stock. Ordinary representable cases match PHP.
 func ApplyPartial(quantity int64,settings []PartialSetting,propertyID int64,amount Decimal,writeoff bool)(PartialState,error){
+	return ApplyPartialBatch(quantity,settings,map[int64]Decimal{propertyID:amount},writeoff)
+}
+// ApplyPartialBatch validates the final combined balance, not an intermediate
+// balance that need not be representable while several properties change.
+func ApplyPartialBatch(quantity int64,settings []PartialSetting,amounts map[int64]Decimal,writeoff bool)(PartialState,error){
 	out:=PartialState{}
-	if amount.Cmp(Decimal{})<=0{return out,ErrInvalidAmount}
+	if len(amounts)==0{return out,ErrInvalidAmount}
 	if quantity<0{return out,errors.New("negative quantity")}
-	norms:=map[int64]Decimal{};balances:=map[int64]Decimal{};target:=false
+	norms:=map[int64]Decimal{};balances:=map[int64]Decimal{}
 	for _,s:=range settings{
 		if s.Norm.Cmp(Decimal{})<=0{return out,ErrInvalidNorm}
 		if _,exists:=norms[s.PropertyID];exists{return out,errors.New("duplicate property setting")}
@@ -93,13 +98,15 @@ func ApplyPartial(quantity int64,settings []PartialSetting,propertyID int64,amou
 		remaining:=s.Norm;if s.Remaining!=nil{remaining=*s.Remaining}
 		if remaining.Cmp(Decimal{})<0||remaining.Cmp(s.Norm)>0{return out,ErrUnrepresentable}
 		balances[s.PropertyID]=Total(quantity,s.Norm,remaining)
-		if s.PropertyID==propertyID{target=true}
 	}
-	if !target{return out,ErrInvalidNorm}
-	if writeoff{
-		if balances[propertyID].Cmp(amount)<0{return out,ErrInsufficient}
-		balances[propertyID]=balances[propertyID].Sub(amount)
-	}else{balances[propertyID]=balances[propertyID].Add(amount)}
+	for propertyID,amount:=range amounts{
+		if amount.Cmp(Decimal{})<=0{return out,ErrInvalidAmount}
+		if _,ok:=norms[propertyID];!ok{return out,ErrInvalidNorm}
+		if writeoff{
+			if balances[propertyID].Cmp(amount)<0{return out,ErrInsufficient}
+			balances[propertyID]=balances[propertyID].Sub(amount)
+		}else{balances[propertyID]=balances[propertyID].Add(amount)}
+	}
 	next:=int64(0);reasons:=0
 	for _,s:=range settings{if s.FullReason{n,err:=PiecesInStock(balances[s.PropertyID],s.Norm);if err!=nil{return out,err};next=max(next,n);reasons++}}
 	if reasons==0{next=quantity}

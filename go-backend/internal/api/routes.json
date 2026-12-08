@@ -417,7 +417,7 @@
     "method": "POST",
     "path": "/operation",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
