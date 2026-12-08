@@ -4,7 +4,7 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 79 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
+- 138 API route/method пар, 135 защищённых. 81 обработчик вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 59 маршрутов не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 57 маршрутов не перенесены.
 
 ## Следующие задачи
 
@@ -64,3 +64,5 @@ CI 48172255824/48172255854: item property domain and native builds successful. A
 Item list/detail reads added (2 routes), filters category descendants/vendor/store, scope, ordered codes, typed properties, image metadata and partial stock totals; SQLite v11. Pagination generalized and bounded large page links. Partial data read uses exact decimal computation; no item mutations yet. Tests: SQLite item read, hidden owner, filter and partial total; live stable fields and pagination comparison (not full resource parity; PG typed generated columns fixture and nested store metadata still require expansion). New CI pending.
 
 Stock movement journal: SQLite v12 with FK/check constraints, read list/detail/summary/item history (4 routes), owner scope, period/direction/comment filters, reversals flags, resource timestamps and transaction-only recordMovement helper. Rows of a visible operation remain intact as in legacy. SQLite comment LIKE has ASCII case-folding only; Unicode matching pending. Pagination filter query links need parity improvement. CI 48173316842/48173316865 confirmed decimal domain and portable builds. Item read and new journal CI not yet verified. No stock mutation routes claimed.
+
+Item create/delete: transactional item, codes, properties, partial settings, attachments, initial movement and audit; code-count mode, UUID generation, owner/warehouse rights and soft delete. Intentional validation: negative quantities and simultaneous coded+partial mode rejected; partial settings require exactly one positive numeric norm. Existing item update and stock mutations are still pending. Test lifecycle/rollback/coded quantity/partial initial movement and live ordinary create/delete. New CI pending.

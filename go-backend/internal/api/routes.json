@@ -519,7 +519,7 @@
     "method": "POST",
     "path": "/item",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
@@ -531,7 +531,7 @@
     "method": "DELETE",
     "path": "/item/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",

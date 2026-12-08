@@ -12,6 +12,7 @@ func itemResource(x store.ItemView,en bool)map[string]any{
 	payload:=map[string]any{"id":x.ID,"user_id":x.OwnerID,"title":x.Title,"title_print":x.TitlePrint,"store_id":x.StoreID,"category_id":x.CategoryID,"vendor_id":x.VendorID,"quantity":x.Quantity,"release_code_on_writeoff":x.ReleaseCode,"partial_writeoff":x.PartialWriteoff,"created_at":x.CreatedAt,"updated_at":x.UpdatedAt}
 	if x.User!=nil{payload["user"]=x.User}
 	m:=map[string]any{"type":"item","rights":x.Rights,"is_owner":x.IsOwner,"can_edit":slices.Contains(x.Rights,"edit"),"can_delete":slices.Contains(x.Rights,"delete"),"code":x.Code,"payload":payload,"vendor":x.Vendor,"category":x.Category,"store":x.Store,"images":x.Images,"partial":x.Partial}
+	if x.Conflicts!=nil{m["conflicts"]=x.Conflicts}
 	if x.Detail{
 		for _,p:=range x.Properties{if prop,ok:=p["property"].(map[string]any);ok{kind,_:=prop["type"].(string);prop["type_label"]=propertyResource(store.Property{Type:kind},en)["type_label"]}}
 		m["codes"]=x.Codes;m["properties"]=x.Properties

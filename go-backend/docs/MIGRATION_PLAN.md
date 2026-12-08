@@ -56,3 +56,5 @@ Code UUID/orphan summary and deletion/conflicts implemented. Exact code search r
 Item read routes added, SQLite v11 (partial settings/remainders, image pivot). Next transaction journal, initial quantity, coded quantity, item mutations and stock operations. Expand live fixtures for full item resource parity.
 
 Movement read API and journal schema v12, transaction recording helper added. Next integrate ordinary and coded item writes and partial settings with journal; implement reversals and operation batch as atomic transactions.
+
+Item create/delete added with initial journal record. Next item PUT including norm decisions/custom and atomic operation/reversal. Intentional rejection of negative quantity and mutually incompatible modes rather than silently dropping a mode; document final acceptance.

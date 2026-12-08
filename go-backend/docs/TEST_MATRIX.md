@@ -63,3 +63,5 @@ Partial domain: 2×1000 → spend 1100 → spend 900 → replenish 1100; repeate
 Item read: SQLite fixture with two pieces, remaining 800/1000, total 1800, code ordering, typed value, category descendant filter, foreign item exclusion; live selected stable detail fields and list metadata. No claim of full JSON parity yet. CI pending.
 
 Movement journal: SQLite lifecycle, owner scope, summary, direction filter and rollback; live fixture detail/summary/filter and list/history row equivalence. Mixed-owner operation remains whole as legacy. Full pagination/query links and Unicode filter tests pending. CI pending.
+
+Item create/delete tests: SQLite partial initial stock, reused label identity, failed image transaction rollback, dedup codes/coded quantity, foreign delete and history preserved; live create/history/delete. Pending CI; full mutation parity and initial partial/coded live tests need expansion.

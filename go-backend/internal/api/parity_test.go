@@ -122,6 +122,18 @@ func TestLiveParity(t *testing.T){
 		}
 		if r:=call(t,client,new,"GET","/stock-operation/11",tokenNew);r.status!=404{t.Fatal(r.status,r.json)}
 	})
+	t.Run("item-create-delete",func(t *testing.T){
+		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{
+			a:=callBody(t,client,e.base,"POST","/item",e.token,`{"title":"Test inventory","quantity":3,"codes":["fixture-item-code"]}`,"ru")
+			if a.status!=201{t.Fatal(a.status,a.json)}
+			m:=a.json.(map[string]any)["data"].(map[string]any);payload:=m["payload"].(map[string]any);id:=payload["id"].(json.Number).String()
+			if payload["quantity"]!=json.Number("3")||m["code"]!="fixture-item-code"{t.Fatal(m)}
+			b:=call(t,client,e.base,"GET","/item/"+id+"/movements",e.token)
+			if b.status!=200||len(b.json.(map[string]any)["data"].([]any))!=1{t.Fatal(b.status,b.json)}
+			if c:=call(t,client,e.base,"DELETE","/item/"+id,e.token);c.status!=204{t.Fatal(c.status,c.json)}
+			if c:=call(t,client,e.base,"GET","/item/"+id,e.token);c.status!=404{t.Fatal(c.status,c.json)}
+		}
+	})
 	t.Run("item-reads",func(t *testing.T){
 		for _,path:=range []string{"/item","/item?category_id=10","/item/10","/item/12"}{
 			a:=call(t,client,old,"GET",path,tokenOld);b:=call(t,client,new,"GET",path,tokenNew)

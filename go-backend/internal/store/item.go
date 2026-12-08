@@ -26,5 +26,6 @@ type ItemView struct {
 	Images []Image
 	Properties []map[string]any
 	Partial []map[string]any
+	Conflicts any
 	Detail bool
 }
