@@ -249,37 +249,37 @@
     "method": "GET",
     "path": "/property-group",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/property-group/all",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/property-group/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/property-group",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
     "path": "/property-group/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/property-group/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

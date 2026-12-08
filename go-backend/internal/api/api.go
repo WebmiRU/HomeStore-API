@@ -46,6 +46,8 @@ func New(repo store.Repository) http.Handler {
 			h=logoutHandler(repo)
 		case "GET /unit", "GET /unit/{model}", "POST /unit", "PUT /unit/{model}", "DELETE /unit/{model}":
 			h=unitHandler(repo,route.Method)
+		case "GET /property-group", "GET /property-group/{model}", "POST /property-group", "PUT /property-group/{model}", "DELETE /property-group/{model}", "GET /property-group/all":
+			h=groupHandler(repo,route.Path=="/property-group/all")
 		case "GET /option", "PUT /option":
 			h=optionsHandler(repo)
 		case "GET /unit/all":

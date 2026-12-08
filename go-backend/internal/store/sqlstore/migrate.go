@@ -16,7 +16,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>3{return errors.New("database schema is newer than this binary")}
+	if version>4{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -30,6 +30,16 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	if version==2{
 		if _,err=tx.ExecContext(ctx,"CREATE TABLE option (id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL UNIQUE REFERENCES \"user\"(id) ON DELETE CASCADE ON UPDATE CASCADE,menu_order TEXT NOT NULL CHECK(json_valid(menu_order) AND json_type(menu_order)='array'),menu_hidden TEXT NOT NULL CHECK(json_valid(menu_hidden) AND json_type(menu_hidden)='array'),operation_mode TEXT NOT NULL CHECK(operation_mode IN ('search','replenish','writeoff')),locale TEXT NOT NULL,link_click TEXT NOT NULL,remember_operation_mode BOOLEAN NOT NULL CHECK(remember_operation_mode IN (0,1)),theme TEXT NOT NULL,accent TEXT NOT NULL,created_at TIMESTAMP,updated_at TIMESTAMP)");err!=nil{return err}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (3)");err!=nil{return err}
+		version=3
+	}
+	if version==3{
+		for _,q:=range []string{
+			"CREATE TABLE property_group(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES \"user\"(id) ON DELETE CASCADE ON UPDATE CASCADE,title TEXT NOT NULL CHECK(length(title)<=500),created_at TIMESTAMP,updated_at TIMESTAMP,deleted_at TIMESTAMP)",
+			"CREATE UNIQUE INDEX property_group_user_id_title_unique ON property_group(user_id,title) WHERE deleted_at IS NULL",
+			"ALTER TABLE property ADD COLUMN group_id INTEGER REFERENCES property_group(id) ON DELETE SET NULL ON UPDATE CASCADE",
+			"ALTER TABLE audit_log ADD COLUMN property_group_id INTEGER REFERENCES property_group(id) ON DELETE SET NULL",
+		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (4)");err!=nil{return err}
 	}
 	return tx.Commit()
 }

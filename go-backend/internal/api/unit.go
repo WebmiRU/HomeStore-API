@@ -68,7 +68,7 @@ func unitValidation(w http.ResponseWriter,errors map[string][]string){
 	if len(errors)>1{message+=" (and 1 more error)"}
 	jsonResponse(w,422,map[string]any{"message":message,"errors":errors})
 }
-func paginateUnits(w http.ResponseWriter,r *http.Request,data []store.UnitDetail,page,total int64){
+func paginateUnits[T any](w http.ResponseWriter,r *http.Request,data []T,page,total int64){
 	last:=max(int64(1),(total+14)/15)
 	scheme:="http";if r.TLS!=nil{scheme="https"}
 	base:=scheme+"://"+r.Host+r.URL.Path

@@ -31,3 +31,5 @@
 Добавлены: lifecycle unit на SQLite (владение, дубли, обновление, soft delete, связи, повтор названия, аудит), live detail/create/update/delete, gateway SPA/API routing. PostgreSQL/SQLite live parity и сборка ещё не подтверждены. Большие окна пагинации и все validation cases требуют дополнительных сценариев.
 
 Настройки option: defaults/merge/изоляция/отсутствие повторного аудита — SQLite test; live GET/PUT, частичное обновление, дедупликация меню и возврат к дефолтам — код. Полная матрица ошибок/EN и сравнение audit payload остаются. Новый CI не подтверждён.
+
+Группы свойств: SQLite lifecycle (владелец, уникальность, счётчики, soft delete и сохранение связи, аудит), live compare create/update/read/delete. Добавлена схема v4. Проверки CI не подтверждены.

@@ -53,6 +53,28 @@ func TestLiveParity(t *testing.T){
 			check("GET","/option",tokenOld,tokenNew,200)
 		}
 	})
+	t.Run("property-group",func(t *testing.T){
+		check("GET","/property-group/all",tokenOld,tokenNew,200)
+		type endpoint struct{base,token,id string}
+		ends:=[]endpoint{{base:old,token:tokenOld},{base:new,token:tokenNew}}
+		var expected map[string]any
+		for i:=range ends{
+			e:=&ends[i]
+			a:=callBody(t,client,e.base,"POST","/property-group",e.token,`{"title":"Группа тестов"}`,"ru")
+			if a.status!=201{t.Fatal(a.status,a.json)}
+			m:=a.json.(map[string]any)["data"].(map[string]any)
+			e.id=m["id"].(json.Number).String()
+			for _,k:=range []string{"created_at","updated_at"}{if _,err:=time.Parse(time.RFC3339Nano,m[k].(string));err!=nil{t.Fatal(err)};delete(m,k)}
+			delete(m,"id")
+			if i==0{expected=m}else if !reflect.DeepEqual(expected,m){t.Errorf("group create differs: %v vs %v",expected,m)}
+			b:=callBody(t,client,e.base,"PUT","/property-group/"+e.id,e.token,`{"title":"Группа 2"}`,"ru")
+			if b.status!=200||b.json.(map[string]any)["data"].(map[string]any)["title"]!="Группа 2"{t.Fatal(b.status,b.json)}
+			c:=call(t,client,e.base,"GET","/property-group/"+e.id,e.token)
+			if c.status!=200||c.json.(map[string]any)["data"].(map[string]any)["properties_count"]!=json.Number("0"){t.Fatal(c.status,c.json)}
+			if d:=call(t,client,e.base,"DELETE","/property-group/"+e.id,e.token);d.status!=204{t.Fatal(d.status,d.json)}
+		}
+		check("GET","/property-group/all",tokenOld,tokenNew,200)
+	})
 	t.Run("unit-detail",func(t *testing.T){check("GET","/unit/1",tokenOld,tokenNew,200)})
 	t.Run("unit-lifecycle",func(t *testing.T){
 		// New IDs and timestamps vary by backend; compare the remaining
