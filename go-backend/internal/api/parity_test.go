@@ -110,6 +110,18 @@ func TestLiveParity(t *testing.T){
 		}
 		check("GET","/warehouse/all",tokenOld,tokenNew,200)
 	})
+	t.Run("movement-reads",func(t *testing.T){
+		check("GET","/stock-operation/10",tokenOld,tokenNew,200)
+		check("GET","/stock-operation/summary",tokenOld,tokenNew,200)
+		check("GET","/stock-operation/summary?direction=writeoff",tokenOld,tokenNew,200)
+		check("GET","/stock-operation/summary?comment=Purchase",tokenOld,tokenNew,200)
+		for _,path:=range []string{"/stock-operation","/item/10/movements"}{
+			a:=call(t,client,old,"GET",path,tokenOld);b:=call(t,client,new,"GET",path,tokenNew)
+			if a.status!=200||b.status!=200{t.Fatal(a.status,b.status)}
+			if !reflect.DeepEqual(a.json.(map[string]any)["data"],b.json.(map[string]any)["data"]){t.Errorf("%s rows differ: %v vs %v",path,a.json,b.json)}
+		}
+		if r:=call(t,client,new,"GET","/stock-operation/11",tokenNew);r.status!=404{t.Fatal(r.status,r.json)}
+	})
 	t.Run("item-reads",func(t *testing.T){
 		for _,path:=range []string{"/item","/item?category_id=10","/item/10","/item/12"}{
 			a:=call(t,client,old,"GET",path,tokenOld);b:=call(t,client,new,"GET",path,tokenNew)

@@ -16,7 +16,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>11{return errors.New("database schema is newer than this binary")}
+	if version>12{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -132,6 +132,20 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 			"ALTER TABLE audit_log ADD COLUMN item_id INTEGER REFERENCES item(id) ON DELETE SET NULL",
 		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (11)");err!=nil{return err}
+		version=11
+	}
+	if version==11{
+		for _,q:=range []string{
+			"CREATE TABLE stock_operation(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER REFERENCES \"user\"(id) ON DELETE SET NULL,direction TEXT NOT NULL CHECK(direction IN ('writeoff','replenish')),comment TEXT,reversed_operation_id INTEGER REFERENCES stock_operation(id) ON DELETE SET NULL,reversed_at TIMESTAMP,created_at TIMESTAMP,updated_at TIMESTAMP)",
+			"CREATE TABLE stock_operation_item(id INTEGER PRIMARY KEY AUTOINCREMENT,operation_id INTEGER NOT NULL REFERENCES stock_operation(id) ON DELETE CASCADE,item_id INTEGER REFERENCES item(id) ON DELETE SET NULL,owner_id INTEGER REFERENCES \"user\"(id) ON DELETE SET NULL,item_title TEXT NOT NULL,source_row_id INTEGER REFERENCES stock_operation_item(id) ON DELETE SET NULL,quantity INTEGER NOT NULL,reversed_quantity INTEGER NOT NULL DEFAULT 0,before INTEGER,after INTEGER,released_code_id INTEGER REFERENCES code(id) ON DELETE SET NULL,property_id INTEGER REFERENCES property(id) ON DELETE SET NULL,property_title TEXT,amount REAL,property_before REAL,property_after REAL,reversed_amount REAL NOT NULL DEFAULT 0,created_at TIMESTAMP,updated_at TIMESTAMP,CHECK((quantity>0 AND amount IS NULL) OR (quantity>=0 AND amount IS NOT NULL AND amount>0)),CHECK(reversed_quantity>=0 AND reversed_quantity<=quantity AND reversed_amount>=0 AND (amount IS NULL OR reversed_amount<=amount)))",
+			"CREATE INDEX stock_operation_created_idx ON stock_operation(created_at,id)",
+			"CREATE INDEX stock_operation_reversal_idx ON stock_operation(reversed_operation_id)",
+			"CREATE INDEX stock_operation_item_operation_idx ON stock_operation_item(operation_id)",
+			"CREATE INDEX stock_operation_item_owner_idx ON stock_operation_item(owner_id,operation_id)",
+			"CREATE INDEX stock_operation_item_item_idx ON stock_operation_item(item_id,operation_id)",
+			"CREATE INDEX stock_operation_item_source_idx ON stock_operation_item(source_row_id)",
+		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (12)");err!=nil{return err}
 	}
 	return tx.Commit()
 }

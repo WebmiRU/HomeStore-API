@@ -429,19 +429,19 @@
     "method": "GET",
     "path": "/stock-operation",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/stock-operation/summary",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/stock-operation/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
@@ -453,7 +453,7 @@
     "method": "GET",
     "path": "/item/{model}/movements",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

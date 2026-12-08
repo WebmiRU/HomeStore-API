@@ -54,3 +54,5 @@ Store CRUD added (6 routes). Next: item CRUD with typed values/codes and partial
 Code UUID/orphan summary and deletion/conflicts implemented. Exact code search requires item/stock/label resource parity; orphan preview requires PDF. Item properties normalization and transactional replacement prepared, next initial stock and partial logic before item mutations.
 
 Item read routes added, SQLite v11 (partial settings/remainders, image pivot). Next transaction journal, initial quantity, coded quantity, item mutations and stock operations. Expand live fixtures for full item resource parity.
+
+Movement read API and journal schema v12, transaction recording helper added. Next integrate ordinary and coded item writes and partial settings with journal; implement reversals and operation batch as atomic transactions.

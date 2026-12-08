@@ -61,3 +61,5 @@ CI 48171655117 + 48171655435 successful: store CRUD, both DB parity and native b
 Partial domain: 2×1000 → spend 1100 → spend 900 → replenish 1100; repeated 0.1 without drift; 40001/10000→5; multi reasons; overdraw and unrepresentable state reject; norm keep/recalculate. Pending CI and live stock persistence tests.
 
 Item read: SQLite fixture with two pieces, remaining 800/1000, total 1800, code ordering, typed value, category descendant filter, foreign item exclusion; live selected stable detail fields and list metadata. No claim of full JSON parity yet. CI pending.
+
+Movement journal: SQLite lifecycle, owner scope, summary, direction filter and rollback; live fixture detail/summary/filter and list/history row equivalence. Mixed-owner operation remains whole as legacy. Full pagination/query links and Unicode filter tests pending. CI pending.

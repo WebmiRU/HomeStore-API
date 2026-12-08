@@ -17,4 +17,6 @@ INSERT INTO item_property(item_id,property_id,value,sort) VALUES(10,1,'1.5',0),(
 INSERT INTO item(id,user_id,title) VALUES(12,1,'Second fixture item');
 INSERT INTO code(id,code,user_id,item_id,created_at) VALUES(1001,'fixture-duplicate',1,10,'2025-01-01 00:00:00'),(1002,'fixture-duplicate',1,12,'2025-01-01 00:00:00');
 INSERT INTO code(id,code,user_id,created_at) VALUES(1003,'fixture-orphan',1,'2020-01-01 00:00:00'),(1004,'foreign-orphan',2,'2020-01-01 00:00:00');
+INSERT INTO stock_operation(id,user_id,direction,comment,created_at) VALUES(10,1,'replenish','Fixture purchase','2026-01-01 10:00:00'),(11,2,'writeoff','Private movement','2026-01-02 10:00:00');
+INSERT INTO stock_operation_item(id,operation_id,item_id,owner_id,item_title,quantity,before,after) VALUES(10,10,10,1,'Fixture item',5,0,5),(11,11,11,2,'Hidden item',1,5,4);
 COMMIT;

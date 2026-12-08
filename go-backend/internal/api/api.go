@@ -74,6 +74,8 @@ func New(repo store.Repository) http.Handler {
 			h=codeConflictsHandler(repo)
 		case "GET /item", "GET /item/{model}":
 			h=itemReadHandler(repo)
+		case "GET /stock-operation", "GET /stock-operation/{model}", "GET /stock-operation/summary", "GET /item/{model}/movements":
+			h=movementReadHandler(repo,route.Path)
 		case "GET /option", "PUT /option":
 			h=optionsHandler(repo)
 		case "GET /unit/all":
