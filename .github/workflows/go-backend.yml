@@ -43,6 +43,13 @@ jobs:
         run: |
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/HomeStore.exe ./cmd/homestore
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/homestore ./cmd/homestore
+      # The old implementation is a pinned comparison fixture only.
+      - name: Checkout frozen Laravel reference separately
+        uses: actions/checkout@v4
+        with:
+          ref: '591cf04ef98add424de5de6218d27267239c2093'
+          path: .laravel-reference
+          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
@@ -50,6 +57,7 @@ jobs:
           tools: composer:v2
           coverage: none
       - name: Install original Laravel reference dependencies
+        working-directory: .laravel-reference
         run: composer install --prefer-dist --no-interaction --no-progress
       - name: Prepare independent reference and Go fixture databases
         env:
@@ -83,7 +91,7 @@ jobs:
           HOMESTORE_LARAVEL_TOKEN_2: parity-owner-b
           HOMESTORE_GO_TOKEN_2: parity-owner-b
         run: |
-          php artisan serve --host=127.0.0.1 --port=18080 >/tmp/laravel.log 2>&1 &
+          (cd "$GITHUB_WORKSPACE/.laravel-reference" && exec php artisan serve --host=127.0.0.1 --port=18080) >/tmp/laravel.log 2>&1 &
           old_pid=$!
           /tmp/homestore -db postgres -listen 127.0.0.1:18081 >/tmp/go.log 2>&1 &
           new_pid=$!
@@ -100,7 +108,7 @@ jobs:
           sqlite_pid=$!
           trap 'kill "$old_pid" "$new_pid" "$sqlite_pid" 2>/dev/null || true' EXIT
           kill "$old_pid"
-          (cd .. && exec env DB_DATABASE=homestore_laravel_sqlite php artisan serve --host=127.0.0.1 --port=18083) >/tmp/laravel-sqlite-reference.log 2>&1 &
+          (cd "$GITHUB_WORKSPACE/.laravel-reference" && exec env DB_DATABASE=homestore_laravel_sqlite php artisan serve --host=127.0.0.1 --port=18083) >/tmp/laravel-sqlite-reference.log 2>&1 &
           old_pid=$!
           export HOMESTORE_LARAVEL_URL=http://127.0.0.1:18083
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$HOMESTORE_LARAVEL_URL/health"

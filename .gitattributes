@@ -1,11 +1,8 @@
 * text=auto eol=lf
-
-*.blade.php diff=html
-*.css diff=css
-*.html diff=html
+*.svg text
+*.json text
 *.md diff=markdown
-*.php diff=php
-
-/.github export-ignore
-CHANGELOG.md export-ignore
-.styleci.yml export-ignore
+*.go text
+*.jpg binary
+*.png binary
+*.z binary

@@ -1,58 +1,27 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# HomeStore — Go
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Экспериментальная ветка переноса серверной части HomeStore на Go. Один сервер для Windows/Linux, SQLite/PostgreSQL, встроенный Nuxt/Vue.
 
-## About Laravel
+- [Разработка и запуск](go-backend/README.md)
+- [Текущее состояние](go-backend/docs/STATUS.md)
+- [План переноса](go-backend/docs/MIGRATION_PLAN.md)
+- [Архитектура](go-backend/docs/ARCHITECTURE.md)
+- [Матрица тестирования](go-backend/docs/TEST_MATRIX.md)
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
-
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
-
-```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+```powershell
+python go-backend/scripts/build-portable.py --os windows
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Node/npm, Python и Go требуются на машине сборки, не на машине пользователя. Текущая версия не готова для рабочих данных.
 
-## Contributing
+## Сохранённые данные
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+- `demo_data/`: исходные каталоги электроники, крепежа и продуктов с JSON и SVG.
+- `database/migrations/images/`: исходные демонстрационные изображения и mappings.
+- `resources/pdf/`: ресурсы шрифтов и лицензии для будущего переноса этикеток.
+- `.kube/postgresql/`: словарь и правила русской морфологии.
+- `lang/`: переводы.
+- `backup.sql`, `test_100_labels.json`: существующие данные для последующего анализа/переноса, не загружаются автоматически.
+- Определения прежних PHP seeders и миграций остаются в замороженном [эталоне Laravel](https://github.com/WebmiRU/HomeStore-API/tree/591cf04ef98add424de5de6218d27267239c2093) и истории Git; их данные будут извлекаться в Go/JSON по мере переноса.
 
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+PHP, Composer, старые Docker/Kubernetes deployment manifests и Laravel runtime удалены из рабочего дерева Go-ветки. CI сравнительных тестов получает отдельную копию эталона по фиксированному SHA; для Go-сборки PHP не нужен. Ветки dev/master не меняются.

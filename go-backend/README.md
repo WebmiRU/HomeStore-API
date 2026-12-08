@@ -1,6 +1,6 @@
 # HomeStore Go — migration branch (experimental)
 
-Reference Laravel commit: `591cf04ef98add424de5de6218d27267239c2093`. PHP code is intentionally kept intact. Do not deploy the Go server or connect it to production data yet.
+Reference Laravel commit: `591cf04ef98add424de5de6218d27267239c2093`. PHP code is retained in the pinned historical reference, not in this branch's working tree. CI checks it out separately for parity tests. Do not deploy the Go server or connect it to production data yet.
 
 ## Migration documentation
 
