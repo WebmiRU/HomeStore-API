@@ -19,7 +19,7 @@ class StoreVendorLogoRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'file' => ['required', 'image', 'max:5120', 'mimes:jpeg,jpg,png,webp,avif'],
+            'file' => ['required', 'file', 'max:5120', 'mimes:jpeg,jpg,png,webp,avif,svg'],
         ];
     }
 
@@ -28,7 +28,7 @@ class StoreVendorLogoRequest extends FormRequest
         return [
             'file.required' => __('Не выбран файл логотипа'),
             'file.image'    => __('Файл не является изображением'),
-            'file.mimes'    => __('Разрешены форматы: PNG, JPEG, WEBP, AVIF'),
+            'file.mimes'    => __('Разрешены форматы: PNG, JPEG, WEBP, AVIF, SVG'),
             'file.max'      => __('Размер файла не должен превышать 5 МБ'),
         ];
     }

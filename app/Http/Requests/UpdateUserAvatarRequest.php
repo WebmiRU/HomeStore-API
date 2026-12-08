@@ -14,7 +14,7 @@ class UpdateUserAvatarRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'file' => ['required', 'image', 'max:5120', 'mimes:jpeg,jpg,png,webp,avif'],
+            'file' => ['required', 'file', 'max:5120', 'mimes:jpeg,jpg,png,webp,avif,svg'],
         ];
     }
 }

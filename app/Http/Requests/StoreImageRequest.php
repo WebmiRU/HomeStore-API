@@ -14,7 +14,7 @@ class StoreImageRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'file' => ['required', 'file', 'mimes:png,jpeg,jpg,webp,avif', 'max:20480'],
+            'file' => ['required', 'file', 'mimes:png,jpeg,jpg,webp,avif,svg', 'max:20480'],
         ];
     }
 
@@ -23,7 +23,7 @@ class StoreImageRequest extends FormRequest
         return [
             'file.required' => __('Не выбран файл изображения'),
             'file.image'    => __('Файл не является изображением'),
-            'file.mimes'    => __('Разрешены форматы: PNG, JPEG, WEBP, AVIF'),
+            'file.mimes'    => __('Разрешены форматы: PNG, JPEG, WEBP, AVIF, SVG'),
             'file.max'      => __('Размер файла не должен превышать 20 МБ'),
         ];
     }
