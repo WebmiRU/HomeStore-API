@@ -45,3 +45,5 @@ Warehouse/access: SQLite owner, implicit view, grant union, edit vs delete, unau
 Vendor: SQLite lifecycle, duplicate, cross-owner, nullable description, reuse title after soft delete, audit; live CRUD на двух БД. Новый CI не подтверждён; логотипы отдельно.
 
 CI 48167124501: warehouse/access успешно. Category: SQLite дерево, дубли, запрет цикла, cross-owner, откат при неверном изображении, счётчик видимых items и каскадное удаление без потери предметов, аудит; live lifecycle. Новый CI не подтверждён.
+
+CI 48167799314: vendor успешно. Portable native smoke добавлен: запуск скачанного EXE/ELF в новом каталоге, bootstrap SQLite, /api/health, HTML, встроенный asset, deep link, login и основные пустые справочники. Новый CI не подтверждён; браузерный E2E, stock и файлы остаются.

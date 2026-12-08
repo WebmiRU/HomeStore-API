@@ -4,8 +4,7 @@ on:
   push:
     branches: [go-backend]
     paths:
-      - 'go-backend/internal/webui/**'
-      - 'go-backend/scripts/build-portable.py'
+      - 'go-backend/**'
       - '.github/workflows/go-portable.yml'
 permissions:
   contents: read
@@ -30,3 +29,27 @@ jobs:
         with:
           name: experimental-homestore-${{ matrix.os }}
           path: go-backend/build/*
+
+  smoke:
+    needs: portable
+    strategy:
+      matrix:
+        include:
+          - runner: windows-latest
+            os: windows
+            binary: HomeStore.exe
+          - runner: ubuntu-latest
+            os: linux
+            binary: homestore
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-homestore-${{ matrix.os }}
+          path: portable
+      - name: Native smoke test (isolated SQLite, embedded SPA)
+        run: python go-backend/scripts/smoke-portable.py portable/${{ matrix.binary }}

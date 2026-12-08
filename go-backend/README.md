@@ -12,11 +12,11 @@ Reference Laravel commit: `591cf04ef98add424de5de6218d27267239c2093`. PHP code i
 
 SQLite and PostgreSQL must provide the same core functionality. Differences in advanced text search are explicitly allowed; never disable inventory, permissions, exact code lookup or other core operations based on database choice. Update these documents with each migration milestone.
 
-## First slice
+## Implemented slice
 
 - All 138 Laravel API route/method pairs inventoried in `internal/api/routes.json`.
-- GET /health, POST /login, POST /logout and authenticated GET /unit/all implemented; the latter preserves ownership, soft deletion, order, count of active owned properties and JSON shape.
-- Bearer authentication reads the legacy token schema and updates usage metadata. Deleted owners are denied explicitly. Login/logout and transactional authentication audit now implemented; user CRUD, full audit and file serving still pending.
+- 62 of 138 routes currently implemented in code; consult the manifest and STATUS.md for exact coverage and CI evidence. The inventory and file operations are not ready.
+- Bearer authentication reads the legacy token schema and updates usage metadata. Deleted owners are denied explicitly. Login/logout and transactional authentication audit now implemented; user CRUD (except avatar) implemented; full audit and file serving still pending.
 - Shared repository contract and database/sql implementations using pgx (PostgreSQL) and modernc (SQLite without CGO).
 - Other routes explicitly return 501 after authentication; no mock success. The release gate must fail until all routes have been migrated. No frontend or installer change yet.
 
@@ -31,7 +31,7 @@ go vet ./...
 CGO_ENABLED=0 go build ./cmd/homestore
 ```
 
-Dependency checksums must be generated with network access and committed before release. SQLite integration tests use an in-memory fixture, PostgreSQL integration tests use temporary tables and require an isolated DSN:
+Dependency checksums are committed. SQLite integration tests use an in-memory fixture, PostgreSQL integration tests use temporary tables and require an isolated DSN:
 
 ```sh
 HOMESTORE_TEST_POSTGRES_DSN='postgres://.../homestore_test?sslmode=disable' go test ./... -count=1
@@ -76,7 +76,7 @@ python go-backend/scripts/build-portable.py --os windows
 python go-backend/scripts/build-portable.py --os linux
 ```
 
-Optional --frontend PATH copies a local WWW checkout, otherwise the script clones a pinned revision. Builds in a temporary directory, forces SPA mode and same-origin API, embeds Nuxt assets with go:embed and compiles without CGO. Output: go-backend/build/HomeStore.exe or homestore. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
+Optional --frontend PATH copies a local WWW checkout, otherwise the script clones a pinned revision. Builds in a temporary directory, forces SPA mode and same-origin API, embeds Nuxt assets with go:embed and compiles without CGO. Output: go-backend/build/HomeStore.exe or homestore. GitHub Actions also builds these experimental artifacts and runs a native Windows/Linux smoke test. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
 
 ## Initial local test account
 
