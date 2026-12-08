@@ -52,3 +52,5 @@ For full release readiness run `HOMESTORE_RELEASE_GATE=1 go test ./internal/api 
 6. Versioned SQLite migrations, PostgreSQL schema ownership, data importer and backup/restore. Build test on clean Windows and Linux with CGO disabled; embed frontend only after API parity.
 
 Do not rewrite historical Laravel migrations, and do not share live databases between the two implementations while mutations are being compared.
+
+CI workflow `go-backend.yml` runs tests with both drivers, compiles Windows/Linux without CGO, and compares actual HTTP responses against two separately seeded PostgreSQL fixture databases. The minimal fixture SQL tests only the migrated slice; it is not evidence that the whole production schema is portable. Optional second-owner tokens exercise isolation in live comparisons.

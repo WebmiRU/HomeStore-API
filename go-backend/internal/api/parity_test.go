@@ -36,6 +36,9 @@ func TestLiveParity(t *testing.T){
 		t.Run("anonymous/"+r.Method+r.Path,func(t *testing.T){check(r.Method,SamplePath(r.Path),"","",401)})
 	}
 	t.Run("authenticated/units",func(t *testing.T){check("GET","/unit/all",tokenOld,tokenNew,200)})
+	if secondOld,secondNew:=os.Getenv("HOMESTORE_LARAVEL_TOKEN_2"),os.Getenv("HOMESTORE_GO_TOKEN_2");secondOld!=""&&secondNew!="" {
+		t.Run("authenticated/second-owner",func(t *testing.T){check("GET","/unit/all",secondOld,secondNew,200)})
+	} else if secondOld!=""||secondNew!="" {t.Fatal("both second-owner fixture tokens required")}
 	t.Run("invalid-token",func(t *testing.T){check("GET","/unit/all","invalid-fixture-token","invalid-fixture-token",401)})
 }
 type response struct{status int;json any}

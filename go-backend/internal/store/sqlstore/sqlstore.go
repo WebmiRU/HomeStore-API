@@ -72,7 +72,9 @@ func (d *DB) Authenticate(ctx context.Context, token, ip, agent string) (int64, 
 		_, size := utf8.DecodeLastRuneInString(agent)
 		agent = agent[:len(agent)-size]
 	}
-	q := "UPDATE user_token SET last_used_at=CURRENT_TIMESTAMP, last_used_ip=COALESCE("+p(1)+",last_used_ip), user_agent="+p(2)+", updated_at=CURRENT_TIMESTAMP WHERE token="+p(3)+" AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) AND EXISTS (SELECT 1 FROM \"user\" u WHERE u.id=user_token.user_id AND u.deleted_at IS NULL) RETURNING user_id"
+	ipParam := p(1)
+	if d.dialect == store.Postgres { ipParam = "CAST(" + ipParam + " AS text)::inet" }
+	q := "UPDATE user_token SET last_used_at=CURRENT_TIMESTAMP, last_used_ip=COALESCE("+ipParam+",last_used_ip), user_agent="+p(2)+", updated_at=CURRENT_TIMESTAMP WHERE token="+p(3)+" AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) AND EXISTS (SELECT 1 FROM \"user\" u WHERE u.id=user_token.user_id AND u.deleted_at IS NULL) RETURNING user_id"
 	var owner int64
 	err := d.SQL.QueryRowContext(ctx,q,ipValue,agent,token).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) { return 0, store.ErrUnauthorized }

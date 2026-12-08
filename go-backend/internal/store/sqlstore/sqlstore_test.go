@@ -21,9 +21,11 @@ func testRepository(t *testing.T,dialect store.Dialect,dsn string){
 	defer db.Close()
 	// TEMP tables on one physical connection never modify existing schema.
 	db.SQL.SetMaxOpenConns(1);db.SQL.SetMaxIdleConns(1)
+	ipType := "TEXT"
+	if dialect == store.Postgres { ipType = "INET" }
 	stmts:=[]string{
 		"CREATE TEMP TABLE \"user\" (id BIGINT PRIMARY KEY, deleted_at TIMESTAMP)",
-		"CREATE TEMP TABLE user_token (id BIGINT PRIMARY KEY,user_id BIGINT,token TEXT,revoked_at TIMESTAMP,expires_at TIMESTAMP,last_used_at TIMESTAMP,last_used_ip TEXT,user_agent TEXT,updated_at TIMESTAMP)",
+		"CREATE TEMP TABLE user_token (id BIGINT PRIMARY KEY,user_id BIGINT,token TEXT,revoked_at TIMESTAMP,expires_at TIMESTAMP,last_used_at TIMESTAMP,last_used_ip "+ipType+",user_agent TEXT,updated_at TIMESTAMP)",
 		"CREATE TEMP TABLE unit (id BIGINT PRIMARY KEY,user_id BIGINT,title_short TEXT,title_full TEXT,created_at TIMESTAMP,updated_at TIMESTAMP,deleted_at TIMESTAMP)",
 		"CREATE TEMP TABLE property (id BIGINT PRIMARY KEY,user_id BIGINT,unit_id BIGINT,deleted_at TIMESTAMP)",
 		"INSERT INTO \"user\" (id) VALUES (1),(2)",
