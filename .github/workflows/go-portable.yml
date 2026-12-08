@@ -1,0 +1,32 @@
+name: Experimental single-binary build
+on:
+  workflow_dispatch:
+  push:
+    branches: [go-backend]
+    paths:
+      - 'go-backend/internal/webui/**'
+      - 'go-backend/scripts/build-portable.py'
+      - '.github/workflows/go-portable.yml'
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [windows, linux]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-backend/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Embed frontend and compile
+        run: python3 go-backend/scripts/build-portable.py --os ${{ matrix.os }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-homestore-${{ matrix.os }}
+          path: go-backend/build/*

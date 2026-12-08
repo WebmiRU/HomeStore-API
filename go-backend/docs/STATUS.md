@@ -22,7 +22,7 @@
 - Release gate сейчас проверяет только полноту списка реализованных маршрутов; расширить его перед релизом.
 - Сохранение полного основного функционала на SQLite — обязательное требование. Допускаются отличия только в расширенном текстовом поиске (см. ARCHITECTURE.md).
 
-- Коммит 2d4dc7fce009ef2e200005250ea217483e27be98 — перенос login/logout и начальная SQLite миграция. Текущий коммит добавляет тесты auth, rollback SQLite и live parity Laravel ↔ Go/PostgreSQL ↔ Go/SQLite. Новый CI ещё не подтверждён. Ограничения: rate limiter в памяти одного процесса; детали Laravel validation и заголовки throttling требуют дополнительных сравнений; avatar metadata есть, файловая выдача не перенесена. PostgreSQL использует существующую схему Laravel; полноценные PG-миграции Go ещё не готовы.
+- Коммит 2d4dc7fce009ef2e200005250ea217483e27be98 — перенос login/logout и начальная SQLite миграция. Текущий коммит добавляет тесты auth, rollback SQLite и live parity Laravel ↔ Go/PostgreSQL ↔ Go/SQLite. CI 48162720586 завершился failure без jobs: повреждён YAML workflow из-за подстановки  Ограничения: rate limiter в памяти одного процесса; детали Laravel validation и заголовки throttling требуют дополнительных сравнений; avatar metadata есть, файловая выдача не перенесена. PostgreSQL использует существующую схему Laravel; полноценные PG-миграции Go ещё не готовы.
 
 ## Следующий конкретный шаг
 
@@ -31,3 +31,16 @@
 ## Команды
 
 Из go-backend: go mod tidy; go test ./... -v -count=1; go vet ./... . Для PostgreSQL тестов установить HOMESTORE_TEST_POSTGRES_DSN на изолированную БД. Live-сравнение: go test ./internal/api -run TestLiveParity -v -count=1 с переменными из README. Для проверки полноты релиза HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run TestReleaseCoverage (ожидается ошибка до завершения переноса).
+ в JS replacement. Текущий коммит восстанавливает сценарий. Подтверждения auth parity пока нет. Ограничения: rate limiter в памяти одного процесса; детали Laravel validation и заголовки throttling требуют дополнительных сравнений; avatar metadata есть, файловая выдача не перенесена. PostgreSQL использует существующую схему Laravel; полноценные PG-миграции Go ещё не готовы.
+
+## Следующий конкретный шаг
+
+Проверить CI нового среза auth, исправить расхождения и зафиксировать go.sum; далее CRUD пользователей/единиц с аудитом и проверкой прав, полные миграции для соответствующих таблиц. По мере работы обновлять этот файл, матрицу и план.
+
+## Команды
+
+Из go-backend: go mod tidy; go test ./... -v -count=1; go vet ./... . Для PostgreSQL тестов установить HOMESTORE_TEST_POSTGRES_DSN на изолированную БД. Live-сравнение: go test ./internal/api -run TestLiveParity -v -count=1 с переменными из README. Для проверки полноты релиза HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run TestReleaseCoverage (ожидается ошибка до завершения переноса).
+
+## Сборка одного бинарника (эксперимент)
+
+Добавлены internal/webui (go:embed all:dist, SPA fallback, /api proxy, сохранение /image и /files), тесты маршрутизации, scripts/build-portable.py (закреплённая ревизия WWW d700cac2ee9dcfbc1c130277a75a5eebdcfdd4bc, npm ci/generate, временные каталоги, CGO_ENABLED=0), workflow go-portable.yml. Node нужен только при сборке, SQLite и статический интерфейс входят в EXE/ELF. Реальный build CI ещё не подтверждён; проверка офлайн-ресурсов, стартовый мастер, полноценный API, выдача файлов и миграции остаются задачами. Не публиковать как готовый продукт. Локальный тест PHP password_verify подтвердил fixture-password для тестового bcrypt-хеша.

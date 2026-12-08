@@ -1,0 +1,1 @@
+Static Nuxt assets are supplied by the portable build script. This is not a frontend build.

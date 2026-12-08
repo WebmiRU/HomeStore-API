@@ -66,3 +66,14 @@ Do not rewrite historical Laravel migrations, and do not share live databases be
 CI workflow `go-backend.yml` runs tests with both drivers, compiles Windows/Linux without CGO, and compares actual HTTP responses against two separately seeded PostgreSQL fixture databases. The minimal fixture SQL tests only the migrated slice; it is not evidence that the whole production schema is portable. Optional second-owner tokens exercise isolation in live comparisons.
 
 2026-12-09: CI now also initializes and seeds a separate SQLite database, compares it against Laravel/PG, and checks revoked token/audit counts. Auth rollback tested on SQLite. Go-only login throttling is in-process; multi-instance shared throttling, complete validation parity, avatar file serving and PostgreSQL migration ownership are still pending. Set HOMESTORE_FILE_BASE_URL to the legacy public storage URL for avatar metadata in PostgreSQL mode.
+
+## Experimental one-file build
+
+Requires Go, Python 3, Git and Node/npm on the **build machine only**. From repository root:
+
+```powershell
+python go-backend/scripts/build-portable.py --os windows
+python go-backend/scripts/build-portable.py --os linux
+```
+
+Optional --frontend PATH copies a local WWW checkout, otherwise the script clones a pinned revision. Builds in a temporary directory, forces SPA mode and same-origin API, embeds Nuxt assets with go:embed and compiles without CGO. Output: go-backend/build/HomeStore.exe or homestore. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
