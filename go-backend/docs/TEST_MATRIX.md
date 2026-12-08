@@ -33,3 +33,5 @@
 Настройки option: defaults/merge/изоляция/отсутствие повторного аудита — SQLite test; live GET/PUT, частичное обновление, дедупликация меню и возврат к дефолтам — код. Полная матрица ошибок/EN и сравнение audit payload остаются. Новый CI не подтверждён.
 
 Группы свойств: SQLite lifecycle (владелец, уникальность, счётчики, soft delete и сохранение связи, аудит), live compare create/update/read/delete. Добавлена схема v4. Проверки CI не подтверждены.
+
+CI 48164309513 — успешен (auth/unit/options). Dictionary: SQLite atomic creation/duplicate rollback, ownership, cross-parent rejection, cascade soft delete/audit; live CRUD и nested values lifecycle. Новый CI не подтверждён, точные ошибки и дополнительные поля в ответах ещё проверить.

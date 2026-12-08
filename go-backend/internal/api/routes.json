@@ -285,61 +285,61 @@
     "method": "GET",
     "path": "/dictionary",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/dictionary/all",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/dictionary/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/dictionary",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
     "path": "/dictionary/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/dictionary/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/dictionary/{model}/values",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/dictionary/{model}/values",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
     "path": "/dictionary/{model}/values/{value}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/dictionary/{model}/values/{value}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

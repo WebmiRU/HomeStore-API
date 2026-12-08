@@ -4,11 +4,11 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 17 обработчиков вместо 501: health, login/logout, 6 unit routes, GET/PUT option, 6 property-group routes.
+- 138 API route/method пар, 135 защищённых. 27 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary и вложенные values.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
-- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v4 покрывают user, user_token, image, audit_log, unit, минимальную property, option и property_group. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
+- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v5 покрывают user, user_token, image, audit_log, unit, минимальную property, option, property_group, dictionary и dictionary_value. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
 - go:embed SPA, раздельные маршруты /api и /image, экспериментальная сборка Windows/Linux без CGO с Nuxt frontend; npm только при сборке.
 
 ## Проверки и известные проблемы
@@ -16,17 +16,19 @@
 - CI 48161523663: успешно проверен первоначальный срез (2 маршрута, оба драйвера, Laravel/Go live, Windows/Linux build).
 - CI 48162720586: failure, повреждён YAML, jobs не стартовали; f7c8911 восстановил структуру.
 - 874fd77 добавил CRUD unit; CI 48163859648 завершился ошибкой только на заключительной SQL-проверке (неверный dollar quote); поправлено 596b200. Устранены ошибочные dollar-quoted SQL-строки в workflow.
-- 596b200 добавил option и SQLite v3. Текущий коммит добавляет property-group CRUD, SQLite v4, тесты жизненного цикла и live сравнение. Новые результаты пока не подтверждены. CI 48163453762 и 48163453545 успешно подтвердили экспериментальную сборку Windows/Linux и auth parity на обеих БД.
+- 596b200 добавил option и SQLite v3. Текущий коммит добавляет property-group CRUD, SQLite v4, тесты жизненного цикла и live сравнение. CI 48164309513 (auth/unit/option) завершился успешно. CI 48164707501 (groups) ещё не подтверждён. CI 48163453762 и 48163453545 успешно подтвердили экспериментальную сборку Windows/Linux и auth parity на обеих БД.
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
-- Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, go.sum, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
+- Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 121 маршрут не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 111 маршрутов не перенесены.
 
 ## Следующие задачи
 
-Проверить фактический CI нового кода, исправить расхождения и зафиксировать go.sum. Перенести property-group/dictionary/property, user CRUD, категории, склады и далее по MIGRATION_PLAN. Продолжать вертикальными срезами с тестами. Полный основной функционал SQLite обязателен, допустимы только отличия расширенного текстового поиска. Обновлять STATUS, TEST_MATRIX и план в каждом этапе.
+Проверить фактический CI нового кода, исправить расхождения ; go.mod/go.sum зафиксированы из успешного CI 48164309513. Перенести property-group/dictionary/property, user CRUD, категории, склады и далее по MIGRATION_PLAN. Продолжать вертикальными срезами с тестами. Полный основной функционал SQLite обязателен, допустимы только отличия расширенного текстового поиска. Обновлять STATUS, TEST_MATRIX и план в каждом этапе.
 
 ## Команды
 
 Из go-backend: go mod tidy; go test ./... -v -count=1; go vet ./... . Для PostgreSQL тестов установить HOMESTORE_TEST_POSTGRES_DSN на изолированную БД. Live-сравнение: go test ./internal/api -run TestLiveParity -v -count=1 с переменными из README. Release gate: HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run TestReleaseCoverage (ожидается ошибка).
 Сборка: из корня репозитория python go-backend/scripts/build-portable.py --os windows или --os linux; экспериментальная, не релиз.
+
+Добавлены dictionary CRUD и вложенные values, атомарное создание, каскадное мягкое удаление с аудитом, ограничения владения родителем, SQLite v5. Тесты SQLite и live lifecycle добавлены; новый CI не подтверждён. Точный текст ошибок Laravel и полный JSON parity отдельных операций ещё требуют дополнительных сценариев.

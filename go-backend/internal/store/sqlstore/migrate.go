@@ -16,7 +16,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>4{return errors.New("database schema is newer than this binary")}
+	if version>5{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -40,6 +40,19 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 			"ALTER TABLE audit_log ADD COLUMN property_group_id INTEGER REFERENCES property_group(id) ON DELETE SET NULL",
 		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (4)");err!=nil{return err}
+		version=4
+	}
+	if version==4{
+		for _,q:=range []string{
+			"CREATE TABLE dictionary(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES \"user\"(id) ON DELETE CASCADE ON UPDATE CASCADE,title TEXT NOT NULL CHECK(length(title)<=500),created_at TIMESTAMP,updated_at TIMESTAMP,deleted_at TIMESTAMP)",
+			"CREATE UNIQUE INDEX dictionary_user_id_title_unique ON dictionary(user_id,title) WHERE deleted_at IS NULL",
+			"CREATE TABLE dictionary_value(id INTEGER PRIMARY KEY AUTOINCREMENT,dictionary_id INTEGER NOT NULL REFERENCES dictionary(id) ON DELETE CASCADE ON UPDATE CASCADE,title TEXT NOT NULL CHECK(length(title)<=500),created_at TIMESTAMP,updated_at TIMESTAMP,deleted_at TIMESTAMP)",
+			"CREATE UNIQUE INDEX dictionary_value_dictionary_id_title_unique ON dictionary_value(dictionary_id,title) WHERE deleted_at IS NULL",
+			"ALTER TABLE property ADD COLUMN dictionary_id INTEGER REFERENCES dictionary(id) ON DELETE SET NULL ON UPDATE CASCADE",
+			"ALTER TABLE audit_log ADD COLUMN dictionary_id INTEGER REFERENCES dictionary(id) ON DELETE SET NULL",
+			"ALTER TABLE audit_log ADD COLUMN dictionary_value_id INTEGER REFERENCES dictionary_value(id) ON DELETE SET NULL",
+		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (5)");err!=nil{return err}
 	}
 	return tx.Commit()
 }

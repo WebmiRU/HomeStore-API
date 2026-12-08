@@ -48,6 +48,8 @@ func New(repo store.Repository) http.Handler {
 			h=unitHandler(repo,route.Method)
 		case "GET /property-group", "GET /property-group/{model}", "POST /property-group", "PUT /property-group/{model}", "DELETE /property-group/{model}", "GET /property-group/all":
 			h=groupHandler(repo,route.Path=="/property-group/all")
+		case "GET /dictionary", "GET /dictionary/all", "GET /dictionary/{model}", "POST /dictionary", "PUT /dictionary/{model}", "DELETE /dictionary/{model}", "GET /dictionary/{model}/values", "POST /dictionary/{model}/values", "PUT /dictionary/{model}/values/{value}", "DELETE /dictionary/{model}/values/{value}":
+			h=dictionaryHandler(repo,route.Path)
 		case "GET /option", "PUT /option":
 			h=optionsHandler(repo)
 		case "GET /unit/all":

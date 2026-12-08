@@ -53,6 +53,30 @@ func TestLiveParity(t *testing.T){
 			check("GET","/option",tokenOld,tokenNew,200)
 		}
 	})
+	t.Run("dictionary",func(t *testing.T){
+		check("GET","/dictionary/all",tokenOld,tokenNew,200)
+		type endpoint struct{base,token string}
+		for _,e:=range []endpoint{{old,tokenOld},{new,tokenNew}}{
+			a:=callBody(t,client,e.base,"POST","/dictionary",e.token,`{"title":"Тестовый цвет","values":["Красный","Синий"]}`,"ru")
+			if a.status!=201{t.Fatal(a.status,a.json)}
+			m:=a.json.(map[string]any)["data"].(map[string]any)
+			id:=m["id"].(json.Number).String();v:=m["values"].([]any)
+			if m["title"]!="Тестовый цвет"||len(v)!=2||m["values_count"]!=json.Number("2"){t.Fatal(m)}
+			path:="/dictionary/"+id
+			newValue:=callBody(t,client,e.base,"POST",path+"/values",e.token,`{"title":"Зелёный"}`,"ru")
+			if newValue.status!=201{t.Fatal(newValue.status,newValue.json)}
+			vid:=newValue.json.(map[string]any)["data"].(map[string]any)["id"].(json.Number).String()
+			b:=callBody(t,client,e.base,"PUT",path+"/values/"+vid,e.token,`{"title":"Белый"}`,"ru")
+			if b.status!=200||b.json.(map[string]any)["data"].(map[string]any)["title"]!="Белый"{t.Fatal(b.status,b.json)}
+			c:=call(t,client,e.base,"GET",path+"/values",e.token)
+			if c.status!=200||len(c.json.(map[string]any)["data"].([]any))!=3{t.Fatal(c.status,c.json)}
+			if d:=call(t,client,e.base,"DELETE",path+"/values/"+vid,e.token);d.status!=204{t.Fatal(d.status,d.json)}
+			b=callBody(t,client,e.base,"PUT",path,e.token,`{"title":"Цвет 2"}`,"ru")
+			if b.status!=200||b.json.(map[string]any)["data"].(map[string]any)["values_count"]!=json.Number("2"){t.Fatal(b.status,b.json)}
+			if d:=call(t,client,e.base,"DELETE",path,e.token);d.status!=204{t.Fatal(d.status,d.json)}
+		}
+		check("GET","/dictionary/all",tokenOld,tokenNew,200)
+	})
 	t.Run("property-group",func(t *testing.T){
 		check("GET","/property-group/all",tokenOld,tokenNew,200)
 		type endpoint struct{base,token,id string}
