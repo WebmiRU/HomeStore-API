@@ -31,7 +31,16 @@ jobs:
         with:
           go-version-file: go-backend/go.mod
           cache: false
+      # The old implementation is a pinned comparison fixture only.
+      - name: Checkout frozen Laravel reference separately
+        uses: actions/checkout@v4
+        with:
+          ref: '591cf04ef98add424de5de6218d27267239c2093'
+          path: .laravel-reference
+          persist-credentials: false
       - name: Unit and repository integration tests
+        env:
+          HOMESTORE_LARAVEL_ROUTES: ${{ github.workspace }}/.laravel-reference/routes/api.php
         working-directory: go-backend
         run: |
           go mod tidy
@@ -43,13 +52,6 @@ jobs:
         run: |
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/HomeStore.exe ./cmd/homestore
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/homestore ./cmd/homestore
-      # The old implementation is a pinned comparison fixture only.
-      - name: Checkout frozen Laravel reference separately
-        uses: actions/checkout@v4
-        with:
-          ref: '591cf04ef98add424de5de6218d27267239c2093'
-          path: .laravel-reference
-          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'

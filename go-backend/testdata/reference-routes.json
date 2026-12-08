@@ -1,0 +1,692 @@
+[
+  {
+    "method": "GET",
+    "path": "/health",
+    "auth": false
+  },
+  {
+    "method": "GET",
+    "path": "/image/{thumb}/{hash}",
+    "auth": false
+  },
+  {
+    "method": "POST",
+    "path": "/login",
+    "auth": false
+  },
+  {
+    "method": "POST",
+    "path": "/logout",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/search",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/access",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/access/warehouse/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/access",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/access/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/access/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/audit-log",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/audit-log/stats",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/audit-log/balance",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/audit-log/partial-summary",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/category",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/category/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/category/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/category/{model}/properties",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/category",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/category/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/category/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/vendor",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/vendor/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/vendor/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/vendor",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/vendor/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/vendor/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/vendor/{model}/logo",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/vendor/{model}/logo",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/trash/counts",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/trash/{section}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/trash/{section}/restore",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/trash/{section}/purge",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/option",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/option",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/property",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/property/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/property/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/property",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/property/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/property/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/property-group",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/property-group/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/property-group/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/property-group",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/property-group/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/property-group/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/dictionary",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/dictionary/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/dictionary/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/dictionary",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/dictionary/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/dictionary/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/dictionary/{model}/values",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/dictionary/{model}/values",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/dictionary/{model}/values/{value}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/dictionary/{model}/values/{value}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/unit",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/unit/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/unit/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/unit",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/unit/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/unit/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/code",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/code/search",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/code/orphans",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/code/conflicts",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/code/orphans/preview",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/code/orphans",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/operation",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/operation/correction",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/stock-operation",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/stock-operation/summary",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/stock-operation/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/stock-operation/{model}/reverse",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/item/{model}/movements",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/store",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/store/{model}/contents",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/store/{model}/contents/items",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/store/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/store/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/store",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/store/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/store/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/item",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/item/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/item",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/item/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/item/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image/item/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image/store/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image/warehouse/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image/category/{model}",
+    "auth": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/image/item/{model}/image/{image}/alt",
+    "auth": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/image/store/{model}/image/{image}/alt",
+    "auth": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/image/warehouse/{model}/image/{image}/alt",
+    "auth": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/image/category/{model}/image/{image}/alt",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image/item/{model}/image/reorder",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image/store/{model}/image/reorder",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image/warehouse/{model}/image/reorder",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/image/category/{model}/image/reorder",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/image/item/{model}/image/{image}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/image/store/{model}/image/{image}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/image/warehouse/{model}/image/{image}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/image/category/{model}/image/{image}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/label/generate",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/label-preset",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/label-preset/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/label-preset",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/label-preset/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/label-preset/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/label-list",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/label-list/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/label-list/{labelList}/generate",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/label-list/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/label-list",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/label-list/blank",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/label-list/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/label-list/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/label-list/{labelList}/item/{item}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/label-list/{labelList}/item/{item}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/label-list/{labelList}/store/{store}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/label-list/{labelList}/store/{store}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/user",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/user/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/user/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/user",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/user/{model}/avatar",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/user/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/user/{model}",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/warehouse",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/warehouse/{model}/contents",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/warehouse/all",
+    "auth": true
+  },
+  {
+    "method": "GET",
+    "path": "/warehouse/{model}",
+    "auth": true
+  },
+  {
+    "method": "POST",
+    "path": "/warehouse",
+    "auth": true
+  },
+  {
+    "method": "PUT",
+    "path": "/warehouse/{model}",
+    "auth": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/warehouse/{model}",
+    "auth": true
+  }
+]
