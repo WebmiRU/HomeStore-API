@@ -39,3 +39,5 @@ CI 48164309513 — успешен (auth/unit/options). Dictionary: SQLite atomic
 CI 48164707501 успешно завершился для property-group. Property: SQLite lifecycle, owner references, duplicate, deleted relation, change type, soft delete; live /property/all and lifecycle. Проверки полного JSON/error parity, item_property typed values, аудит требуют расширения; новый CI не подтверждён.
 
 CI 48165217108 успешен для dictionaries. User: SQLite bootstrap/duplicate/bcrypt/cross-account deny/soft delete/token rejection/audit secret redaction, live read/create/self-update and explicit 403 in Go; independently seeded reference DBs. Новые проверки не подтверждены.
+
+Warehouse/access: SQLite owner, implicit view, grant union, edit vs delete, unauthorized transfer/revoke, soft delete; live создание/выдача/редактирование/отзыв/удаление. Новый CI не подтверждён, содержимое склада и каскад store/item pending.

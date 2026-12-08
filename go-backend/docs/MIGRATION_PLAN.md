@@ -42,3 +42,5 @@ Dictionary и вложенные values: 10 маршрутов, SQLite v5, ат�
 Property CRUD: 6 routes, SQLite v6, связи и soft-deleted metadata. Следом user/warehouse/store/item, typed values при переносе item. CI нового среза не подтверждён.
 
 User routes: 6 из 7, кроме avatar; локальный bootstrap пустой БД. ADR-006: управление чужими аккаунтами требует административной роли, пока запрещено. Далее категории/склады/хранилища и предметы. Новый CI не подтверждён.
+
+Warehouse CRUD и access grants добавлены, SQLite v7. Дерево contents зависит от store/item; следующий этап — их перенос и каскад прав. Проверить CI и ADR-007.

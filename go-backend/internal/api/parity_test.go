@@ -85,6 +85,31 @@ func TestLiveParity(t *testing.T){
 			check("GET","/option",tokenOld,tokenNew,200)
 		}
 	})
+	t.Run("warehouse-access",func(t *testing.T){
+		check("GET","/warehouse/all",tokenOld,tokenNew,200)
+		type endpoint struct{base,token,other string}
+		for _,e:=range []endpoint{{old,tokenOld,os.Getenv("HOMESTORE_LARAVEL_TOKEN_2")},{new,tokenNew,os.Getenv("HOMESTORE_GO_TOKEN_2")}}{
+			a:=callBody(t,client,e.base,"POST","/warehouse",e.token,`{"title":"Тестовый склад","user_id":1}`,"ru")
+			if a.status!=201{t.Fatal(a.status,a.json)}
+			m:=a.json.(map[string]any)["data"].(map[string]any);id:=m["id"].(json.Number).String()
+			if m["is_owner"]!=true||m["can_create"]!=true{t.Fatal(m)}
+			path:="/warehouse/"+id
+			b:=callBody(t,client,e.base,"POST","/access",e.token,`{"warehouse_id":`+id+`,"user_id":2,"rights":["edit"]}`,"ru")
+			if b.status!=201{t.Fatal(b.status,b.json)}
+			g:=b.json.(map[string]any)["data"].(map[string]any);gid:=g["id"].(json.Number).String()
+			if !reflect.DeepEqual(g["rights"],[]any{"edit","view"}){t.Fatal(g)}
+			if e.other!=""{
+				c:=call(t,client,e.base,"GET",path,e.other)
+				if c.status!=200||c.json.(map[string]any)["data"].(map[string]any)["is_owner"]!=false{t.Fatal(c.status,c.json)}
+				c=callBody(t,client,e.base,"PUT",path,e.other,`{"title":"Общий склад"}`,"ru")
+				if c.status!=200{t.Fatal(c.status,c.json)}
+				if c=call(t,client,e.base,"DELETE",path,e.other);c.status!=403{t.Fatal(c.status,c.json)}
+			}
+			if c:=call(t,client,e.base,"DELETE","/access/"+gid,e.token);c.status!=204{t.Fatal(c.status,c.json)}
+			if c:=call(t,client,e.base,"DELETE",path,e.token);c.status!=204{t.Fatal(c.status,c.json)}
+		}
+		check("GET","/warehouse/all",tokenOld,tokenNew,200)
+	})
 	t.Run("property",func(t *testing.T){
 		check("GET","/property/all",tokenOld,tokenNew,200)
 		type endpoint struct{base,token string}

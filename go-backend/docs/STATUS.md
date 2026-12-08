@@ -4,11 +4,11 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 39 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary и вложенные values.
+- 138 API route/method пар, 135 защищённых. 50 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary и вложенные values.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
-- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v6 покрывают user, user_token, image, audit_log, unit, минимальную property, option, property_group, dictionary и dictionary_value. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
+- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v7 покрывают user, user_token, image, audit_log, unit, минимальную property, option, property_group, dictionary и dictionary_value. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
 - go:embed SPA, раздельные маршруты /api и /image, экспериментальная сборка Windows/Linux без CGO с Nuxt frontend; npm только при сборке.
 
 ## Проверки и известные проблемы
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 99 маршрутов не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 88 маршрутов не перенесены.
 
 ## Следующие задачи
 
@@ -38,3 +38,5 @@
 ccbac93: CI 48165217108 успешно проверил dictionary и зависимости. Добавлены шесть user routes (без avatar upload), bootstrap пустой SQLite, bcrypt и аудит без паролей, проверка собственного аккаунта. Изменение/удаление чужого аккаунта намеренно запрещены до проектирования admin-role (ADR-006). CI нового кода не подтверждён; первая SQLite схема неполная. Отдельная эталонная Laravel база для второй live suite исключает повторное использование изменённого состояния.
 
 CI 48165696497 успешно подтвердил property CRUD и предыдущие модули. В bootstrap CLI исправлены экранирование LF/CRLF в литералах Go; новый CI ещё не подтверждён.
+
+Добавлены warehouse CRUD (6 routes, без contents), access CRUD/list/forWarehouse (5 routes), права владельцев и shared grants, image pivot metadata/attach, SQLite v7. Проверки SQLite и live warehouse/grant lifecycle добавлены; CI не подтверждён. Передача владельца через чужой edit запрещена намеренно (ADR-007). Выдача файлов, дерево contents, store/item и полная каскадная авторизация остаются.
