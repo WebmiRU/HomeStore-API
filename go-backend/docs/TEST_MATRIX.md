@@ -69,3 +69,5 @@ Item create/delete tests: SQLite partial initial stock, reused label identity, f
 Item reads CI 48174093455 successful. Movement CI 48174476816 reported only timestamp string mismatch in live detail/list/history; fixed exact offset format and added filtered pagination metadata. Recheck pending.
 
 Norm change domain: mandatory decision, preserve 1900 ml via recalculate 2→4 pieces, keep count, custom actual, invalid actual, and incompatible multi-property count rejection. CI pending.
+
+Item update: ordinary quantity and journal, omitted code preserved, norm preview rollback, recalculate preserves total, manual partial count rejected, foreign access denied; live ordinary update and two history movements. Full partial/custom differential fixtures still pending.

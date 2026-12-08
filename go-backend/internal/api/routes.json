@@ -525,7 +525,7 @@
     "method": "PUT",
     "path": "/item/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",

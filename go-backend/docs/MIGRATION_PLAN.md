@@ -58,3 +58,5 @@ Item read routes added, SQLite v11 (partial settings/remainders, image pivot). N
 Movement read API and journal schema v12, transaction recording helper added. Next integrate ordinary and coded item writes and partial settings with journal; implement reversals and operation batch as atomic transactions.
 
 Item create/delete added with initial journal record. Next item PUT including norm decisions/custom and atomic operation/reversal. Intentional rejection of negative quantity and mutually incompatible modes rather than silently dropping a mode; document final acceptance.
+
+Item PUT added; next apply stock operation batches and reversals under same lock, exact code lookup, contents, audit views. Partial/custom full endpoint parity requires broader fixtures and decision on multi-property representation.

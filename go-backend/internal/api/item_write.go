@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/stock"
 
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 )
@@ -17,10 +18,12 @@ func itemWriteHandler(repo store.Repository)http.HandlerFunc{
 		s,ok:=repo.(store.ItemWriteRepository);if !ok{internalError(w,errors.New("item write repository unavailable"));return}
 		actor:=r.Context().Value(ownerKey{}).(int64)
 		fail:=func(err error){
-			var ref *store.ReferenceError;var invalid *store.ItemPropertyValidation
+			var ref *store.ReferenceError;var invalid *store.ItemPropertyValidation;var prompt *store.NormPrompt
 			switch{
 			case errors.Is(err,store.ErrNotFound):jsonResponse(w,404,map[string]string{"message":"No query results for model [App\\Models\\Item] "+r.PathValue("model")})
 			case errors.Is(err,store.ErrForbidden):jsonResponse(w,403,map[string]string{"message":"Forbidden"})
+			case errors.As(err,&prompt):jsonResponse(w,422,map[string]any{"message":prompt.Error(),"errors":map[string]any{"partial_norms":[]string{prompt.Error()},"partial_norms_rows":prompt.Rows}})
+			case errors.Is(err,store.ErrPartialQuantity):dictionaryValidation(w,"quantity","У предмета, который расходуется частями, количество считается по остатку свойств")
 			case errors.Is(err,store.ErrInvalidQuantity):dictionaryValidation(w,"quantity","The quantity must not be negative.")
 			case errors.Is(err,store.ErrPartialSettings):dictionaryValidation(w,"partial_properties","Некорректные настройки частичного списания")
 			case errors.Is(err,store.ErrCodeStoreConflict):dictionaryValidation(w,"codes","Код уже привязан к хранилищу")
@@ -30,6 +33,12 @@ func itemWriteHandler(repo store.Repository)http.HandlerFunc{
 		}
 		if r.Method=="DELETE"{id,ok:=inputID(r,"model");if !ok||id==0{fail(store.ErrNotFound);return};if err:=s.DeleteItem(r.Context(),actor,id,clientIP(r),r.UserAgent());err!=nil{fail(err);return};w.WriteHeader(204);return}
 		body,ok:=requestMap(w,r);if !ok{return}
+		if r.Method=="PUT"{
+			id,ok:=inputID(r,"model");if !ok||id==0{fail(store.ErrNotFound);return}
+			patch,ok:=parseItemUpdate(w,body);if !ok{return}
+			x,err:=s.UpdateItem(r.Context(),actor,id,patch,clientIP(r),r.UserAgent());if err!=nil{fail(err);return}
+			jsonResponse(w,200,map[string]any{"data":itemResource(x,english(r))});return
+		}
 		input,ok:=parseItemCreate(w,body);if !ok{return}
 		x,err:=s.CreateItem(r.Context(),actor,input,clientIP(r),r.UserAgent());if err!=nil{fail(err);return}
 		jsonResponse(w,201,map[string]any{"data":itemResource(x,english(r))})
@@ -102,6 +111,32 @@ func parseItemCreate(w http.ResponseWriter,b map[string]any)(store.ItemCreate,bo
 			id,ok:=intInput(m["id"]);if !ok{return fail(key+".id","Invalid image id.")}
 			a:=store.ImageAttach{ID:id};if raw:=m["alt"];raw!=nil{v,ok:=raw.(string);if !ok||utf8.RuneCountInString(v)>255{return fail(key+".alt","Invalid image description.")};v=strings.TrimSpace(v);if v!=""{a.Alt=&v}}
 			x.Images=append(x.Images,a)
+		}
+	}
+	return x,true
+}
+
+func parseItemUpdate(w http.ResponseWriter,b map[string]any)(store.ItemUpdate,bool){
+	x:=store.ItemUpdate{Present:map[string]bool{},Decisions:map[int64]string{},ActualTotals:map[int64]stock.Decimal{}}
+	fail:=func(key,msg string)(store.ItemUpdate,bool){dictionaryValidation(w,key,msg);return x,false}
+	copyBody:=map[string]any{}
+	for k,v:=range b{copyBody[k]=v;x.Present[k]=true}
+	if !x.Present["title"]{copyBody["title"]="_"}
+	v,ok:=parseItemCreate(w,copyBody);if !ok{return x,false};x.Values=v
+	if raw,exists:=b["partial_norms"];exists{
+		m,ok:=raw.(map[string]any);if !ok{return fail("partial_norms","Invalid norm decisions.")}
+		for k,raw:=range m{id,ok:=intInput(k);mode,valid:=raw.(string);if !ok||!valid||mode!="keep"&&mode!="recalculate"&&mode!="custom"{return fail("partial_norms."+k,"Invalid norm decision.")};x.Decisions[id]=mode}
+	}
+	if raw,exists:=b["partial_actual"];exists{
+		m,ok:=raw.(map[string]any);if !ok{return fail("partial_actual","Invalid actual balance.")}
+		if raw,exists:=m["quantity"];exists{q,ok:=signedIntInput(raw);if !ok||q<0{return fail("partial_actual.quantity","Invalid actual quantity.")};x.ActualQuantity=&q}
+		if raw,exists:=m["properties"];exists{
+			props,ok:=raw.(map[string]any);if !ok{return fail("partial_actual.properties","Invalid actual totals.")}
+			for k,raw:=range props{
+				id,ok:=intInput(k);if !ok{return fail("partial_actual.properties."+k,"Invalid property id.")}
+				var text string;switch v:=raw.(type){case string:text=v;case json.Number:text=v.String();default:return fail("partial_actual.properties."+k,"Invalid total.")}
+				n,err:=stock.ParseDecimal(text);if err!=nil||n.Cmp(stock.Int(0))<0{return fail("partial_actual.properties."+k,"Invalid total.")};x.ActualTotals[id]=n
+			}
 		}
 	}
 	return x,true

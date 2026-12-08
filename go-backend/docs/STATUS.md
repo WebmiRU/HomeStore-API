@@ -4,7 +4,7 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 81 обработчик вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
+- 138 API route/method пар, 135 защищённых. 82 обработчика вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 57 маршрутов не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 56 маршрутов не перенесены.
 
 ## Следующие задачи
 
@@ -70,3 +70,5 @@ Item create/delete: transactional item, codes, properties, partial settings, att
 CI 48174093455/48174093497 confirmed item reads and portable binaries. CI 48174476816 failed movement live comparisons solely because Laravel formats UTC as +00:00, Go as Z; corrected to explicit offset, and journal pagination now preserves query filters and page metadata. CI 48174476818 portable success. Item write CI pending.
 
 Norm change planning foundation: immutable calculation of keep/recalculate/custom for all configured properties, explicit missing-decision IDs, actual quantities/totals fit checks, preservation of retained stock, new setting full, and common quantity rejection when representation would lose stock. Pure tests added; not yet wired to item PUT. CI pending.
+
+Item PUT integrated: field-presence patch, nullable fields, destination rights, code and property synchronization, exact norm decision previews, keep/recalculate/custom, transaction remainder and movement/audit updates. Partial/coded conflicts and incompatible multi-property quantities explicitly rejected; norm corrections split by direction rather than mixing incompatible signs (ADR-010). Ordinary quantity and coded changes record movements. Unit tests cover ordinary edits, preserved code, missing decision rollback, recalculation, rejected manual partial count and ownership. Live ordinary update scenario added; partial/custom full endpoint parity still needs expansion. CI pending.
