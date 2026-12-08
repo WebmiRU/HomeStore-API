@@ -2,6 +2,16 @@
 
 Reference Laravel commit: `591cf04ef98add424de5de6218d27267239c2093`. PHP code is intentionally kept intact. Do not deploy the Go server or connect it to production data yet.
 
+## Migration documentation
+
+- [Development rules](AGENTS.md)
+- [Architecture and database parity decisions](docs/ARCHITECTURE.md)
+- [Migration plan](docs/MIGRATION_PLAN.md)
+- [Current status, blockers and next steps](docs/STATUS.md)
+- [Test matrix](docs/TEST_MATRIX.md)
+
+SQLite and PostgreSQL must provide the same core functionality. Differences in advanced text search are explicitly allowed; never disable inventory, permissions, exact code lookup or other core operations based on database choice. Update these documents with each migration milestone.
+
 ## First slice
 
 - All 138 Laravel API route/method pairs inventoried in `internal/api/routes.json`.
