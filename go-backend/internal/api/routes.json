@@ -459,7 +459,7 @@
     "method": "GET",
     "path": "/store",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
@@ -477,31 +477,31 @@
     "method": "GET",
     "path": "/store/all",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/store/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/store",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
     "path": "/store/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/store/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

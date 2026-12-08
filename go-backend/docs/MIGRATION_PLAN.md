@@ -48,3 +48,5 @@ Warehouse CRUD и access grants добавлены, SQLite v7. Дерево cont
 Vendor CRUD перенесён, SQLite v8; операции с логотипами и очистка файлов отдельно. Category зависит от корректного счётчика доступных предметов и общей схемы store/item, поэтому переносится вместе с ними.
 
 Category CRUD и база store/item добавлены, SQLite v9. Category properties будет реализован вместе с item properties. Далее полноценный store и item CRUD, коды, вложенность и складские операции.
+
+Store CRUD added (6 routes). Next: item CRUD with typed values/codes and partial settings; then storage contents tree and exact code/search API. SQLite code label-list FK to be added with label schema.

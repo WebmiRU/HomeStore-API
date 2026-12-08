@@ -51,3 +51,5 @@ CI 48167799314: vendor успешно. Portable native smoke добавлен: �
 CI 48168289548/48168566167: категории и предыдущие срезы прошли. CI 48168566133: native Windows/Linux smoke прошёл. Перенос Laravel reference в отдельный checkout не меняет сценарии сравнения; новый CI ожидается.
 
 Category properties: SQLite descendant traversal, deduplication, cross-owner rejection, unrelated/hidden item exclusion and deleted child; live non-empty fixtures on both databases. CI pending.
+
+Store: SQLite UUIDv7, explicit code, duplicate visible conflict and rollback, nested rights, forbidden destination/cycle, root propagation, stale grant rejection, unbind, soft delete preserves items; live standalone CRUD/code. Native build and real PG schema tests remain pending for this slice.

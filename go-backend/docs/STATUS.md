@@ -4,11 +4,11 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 63 обработчика вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
+- 138 API route/method пар, 135 защищённых. 69 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
-- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v9 покрывают auth, справочники, пользователей, склады, доступ, поставщиков, категории, базовые таблицы store/item и аудит. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
+- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v10 покрывают auth, справочники, пользователей, склады, доступ, поставщиков, категории, базовые таблицы store/item и аудит. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
 - go:embed SPA, раздельные маршруты /api и /image, экспериментальная сборка Windows/Linux без CGO с Nuxt frontend; npm только при сборке.
 
 ## Проверки и известные проблемы
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 75 маршрутов не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 69 маршрутов не перенесены.
 
 ## Следующие задачи
 
@@ -52,3 +52,5 @@ CI 48168289548, 48168566167: категории и предыдущие тест
 Category properties: полный GET /category/{model}/properties, рекурсивно по доступным предметам вложенных категорий, без дублей и чужих/удалённых свойств. SQLite и live fixtures добавлены; CI нового среза ещё не подтверждён.
 
 После очистки CI 48170643929 выявил прямую зависимость TestManifestMatchesLaravelRoutes от удалённого routes/api.php. Исправлено: неизменяемый JSON-снимок 138 сигнатур из закреплённого SHA; обычные Go-тесты читают его, CI дополнительно проверяет фактический routes/api.php из отдельного checkout. Новый CI ожидается.
+
+Store CRUD (6 routes, without contents): hierarchy, warehouse rights, parent-chain resource, UUIDv7/custom code creation and unbinding, existing image attachments and audit. SQLite v10 adds code and image_m2m_store; label_list FK is deferred until label schema exists. Intentional safeguards: no cycles or simultaneous parent/warehouse, destination create rights, edit rights for moved descendants, update all descendant root IDs, reject any visible store/item code conflict. This is stronger than legacy, documented in ADR-009. Store/item contents and complete code API remain. Tests authored, CI not yet verified.

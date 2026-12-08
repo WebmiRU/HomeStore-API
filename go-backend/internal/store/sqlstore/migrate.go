@@ -16,7 +16,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>9{return errors.New("database schema is newer than this binary")}
+	if version>10{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -109,6 +109,19 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 			"CREATE INDEX item_category_id_index ON item(category_id)",
 		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (9)");err!=nil{return err}
+		version=9
+	}
+	if version==9{
+		for _,q:=range []string{
+			"CREATE TABLE code(id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT NOT NULL,item_id INTEGER REFERENCES item(id) ON DELETE CASCADE ON UPDATE CASCADE,store_id INTEGER REFERENCES store(id) ON DELETE CASCADE ON UPDATE CASCADE,user_id INTEGER REFERENCES \"user\"(id) ON DELETE SET NULL ON UPDATE CASCADE,label_list_id INTEGER,sort INTEGER NOT NULL DEFAULT 0,created_at TIMESTAMP,updated_at TIMESTAMP,CHECK(store_id IS NULL OR item_id IS NULL))",
+			"CREATE INDEX code_code_index ON code(code)",
+			"CREATE INDEX code_item_sort_index ON code(item_id,sort)",
+			"CREATE INDEX code_store_sort_index ON code(store_id,sort)",
+			"CREATE UNIQUE INDEX code_label_list_code_unique ON code(code) WHERE label_list_id IS NOT NULL",
+			"CREATE TABLE image_m2m_store(id INTEGER PRIMARY KEY AUTOINCREMENT,image_id INTEGER REFERENCES image(id) ON DELETE CASCADE ON UPDATE CASCADE,store_id INTEGER REFERENCES store(id) ON DELETE CASCADE ON UPDATE CASCADE,alt TEXT,weight INTEGER DEFAULT 0,created_at TIMESTAMP,updated_at TIMESTAMP,UNIQUE(image_id,store_id))",
+			"ALTER TABLE audit_log ADD COLUMN store_id INTEGER REFERENCES store(id) ON DELETE SET NULL",
+		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (10)");err!=nil{return err}
 	}
 	return tx.Commit()
 }
