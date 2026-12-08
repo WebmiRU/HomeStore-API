@@ -16,7 +16,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>7{return errors.New("database schema is newer than this binary")}
+	if version>8{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -81,6 +81,15 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 			"ALTER TABLE audit_log ADD COLUMN access_grant_id INTEGER REFERENCES access_grant(id) ON DELETE SET NULL",
 		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (7)");err!=nil{return err}
+		version=7
+	}
+	if version==7{
+		for _,q:=range []string{
+			"CREATE TABLE vendor(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES \"user\"(id) ON DELETE CASCADE ON UPDATE CASCADE,title TEXT NOT NULL CHECK(length(title)<=500),description TEXT,logo_id INTEGER REFERENCES image(id) ON DELETE SET NULL ON UPDATE CASCADE,created_at TIMESTAMP,updated_at TIMESTAMP,deleted_at TIMESTAMP)",
+			"CREATE UNIQUE INDEX vendor_user_id_title_unique ON vendor(user_id,title) WHERE deleted_at IS NULL",
+			"ALTER TABLE audit_log ADD COLUMN vendor_id INTEGER REFERENCES vendor(id) ON DELETE SET NULL",
+		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (8)");err!=nil{return err}
 	}
 	return tx.Commit()
 }

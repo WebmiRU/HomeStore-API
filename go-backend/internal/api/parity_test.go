@@ -110,6 +110,19 @@ func TestLiveParity(t *testing.T){
 		}
 		check("GET","/warehouse/all",tokenOld,tokenNew,200)
 	})
+	t.Run("vendor",func(t *testing.T){
+		check("GET","/vendor/all",tokenOld,tokenNew,200)
+		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{
+			a:=callBody(t,client,e.base,"POST","/vendor",e.token,`{"title":"Maker","description":"Example"}`,"ru")
+			if a.status!=201{t.Fatal(a.status,a.json)}
+			m:=a.json.(map[string]any)["data"].(map[string]any);id:=m["id"].(json.Number).String()
+			if m["description"]!="Example"||m["logo_id"]!=nil{t.Fatal(m)}
+			b:=callBody(t,client,e.base,"PUT","/vendor/"+id,e.token,`{"description":null}`,"ru")
+			if b.status!=200||b.json.(map[string]any)["data"].(map[string]any)["description"]!=nil{t.Fatal(b.status,b.json)}
+			if c:=call(t,client,e.base,"DELETE","/vendor/"+id,e.token);c.status!=204{t.Fatal(c.status,c.json)}
+		}
+		check("GET","/vendor/all",tokenOld,tokenNew,200)
+	})
 	t.Run("property",func(t *testing.T){
 		check("GET","/property/all",tokenOld,tokenNew,200)
 		type endpoint struct{base,token string}

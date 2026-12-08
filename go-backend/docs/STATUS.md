@@ -4,11 +4,11 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 50 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary и вложенные values.
+- 138 API route/method пар, 135 защищённых. 56 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary и вложенные values.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
-- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v7 покрывают user, user_token, image, audit_log, unit, минимальную property, option, property_group, dictionary и dictionary_value. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
+- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v8 покрывают user, user_token, image, audit_log, unit, минимальную property, option, property_group, dictionary и dictionary_value. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
 - go:embed SPA, раздельные маршруты /api и /image, экспериментальная сборка Windows/Linux без CGO с Nuxt frontend; npm только при сборке.
 
 ## Проверки и известные проблемы
@@ -40,3 +40,5 @@ ccbac93: CI 48165217108 успешно проверил dictionary и завис
 CI 48165696497 успешно подтвердил property CRUD и предыдущие модули. В bootstrap CLI исправлены экранирование LF/CRLF в литералах Go; новый CI ещё не подтверждён.
 
 Добавлены warehouse CRUD (6 routes, без contents), access CRUD/list/forWarehouse (5 routes), права владельцев и shared grants, image pivot metadata/attach, SQLite v7. Проверки SQLite и live warehouse/grant lifecycle добавлены; CI не подтверждён. Передача владельца через чужой edit запрещена намеренно (ADR-007). Выдача файлов, дерево contents, store/item и полная каскадная авторизация остаются.
+
+Поставщики: 6 CRUD-маршрутов, описание nullable, уникальность на владельца, чтение метаданных логотипа, мягкое удаление и аудит. SQLite v8. Загрузка/удаление логотипа и безопасная очистка общих файлов остаются в модуле изображений; CI нового среза ещё не подтверждён.

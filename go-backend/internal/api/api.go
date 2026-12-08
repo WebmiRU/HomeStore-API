@@ -58,6 +58,8 @@ func New(repo store.Repository) http.Handler {
 			h=warehouseHandler(repo,route.Path=="/warehouse/all")
 		case "GET /access", "GET /access/warehouse/{model}", "POST /access", "PUT /access/{model}", "DELETE /access/{model}":
 			h=grantHandler(repo)
+		case "GET /vendor", "GET /vendor/all", "GET /vendor/{model}", "POST /vendor", "PUT /vendor/{model}", "DELETE /vendor/{model}":
+			h=vendorHandler(repo,route.Path=="/vendor/all")
 		case "GET /option", "PUT /option":
 			h=optionsHandler(repo)
 		case "GET /unit/all":
