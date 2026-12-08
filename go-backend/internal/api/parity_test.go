@@ -40,6 +40,19 @@ func TestLiveParity(t *testing.T){
 	if secondOld,secondNew:=os.Getenv("HOMESTORE_LARAVEL_TOKEN_2"),os.Getenv("HOMESTORE_GO_TOKEN_2");secondOld!=""&&secondNew!="" {
 		t.Run("authenticated/second-owner",func(t *testing.T){check("GET","/unit/all",secondOld,secondNew,200)})
 	} else if secondOld!=""||secondNew!="" {t.Fatal("both second-owner fixture tokens required")}
+	t.Run("options",func(t *testing.T){
+		check("GET","/option",tokenOld,tokenNew,200)
+		for _,body:=range []string{
+			`{"theme":"dark","menu_order":["item","warehouse","item"],"remember_operation_mode":false}`,
+			`{"locale":"en","link_click":"filter"}`,
+			`{"theme":"system","menu_order":[],"remember_operation_mode":true,"locale":"ru","link_click":"navigate"}`,
+		}{
+			a:=callBody(t,client,old,"PUT","/option",tokenOld,body,"ru")
+			b:=callBody(t,client,new,"PUT","/option",tokenNew,body,"ru")
+			if a.status!=200||b.status!=200||!reflect.DeepEqual(a.json,b.json){t.Errorf("option parity: %d %v vs %d %v",a.status,a.json,b.status,b.json)}
+			check("GET","/option",tokenOld,tokenNew,200)
+		}
+	})
 	t.Run("unit-detail",func(t *testing.T){check("GET","/unit/1",tokenOld,tokenNew,200)})
 	t.Run("unit-lifecycle",func(t *testing.T){
 		// New IDs and timestamps vary by backend; compare the remaining

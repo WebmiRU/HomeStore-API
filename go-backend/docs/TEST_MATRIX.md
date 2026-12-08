@@ -29,3 +29,5 @@
 Первый срез CI прошёл (48161523663). Новые auth-тесты и SQLite live parity добавлены, пока не подтверждены новым CI. Сравнение auth включает форму токена, полный user JSON, ошибку пароля ru/en, отсутствие password, дальнейший доступ и отзыв; состояние — счётчики токенов и аудита, SQLite payload и rollback. Не считать покрытием всю схему.
 
 Добавлены: lifecycle unit на SQLite (владение, дубли, обновление, soft delete, связи, повтор названия, аудит), live detail/create/update/delete, gateway SPA/API routing. PostgreSQL/SQLite live parity и сборка ещё не подтверждены. Большие окна пагинации и все validation cases требуют дополнительных сценариев.
+
+Настройки option: defaults/merge/изоляция/отсутствие повторного аудита — SQLite test; live GET/PUT, частичное обновление, дедупликация меню и возврат к дефолтам — код. Полная матрица ошибок/EN и сравнение audit payload остаются. Новый CI не подтверждён.

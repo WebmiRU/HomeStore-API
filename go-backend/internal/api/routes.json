@@ -201,13 +201,13 @@
     "method": "GET",
     "path": "/option",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
     "path": "/option",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
