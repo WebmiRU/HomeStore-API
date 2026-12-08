@@ -57,8 +57,10 @@ jobs:
         run: |
           createdb -h 127.0.0.1 -U homestore homestore_laravel
           createdb -h 127.0.0.1 -U homestore homestore_go
+          createdb -h 127.0.0.1 -U homestore homestore_laravel_sqlite
           psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_laravel -f go-backend/testdata/parity-postgres.sql
           psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_go -f go-backend/testdata/parity-postgres.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -f go-backend/testdata/parity-postgres.sql
       - name: Compare live Laravel and Go HTTP contracts
         env:
           APP_ENV: testing
@@ -97,16 +99,23 @@ jobs:
           /tmp/homestore -db sqlite -listen 127.0.0.1:18082 >/tmp/go-sqlite.log 2>&1 &
           sqlite_pid=$!
           trap 'kill "$old_pid" "$new_pid" "$sqlite_pid" 2>/dev/null || true' EXIT
+          kill "$old_pid"
+          (cd .. && exec env DB_DATABASE=homestore_laravel_sqlite php artisan serve --host=127.0.0.1 --port=18083) >/tmp/laravel-sqlite-reference.log 2>&1 &
+          old_pid=$!
+          export HOMESTORE_LARAVEL_URL=http://127.0.0.1:18083
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$HOMESTORE_LARAVEL_URL/health"
           export HOMESTORE_GO_URL=http://127.0.0.1:18082
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$HOMESTORE_GO_URL/health"
           go test ./internal/api -run '^TestLiveParity$' -v -count=1
           python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); assert c.execute("SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL").fetchone()[0]==1; assert c.execute("SELECT action FROM audit_log WHERE substr(action,1,5)=char(97,117,116,104,46) ORDER BY id").fetchall()==[("auth.login",),("auth.logout",)]'
           export PGPASSWORD=fixture
           test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 1
-          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 2
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 1
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 1
           test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
-          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 4
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
       - name: Server logs on failure
         if: failure()
         run: |
-          cat /tmp/laravel.log /tmp/go.log /tmp/go-sqlite.log 2>/dev/null || true
+          cat /tmp/laravel.log /tmp/laravel-sqlite-reference.log /tmp/go.log /tmp/go-sqlite.log 2>/dev/null || true

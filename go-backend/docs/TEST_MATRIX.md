@@ -37,3 +37,5 @@
 CI 48164309513 — успешен (auth/unit/options). Dictionary: SQLite atomic creation/duplicate rollback, ownership, cross-parent rejection, cascade soft delete/audit; live CRUD и nested values lifecycle. Новый CI не подтверждён, точные ошибки и дополнительные поля в ответах ещё проверить.
 
 CI 48164707501 успешно завершился для property-group. Property: SQLite lifecycle, owner references, duplicate, deleted relation, change type, soft delete; live /property/all and lifecycle. Проверки полного JSON/error parity, item_property typed values, аудит требуют расширения; новый CI не подтверждён.
+
+CI 48165217108 успешен для dictionaries. User: SQLite bootstrap/duplicate/bcrypt/cross-account deny/soft delete/token rejection/audit secret redaction, live read/create/self-update and explicit 403 in Go; independently seeded reference DBs. Новые проверки не подтверждены.

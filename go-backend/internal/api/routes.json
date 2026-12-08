@@ -747,25 +747,25 @@
     "method": "GET",
     "path": "/user",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/user/all",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/user/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/user",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
@@ -777,13 +777,13 @@
     "method": "PUT",
     "path": "/user/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/user/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

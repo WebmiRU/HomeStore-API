@@ -77,3 +77,7 @@ python go-backend/scripts/build-portable.py --os linux
 ```
 
 Optional --frontend PATH copies a local WWW checkout, otherwise the script clones a pinned revision. Builds in a temporary directory, forces SPA mode and same-origin API, embeds Nuxt assets with go:embed and compiles without CGO. Output: go-backend/build/HomeStore.exe or homestore. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
+
+## Initial local test account
+
+Use a new SQLite file. Set HOMESTORE_DSN (file URI, foreign_keys/busy_timeout options), then run the binary with -db sqlite -bootstrap-user -name NAME -email EMAIL. Password is read from stdin; use a private pipe and do not put real passwords in shell history. This creates a first account and initializes the partial SQLite schema; repeat attempts refuse to replace any existing account. Start the server normally afterward. Default warehouse provisioning and full first-run wizard remain pending. User administration deliberately denies cross-account update/delete until roles are agreed; avatar upload is pending.

@@ -40,6 +40,38 @@ func TestLiveParity(t *testing.T){
 	if secondOld,secondNew:=os.Getenv("HOMESTORE_LARAVEL_TOKEN_2"),os.Getenv("HOMESTORE_GO_TOKEN_2");secondOld!=""&&secondNew!="" {
 		t.Run("authenticated/second-owner",func(t *testing.T){check("GET","/unit/all",secondOld,secondNew,200)})
 	} else if secondOld!=""||secondNew!="" {t.Fatal("both second-owner fixture tokens required")}
+	t.Run("users",func(t *testing.T){
+		check("GET","/user/all",tokenOld,tokenNew,200)
+		check("GET","/user/1",tokenOld,tokenNew,200)
+		for _,body:=range []string{`{"name":"Changed fixture"}`,`{"name":"Fixture A"}`}{
+			a:=callBody(t,client,old,"PUT","/user/1",tokenOld,body,"ru")
+			b:=callBody(t,client,new,"PUT","/user/1",tokenNew,body,"ru")
+			if a.status!=200||b.status!=200{t.Fatal(a.status,b.status)}
+			for _,r:=range []response{a,b}{
+				m:=r.json.(map[string]any)["data"].(map[string]any)
+				if _,err:=time.Parse(time.RFC3339Nano,m["updated_at"].(string));err!=nil{t.Fatal(err)}
+				delete(m,"updated_at")
+			}
+			if !reflect.DeepEqual(a.json,b.json){t.Errorf("user update differs: %v vs %v",a.json,b.json)}
+		}
+		// The second live suite reuses Laravel; restore it to a fresh fixture
+		// database in CI before comparing the SQLite implementation.
+		body:=`{"name":"New fixture","email":"new@example.test","password":"fixture-password"}`
+		a:=callBody(t,client,old,"POST","/user",tokenOld,body,"ru")
+		b:=callBody(t,client,new,"POST","/user",tokenNew,body,"ru")
+		if a.status!=201||b.status!=201{t.Fatal(a.status,b.status)}
+		for _,r:=range []response{a,b}{
+			m:=r.json.(map[string]any)["data"].(map[string]any)
+			if id,ok:=m["id"].(json.Number);!ok||id==""{t.Fatal("missing user ID")}
+			for _,k:=range []string{"created_at","updated_at"}{if _,err:=time.Parse(time.RFC3339Nano,m[k].(string));err!=nil{t.Fatal(err)};delete(m,k)}
+			delete(m,"id")
+		}
+		if !reflect.DeepEqual(a.json,b.json){t.Errorf("user creation differs: %v vs %v",a.json,b.json)}
+		// Security decision: intentionally do not assert legacy parity for
+		// cross-account mutations; the new server must deny them.
+		x:=callBody(t,client,new,"PUT","/user/2",tokenNew,`{"password":"not-allowed"}`,"ru")
+		if x.status!=403{t.Fatalf("cross-account password change: %d",x.status)}
+	})
 	t.Run("options",func(t *testing.T){
 		check("GET","/option",tokenOld,tokenNew,200)
 		for _,body:=range []string{
