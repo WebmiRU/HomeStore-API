@@ -9,6 +9,6 @@ INSERT INTO unit (id,user_id,title_short,title_full,created_at,updated_at,delete
 (2,2,'м','метр','2026-01-01 12:00:00','2026-01-02 12:00:00',NULL),
 (3,1,'шт','штука',NULL,NULL,'2026-01-03 12:00:00'),
 (4,1,'л','литр',NULL,NULL,NULL);
-INSERT INTO property (id,user_id,unit_id,deleted_at) VALUES
-(1,1,1,NULL),(2,2,1,NULL),(3,1,1,'2026-01-03 12:00:00');
+INSERT INTO property (id,user_id,unit_id,deleted_at,title,type) VALUES
+(1,1,1,NULL,'Fixture mass','float'),(2,2,1,NULL,'Fixture other','float'),(3,1,1,'2026-01-03 12:00:00','Fixture deleted','float');
 COMMIT;

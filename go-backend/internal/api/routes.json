@@ -213,37 +213,37 @@
     "method": "GET",
     "path": "/property",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/property/all",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/property/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/property",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",
     "path": "/property/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/property/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

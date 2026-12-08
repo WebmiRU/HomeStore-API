@@ -16,7 +16,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>5{return errors.New("database schema is newer than this binary")}
+	if version>6{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -53,6 +53,22 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 			"ALTER TABLE audit_log ADD COLUMN dictionary_value_id INTEGER REFERENCES dictionary_value(id) ON DELETE SET NULL",
 		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (5)");err!=nil{return err}
+		version=5
+	}
+	if version==5{
+		for _,q:=range []string{
+			"ALTER TABLE property ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+			"ALTER TABLE property ADD COLUMN type TEXT NOT NULL DEFAULT 'string' CHECK(type IN ('string','int','float','bool','dictionary'))",
+			"ALTER TABLE property ADD COLUMN created_at TIMESTAMP",
+			"ALTER TABLE property ADD COLUMN updated_at TIMESTAMP",
+			"CREATE UNIQUE INDEX property_user_id_title_unique ON property(user_id,title) WHERE deleted_at IS NULL AND title<>''",
+			// Item properties can only be written once item schema and API are ported.
+			"CREATE TABLE item_property(id INTEGER PRIMARY KEY AUTOINCREMENT,item_id INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE ON UPDATE CASCADE,property_id INTEGER NOT NULL REFERENCES property(id) ON DELETE CASCADE ON UPDATE CASCADE,value TEXT,dictionary_value_id INTEGER REFERENCES dictionary_value(id) ON DELETE CASCADE ON UPDATE CASCADE,sort INTEGER NOT NULL DEFAULT 0,created_at TIMESTAMP,updated_at TIMESTAMP)",
+			"CREATE INDEX item_property_item_id_index ON item_property(item_id)",
+			"CREATE INDEX item_property_property_id_index ON item_property(property_id)",
+			"ALTER TABLE audit_log ADD COLUMN property_id INTEGER REFERENCES property(id) ON DELETE SET NULL",
+		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (6)");err!=nil{return err}
 	}
 	return tx.Commit()
 }

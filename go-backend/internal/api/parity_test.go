@@ -53,6 +53,24 @@ func TestLiveParity(t *testing.T){
 			check("GET","/option",tokenOld,tokenNew,200)
 		}
 	})
+	t.Run("property",func(t *testing.T){
+		check("GET","/property/all",tokenOld,tokenNew,200)
+		type endpoint struct{base,token string}
+		for _,e:=range []endpoint{{old,tokenOld},{new,tokenNew}}{
+			a:=callBody(t,client,e.base,"POST","/property",e.token,`{"title":"Тестовая масса","type":"float","unit_id":1}`,"ru")
+			if a.status!=201{t.Fatal(a.status,a.json)}
+			m:=a.json.(map[string]any)["data"].(map[string]any)
+			id:=m["id"].(json.Number).String()
+			if m["type_label"]!="Дробное число"||m["unit_id"]!=json.Number("1"){t.Fatal(m)}
+			path:="/property/"+id
+			b:=callBody(t,client,e.base,"PUT",path,e.token,`{"type":"string","unit_id":null}`,"ru")
+			if b.status!=200||b.json.(map[string]any)["data"].(map[string]any)["unit_id"]!=nil{t.Fatal(b.status,b.json)}
+			c:=call(t,client,e.base,"GET",path,e.token)
+			if c.status!=200||c.json.(map[string]any)["data"].(map[string]any)["values_count"]!=json.Number("0"){t.Fatal(c.status,c.json)}
+			if d:=call(t,client,e.base,"DELETE",path,e.token);d.status!=204{t.Fatal(d.status,d.json)}
+		}
+		check("GET","/property/all",tokenOld,tokenNew,200)
+	})
 	t.Run("dictionary",func(t *testing.T){
 		check("GET","/dictionary/all",tokenOld,tokenNew,200)
 		type endpoint struct{base,token string}

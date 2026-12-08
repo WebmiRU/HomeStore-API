@@ -38,3 +38,5 @@
 Группы свойств: 6 routes, CRUD, счётчик свойств, аудит и миграция v4. Следом dictionary и property. CI новой реализации не подтверждён.
 
 Dictionary и вложенные values: 10 маршрутов, SQLite v5, атомарное создание, мягкое удаление, аудит, тесты. Следующий модуль property. Зависимости зафиксированы. CI нового среза не подтверждён.
+
+Property CRUD: 6 routes, SQLite v6, связи и soft-deleted metadata. Следом user/warehouse/store/item, typed values при переносе item. CI нового среза не подтверждён.
