@@ -1,0 +1,84 @@
+package api
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
+)
+
+//go:embed routes.json
+var manifest []byte
+
+type Route struct {
+	Method string `json:"method"`
+	Path string `json:"path"`
+	Auth bool `json:"auth"`
+	Implemented bool `json:"implemented"`
+}
+
+func Routes() []Route {
+	var routes []Route
+	if err:=json.Unmarshal(manifest,&routes);err!=nil { panic(err) }
+	return routes
+}
+
+type ownerKey struct{}
+
+func New(repo store.Repository) http.Handler {
+	mux:=http.NewServeMux()
+	for _,route:=range Routes(){
+		var h http.HandlerFunc
+		switch route.Method+" "+route.Path {
+		case "GET /health":
+			h=func(w http.ResponseWriter,r *http.Request){jsonResponse(w,200,map[string]string{"status":"ok","version":"1.0.0"})}
+		case "GET /unit/all":
+			h=func(w http.ResponseWriter,r *http.Request){
+				owner:=r.Context().Value(ownerKey{}).(int64)
+				units,err:=repo.Units(r.Context(),owner)
+				if err!=nil{internalError(w,err);return}
+				if units==nil {units=make([]store.Unit,0)}
+				jsonResponse(w,200,map[string]any{"data":units})
+			}
+		default:
+			h=func(w http.ResponseWriter,r *http.Request){jsonResponse(w,501,map[string]string{"message":"Go endpoint not yet migrated"})}
+		}
+		if route.Auth {h=authenticated(repo,h)}
+		mux.HandleFunc(route.Method+" "+route.Path,h)
+	}
+	return mux
+}
+
+func authenticated(repo store.Repository,next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter,r *http.Request){
+		header:=r.Header.Get("Authorization")
+		token,ok:=strings.CutPrefix(header,"Bearer ")
+		token=strings.TrimSpace(token)
+		if !ok||token==""{unauthorized(w);return}
+		if repo==nil{internalError(w,errors.New("repository unavailable"));return}
+		ip,_,_:=net.SplitHostPort(r.RemoteAddr)
+		owner,err:=repo.Authenticate(r.Context(),token,ip,r.UserAgent())
+		if errors.Is(err,store.ErrUnauthorized){unauthorized(w);return}
+		if err!=nil{internalError(w,err);return}
+		if owner<=0{unauthorized(w);return}
+		next(w,r.WithContext(context.WithValue(r.Context(),ownerKey{},owner)))
+	}
+}
+func unauthorized(w http.ResponseWriter){jsonResponse(w,401,map[string]string{"message":"Необходима авторизация"})}
+func internalError(w http.ResponseWriter,err error){
+	// Do not return or log driver errors containing query arguments or DSNs.
+	slog.Error("request failed", "error_type", fmt.Sprintf("%T", err))
+	jsonResponse(w,500,map[string]string{"message":"Server Error"})
+}
+func jsonResponse(w http.ResponseWriter,status int,value any){
+	w.Header().Set("Content-Type","application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}

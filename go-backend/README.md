@@ -1,0 +1,54 @@
+# HomeStore Go — migration branch (experimental)
+
+Reference Laravel commit: `591cf04ef98add424de5de6218d27267239c2093`. PHP code is intentionally kept intact. Do not deploy the Go server or connect it to production data yet.
+
+## First slice
+
+- All 138 Laravel API route/method pairs inventoried in `internal/api/routes.json`.
+- GET /health and authenticated GET /unit/all implemented; the latter preserves ownership, soft deletion, order, count of active owned properties and JSON shape.
+- Bearer authentication reads the legacy token schema and updates usage metadata. Deleted owners are denied explicitly. Login/logout and audit mutations are **not** implemented yet.
+- Shared repository contract and database/sql implementations using pgx (PostgreSQL) and modernc (SQLite without CGO).
+- Other routes explicitly return 501 after authentication; no mock success. The release gate must fail until all routes have been migrated. No frontend or installer change yet.
+
+## Build and tests
+
+Go 1.27 or newer; from this directory:
+
+```sh
+go mod tidy
+go test ./...
+go vet ./...
+CGO_ENABLED=0 go build ./cmd/homestore
+```
+
+Dependency checksums must be generated with network access and committed before release. SQLite integration tests use an in-memory fixture, PostgreSQL integration tests use temporary tables and require an isolated DSN:
+
+```sh
+HOMESTORE_TEST_POSTGRES_DSN='postgres://.../homestore_test?sslmode=disable' go test ./... -count=1
+```
+
+Use a dedicated fixture database only. PostgreSQL uses the existing Laravel schema. Production SQLite migrations are not yet implemented; test fixtures are deliberately not production schemas. Start with `HOMESTORE_DSN` set to the isolated test database and `go run ./cmd/homestore -db postgres` or `-db sqlite`. For SQLite use a file URI with `_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)`; WAL will be enabled in the production migration/initialization phase.
+
+## Live comparison (not a mock)
+
+Run the original Laravel API and Go API against separate copies of the same populated fixture database, including one valid bearer token per backend. URLs are API roots (Laravel registers /health and /unit/all without /api prefix). Set:
+
+- HOMESTORE_LARAVEL_URL
+- HOMESTORE_GO_URL
+- HOMESTORE_LARAVEL_TOKEN
+- HOMESTORE_GO_TOKEN
+
+Run `go test ./internal/api -run TestLiveParity -v -count=1`. Every protected route is compared for anonymous access, and health, invalid token and authenticated unit collection are compared for status and exact JSON. Use non-empty fixtures with two owners, deleted records, active/deleted properties. No global exclusion of IDs, timestamps or business data. Tests skip visibly when live servers are absent; that is not parity evidence.
+
+For full release readiness run `HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run TestReleaseCoverage`. It intentionally fails today. For each new port add live success/error scenarios and state comparisons, not only mark a route implemented. Expand gate to require scenario coverage and executed live suite before release.
+
+## Next stages
+
+1. Port login, logout, token throttling, user resources and audit atomically; test sessions, expired/revoked tokens, password hashes, permissions.
+2. Port CRUD, soft deletion, owner scope, validation, duplicate handling, audit payloads and pagination; compare responses and resulting DB rows with Laravel.
+3. Port inventory operations, reversals, partial writeoffs, concurrent writes, rollback, decimals, access grants. Exact invariants on both databases. SQLite single-writer transactions and busy handling; never silently lose writes.
+4. Port files (S3/local), SVG safety, thumbnails, PDF and barcode rendering; compare MIME, bytes where deterministic, and semantic PDF output.
+5. Search interface: PostgreSQL preserves current tsvector, pg_trgm, Hunspell and morph functions. SQLite may use simplified Unicode-aware substring/FTS search. Explicit capability flags; tests distinguish expected search differences from regressions.
+6. Versioned SQLite migrations, PostgreSQL schema ownership, data importer and backup/restore. Build test on clean Windows and Linux with CGO disabled; embed frontend only after API parity.
+
+Do not rewrite historical Laravel migrations, and do not share live databases between the two implementations while mutations are being compared.
