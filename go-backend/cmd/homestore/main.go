@@ -42,11 +42,9 @@ func main(){
 		n,e:=strings.TrimSpace(*name),strings.TrimSpace(*email)
 		if a,err:=mail.ParseAddress(e);n==""||utf8.RuneCountInString(n)>255||utf8.RuneCountInString(e)>255||err!=nil||a.Address!=e{log.Fatal("valid -name and -email required")}
 		fmt.Fprintln(os.Stderr,"Read initial password from stdin (use a private pipe; terminal input is visible):")
-		line,err:=bufio.NewReader(os.Stdin).ReadString('
-')
+		line,err:=bufio.NewReader(os.Stdin).ReadString('\n')
 		if err!=nil&&len(line)==0{log.Fatal("password input required")}
-		password:=strings.TrimRight(line,"
-")
+		password:=strings.TrimRight(line,"\r\n")
 		if utf8.RuneCountInString(password)<6||len(password)>72{log.Fatal("password must be at least 6 characters and at most 72 bytes")}
 		if err:=db.MigrateSQLite(context.Background());err!=nil{log.Fatal(err)}
 		u,err:=db.BootstrapUser(context.Background(),store.UserPatch{Name:&n,Email:&e,Password:&password});if err!=nil{log.Fatal(err)}
