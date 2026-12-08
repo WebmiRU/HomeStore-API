@@ -127,3 +127,17 @@ func(d *DB) DeleteCategory(ctx context.Context,owner,id int64,ip,agent string)er
 	}
 	return tx.Commit()
 }
+
+func(d *DB) CategoryProperties(ctx context.Context,owner,id int64)([]store.Property,error){
+	var exists int64
+	if err:=d.SQL.QueryRowContext(ctx,"SELECT id FROM category WHERE user_id="+d.numbered(1)+" AND id="+d.numbered(2)+" AND deleted_at IS NULL",owner,id).Scan(&exists);err!=nil{
+		if errors.Is(err,sql.ErrNoRows){return nil,store.ErrNotFound};return nil,err
+	}
+	// UNION (not UNION ALL) makes traversal safe even with cyclic legacy data.
+	// Use a single recursive query to avoid giant IN lists and SQL parameter limits.
+	query:="WITH RECURSIVE tree(id) AS (SELECT id FROM category WHERE user_id="+d.numbered(1)+" AND id="+d.numbered(2)+" AND deleted_at IS NULL UNION SELECT c.id FROM category c JOIN tree t ON t.id=c.parent_id WHERE c.user_id="+d.numbered(1)+" AND c.deleted_at IS NULL) "+propSelect+d.numbered(1)+" AND EXISTS (SELECT 1 FROM item_property ip JOIN item i ON i.id=ip.item_id JOIN tree t ON t.id=i.category_id WHERE ip.property_id=p.id AND i.deleted_at IS NULL AND "+d.visibleItem("i",1)+") ORDER BY p.id"
+	rows,err:=d.SQL.QueryContext(ctx,query,owner,id);if err!=nil{return nil,err};defer rows.Close()
+	result:=[]store.Property{}
+	for rows.Next(){x,err:=scanProperty(rows);if err!=nil{return nil,err};x.User=nil;x.ValuesCount=nil;result=append(result,x)}
+	return result,rows.Err()
+}

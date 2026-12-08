@@ -49,3 +49,5 @@ CI 48167124501: warehouse/access успешно. Category: SQLite дерево, 
 CI 48167799314: vendor успешно. Portable native smoke добавлен: запуск скачанного EXE/ELF в новом каталоге, bootstrap SQLite, /api/health, HTML, встроенный asset, deep link, login и основные пустые справочники. Новый CI не подтверждён; браузерный E2E, stock и файлы остаются.
 
 CI 48168289548/48168566167: категории и предыдущие срезы прошли. CI 48168566133: native Windows/Linux smoke прошёл. Перенос Laravel reference в отдельный checkout не меняет сценарии сравнения; новый CI ожидается.
+
+Category properties: SQLite descendant traversal, deduplication, cross-owner rejection, unrelated/hidden item exclusion and deleted child; live non-empty fixtures on both databases. CI pending.

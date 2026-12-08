@@ -112,6 +112,12 @@ func TestLiveParity(t *testing.T){
 	})
 	t.Run("category",func(t *testing.T){
 		check("GET","/category/all",tokenOld,tokenNew,200)
+		check("GET","/category/10/properties",tokenOld,tokenNew,200)
+		check("GET","/category/11/properties",tokenOld,tokenNew,200)
+		data:=call(t,client,new,"GET","/category/10/properties",tokenNew)
+		rows:=data.json.(map[string]any)["data"].([]any)
+		if len(rows)!=1||rows[0].(map[string]any)["id"]!=json.Number("1"){t.Fatal(rows)}
+		if other:=os.Getenv("HOMESTORE_GO_TOKEN_2");other!=""{if r:=call(t,client,new,"GET","/category/10/properties",other);r.status!=404{t.Fatal(r.status,r.json)}}
 		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{
 			a:=callBody(t,client,e.base,"POST","/category",e.token,`{"title":"Parent"}`,"ru")
 			if a.status!=201{t.Fatal(a.status,a.json)}

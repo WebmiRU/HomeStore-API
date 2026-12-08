@@ -19,6 +19,7 @@ type CategoryPatch struct{Title *string;Parent NullableID;Images []ImageAttach}
 type CategoryRepository interface{
 	Categories(context.Context,int64,int64,int64)([]Category,int64,error)
 	Category(context.Context,int64,int64)(Category,error)
+	CategoryProperties(context.Context,int64,int64)([]Property,error)
 	SaveCategory(context.Context,int64,int64,CategoryPatch,string,string)(Category,error)
 	DeleteCategory(context.Context,int64,int64,string,string)error
 }

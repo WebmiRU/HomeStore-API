@@ -11,4 +11,7 @@ INSERT INTO unit (id,user_id,title_short,title_full,created_at,updated_at,delete
 (4,1,'л','литр',NULL,NULL,NULL);
 INSERT INTO property (id,user_id,unit_id,deleted_at,title,type) VALUES
 (1,1,1,NULL,'Fixture mass','float'),(2,2,1,NULL,'Fixture other','float'),(3,1,1,'2026-01-03 12:00:00','Fixture deleted','float');
+INSERT INTO category(id,user_id,title,parent_id) VALUES(10,1,'Fixture root',NULL),(11,1,'Fixture child',10);
+INSERT INTO item(id,user_id,title,category_id) VALUES(10,1,'Fixture item',11),(11,2,'Hidden item',10);
+INSERT INTO item_property(item_id,property_id,value,sort) VALUES(10,1,'1.5',0),(10,1,'2.5',1),(11,2,'5',0),(10,3,'7',0);
 COMMIT;
