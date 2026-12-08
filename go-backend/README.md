@@ -15,8 +15,8 @@ SQLite and PostgreSQL must provide the same core functionality. Differences in a
 ## First slice
 
 - All 138 Laravel API route/method pairs inventoried in `internal/api/routes.json`.
-- GET /health and authenticated GET /unit/all implemented; the latter preserves ownership, soft deletion, order, count of active owned properties and JSON shape.
-- Bearer authentication reads the legacy token schema and updates usage metadata. Deleted owners are denied explicitly. Login/logout and audit mutations are **not** implemented yet.
+- GET /health, POST /login, POST /logout and authenticated GET /unit/all implemented; the latter preserves ownership, soft deletion, order, count of active owned properties and JSON shape.
+- Bearer authentication reads the legacy token schema and updates usage metadata. Deleted owners are denied explicitly. Login/logout and transactional authentication audit now implemented; user CRUD, full audit and file serving still pending.
 - Shared repository contract and database/sql implementations using pgx (PostgreSQL) and modernc (SQLite without CGO).
 - Other routes explicitly return 501 after authentication; no mock success. The release gate must fail until all routes have been migrated. No frontend or installer change yet.
 
@@ -37,7 +37,7 @@ Dependency checksums must be generated with network access and committed before 
 HOMESTORE_TEST_POSTGRES_DSN='postgres://.../homestore_test?sslmode=disable' go test ./... -count=1
 ```
 
-Use a dedicated fixture database only. PostgreSQL uses the existing Laravel schema. Production SQLite migrations are not yet implemented; test fixtures are deliberately not production schemas. Start with `HOMESTORE_DSN` set to the isolated test database and `go run ./cmd/homestore -db postgres` or `-db sqlite`. For SQLite use a file URI with `_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)`; WAL will be enabled in the production migration/initialization phase.
+Use a dedicated fixture database only. PostgreSQL uses the existing Laravel schema. SQLite has a versioned initial schema for the migrated slice (`-init-sqlite`), not the full production schema. PostgreSQL still relies on Laravel migrations. Test fixtures are deliberately limited. Start with `HOMESTORE_DSN` set to the isolated test database and `go run ./cmd/homestore -db postgres` or `-db sqlite`. For SQLite use a file URI with `_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)`; WAL will be enabled in the production migration/initialization phase.
 
 ## Live comparison (not a mock)
 
@@ -48,7 +48,7 @@ Run the original Laravel API and Go API against separate copies of the same popu
 - HOMESTORE_LARAVEL_TOKEN
 - HOMESTORE_GO_TOKEN
 
-Run `go test ./internal/api -run TestLiveParity -v -count=1`. Every protected route is compared for anonymous access, and health, invalid token and authenticated unit collection are compared for status and exact JSON. Use non-empty fixtures with two owners, deleted records, active/deleted properties. No global exclusion of IDs, timestamps or business data. Tests skip visibly when live servers are absent; that is not parity evidence.
+Run `go test ./internal/api -run TestLiveParity -v -count=1`. Every protected route is compared for anonymous access, and health, invalid token, authenticated unit collection, login validation (ru/en), login user resource, token shape, logout and revoked-token behavior are compared. Fixture login is a@example.test / fixture-password (test only). Use non-empty fixtures with two owners, deleted records, active/deleted properties. No global exclusion of IDs, timestamps or business data. Tests skip visibly when live servers are absent; that is not parity evidence.
 
 For full release readiness run `HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run TestReleaseCoverage`. It intentionally fails today. For each new port add live success/error scenarios and state comparisons, not only mark a route implemented. Expand gate to require scenario coverage and executed live suite before release.
 
@@ -64,3 +64,5 @@ For full release readiness run `HOMESTORE_RELEASE_GATE=1 go test ./internal/api 
 Do not rewrite historical Laravel migrations, and do not share live databases between the two implementations while mutations are being compared.
 
 CI workflow `go-backend.yml` runs tests with both drivers, compiles Windows/Linux without CGO, and compares actual HTTP responses against two separately seeded PostgreSQL fixture databases. The minimal fixture SQL tests only the migrated slice; it is not evidence that the whole production schema is portable. Optional second-owner tokens exercise isolation in live comparisons.
+
+2026-12-09: CI now also initializes and seeds a separate SQLite database, compares it against Laravel/PG, and checks revoked token/audit counts. Auth rollback tested on SQLite. Go-only login throttling is in-process; multi-instance shared throttling, complete validation parity, avatar file serving and PostgreSQL migration ownership are still pending. Set HOMESTORE_FILE_BASE_URL to the legacy public storage URL for avatar metadata in PostgreSQL mode.

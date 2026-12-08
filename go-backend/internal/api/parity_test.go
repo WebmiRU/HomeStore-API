@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -40,20 +41,51 @@ func TestLiveParity(t *testing.T){
 		t.Run("authenticated/second-owner",func(t *testing.T){check("GET","/unit/all",secondOld,secondNew,200)})
 	} else if secondOld!=""||secondNew!="" {t.Fatal("both second-owner fixture tokens required")}
 	t.Run("invalid-token",func(t *testing.T){check("GET","/unit/all","invalid-fixture-token","invalid-fixture-token",401)})
+	t.Run("login-logout",func(t *testing.T){
+		for _,c:=range []struct{body,locale string}{
+			{`{"email":"a@example.test","password":"wrong"}`,"ru"},
+			{`{"email":"a@example.test","password":"wrong"}`,"en"},
+			{`{"email":"a@example.test"}`,"ru"},
+		}{
+			a:=callBody(t,client,old,"POST","/login","",c.body,c.locale)
+			b:=callBody(t,client,new,"POST","/login","",c.body,c.locale)
+			if a.status!=422||b.status!=422||!reflect.DeepEqual(a.json,b.json){t.Errorf("login validation: Laravel %d %v; Go %d %v",a.status,a.json,b.status,b.json)}
+		}
+		body:=`{"email":"a@example.test","password":"fixture-password"}`
+		a:=callBody(t,client,old,"POST","/login","",body,"ru")
+		b:=callBody(t,client,new,"POST","/login","",body,"ru")
+		if a.status!=200||b.status!=200{t.Fatalf("login status: Laravel %d Go %d",a.status,b.status)}
+		extract:=func(r response)(string,map[string]any){
+			t.Helper()
+			m,ok:=r.json.(map[string]any);if !ok{t.Fatal("invalid login object")}
+			tok,ok:=m["token"].(string);if !ok||!regexp.MustCompile("^[0-9a-f]{128}$").MatchString(tok){t.Fatal("invalid token format")}
+			delete(m,"token")
+			return tok,m
+		}
+		ta,ma:=extract(a);tb,mb:=extract(b)
+		if !reflect.DeepEqual(ma,mb){t.Errorf("login user contract differs: %v vs %v",ma,mb)}
+		check("GET","/unit/all",ta,tb,200)
+		check("POST","/logout",ta,tb,204)
+		check("GET","/unit/all",ta,tb,401)
+	})
 }
 type response struct{status int;json any}
 func call(t *testing.T,client *http.Client,base,method,path,token string)response{
+	return callBody(t,client,base,method,path,token,"","ru")
+}
+func callBody(t *testing.T,client *http.Client,base,method,path,token,body,locale string)response{
 	t.Helper()
-	r,err:=http.NewRequest(method,strings.TrimRight(base,"/")+path,nil);if err!=nil{t.Fatal(err)}
+	r,err:=http.NewRequest(method,strings.TrimRight(base,"/")+path,strings.NewReader(body));if err!=nil{t.Fatal(err)}
+	if body!=""{r.Header.Set("Content-Type","application/json")}
 	r.Header.Set("Accept","application/json")
-	r.Header.Set("Accept-Language","ru")
+	r.Header.Set("Accept-Language",locale)
 	if token!=""{r.Header.Set("Authorization","Bearer "+token)}
 	res,err:=client.Do(r);if err!=nil{t.Fatal(err)}
 	defer res.Body.Close()
-	body,err:=io.ReadAll(io.LimitReader(res.Body,4<<20));if err!=nil{t.Fatal(err)}
+	raw,err:=io.ReadAll(io.LimitReader(res.Body,4<<20));if err!=nil{t.Fatal(err)}
 	var value any
-	if len(bytes.TrimSpace(body))>0{
-		dec:=json.NewDecoder(bytes.NewReader(body));dec.UseNumber()
+	if len(bytes.TrimSpace(raw))>0{
+		dec:=json.NewDecoder(bytes.NewReader(raw));dec.UseNumber()
 		if err:=dec.Decode(&value);err!=nil{t.Fatal(fmt.Errorf("non-JSON response (%d) for %s",res.StatusCode,path))}
 	}
 	return response{res.StatusCode,value}

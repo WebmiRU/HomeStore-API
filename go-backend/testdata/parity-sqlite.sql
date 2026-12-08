@@ -1,0 +1,14 @@
+-- Run only against a fresh database initialized with -init-sqlite.
+BEGIN;
+INSERT INTO "user" (id,name,email,password) VALUES
+(1,'Fixture A','a@example.test','$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2'),
+(2,'Fixture B','b@example.test','$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2');
+INSERT INTO user_token (id,user_id,token) VALUES (1,1,'parity-owner-a'),(2,2,'parity-owner-b');
+INSERT INTO unit (id,user_id,title_short,title_full,created_at,updated_at,deleted_at) VALUES
+(1,1,'кг','килограмм','2026-01-01 12:00:00','2026-01-02 12:00:00',NULL),
+(2,2,'м','метр','2026-01-01 12:00:00','2026-01-02 12:00:00',NULL),
+(3,1,'шт','штука',NULL,NULL,'2026-01-03 12:00:00'),
+(4,1,'л','литр',NULL,NULL,NULL);
+INSERT INTO property (id,user_id,unit_id,deleted_at) VALUES
+(1,1,1,NULL),(2,2,1,NULL),(3,1,1,'2026-01-03 12:00:00');
+COMMIT;

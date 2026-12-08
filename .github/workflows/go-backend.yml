@@ -35,6 +35,7 @@ jobs:
         working-directory: go-backend
         run: |
           go mod tidy
+          cat go.mod go.sum
           go test ./... -v -count=1
           go vet ./...
       - name: Build Windows and Linux without CGO
@@ -89,7 +90,33 @@ jobs:
             curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$url/health"
           done
           cd go-backend
-          go test ./internal/api -run '^TestLiveParity$' -v -count=1
+          go test ./internal/api -run '^TestLiveParity
+      - name: Server logs on failure
+        if: failure()
+        run: |
+          cat /tmp/laravel.log /tmp/go.log /tmp/go-sqlite.log 2>/dev/null || true
+ -v -count=1
+          export HOMESTORE_DSN='file:/tmp/homestore-parity.sqlite?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)'
+          /tmp/homestore -db sqlite -init-sqlite
+          python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); c.execute("PRAGMA foreign_keys=ON"); c.executescript(open("testdata/parity-sqlite.sql").read()); c.close()'
+          /tmp/homestore -db sqlite -listen 127.0.0.1:18082 >/tmp/go-sqlite.log 2>&1 &
+          sqlite_pid=$!
+          trap 'kill "$old_pid" "$new_pid" "$sqlite_pid" 2>/dev/null || true' EXIT
+          export HOMESTORE_GO_URL=http://127.0.0.1:18082
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$HOMESTORE_GO_URL/health"
+          go test ./internal/api -run '^TestLiveParity
+      - name: Server logs on failure
+        if: failure()
+        run: |
+          cat /tmp/laravel.log /tmp/go.log 2>/dev/null || true
+ -v -count=1
+          # Each suite issues and revokes exactly one new token; audits must be present.
+          python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); assert c.execute("SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL").fetchone()[0]==1; assert c.execute("SELECT action FROM audit_log ORDER BY id").fetchall()==[("auth.login",),("auth.logout",)]'
+          export PGPASSWORD=fixture
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 1
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 2
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM audit_log')" = 2
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM audit_log')" = 4
       - name: Server logs on failure
         if: failure()
         run: |
