@@ -387,7 +387,7 @@
     "method": "GET",
     "path": "/code/search",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

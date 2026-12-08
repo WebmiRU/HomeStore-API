@@ -81,3 +81,5 @@ Correction: mixed ordinary balances 10→5 and 10→13 then reversal restores bo
 Correction/reversal CI 48184790923: live reverse returned 201 from reference, test incorrectly expected 200, subsequent fixture cleanup skipped. Corrected Go status and test; native portable 48184790579 succeeded. Recheck pending.
 
 Contents: nested deleted branch, preview cap and counts, full direct list, owner/view/edit permissions SQLite; live empty warehouse/store trees and item list. Nonempty live tree and image fixtures pending.
+
+Exact code: SQLite collision priority, UUID equivalence, blank label link, foreign code denied; live blank/orphan/not-found/length and collision order. Correction HTTP 201 fixed after CI 48190206447. New CI pending.

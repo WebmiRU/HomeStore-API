@@ -140,7 +140,7 @@ func TestLiveParity(t *testing.T){
 			operation:=op.json.(map[string]any)["operation"].(map[string]any);oid:=operation["id"].(json.Number).String();rid:=operation["rows"].([]any)[0].(map[string]any)["id"].(json.Number).String()
 			reverse:=callBody(t,client,e.base,"POST","/stock-operation/"+oid+"/reverse",e.token,`{"rows":[{"row_id":`+rid+`,"quantity":1}]}`,"ru");if reverse.status!=201{t.Fatal(reverse.status,reverse.json)}
 			remaining=call(t,client,e.base,"GET","/item/"+id,e.token);if remaining.status!=200||remaining.json.(map[string]any)["data"].(map[string]any)["payload"].(map[string]any)["quantity"]!=json.Number("4"){t.Fatal(remaining.status,remaining.json)}
-			correct:=callBody(t,client,e.base,"POST","/operation/correction",e.token,`{"payload":[{"item_id":`+id+`,"quantity":7}]}`,"ru");if correct.status!=200{t.Fatal(correct.status,correct.json)}
+			correct:=callBody(t,client,e.base,"POST","/operation/correction",e.token,`{"payload":[{"item_id":`+id+`,"quantity":7}]}`,"ru");if correct.status!=201{t.Fatal(correct.status,correct.json)}
 			remaining=call(t,client,e.base,"GET","/item/"+id,e.token);if remaining.status!=200||remaining.json.(map[string]any)["data"].(map[string]any)["payload"].(map[string]any)["quantity"]!=json.Number("7"){t.Fatal(remaining.status,remaining.json)}
 			if c:=call(t,client,e.base,"DELETE","/item/"+id,e.token);c.status!=204{t.Fatal(c.status,c.json)}
 			if c:=call(t,client,e.base,"GET","/item/"+id,e.token);c.status!=404{t.Fatal(c.status,c.json)}
@@ -163,6 +163,11 @@ func TestLiveParity(t *testing.T){
 		check("GET","/item/11",tokenOld,tokenNew,404)
 	})
 	t.Run("codes",func(t *testing.T){
+		check("GET","/code/search?q=short",tokenOld,tokenNew,400)
+		check("GET","/code/search?q=foreign-orphan",tokenOld,tokenNew,404)
+		check("GET","/code/search?q=fixture-orphan",tokenOld,tokenNew,200)
+		check("GET","/code/search?q=blank-fixture-001",tokenOld,tokenNew,200)
+		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{a:=call(t,client,e.base,"GET","/code/search?q=fixture-duplicate",e.token);if a.status!=200{t.Fatal(a.status,a.json)};m:=a.json.(map[string]any);if m["ambiguous"]!=true||len(m["matches"].([]any))!=2||m["matches"].([]any)[0].(map[string]any)["payload"].(map[string]any)["id"]!=json.Number("10"){t.Fatal(m)}}
 		check("GET","/code/orphans",tokenOld,tokenNew,200)
 		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{
 			req,err:=http.NewRequest("GET",strings.TrimRight(e.base,"/")+"/code",nil);if err!=nil{t.Fatal(err)}

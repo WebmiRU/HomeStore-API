@@ -68,3 +68,5 @@ Selective reverse added; next correction, stock exact lookup and contents. Incom
 Correction implemented; all three movement mutation routes now in code. Next exact code lookup, contents, search, labels/images and remaining reporting. Verify new CI, expand concurrency and mixed partial tests.
 
 Contents API implemented; next code search incl. free labels and collision ordering, then search and image pipeline.
+
+Exact code search and label schema v13 added; next full label preset/list CRUD and PDF, general search and images. Code label-list FK still deferred; do not silently drop old codes on migration.

@@ -24,4 +24,5 @@ type CodeRepository interface{
 	OrphanCodes(context.Context,int64,time.Time)(OrphanCodeSummary,error)
 	DeleteOrphanCodes(context.Context,int64,int,time.Time)(int64,error)
 	CodeConflicts(context.Context,int64,int64,int64)([]CodeConflict,int64,error)
+	SearchCode(context.Context,int64,string)(map[string]any,error)
 }

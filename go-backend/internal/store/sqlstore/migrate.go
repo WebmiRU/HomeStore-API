@@ -16,7 +16,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>12{return errors.New("database schema is newer than this binary")}
+	if version>13{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -146,6 +146,23 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 			"CREATE INDEX stock_operation_item_source_idx ON stock_operation_item(source_row_id)",
 		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (12)");err!=nil{return err}
+		version=12
+	}
+	if version==12{
+		for _,q:=range []string{
+			"CREATE TABLE font(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE,key TEXT NOT NULL UNIQUE,created_at TIMESTAMP,updated_at TIMESTAMP)",
+			"CREATE TABLE label_preset(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER REFERENCES \"user\"(id) ON DELETE SET NULL,title TEXT NOT NULL,is_system BOOLEAN NOT NULL DEFAULT 0,page_width REAL NOT NULL DEFAULT 210,page_height REAL NOT NULL DEFAULT 297,page_margin_top REAL NOT NULL DEFAULT 10,page_margin_right REAL NOT NULL DEFAULT 10,page_margin_bottom REAL NOT NULL DEFAULT 10,page_margin_left REAL NOT NULL DEFAULT 10,cell_width REAL NOT NULL DEFAULT 78,cell_height REAL NOT NULL DEFAULT 23,cell_pad_top REAL NOT NULL DEFAULT 3,cell_pad_right REAL NOT NULL DEFAULT 5,cell_pad_bottom REAL NOT NULL DEFAULT 5,cell_pad_left REAL NOT NULL DEFAULT 5,barcode_position TEXT NOT NULL DEFAULT 'left',barcode_text_gap REAL NOT NULL DEFAULT 2,barcode_size REAL NOT NULL DEFAULT 13,show_text BOOLEAN NOT NULL DEFAULT 1,font_id INTEGER REFERENCES font(id) ON DELETE SET NULL,font_size_min REAL NOT NULL DEFAULT 5,font_size_max REAL NOT NULL DEFAULT 24,font_size_step REAL NOT NULL DEFAULT 0.5,line_height_factor REAL NOT NULL DEFAULT 1.25,created_at TIMESTAMP,updated_at TIMESTAMP,deleted_at TIMESTAMP)",
+			"CREATE UNIQUE INDEX label_preset_system_title_unique ON label_preset(title) WHERE is_system=1",
+			"CREATE UNIQUE INDEX label_preset_user_title_unique ON label_preset(user_id,title) WHERE deleted_at IS NULL AND user_id IS NOT NULL",
+			"CREATE TABLE label_list(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER REFERENCES \"user\"(id) ON DELETE SET NULL,title TEXT NOT NULL,label_preset_id INTEGER REFERENCES label_preset(id) ON DELETE SET NULL,print_all_codes BOOLEAN NOT NULL DEFAULT 0,created_at TIMESTAMP,updated_at TIMESTAMP,deleted_at TIMESTAMP)",
+			"CREATE UNIQUE INDEX label_list_user_title_unique ON label_list(user_id,title) WHERE deleted_at IS NULL",
+			"CREATE TABLE label_list_m2m_item(id INTEGER PRIMARY KEY AUTOINCREMENT,label_list_id INTEGER NOT NULL REFERENCES label_list(id) ON DELETE CASCADE,item_id INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,created_at TIMESTAMP,updated_at TIMESTAMP,UNIQUE(label_list_id,item_id))",
+			"CREATE TABLE label_list_m2m_store(id INTEGER PRIMARY KEY AUTOINCREMENT,label_list_id INTEGER NOT NULL REFERENCES label_list(id) ON DELETE CASCADE,store_id INTEGER NOT NULL REFERENCES store(id) ON DELETE CASCADE,created_at TIMESTAMP,updated_at TIMESTAMP,UNIQUE(label_list_id,store_id))",
+			"CREATE TABLE image_m2m_label_preset(id INTEGER PRIMARY KEY AUTOINCREMENT,label_preset_id INTEGER NOT NULL REFERENCES label_preset(id) ON DELETE CASCADE,image_id INTEGER NOT NULL REFERENCES image(id) ON DELETE CASCADE,created_at TIMESTAMP,updated_at TIMESTAMP,UNIQUE(label_preset_id,image_id))",
+			"ALTER TABLE audit_log ADD COLUMN label_list_id INTEGER REFERENCES label_list(id) ON DELETE SET NULL",
+			"ALTER TABLE audit_log ADD COLUMN label_preset_id INTEGER REFERENCES label_preset(id) ON DELETE SET NULL",
+		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (13)");err!=nil{return err}
 	}
 	return tx.Commit()
 }

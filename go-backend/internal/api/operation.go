@@ -104,6 +104,6 @@ func correctionHandler(repo store.Repository)http.HandlerFunc{
 		}
 		out,err:=s.CorrectStock(r.Context(),actor,comment,input,clientIP(r),r.UserAgent())
 		if err!=nil{var v *store.OperationValidation;switch{case errors.Is(err,store.ErrNotFound):jsonResponse(w,404,map[string]string{"message":"Not Found"});case errors.Is(err,store.ErrForbidden):jsonResponse(w,403,map[string]string{"message":"Forbidden"});case errors.As(err,&v)||errors.Is(err,store.ErrCodedReplenishment)||errors.Is(err,store.ErrInvalidQuantity):dictionaryValidation(w,"payload",err.Error());default:internalError(w,err)};return}
-		jsonResponse(w,200,map[string]any{"data":out})
+		jsonResponse(w,201,map[string]any{"data":out})
 	}
 }

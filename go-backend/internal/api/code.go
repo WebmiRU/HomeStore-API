@@ -4,6 +4,7 @@ import(
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"github.com/google/uuid"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
@@ -43,5 +44,16 @@ func codeConflictsHandler(repo store.Repository)http.HandlerFunc{
 		list,total,err:=s.CodeConflicts(r.Context(),actor,perPage,(page-1)*perPage);if err!=nil{internalError(w,err);return}
 		last:=max((total+perPage-1)/perPage,1)
 		jsonResponse(w,200,map[string]any{"data":list,"meta":map[string]int64{"current_page":page,"per_page":perPage,"total":total,"last_page":last}})
+	}
+}
+
+func codeSearchHandler(repo store.Repository)http.HandlerFunc{
+	return func(w http.ResponseWriter,r *http.Request){
+		s,ok:=repo.(store.CodeRepository);if !ok{internalError(w,errors.New("code repository unavailable"));return}
+		code:=strings.TrimSpace(r.URL.Query().Get("q"));if len(code)<8||len(code)>256{jsonResponse(w,400,map[string]string{"error":"Invalid code length"});return}
+		actor:=r.Context().Value(ownerKey{}).(int64)
+		out,err:=s.SearchCode(r.Context(),actor,code)
+		if errors.Is(err,store.ErrNotFound){jsonResponse(w,404,map[string]string{"error":"Not found"});return}
+		if err!=nil{internalError(w,err);return};jsonResponse(w,200,out)
 	}
 }

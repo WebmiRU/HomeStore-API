@@ -4,11 +4,11 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 88 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse, access, vendor (без logo), category.
+- 138 API route/method пар, 135 защищённых. 89 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse, access, vendor (без logo), category.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
-- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v12 покрывают auth, справочники, пользователей, склады, доступ, поставщиков, категории, базовые таблицы store/item и аудит. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
+- Общие репозитории и два SQL-драйвера. SQLite миграции v1-v13 покрывают auth, справочники, пользователей, склады, доступ, поставщиков, категории, базовые таблицы store/item и аудит. Полная схема ещё не готова. PostgreSQL использует Laravel-схему.
 - go:embed SPA, раздельные маршруты /api и /image, экспериментальная сборка Windows/Linux без CGO с Nuxt frontend; npm только при сборке.
 
 ## Проверки и известные проблемы
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 50 маршрутов не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 49 маршрутов не перенесены.
 
 ## Следующие задачи
 
@@ -82,3 +82,5 @@ Correction API: actual ordinary/partial quantities, shared signed batch calculat
 CI 48184790923: unit/repository tests passed, live parity failed on reverse HTTP status (Laravel 201, Go 200), causing fixture cleanup to be skipped and subsequent list total mismatch. Corrected response and test to 201. Portable CI 48184790579 passed. Recheck pending.
 
 Contents tree and direct items (3 routes): scoped recursive CTE, cycle protection, retained deleted descendants, first images batched, 20-item preview, hidden/direct/subtree counts, full direct items, view permission for store and legacy edit for warehouse. SQLite test nested deleted branch, 23+1 items, permissions; live empty trees. CI pending. Performance on very large trees not yet measured.
+
+Exact code search added: UUID variants, accessible active store priority, item collisions (owner, latest non-reversed replenishment, code id), free owned code with optional label set. SQLite v13 label tables/font/pivots/audit foundation; code label FK deferred until table rebuild (existing tests deliberately use placeholder IDs). Label CRUD/PDF still pending. CI 48190206447 found correction status also 201 in Laravel, fixed Go and tests. New CI pending.
