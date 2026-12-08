@@ -465,13 +465,13 @@
     "method": "GET",
     "path": "/store/{model}/contents",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/store/{model}/contents/items",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
@@ -795,7 +795,7 @@
     "method": "GET",
     "path": "/warehouse/{model}/contents",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

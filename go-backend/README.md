@@ -15,7 +15,7 @@ SQLite and PostgreSQL must provide the same core functionality. Differences in a
 ## Implemented slice
 
 - All 138 Laravel API route/method pairs inventoried in `internal/api/routes.json`.
-- 85 of 138 routes currently implemented in code; consult the manifest and STATUS.md for exact coverage and CI evidence. The inventory and file operations are not ready.
+- 88 of 138 routes currently implemented in code; consult the manifest and STATUS.md for exact coverage and CI evidence. The inventory and file operations are not ready.
 - Bearer authentication reads the legacy token schema and updates usage metadata. Deleted owners are denied explicitly. Login/logout and transactional authentication audit now implemented; user CRUD (except avatar) implemented; full audit and file serving still pending.
 - Shared repository contract and database/sql implementations using pgx (PostgreSQL) and modernc (SQLite without CGO).
 - Other routes explicitly return 501 after authentication; no mock success. The release gate must fail until all routes have been migrated. No frontend or installer change yet.

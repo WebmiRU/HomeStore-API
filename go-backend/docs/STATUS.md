@@ -4,7 +4,7 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 85 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
+- 138 API route/method пар, 135 защищённых. 88 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse, access, vendor (без logo), category.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 53 маршрута не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 50 маршрутов не перенесены.
 
 ## Следующие задачи
 
@@ -80,3 +80,5 @@ Selective operation reversal implemented: inverse delta against current stock, o
 Correction API: actual ordinary/partial quantities, shared signed batch calculation, mixed signs supported in one journal entry with predominant direction as legacy, reversal chooses each row's actual inverse direction (intentional fix to legacy mixed-correction reversal). Per-row audit uses actual direction. Reject duplicate items/properties, coded manual quantity, and impossible final representations. SQLite mixed correction/reversal test and live ordinary correction. New CI pending.
 
 CI 48184790923: unit/repository tests passed, live parity failed on reverse HTTP status (Laravel 201, Go 200), causing fixture cleanup to be skipped and subsequent list total mismatch. Corrected response and test to 201. Portable CI 48184790579 passed. Recheck pending.
+
+Contents tree and direct items (3 routes): scoped recursive CTE, cycle protection, retained deleted descendants, first images batched, 20-item preview, hidden/direct/subtree counts, full direct items, view permission for store and legacy edit for warehouse. SQLite test nested deleted branch, 23+1 items, permissions; live empty trees. CI pending. Performance on very large trees not yet measured.

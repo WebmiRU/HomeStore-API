@@ -94,6 +94,7 @@ func TestLiveParity(t *testing.T){
 			m:=a.json.(map[string]any)["data"].(map[string]any);id:=m["id"].(json.Number).String()
 			if m["is_owner"]!=true||m["can_create"]!=true{t.Fatal(m)}
 			path:="/warehouse/"+id
+			tree:=call(t,client,e.base,"GET",path+"/contents",e.token);if tree.status!=200||tree.json.(map[string]any)["data"].(map[string]any)["kind"]!="warehouse"{t.Fatal(tree.status,tree.json)}
 			b:=callBody(t,client,e.base,"POST","/access",e.token,`{"warehouse_id":`+id+`,"user_id":2,"rights":["edit"]}`,"ru")
 			if b.status!=201{t.Fatal(b.status,b.json)}
 			g:=b.json.(map[string]any)["data"].(map[string]any);gid:=g["id"].(json.Number).String()
@@ -186,6 +187,8 @@ func TestLiveParity(t *testing.T){
 			if a.status!=201{t.Fatal(a.status,a.json)}
 			m:=a.json.(map[string]any)["data"].(map[string]any);id:=m["id"].(json.Number).String()
 			if m["code"]!="store-fixture-code"||m["is_owner"]!=true||m["can_edit"]!=true{t.Fatal(m)}
+			cTree:=call(t,client,e.base,"GET","/store/"+id+"/contents",e.token);if cTree.status!=200||cTree.json.(map[string]any)["data"].(map[string]any)["items_total"]!=json.Number("0"){t.Fatal(cTree.status,cTree.json)}
+			cItems:=call(t,client,e.base,"GET","/store/"+id+"/contents/items",e.token);if cItems.status!=200||len(cItems.json.(map[string]any)["data"].([]any))!=0{t.Fatal(cItems.status,cItems.json)}
 			b:=callBody(t,client,e.base,"PUT","/store/"+id,e.token,`{"title":"Test cabinet","code":null}`,"ru")
 			if b.status!=200||b.json.(map[string]any)["data"].(map[string]any)["code"]!=nil{t.Fatal(b.status,b.json)}
 			c:=call(t,client,e.base,"GET","/store/"+id,e.token);if c.status!=200||c.json.(map[string]any)["data"].(map[string]any)["title"]!="Test cabinet"{t.Fatal(c.status,c.json)}

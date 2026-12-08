@@ -79,3 +79,5 @@ Reversal: SQLite current balance rather than old snapshot, incremental partial r
 Correction: mixed ordinary balances 10→5 and 10→13 then reversal restores both to 10, not the legacy global sign; live ordinary correction. Signed partial batches supported; mixed partial and full reversal live tests pending.
 
 Correction/reversal CI 48184790923: live reverse returned 201 from reference, test incorrectly expected 200, subsequent fixture cleanup skipped. Corrected Go status and test; native portable 48184790579 succeeded. Recheck pending.
+
+Contents: nested deleted branch, preview cap and counts, full direct list, owner/view/edit permissions SQLite; live empty warehouse/store trees and item list. Nonempty live tree and image fixtures pending.

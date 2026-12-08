@@ -82,6 +82,8 @@ func New(repo store.Repository) http.Handler {
 			h=reverseOperationHandler(repo)
 		case "POST /operation/correction":
 			h=correctionHandler(repo)
+		case "GET /store/{model}/contents", "GET /store/{model}/contents/items", "GET /warehouse/{model}/contents":
+			h=contentsHandler(repo,route.Path)
 		case "POST /operation":
 			h=operationHandler(repo)
 		case "GET /option", "PUT /option":

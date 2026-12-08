@@ -66,3 +66,5 @@ POST /operation added, stock and audit transactional. Next reverse selected rows
 Selective reverse added; next correction, stock exact lookup and contents. Incompatible code restoration returns error rather than creates phantom stock. Keep tracking parity gaps in STATUS.
 
 Correction implemented; all three movement mutation routes now in code. Next exact code lookup, contents, search, labels/images and remaining reporting. Verify new CI, expand concurrency and mixed partial tests.
+
+Contents API implemented; next code search incl. free labels and collision ordering, then search and image pipeline.
