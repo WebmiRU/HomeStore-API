@@ -52,3 +52,5 @@ Category CRUD и база store/item добавлены, SQLite v9. Category pro
 Store CRUD added (6 routes). Next: item CRUD with typed values/codes and partial settings; then storage contents tree and exact code/search API. SQLite code label-list FK to be added with label schema.
 
 Code UUID/orphan summary and deletion/conflicts implemented. Exact code search requires item/stock/label resource parity; orphan preview requires PDF. Item properties normalization and transactional replacement prepared, next initial stock and partial logic before item mutations.
+
+Item read routes added, SQLite v11 (partial settings/remainders, image pivot). Next transaction journal, initial quantity, coded quantity, item mutations and stock operations. Expand live fixtures for full item resource parity.

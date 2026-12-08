@@ -110,6 +110,22 @@ func TestLiveParity(t *testing.T){
 		}
 		check("GET","/warehouse/all",tokenOld,tokenNew,200)
 	})
+	t.Run("item-reads",func(t *testing.T){
+		for _,path:=range []string{"/item","/item?category_id=10","/item/10","/item/12"}{
+			a:=call(t,client,old,"GET",path,tokenOld);b:=call(t,client,new,"GET",path,tokenNew)
+			if a.status!=200||b.status!=200{t.Fatal(path,a.status,a.json,b.status,b.json)}
+			if strings.Contains(path,"/item/"){
+				// Compare stable payload, rights, codes and related catalog fields.
+				// Typed value fixture columns and ancillary metadata still need full schema parity.
+				am:=a.json.(map[string]any)["data"].(map[string]any);bm:=b.json.(map[string]any)["data"].(map[string]any)
+				for _,key:=range []string{"type","rights","is_owner","can_edit","can_delete","code","codes","payload","category","vendor","images","partial"}{if !reflect.DeepEqual(am[key],bm[key]){t.Errorf("%s %s: %v vs %v",path,key,am[key],bm[key])}}
+			}else{
+				am:=a.json.(map[string]any);bm:=b.json.(map[string]any)
+				for _,k:=range []string{"total","per_page","current_page"}{if !reflect.DeepEqual(am["meta"].(map[string]any)[k],bm["meta"].(map[string]any)[k]){t.Errorf("%s meta %s differs",path,k)}}
+			}
+		}
+		check("GET","/item/11",tokenOld,tokenNew,404)
+	})
 	t.Run("codes",func(t *testing.T){
 		check("GET","/code/orphans",tokenOld,tokenNew,200)
 		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{

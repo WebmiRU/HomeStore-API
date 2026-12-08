@@ -72,6 +72,8 @@ func New(repo store.Repository) http.Handler {
 			h=orphanCodesHandler(repo)
 		case "GET /code/conflicts":
 			h=codeConflictsHandler(repo)
+		case "GET /item", "GET /item/{model}":
+			h=itemReadHandler(repo)
 		case "GET /option", "PUT /option":
 			h=optionsHandler(repo)
 		case "GET /unit/all":

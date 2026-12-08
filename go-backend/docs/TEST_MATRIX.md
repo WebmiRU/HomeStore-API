@@ -59,3 +59,5 @@ Item property domain: pure normalization/typed values and SQLite transactional r
 CI 48171655117 + 48171655435 successful: store CRUD, both DB parity and native builds. Codes: SQLite orphan age and delete safety, label/foreign/attached preservation, visible shared conflicts, dedup and pagination; live UUID shape, orphan responses, conflict data/group total. New CI pending.
 
 Partial domain: 2×1000 → spend 1100 → spend 900 → replenish 1100; repeated 0.1 without drift; 40001/10000→5; multi reasons; overdraw and unrepresentable state reject; norm keep/recalculate. Pending CI and live stock persistence tests.
+
+Item read: SQLite fixture with two pieces, remaining 800/1000, total 1800, code ordering, typed value, category descendant filter, foreign item exclusion; live selected stable detail fields and list metadata. No claim of full JSON parity yet. CI pending.

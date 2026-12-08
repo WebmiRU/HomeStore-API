@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -69,21 +70,24 @@ func unitValidation(w http.ResponseWriter,errors map[string][]string){
 	jsonResponse(w,422,map[string]any{"message":message,"errors":errors})
 }
 func paginateUnits[T any](w http.ResponseWriter,r *http.Request,data []T,page,total int64){
-	last:=max(int64(1),(total+14)/15)
+	paginate(w,r,data,page,total,15)
+}
+func paginate[T any](w http.ResponseWriter,r *http.Request,data []T,page,total,perPage int64){
+	last:=max(int64(1),(total+perPage-1)/perPage)
 	scheme:="http";if r.TLS!=nil{scheme="https"}
 	base:=scheme+"://"+r.Host+r.URL.Path
 	url:=func(n int64)string{return base+"?page="+strconv.FormatInt(n,10)}
 	var prev,next,from,to any
 	if page>1{prev=url(page-1)};if page<last{next=url(page+1)}
-	if len(data)>0{from=(page-1)*15+1;to=(page-1)*15+int64(len(data))}
+	if len(data)>0{from=(page-1)*perPage+1;to=(page-1)*perPage+int64(len(data))}
 	link:=func(u any,label string,active bool)map[string]any{return map[string]any{"url":u,"label":label,"active":active}}
 	links:=[]map[string]any{link(prev,"&laquo; Previous",false)}
 	// Laravel's window shows all pages for small lists and a bounded window
 	// for large ones. Exact large-window compatibility has its own pending test.
 	if last<=12{for i:=int64(1);i<=last;i++{links=append(links,link(url(i),strconv.FormatInt(i,10),i==page))}}else{
 		var previous int64
-		for i:=int64(1);i<=last;i++{if i>2&&i<last-1&&(i<page-3||i>page+3){continue};if previous!=0&&i>previous+1{links=append(links,link(nil,"...",false))};links=append(links,link(url(i),strconv.FormatInt(i,10),i==page));previous=i}
+		indices:=map[int64]bool{1:true,2:true,last-1:true,last:true};for i:=max(int64(1),page-3);i<=min(last,page+3);i++{indices[i]=true};ordered:=make([]int64,0,len(indices));for i:=range indices{if i>=1&&i<=last{ordered=append(ordered,i)}};slices.Sort(ordered);for _,i:=range ordered{if previous!=0&&i>previous+1{links=append(links,link(nil,"...",false))};links=append(links,link(url(i),strconv.FormatInt(i,10),i==page));previous=i}
 	}
 	links=append(links,link(next,"Next &raquo;",false))
-	jsonResponse(w,200,map[string]any{"data":data,"links":map[string]any{"first":url(1),"last":url(last),"prev":prev,"next":next},"meta":map[string]any{"current_page":page,"from":from,"last_page":last,"links":links,"path":base,"per_page":15,"to":to,"total":total}})
+	jsonResponse(w,200,map[string]any{"data":data,"links":map[string]any{"first":url(1),"last":url(last),"prev":prev,"next":next},"meta":map[string]any{"current_page":page,"from":from,"last_page":last,"links":links,"path":base,"per_page":perPage,"to":to,"total":total}})
 }
