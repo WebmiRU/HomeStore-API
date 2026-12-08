@@ -381,7 +381,7 @@
     "method": "GET",
     "path": "/code",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
@@ -393,13 +393,13 @@
     "method": "GET",
     "path": "/code/orphans",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/code/conflicts",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
@@ -411,7 +411,7 @@
     "method": "DELETE",
     "path": "/code/orphans",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",

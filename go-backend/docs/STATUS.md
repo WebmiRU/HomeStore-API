@@ -4,7 +4,7 @@
 
 ## Реализовано в коде (не равно проверенному паритету)
 
-- 138 API route/method пар, 135 защищённых. 69 обработчиков вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
+- 138 API route/method пар, 135 защищённых. 73 обработчика вместо 501: health, login/logout, unit, option, property-group, dictionary/values, property, user (без avatar), warehouse (без contents), access, vendor (без logo), category.
 - Bearer middleware, bcrypt, выдача/отзыв токена, ограничение 10 запросов в минуту, транзакционный аудит auth.
 - Единицы измерения: CRUD, owner scope, soft delete, уникальность активных названий, счётчик свойств, аудит.
 - Настройки: дефолты, частичное обновление, нормализация списка меню, изоляция владельцев, аудит изменившихся ключей.
@@ -20,7 +20,7 @@
 - Тесты: манифест, анонимный доступ, auth, rollback SQLite, unit lifecycle, option defaults/merge/owner/audit, SPA routing. Live сравнение Laravel/PG против Go/PG и Go/SQLite использует ограниченные fixtures.
 - Оставшиеся проверки: точный текст ошибок (включая EN), большие окна пагинации, состояния и payload аудит на всех БД, офлайн frontend smoke test. Паритет не подтверждён для нового кода.
 - Login rate limiter пока в памяти одного процесса. Файловая выдача не перенесена. Полноценные PG-миграции Go, импорт существующих данных, создание первого пользователя и права доступа остаются.
-- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 69 маршрутов не перенесены.
+- Не использовать экспериментальную версию на рабочих данных. Release gate ещё не пропускает сборку релиза: 65 маршрутов не перенесены.
 
 ## Следующие задачи
 
@@ -56,3 +56,5 @@ Category properties: полный GET /category/{model}/properties, рекурс
 Store CRUD (6 routes, without contents): hierarchy, warehouse rights, parent-chain resource, UUIDv7/custom code creation and unbinding, existing image attachments and audit. SQLite v10 adds code and image_m2m_store; label_list FK is deferred until label schema exists. Intentional safeguards: no cycles or simultaneous parent/warehouse, destination create rights, edit rights for moved descendants, update all descendant root IDs, reject any visible store/item code conflict. This is stronger than legacy, documented in ADR-009. Store/item contents and complete code API remain. Tests authored, CI not yet verified.
 
 Item properties domain preparation: validated original values, canonical duplicate detection, typed read conversion, scoped SQL lookup and transactional replacement. Tests include rollback, foreign properties, NBSP, decimal commas, numeric bounds, booleans and dictionaries. No item routes marked implemented yet: creation/update must include initial stock, coded quantities and partial writeoff rules in the same transaction. SQLite uses Go typed conversion from original values; SQL filtering/index implementation for these values is still pending. Deliberate validation tightening: reject overlong integers (PG typed column permits 18 digits) and nonfinite numbers instead of silently storing an unreadable value. CI pending.
+
+CI 48171655117 / 48171655435: store CRUD and previous slices successful, including native builds. Added UUIDv7 code generation, orphan age summary/cleanup, code conflict listing and pagination (4 routes). Cleanup never touches bound codes or label-list codes. Conflicts count visible active distinct items and actual code groups (intentional fix to legacy grouped count/invisible rows). Preview PDF and full exact code search remain pending. New CI not yet verified.

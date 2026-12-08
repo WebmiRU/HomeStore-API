@@ -55,3 +55,5 @@ Category properties: SQLite descendant traversal, deduplication, cross-owner rej
 Store: SQLite UUIDv7, explicit code, duplicate visible conflict and rollback, nested rights, forbidden destination/cycle, root propagation, stale grant rejection, unbind, soft delete preserves items; live standalone CRUD/code. Native build and real PG schema tests remain pending for this slice.
 
 Item property domain: pure normalization/typed values and SQLite transactional replacement with rollback; no public item route yet. Exact extreme float formatting and PG generated-column equivalence need further tests. CI pending.
+
+CI 48171655117 + 48171655435 successful: store CRUD, both DB parity and native builds. Codes: SQLite orphan age and delete safety, label/foreign/attached preservation, visible shared conflicts, dedup and pagination; live UUID shape, orphan responses, conflict data/group total. New CI pending.

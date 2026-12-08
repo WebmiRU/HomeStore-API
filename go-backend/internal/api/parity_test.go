@@ -110,6 +110,24 @@ func TestLiveParity(t *testing.T){
 		}
 		check("GET","/warehouse/all",tokenOld,tokenNew,200)
 	})
+	t.Run("codes",func(t *testing.T){
+		check("GET","/code/orphans",tokenOld,tokenNew,200)
+		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{
+			req,err:=http.NewRequest("GET",strings.TrimRight(e.base,"/")+"/code",nil);if err!=nil{t.Fatal(err)}
+			req.Header.Set("Authorization","Bearer "+e.token)
+			res,err:=client.Do(req);if err!=nil{t.Fatal(err)}
+			body,err:=io.ReadAll(res.Body);res.Body.Close()
+			if err!=nil||res.StatusCode!=200||!regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").MatchString(string(body)){t.Fatal(res.StatusCode,string(body),err)}
+		}
+		a:=call(t,client,old,"GET","/code/conflicts",tokenOld);b:=call(t,client,new,"GET","/code/conflicts",tokenNew)
+		if a.status!=200||b.status!=200{t.Fatal(a.status,b.status)}
+		am,bm:=a.json.(map[string]any),b.json.(map[string]any)
+		if !reflect.DeepEqual(am["data"],bm["data"]){t.Fatal(am,bm)}
+		// Count groups, not rows in the first group (legacy grouped count).
+		if bm["meta"].(map[string]any)["total"]!=json.Number("1"){t.Fatal(bm)}
+		check("DELETE","/code/orphans?older_than_days=365",tokenOld,tokenNew,200)
+		check("GET","/code/orphans",tokenOld,tokenNew,200)
+	})
 	t.Run("storage",func(t *testing.T){
 		check("GET","/store/all",tokenOld,tokenNew,200)
 		for _,e:=range []struct{base,token string}{{old,tokenOld},{new,tokenNew}}{

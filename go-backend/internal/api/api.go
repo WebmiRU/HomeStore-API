@@ -66,6 +66,12 @@ func New(repo store.Repository) http.Handler {
 			h=categoryHandler(repo,route.Path=="/category/all")
 		case "GET /store", "GET /store/all", "GET /store/{model}", "POST /store", "PUT /store/{model}", "DELETE /store/{model}":
 			h=storageHandler(repo,route.Path=="/store/all")
+		case "GET /code":
+			h=codeUUIDHandler
+		case "GET /code/orphans", "DELETE /code/orphans":
+			h=orphanCodesHandler(repo)
+		case "GET /code/conflicts":
+			h=codeConflictsHandler(repo)
 		case "GET /option", "PUT /option":
 			h=optionsHandler(repo)
 		case "GET /unit/all":

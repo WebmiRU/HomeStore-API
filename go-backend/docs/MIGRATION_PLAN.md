@@ -50,3 +50,5 @@ Vendor CRUD перенесён, SQLite v8; операции с логотипа�
 Category CRUD и база store/item добавлены, SQLite v9. Category properties будет реализован вместе с item properties. Далее полноценный store и item CRUD, коды, вложенность и складские операции.
 
 Store CRUD added (6 routes). Next: item CRUD with typed values/codes and partial settings; then storage contents tree and exact code/search API. SQLite code label-list FK to be added with label schema.
+
+Code UUID/orphan summary and deletion/conflicts implemented. Exact code search requires item/stock/label resource parity; orphan preview requires PDF. Item properties normalization and transactional replacement prepared, next initial stock and partial logic before item mutations.

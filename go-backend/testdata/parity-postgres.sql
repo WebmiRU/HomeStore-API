@@ -60,4 +60,7 @@ INSERT INTO property (id,user_id,unit_id,deleted_at,title,type) VALUES
 INSERT INTO category(id,user_id,title,parent_id) VALUES(10,1,'Fixture root',NULL),(11,1,'Fixture child',10);
 INSERT INTO item(id,user_id,title,category_id) VALUES(10,1,'Fixture item',11),(11,2,'Hidden item',10);
 INSERT INTO item_property(item_id,property_id,value,sort) VALUES(10,1,'1.5',0),(10,1,'2.5',1),(11,2,'5',0),(10,3,'7',0);
+INSERT INTO item(id,user_id,title) VALUES(12,1,'Second fixture item');
+INSERT INTO code(id,code,user_id,item_id,created_at) VALUES(1001,'fixture-duplicate',1,10,'2025-01-01 00:00:00'),(1002,'fixture-duplicate',1,12,'2025-01-01 00:00:00');
+INSERT INTO code(id,code,user_id,created_at) VALUES(1003,'fixture-orphan',1,'2020-01-01 00:00:00'),(1004,'foreign-orphan',2,'2020-01-01 00:00:00');
 COMMIT;
