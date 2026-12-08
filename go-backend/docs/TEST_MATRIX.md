@@ -77,3 +77,5 @@ CI 48175831437 + 48175831298 passed item update and portable. Operation: SQLite 
 Reversal: SQLite current balance rather than old snapshot, incremental partial returns and cap, final released code restored; live ordinary selective reverse. Pending combined partial/coded collision/concurrency full coverage. CI pending.
 
 Correction: mixed ordinary balances 10→5 and 10→13 then reversal restores both to 10, not the legacy global sign; live ordinary correction. Signed partial batches supported; mixed partial and full reversal live tests pending.
+
+Correction/reversal CI 48184790923: live reverse returned 201 from reference, test incorrectly expected 200, subsequent fixture cleanup skipped. Corrected Go status and test; native portable 48184790579 succeeded. Recheck pending.

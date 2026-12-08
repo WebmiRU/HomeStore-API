@@ -74,7 +74,7 @@ func reverseOperationHandler(repo store.Repository)http.HandlerFunc{
 		}
 		out,err:=s.ReverseOperation(r.Context(),actor,id,comment,rows)
 		if err!=nil{var v *store.OperationValidation;switch{case errors.Is(err,store.ErrNotFound):jsonResponse(w,404,map[string]string{"message":"No query results for model [App\\Models\\StockOperation] "+r.PathValue("model")});case errors.Is(err,store.ErrForbidden):jsonResponse(w,403,map[string]string{"message":"Forbidden"});case errors.As(err,&v):dictionaryValidation(w,"operation",err.Error());default:internalError(w,err)};return}
-		jsonResponse(w,200,map[string]any{"data":out})
+		jsonResponse(w,201,map[string]any{"data":out})
 	}
 }
 

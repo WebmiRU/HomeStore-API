@@ -137,7 +137,7 @@ func TestLiveParity(t *testing.T){
 			if op.status!=200{t.Fatal(op.status,op.json)}
 			remaining:=call(t,client,e.base,"GET","/item/"+id,e.token);if remaining.status!=200||remaining.json.(map[string]any)["data"].(map[string]any)["payload"].(map[string]any)["quantity"]!=json.Number("3"){t.Fatal(remaining.status,remaining.json)}
 			operation:=op.json.(map[string]any)["operation"].(map[string]any);oid:=operation["id"].(json.Number).String();rid:=operation["rows"].([]any)[0].(map[string]any)["id"].(json.Number).String()
-			reverse:=callBody(t,client,e.base,"POST","/stock-operation/"+oid+"/reverse",e.token,`{"rows":[{"row_id":`+rid+`,"quantity":1}]}`,"ru");if reverse.status!=200{t.Fatal(reverse.status,reverse.json)}
+			reverse:=callBody(t,client,e.base,"POST","/stock-operation/"+oid+"/reverse",e.token,`{"rows":[{"row_id":`+rid+`,"quantity":1}]}`,"ru");if reverse.status!=201{t.Fatal(reverse.status,reverse.json)}
 			remaining=call(t,client,e.base,"GET","/item/"+id,e.token);if remaining.status!=200||remaining.json.(map[string]any)["data"].(map[string]any)["payload"].(map[string]any)["quantity"]!=json.Number("4"){t.Fatal(remaining.status,remaining.json)}
 			correct:=callBody(t,client,e.base,"POST","/operation/correction",e.token,`{"payload":[{"item_id":`+id+`,"quantity":7}]}`,"ru");if correct.status!=200{t.Fatal(correct.status,correct.json)}
 			remaining=call(t,client,e.base,"GET","/item/"+id,e.token);if remaining.status!=200||remaining.json.(map[string]any)["data"].(map[string]any)["payload"].(map[string]any)["quantity"]!=json.Number("7"){t.Fatal(remaining.status,remaining.json)}
