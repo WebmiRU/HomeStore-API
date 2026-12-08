@@ -40,6 +40,37 @@ func TestLiveParity(t *testing.T){
 	if secondOld,secondNew:=os.Getenv("HOMESTORE_LARAVEL_TOKEN_2"),os.Getenv("HOMESTORE_GO_TOKEN_2");secondOld!=""&&secondNew!="" {
 		t.Run("authenticated/second-owner",func(t *testing.T){check("GET","/unit/all",secondOld,secondNew,200)})
 	} else if secondOld!=""||secondNew!="" {t.Fatal("both second-owner fixture tokens required")}
+	t.Run("unit-detail",func(t *testing.T){check("GET","/unit/1",tokenOld,tokenNew,200)})
+	t.Run("unit-lifecycle",func(t *testing.T){
+		// New IDs and timestamps vary by backend; compare the remaining
+		// fields exactly and check IDs/timestamps explicitly.
+		normalize:=func(r response,expected int)(string,map[string]any){
+			t.Helper()
+			if r.status!=expected{t.Fatalf("unit status %d, want %d: %v",r.status,expected,r.json)}
+			m,ok:=r.json.(map[string]any);if !ok{t.Fatal("unit response not object")}
+			d,ok:=m["data"].(map[string]any);if !ok{t.Fatal("unit data not object")}
+			id,ok:=d["id"].(json.Number);if !ok{t.Fatal("unit ID not numeric")}
+			if n,err:=id.Int64();err!=nil||n<=0{t.Fatal("invalid ID")}
+			for _,k:=range []string{"created_at","updated_at"}{
+				v,ok:=d[k].(string);if !ok{t.Fatalf("missing timestamp %s",k)}
+				if _,err:=time.Parse(time.RFC3339Nano,v);err!=nil{t.Fatal(err)}
+				delete(d,k)
+			}
+			delete(d,"id")
+			return id.String(),m
+		}
+		body:=`{"title_short":"parity-u","title_full":"Тестовая единица"}`
+		a:=callBody(t,client,old,"POST","/unit",tokenOld,body,"ru");b:=callBody(t,client,new,"POST","/unit",tokenNew,body,"ru")
+		ida,ma:=normalize(a,201);idb,mb:=normalize(b,201);if !reflect.DeepEqual(ma,mb){t.Errorf("created unit differs: %v vs %v",ma,mb)}
+		pa,pb:="/unit/"+ida,"/unit/"+idb
+		a=callBody(t,client,old,"PUT",pa,tokenOld,`{"title_full":"Новое название"}`,"ru")
+		b=callBody(t,client,new,"PUT",pb,tokenNew,`{"title_full":"Новое название"}`,"ru")
+		ida2,ma:=normalize(a,200);idb2,mb:=normalize(b,200);if ida2!=ida||idb2!=idb||!reflect.DeepEqual(ma,mb){t.Errorf("updated unit differs: %v vs %v",ma,mb)}
+		for _,c:=range []struct{base,path,token string}{{old,pa,tokenOld},{new,pb,tokenNew}}{
+			if x:=call(t,client,c.base,"DELETE",c.path,c.token);x.status!=204{t.Fatal("delete",x.status,x.json)}
+			if x:=call(t,client,c.base,"GET",c.path,c.token);x.status!=404{t.Fatal("deleted unit visible",x.status,x.json)}
+		}
+	})
 	t.Run("invalid-token",func(t *testing.T){check("GET","/unit/all","invalid-fixture-token","invalid-fixture-token",401)})
 	t.Run("login-logout",func(t *testing.T){
 		for _,c:=range []struct{body,locale string}{

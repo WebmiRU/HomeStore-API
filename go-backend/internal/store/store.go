@@ -62,3 +62,25 @@ type LoginResult struct {
 	Token string `json:"token"`
 	User User `json:"user"`
 }
+
+var ErrNotFound = errors.New("record not found")
+var ErrDuplicateUnit = errors.New("unit short title already exists")
+type UserBrief struct {
+	ID int64 `json:"id"`
+	Name string `json:"name"`
+	Email string `json:"email"`
+}
+type UnitDetail struct {
+	Unit
+	User UserBrief `json:"user"`
+}
+type UnitPatch struct {
+	Short *string
+	Full *string
+}
+type UnitRepository interface {
+	UnitDetails(ctx context.Context, owner int64, limit, offset int64) ([]UnitDetail,int64,error)
+	UnitDetail(ctx context.Context, owner,id int64) (UnitDetail,error)
+	SaveUnit(ctx context.Context, owner,id int64, patch UnitPatch,ip,agent string) (UnitDetail,error)
+	DeleteUnit(ctx context.Context, owner,id int64,ip,agent string) error
+}

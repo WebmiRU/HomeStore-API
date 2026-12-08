@@ -16,10 +16,16 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>1{return errors.New("database schema is newer than this binary")}
-	if version==1{return tx.Commit()}
-	for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
-	if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
+	if version>2{return errors.New("database schema is newer than this binary")}
+	if version==0{
+		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
+		version=1
+	}
+	if version==1{
+		if _,err=tx.ExecContext(ctx,"ALTER TABLE audit_log ADD COLUMN unit_id INTEGER REFERENCES unit(id) ON DELETE SET NULL");err!=nil{return err}
+		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (2)");err!=nil{return err}
+	}
 	return tx.Commit()
 }
 var migration1=[]string{

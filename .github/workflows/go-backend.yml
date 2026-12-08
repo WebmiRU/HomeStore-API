@@ -100,12 +100,12 @@ jobs:
           export HOMESTORE_GO_URL=http://127.0.0.1:18082
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$HOMESTORE_GO_URL/health"
           go test ./internal/api -run '^TestLiveParity$' -v -count=1
-          python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); assert c.execute("SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL").fetchone()[0]==1; assert c.execute("SELECT action FROM audit_log ORDER BY id").fetchall()==[("auth.login",),("auth.logout",)]'
+          python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); assert c.execute("SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL").fetchone()[0]==1; assert c.execute("SELECT action FROM audit_log WHERE action LIKE \"auth.%\" ORDER BY id").fetchall()==[("auth.login",),("auth.logout",)]'
           export PGPASSWORD=fixture
           test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 1
           test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 2
-          test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM audit_log')" = 2
-          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM audit_log')" = 4
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $auth.%$')" = 2
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $auth.%$')" = 4
       - name: Server logs on failure
         if: failure()
         run: |

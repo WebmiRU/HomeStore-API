@@ -44,6 +44,8 @@ func New(repo store.Repository) http.Handler {
 			h=loginHandler(repo,limiter)
 		case "POST /logout":
 			h=logoutHandler(repo)
+		case "GET /unit", "GET /unit/{model}", "POST /unit", "PUT /unit/{model}", "DELETE /unit/{model}":
+			h=unitHandler(repo,route.Method)
 		case "GET /unit/all":
 			h=func(w http.ResponseWriter,r *http.Request){
 				owner:=r.Context().Value(ownerKey{}).(int64)

@@ -5,7 +5,7 @@
 ## Реализовано в коде
 
 - 138 API route/method пар зафиксированы в internal/api/routes.json, из них 135 защищённые.
-- 4 из 138 маршрутов имеют обработчики вместо 501: GET /health, GET /unit/all, POST /login, POST /logout.
+- 9 из 138 маршрутов имеют обработчики вместо 501: health, login/logout и шесть методов unit (index/all/get/post/put/delete).
 - Bearer middleware читает существующие токены, проверяет срок/отзыв, обновляет метаданные. Добавлены login/logout, проверка bcrypt, выдача SHA-512 токена, ограничение 10 запросов/минуту по IP, транзакционный аудит входа/выхода.
 - Общий Repository и SQL-адаптеры pgx/modernc. Добавлена версионированная схема SQLite v1 для image/user/user_token/audit_log/unit и минимальная property. Полная схема ещё отсутствует.
 - Unit/integration tests, manifest test, live differential test, начальный release gate и workflow CI добавлены.
@@ -44,3 +44,5 @@
 ## Сборка одного бинарника (эксперимент)
 
 Добавлены internal/webui (go:embed all:dist, SPA fallback, /api proxy, сохранение /image и /files), тесты маршрутизации, scripts/build-portable.py (закреплённая ревизия WWW d700cac2ee9dcfbc1c130277a75a5eebdcfdd4bc, npm ci/generate, временные каталоги, CGO_ENABLED=0), workflow go-portable.yml. Node нужен только при сборке, SQLite и статический интерфейс входят в EXE/ELF. Реальный build CI ещё не подтверждён; проверка офлайн-ресурсов, стартовый мастер, полноценный API, выдача файлов и миграции остаются задачами. Не публиковать как готовый продукт. Локальный тест PHP password_verify подтвердил fixture-password для тестового bcrypt-хеша.
+
+Добавлен модуль unit CRUD с owner scope, soft delete, unique, счётчиками свойств, audit в одной транзакции. SQLite schema v2 добавляет audit_log.unit_id. Тест жизненного цикла SQLite и HTTP-сравнение detail/create/update/delete добавлены. Большие окна пагинации, полный текст ошибок и PG CRUD/аудит ещё требуют подтверждения. CI прошлого auth-среза был повреждён; новый прогон не проверен. Дистрибутив по-прежнему экспериментальный.
