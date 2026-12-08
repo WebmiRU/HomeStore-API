@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,28 @@ func movementReadHandler(repo store.Repository,route string)http.HandlerFunc{
 		f:=movementFilter(r,route=="/item/{model}/movements")
 		if route=="/stock-operation/summary"{x,err:=s.MovementSummary(r.Context(),actor,f);if err!=nil{internalError(w,err);return};jsonResponse(w,200,x);return}
 		list,total,err:=s.Movements(r.Context(),actor,f);if err!=nil{internalError(w,err);return}
-		paginate(w,r,list,f.Offset/f.Limit+1,total,f.Limit)
+		paginateMovement(w,r,list,f.Offset/f.Limit+1,total,f.Limit)
 	}
+}
+
+// Laravel's withQueryString retains journal filters across pagination.
+func paginateMovement(w http.ResponseWriter,r *http.Request,data []map[string]any,page,total,perPage int64){
+	last:=max(int64(1),(total+perPage-1)/perPage)
+	scheme:="http";if r.TLS!=nil{scheme="https"}
+	base:=scheme+"://"+r.Host+r.URL.Path
+	url:=func(n int64)string{q:=r.URL.Query();q.Set("page",strconv.FormatInt(n,10));return base+"?"+q.Encode()}
+	var prev,next,prevPage,nextPage,from,to any
+	if page>1{prev=url(page-1);prevPage=page-1};if page<last{next=url(page+1);nextPage=page+1}
+	if len(data)>0{from=(page-1)*perPage+1;to=(page-1)*perPage+int64(len(data))}
+	link:=func(u any,label string,n any,active bool)map[string]any{return map[string]any{"url":u,"label":label,"page":n,"active":active}}
+	links:=[]map[string]any{link(prev,"pagination.previous",prevPage,false)}
+	previous:=int64(0)
+	if last<=12{for i:=int64(1);i<=last;i++{links=append(links,link(url(i),strconv.FormatInt(i,10),i,i==page))}}else{
+		indices:=map[int64]bool{1:true,2:true,last-1:true,last:true}
+		for i:=max(int64(1),page-3);i<=min(last,page+3);i++{indices[i]=true}
+		ordered:=make([]int64,0,len(indices));for i:=range indices{if i>=1&&i<=last{ordered=append(ordered,i)}};slices.Sort(ordered)
+		for _,i:=range ordered{if previous>0&&i>previous+1{links=append(links,link(nil,"...",nil,false))};links=append(links,link(url(i),strconv.FormatInt(i,10),i,i==page));previous=i}
+	}
+	links=append(links,link(next,"pagination.next",nextPage,false))
+	jsonResponse(w,200,map[string]any{"data":data,"links":map[string]any{"first":url(1),"last":url(last),"prev":prev,"next":next},"meta":map[string]any{"current_page":page,"from":from,"last_page":last,"links":links,"path":base,"per_page":perPage,"to":to,"total":total}})
 }

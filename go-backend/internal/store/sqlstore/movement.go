@@ -6,12 +6,12 @@ import (
 	"errors"
 	"math"
 	"strings"
-	"time"
+	
 
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 )
 var _ store.MovementRepository=(*DB)(nil)
-func movementTime(t sql.NullTime)*string{if !t.Valid{return nil};s:=t.Time.UTC().Format(time.RFC3339);return &s}
+func movementTime(t sql.NullTime)*string{if !t.Valid{return nil};s:=t.Time.UTC().Format("2006-01-02T15:04:05-07:00");return &s}
 func floatPtr(n sql.NullFloat64)*float64{if !n.Valid{return nil};return &n.Float64}
 func(d *DB) movementCondition(actor int64,f store.MovementFilter)(string,[]any){
 	args:=[]any{actor}

@@ -65,3 +65,5 @@ Item read: SQLite fixture with two pieces, remaining 800/1000, total 1800, code 
 Movement journal: SQLite lifecycle, owner scope, summary, direction filter and rollback; live fixture detail/summary/filter and list/history row equivalence. Mixed-owner operation remains whole as legacy. Full pagination/query links and Unicode filter tests pending. CI pending.
 
 Item create/delete tests: SQLite partial initial stock, reused label identity, failed image transaction rollback, dedup codes/coded quantity, foreign delete and history preserved; live create/history/delete. Pending CI; full mutation parity and initial partial/coded live tests need expansion.
+
+Item reads CI 48174093455 successful. Movement CI 48174476816 reported only timestamp string mismatch in live detail/list/history; fixed exact offset format and added filtered pagination metadata. Recheck pending.
