@@ -144,3 +144,5 @@ Config-only native smoke now covers adjacent default file creation, database ini
 Added single-user default and mode settings, local-only implicit actor, startup seeder, existing admin reuse, password check before multi-user restart, local host/origin restrictions and explicit multi-user test configs. Restore preserves local auth mode. Tests added; latest CI not yet verified.
 
 Fixed distinct user-mode tab key to preserve the existing inventory operation mode; added test coverage for passwordless local startup, account ownership, nonlocal/cross-origin requests, profile password prerequisite, multi-user authentication, and existing owner reuse.
+
+Added reproducible source formatting command, editor configuration and an isolated formatting workflow for go-backend. Formatter changes are committed separately; the workflow validates formatting, then checks Go/Python tests and static frontend build. Existing assets, fixtures and lock files excluded. Workflow outcome not yet verified.

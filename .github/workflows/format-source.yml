@@ -1,0 +1,113 @@
+name: Format application source
+on:
+  workflow_dispatch:
+  push:
+    branches: [go-backend]
+    paths:
+      - .github/workflows/format-source.yml
+permissions:
+  contents: read
+
+concurrency:
+  group: homestore-format-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  format:
+    if: github.ref == 'refs/heads/go-backend'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Apply standard formatters
+        run: |
+          python scripts/format-code.py --install
+          python scripts/format-code.py --check
+          git diff --check
+          git diff --stat
+          git diff --binary > /tmp/format.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formatting-patch
+          path: /tmp/format.patch
+          retention-days: 1
+
+  publish:
+    needs: format
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: formatting-patch
+          path: /tmp/format
+      - name: Commit only formatting changes
+        run: |
+          if [ ! -s /tmp/format/format.patch ]; then
+            echo "Source already formatted"
+            exit 0
+          fi
+          git apply --index /tmp/format/format.patch
+          git diff --cached --check
+          python3 - <<'PY'
+          import subprocess
+          paths = subprocess.check_output(["git", "diff", "--cached", "--name-only", "-z"]).decode().split("\\0")
+          for p in filter(None, paths):
+              allowed = (
+                  (p.startswith(("cmd/", "internal/")) and p.endswith(".go"))
+                  or (p.startswith("scripts/") and p.endswith(".py"))
+                  or (p.startswith("frontend/") and p.endswith((".vue", ".ts", ".js", ".mjs", ".css", ".scss", ".json")) and not p.startswith("frontend/public/") and not p.endswith("package-lock.json"))
+                  or (p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml")))
+              )
+              if not allowed:
+                  raise SystemExit("Unexpected formatting path: " + p)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "style: format application source with gofmt, Black and Prettier"
+          # Never force-push or overwrite another developer's work.
+          git push origin HEAD:refs/heads/go-backend
+
+  verify:
+    needs: format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: formatting-patch
+          path: /tmp/format
+      - name: Apply formatting for verification
+        run: |
+          if [ -s /tmp/format/format.patch ]; then git apply /tmp/format/format.patch; fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test formatted Go and Python sources
+        run: |
+          go test -tags=nodynamic ./...
+          go vet -tags=nodynamic ./...
+          python3 scripts/test-import-postgres-to-sqlite.py
+      - name: Build formatted static frontend
+        run: python3 scripts/build-frontend.py
