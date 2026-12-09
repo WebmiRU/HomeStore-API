@@ -222,6 +222,47 @@ def import_copy(db, stream):
     return {t: n for t, n in counts.items() if t not in FRAMEWORK and t in columns}
 
 
+def rebuild_warehouse_roots(db):
+    """Rebuild the derived warehouse ID, not the actual placement relations.
+
+    The Laravel schema has a nullable, indexed warehouse_root_id but no FK.
+    Physical warehouse deletion can leave that cache pointing at a removed
+    warehouse. Include soft-deleted stores/warehouses: their links are real
+    and must remain usable for historical records and restore.
+    """
+    warehouses = {row[0] for row in db.execute("SELECT id FROM warehouse")}
+    stores = {row[0]: row[1:] for row in db.execute(
+        "SELECT id, parent_id, warehouse_id, warehouse_root_id FROM store")}
+    roots = {}
+    for start in stores:
+        trail, visiting = [], set()
+        current = start
+        while current is not None and current not in roots:
+            if current in visiting:
+                raise ImportFailure("Cycle in store.parent_id; cannot rebuild warehouse roots")
+            if current not in stores:
+                raise ImportFailure("Broken store.parent_id; cannot rebuild warehouse roots")
+            visiting.add(current)
+            trail.append(current)
+            current = stores[current][0]
+        inherited = roots[current] if current is not None else None
+        for store_id in reversed(trail):
+            parent, direct, previous = stores[store_id]
+            if direct is not None and direct not in warehouses:
+                raise ImportFailure("Broken store.warehouse_id; cannot rebuild warehouse roots")
+            if direct is not None and inherited is not None and direct != inherited:
+                raise ImportFailure("Conflicting direct and inherited warehouse IDs; cannot safely rebuild warehouse roots")
+            inherited = direct if direct is not None else inherited
+            roots[store_id] = inherited
+
+    # Resolve the entire graph before applying anything. Preserve all IDs,
+    # physical relations, timestamps, stock and historical audit records.
+    changes = [(root, store_id) for store_id, root in roots.items()
+               if stores[store_id][2] != root]
+    db.executemany("UPDATE store SET warehouse_root_id=? WHERE id=?", changes)
+    return len(changes)
+
+
 def check_database(db):
     violations = db.execute("PRAGMA foreign_key_check").fetchall()
     if violations:
@@ -310,6 +351,13 @@ def main():
             db.execute("BEGIN IMMEDIATE")
             with sql.open("r", encoding="utf-8", newline="") as stream:
                 counts = import_copy(db, stream)
+            # Validate real relationships first: this repair must never mask
+            # broken foreign keys. The full check runs after rebuilding.
+            violations = db.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                tables = sorted({str(r[0]) for r in violations})
+                raise ImportFailure(f"{len(violations)} broken foreign keys: " + ", ".join(tables))
+            repaired_roots = rebuild_warehouse_roots(db)
             check_database(db)
             db.commit()
             db.execute("PRAGMA foreign_keys=ON")
@@ -326,6 +374,7 @@ def main():
         os.link(database, output)
     for table, count in sorted(counts.items()):
         print(f"{table}: {count}")
+    print(f"Rebuilt warehouse_root_id: {repaired_roots} rows updated.")
     print("Integrity and foreign key checks passed.")
     print("Old sessions revoked; password hashes and IDs preserved.")
     print("Image metadata imported; original image files must be copied separately.")

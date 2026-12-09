@@ -13,8 +13,8 @@ spec.loader.exec_module(imp)
 SCHEMA = """
 CREATE TABLE "user"(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, password TEXT);
 CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, quantity INTEGER, user_id INTEGER REFERENCES "user"(id), release_code_on_writeoff BOOLEAN);
-CREATE TABLE warehouse(id INTEGER PRIMARY KEY AUTOINCREMENT);
-CREATE TABLE store(id INTEGER PRIMARY KEY AUTOINCREMENT, warehouse_root_id INTEGER);
+CREATE TABLE warehouse(id INTEGER PRIMARY KEY AUTOINCREMENT, deleted_at TIMESTAMP);
+CREATE TABLE store(id INTEGER PRIMARY KEY AUTOINCREMENT, warehouse_root_id INTEGER, parent_id INTEGER REFERENCES store(id), warehouse_id INTEGER REFERENCES warehouse(id), deleted_at TIMESTAMP);
 CREATE TABLE label_list(id INTEGER PRIMARY KEY AUTOINCREMENT);
 CREATE TABLE code(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, item_id INTEGER REFERENCES item(id), label_list_id INTEGER);
 CREATE TABLE user_token(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES "user"(id), token TEXT, revoked_at TIMESTAMP);
@@ -83,6 +83,53 @@ class ImportTest(unittest.TestCase):
         imp.import_copy(self.db, io.StringIO(COPY.replace("3\t9\tt", "3\t999\tt")))
         with self.assertRaises(imp.ImportFailure):
             imp.check_database(self.db)
+
+    def test_rebuild_warehouse_roots(self):
+        imp.import_copy(self.db, io.StringIO(COPY))
+        self.db.executescript("""
+            INSERT INTO warehouse(id,deleted_at) VALUES(7,NULL),(8,'2026-01-01');
+            UPDATE store SET warehouse_root_id=999 WHERE id=4;
+            INSERT INTO store(id,parent_id,warehouse_id,warehouse_root_id,deleted_at)
+            VALUES (10,NULL,7,999,NULL), (11,10,NULL,999,NULL),
+                   (12,11,NULL,NULL,'2026-01-01'), (13,4,NULL,999,NULL),
+                   (14,NULL,8,8,NULL), (15,14,NULL,999,NULL),
+                   (16,NULL,7,7,NULL), (17,16,NULL,8,NULL);
+        """)
+        before = self.db.execute("SELECT id,parent_id,warehouse_id,deleted_at FROM store ORDER BY id").fetchall()
+        self.assertEqual(imp.rebuild_warehouse_roots(self.db), 7)
+        self.assertEqual(self.db.execute("SELECT id,warehouse_root_id FROM store ORDER BY id").fetchall(),
+                         [(4,None),(10,7),(11,7),(12,7),(13,None),(14,8),(15,8),(16,7),(17,7)])
+        self.assertEqual(before, self.db.execute("SELECT id,parent_id,warehouse_id,deleted_at FROM store ORDER BY id").fetchall())
+        self.assertEqual(imp.rebuild_warehouse_roots(self.db), 0)
+        imp.check_database(self.db)
+
+    def test_rebuild_rejects_cycles_without_partial_updates(self):
+        imp.import_copy(self.db, io.StringIO(COPY))
+        self.db.executescript("""
+            UPDATE store SET warehouse_root_id=999 WHERE id=4;
+            INSERT INTO store(id,parent_id,warehouse_root_id) VALUES(10,11,999),(11,10,999);
+        """)
+        with self.assertRaisesRegex(imp.ImportFailure, "Cycle"):
+            imp.rebuild_warehouse_roots(self.db)
+        self.assertEqual(self.db.execute("SELECT warehouse_root_id FROM store WHERE id=4").fetchone(), (999,))
+
+    def test_rebuild_rejects_conflicting_warehouses(self):
+        imp.import_copy(self.db, io.StringIO(COPY))
+        self.db.executescript("""
+            INSERT INTO warehouse(id) VALUES(7),(8);
+            INSERT INTO store(id,parent_id,warehouse_id) VALUES(10,NULL,7),(11,10,8);
+        """)
+        with self.assertRaisesRegex(imp.ImportFailure, "Conflicting"):
+            imp.rebuild_warehouse_roots(self.db)
+
+    def test_rebuild_rejects_missing_parent_or_warehouse(self):
+        imp.import_copy(self.db, io.StringIO(COPY))
+        self.db.execute("UPDATE store SET parent_id=999 WHERE id=4")
+        with self.assertRaisesRegex(imp.ImportFailure, "Broken store.parent_id"):
+            imp.rebuild_warehouse_roots(self.db)
+        self.db.execute("UPDATE store SET parent_id=NULL,warehouse_id=999 WHERE id=4")
+        with self.assertRaisesRegex(imp.ImportFailure, "Broken store.warehouse_id"):
+            imp.rebuild_warehouse_roots(self.db)
 
     def test_legacy_nullable_images(self):
         extra = "COPY public.image (id, path, sha256, mime) FROM stdin;\n1\t\\N\t\\N\t\\N\n2\t\\N\t\\N\t\\N\n\\.\n"
