@@ -1,6 +1,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "Sections.nsh"
 
 !ifndef PAYLOAD_EXE
   !error "PAYLOAD_EXE must point to the compiled executable"
@@ -96,9 +97,8 @@ Section "$(Core)" SEC_CORE
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "DisplayIcon" "$INSTDIR\HomeStore.exe,0"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "NoRepair" 1
-  ; Clear old optional shortcuts so unchecking them on an upgrade takes effect.
+  ; Clear the old desktop shortcut so unchecking it on an upgrade takes effect.
   Delete "$DESKTOP\HomeStore.lnk"
-  Delete "$SMSTARTUP\HomeStore.lnk"
   CreateShortCut "$SMPROGRAMS\HomeStore.lnk" "$INSTDIR\HomeStore.exe" "" "$INSTDIR\HomeStore.exe" 0
 SectionEnd
 
@@ -111,6 +111,17 @@ SectionEnd
 Section "$(Startup)" SEC_STARTUP
   SetOutPath "$INSTDIR"
   CreateShortCut "$SMSTARTUP\HomeStore.lnk" "$INSTDIR\HomeStore.exe" "-background" "$INSTDIR\HomeStore.exe" 0
+SectionEnd
+
+; Reconcile autostart with the user's explicit component selection.
+; A fresh install with autostart unchecked has no shortcut to remove.
+Section "-ReconcileStartup"
+  SectionGetFlags ${SEC_STARTUP} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  StrCmp $0 0 0 startup_done
+  IfFileExists "$SMSTARTUP\HomeStore.lnk" 0 startup_done
+  Delete "$SMSTARTUP\HomeStore.lnk"
+  startup_done:
 SectionEnd
 
 Section "Uninstall"
