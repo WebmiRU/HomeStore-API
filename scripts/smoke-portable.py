@@ -99,7 +99,7 @@ def main():
         log = root / "server.log"
         with log.open("wb") as stream:
             proc = subprocess.Popen(
-                [str(binary), "-config", str(config)],
+                [str(binary), "-config", str(config), *(["-console"] if os.name == "nt" else [])],
                 cwd=root,
                 stdout=stream,
                 stderr=subprocess.STDOUT,

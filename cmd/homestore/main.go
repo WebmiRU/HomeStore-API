@@ -45,6 +45,21 @@ func defaultConfigPath() (string, error) {
 	}
 	return target, nil
 }
+// Use a real local address rather than a wildcard when opening a browser.
+func browserURL(address string) string {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return ""
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/"
+}
+
 func main() {
 	consolelog.Setup(true)
 	configPath := flag.String("config", "", "path to config.json (default: project root or beside executable)")
@@ -52,6 +67,7 @@ func main() {
 	bootstrap := flag.Bool("bootstrap-user", false, "create first local SQLite user; read password from stdin, then exit")
 	name := flag.String("name", "", "initial user name")
 	email := flag.String("email", "", "initial user email")
+	registerPlatformFlags()
 	flag.Parse()
 	if *configPath == "" {
 		p, e := defaultConfigPath()
@@ -60,20 +76,20 @@ func main() {
 		}
 		*configPath = p
 	}
-	if e := runPlatform(*configPath, *bootstrap || *initSQLite, func(ctx context.Context, ready func(), service bool) error {
-		return run(ctx, ready, service, *configPath, *initSQLite, *bootstrap, *name, *email)
+	if e := runPlatform(*configPath, *bootstrap || *initSQLite, func(ctx context.Context, ready func(string), desktop bool) error {
+		return run(ctx, ready, desktop, *configPath, *initSQLite, *bootstrap, *name, *email)
 	}); e != nil {
 		fatal("HomeStore stopped", "error", e.Error())
 	}
 }
 
-func run(ctx context.Context, ready func(), service bool, configPath string, initSQLite, bootstrap bool, name, email string) error {
+func run(ctx context.Context, ready func(string), desktop bool, configPath string, initSQLite, bootstrap bool, name, email string) error {
 	cfg, e := appconfig.Open(configPath)
 	if e != nil {
 		return fmt.Errorf("cannot load configuration: %w", e)
 	}
 	c := cfg.Get()
-	consolelog.SetColors(c.ConsoleColors && !service)
+	consolelog.SetColors(c.ConsoleColors && !desktop)
 	slog.Info("Configuration loaded", "path", cfg.Base())
 	if (bootstrap || initSQLite) && c.Database.Driver != "sqlite" {
 		return errors.New("SQLite is required for this command")
@@ -184,7 +200,7 @@ func run(ctx context.Context, ready func(), service bool, configPath string, ini
 	slog.Info("HomeStore HTTP server starting", "address", c.Listen)
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
-	ready()
+	ready(browserURL(listener.Addr().String()))
 	select {
 	case err = <-done:
 		if !errors.Is(err, http.ErrServerClosed) {

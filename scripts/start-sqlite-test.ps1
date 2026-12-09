@@ -32,4 +32,4 @@ if (-not (Test-Path $exe) -or -not (Test-Path (Join-Path (Split-Path $exe) "data
         throw 'Build failed'
     }
 }
-& $exe -config $config
+& $exe -config $config -console

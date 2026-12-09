@@ -160,3 +160,5 @@ Frontend changed to external static data/frontend for all OS targets. Build writ
 Fixed /categories missing photos: tree projection had dropped images; list now preserves API image metadata and uses an ID map. ItemPhoto now uses its actual fallback URL and postpones image timeout until near viewport (long lazy-loaded lists previously expired before scrolling). Browser regression verification pending.
 
 Added real Windows SCM smoke check in CI: registers isolated temporary service, exercises two start/stop cycles with HTTP and frontend checks, verifies graceful shutdown logs, then deletes service and temporary data. Artifact upload restricted to generated binary and frontend only. Latest CI pending.
+
+Superseding previous Windows service plan: removed SCM hosting and native service smoke. Windows desktop mode, single-instance activation, background startup and tray log window replace it. Linux remains a conventional server executable. Installer will use ordinary per-user Startup shortcut only; no service registration.
