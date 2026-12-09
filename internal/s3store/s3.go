@@ -18,7 +18,7 @@ import(
  "github.com/WebmiRU/HomeStore-API/go-backend/internal/appconfig"
 )
 var bucketPattern=regexp.MustCompile("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
-var keyPattern=regexp.MustCompile("^[A-Za-z0-9_./-]{1,1024}$")
+var keyPattern=regexp.MustCompile("^[A-Za-z0-9_./-]+$")
 type Client struct{cfg appconfig.S3;endpoint url.URL;http *http.Client}
 func New(c appconfig.S3)(*Client,error){
  u,e:=url.Parse(c.Endpoint);if e!=nil||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||(u.Scheme!="https"&&u.Scheme!="http")||!bucketPattern.MatchString(c.Bucket)||c.AccessKey==""||c.SecretKey==""||c.Region==""{return nil,errors.New("invalid S3 configuration")}
@@ -26,7 +26,7 @@ func New(c appconfig.S3)(*Client,error){
  return &Client{cfg:c,endpoint:*u,http:&http.Client{Timeout:20*time.Minute,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}},nil
 }
 func(c *Client) objectURL(key string)(url.URL,error){
- if !keyPattern.MatchString(key)||strings.HasPrefix(key,"/"){return url.URL{},errors.New("invalid S3 object key")}
+ if len(key)>1024||!keyPattern.MatchString(key)||strings.HasPrefix(key,"/"){return url.URL{},errors.New("invalid S3 object key")}
  for _,p:=range strings.Split(key,"/"){if p==""||p=="."||p==".."{return url.URL{},errors.New("invalid S3 object key")}}
  u:=c.endpoint
  if c.cfg.PathStyle{u.Path=strings.TrimRight(u.Path,"/")+"/"+c.cfg.Bucket+"/"+key}else{u.Host=c.cfg.Bucket+"."+u.Host;u.Path=strings.TrimRight(u.Path,"/")+"/"+key}
