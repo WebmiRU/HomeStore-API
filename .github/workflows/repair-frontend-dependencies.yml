@@ -53,8 +53,9 @@ jobs:
         working-directory: frontend
         shell: bash
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm audit --audit-level=low
+          npm ci
           npm run generate
           test -s .output/public/index.html
           test -d .output/public/_nuxt

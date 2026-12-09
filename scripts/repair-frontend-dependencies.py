@@ -43,6 +43,18 @@ def main():
             overrides.setdefault("readdir-glob", {})["minimatch"] = "^11.0.8"
         package.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         npm("install", "--package-lock-only", "--ignore-scripts")
+        # npm can retain an old nested resolution after adding overrides.
+        # Inspect the actual resolved versions, then retry with a fresh lock
+        # only if the existing lock still has findings. The CI jobs must
+        # validate the resulting lock and build on both supported hosts.
+        npm("ls", "minimatch", "tar", "--package-lock-only", "--all", check=False)
+        if audit()["vulnerabilities"]:
+            npm("update", "minimatch", "tar", "--package-lock-only", "--ignore-scripts")
+        if audit()["vulnerabilities"]:
+            print("Existing lock retains vulnerable resolutions; resolving from manifest", flush=True)
+            (root / "package-lock.json").unlink()
+            npm("install", "--package-lock-only", "--ignore-scripts")
+        npm("ls", "minimatch", "tar", "--package-lock-only", "--all", check=False)
     final = audit()
     print(json.dumps(final, indent=2))
     if final["vulnerabilities"]:
