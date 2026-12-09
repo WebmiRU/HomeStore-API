@@ -22,4 +22,4 @@ Go-модуль, исходники, тесты, команды сборки и 
 
 ## Форматирование исходников
 
-Go — `gofmt`, Python — Black 25.1.0 (100 символов), Vue/TypeScript/CSS/JSON/YAML — Prettier 3.6.2 и `.prettierrc.json`. После изменения исходников выполнить `python scripts/format-code.py` (первый запуск с `--install`), для проверки `python scripts/format-code.py --check`. Не форматировать дампы, каталоги данных, сгенерированные файлы, lock-файлы, SVG и шрифты. Indented Sass и SQL-фикстуры сохраняют существующий стиль во избежание изменения семантики.
+Go — `gofmt`, Python — Black 25.1.0 (100 символов), Vue/TypeScript/CSS/JSON — Prettier 3.6.2 и `.prettierrc.json`. После изменения исходников выполнить `python scripts/format-code.py` (первый запуск с `--install`), для проверки `python scripts/format-code.py --check`. Не форматировать дампы, каталоги данных, сгенерированные файлы, lock-файлы, SVG и шрифты. Indented Sass, YAML CI и SQL-фикстуры сохраняют существующий стиль во избежание изменения семантики.

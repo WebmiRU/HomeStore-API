@@ -47,7 +47,6 @@ def main():
             and not p.endswith("package-lock.json")
             and not p.startswith("frontend/public/")
         )
-        or (p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml")))
     ]
     gofmt = executable("gofmt")
     npm = executable("npm")
