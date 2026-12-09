@@ -20,5 +20,11 @@
   "devDependencies": {
     "@nuxtjs/google-fonts": "^3.2.0",
     "sass": "^1.102.0"
+  },
+  "overrides": {
+    "tar": "^8.1.5",
+    "readdir-glob": {
+      "minimatch": "^11.0.8"
+    }
   }
 }
