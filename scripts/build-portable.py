@@ -70,10 +70,24 @@ def windows_resources(backend, temporary, arch, override):
         )
     run(
         [
-            "go", "run", "github.com/tc-hib/go-winres@v0.3.3", "simply",
-            "--arch", arch, "--out", "rsrc", "--icon", str(icon),
-            "--manifest", "gui", "--product-name", "HomeStore",
-            "--file-description", "HomeStore", "--original-filename", "HomeStore.exe",
+            "go",
+            "run",
+            "github.com/tc-hib/go-winres@v0.3.3",
+            "simply",
+            "--arch",
+            arch,
+            "--out",
+            "rsrc",
+            "--icon",
+            str(icon),
+            "--manifest",
+            "gui",
+            "--product-name",
+            "HomeStore",
+            "--file-description",
+            "HomeStore",
+            "--original-filename",
+            "HomeStore.exe",
         ],
         backend / "cmd" / "homestore",
     )
@@ -125,10 +139,16 @@ def main():
     )
     parser.add_argument("--arch", choices=["amd64", "arm64"], default="amd64")
     parser.add_argument("--output", type=Path, default=ROOT / "build")
-    parser.add_argument("--portable-only", action="store_true", help="Skip NSIS for a Windows build")
+    parser.add_argument(
+        "--portable-only", action="store_true", help="Skip NSIS for a Windows build"
+    )
     parser.add_argument("--icon", type=Path, help="Override the default Windows ICO")
     opts = parser.parse_args()
-    makensis = find_makensis() if opts.os == "windows" and not opts.frontend_only and not opts.portable_only else None
+    makensis = (
+        find_makensis()
+        if opts.os == "windows" and not opts.frontend_only and not opts.portable_only
+        else None
+    )
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if not npm:
         raise SystemExit("Node.js/npm required on build machine only")
@@ -170,7 +190,9 @@ def main():
         tags = "nodynamic"
         ldflags = "-s -w"
         if opts.os == "windows":
-            icon = windows_resources(backend, tmp, opts.arch, opts.icon.resolve() if opts.icon else None)
+            icon = windows_resources(
+                backend, tmp, opts.arch, opts.icon.resolve() if opts.icon else None
+            )
             tags += ",desktop"
             ldflags += " -H=windowsgui"
         env = dict(os.environ, CGO_ENABLED="0", GOOS=opts.os, GOARCH=opts.arch)

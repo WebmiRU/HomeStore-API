@@ -34,7 +34,8 @@
           <p
             v-if="config.single_user_mode && !['127.0.0.1', '::1', 'localhost'].includes(listenIP)"
             class="error"
-          >{{ t('system.network_warning') }}</p>
+            >{{ t('system.network_warning') }}</p
+          >
           <label
             ><input v-model="config.console_colors" type="checkbox" />
             {{ t('system.console_colors') }}</label

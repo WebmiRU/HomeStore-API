@@ -43,6 +43,7 @@ func localRequest(r *http.Request, loopbackOnly bool) bool {
 	}
 	return true
 }
+
 // A browser on the server itself can connect using a bound LAN address
 // rather than loopback. Keep authenticated remote administration HTTPS-only.
 func thisComputer(peer string) bool {

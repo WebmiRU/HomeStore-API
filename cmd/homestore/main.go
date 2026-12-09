@@ -45,6 +45,7 @@ func defaultConfigPath() (string, error) {
 	}
 	return target, nil
 }
+
 // Use a real local address rather than a wildcard when opening a browser.
 func browserURL(address string) string {
 	host, port, err := net.SplitHostPort(address)

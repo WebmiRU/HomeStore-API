@@ -87,6 +87,7 @@ func (c Config) Redacted() Config {
 	}
 	return c
 }
+
 // LoopbackOnly reports whether the configured listener is local-only.
 func (c Config) LoopbackOnly() bool {
 	host, _, err := net.SplitHostPort(c.Listen)
