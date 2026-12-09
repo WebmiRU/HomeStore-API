@@ -24,7 +24,7 @@ import (
 )
 
 func main(){
-	addr:=flag.String("listen","127.0.0.1:8080","HTTP listen address (LAN requires explicit configuration)")
+	addr:=flag.String("listen","127.0.0.1:8081","HTTP listen address (LAN requires explicit configuration)")
 	driver:=flag.String("db","sqlite","sqlite or postgres")
 	initSQLite:=flag.Bool("init-sqlite",false,"initialize experimental SQLite schema then exit")
 	bootstrap:=flag.Bool("bootstrap-user",false,"create first local SQLite user; read password from stdin, then exit")

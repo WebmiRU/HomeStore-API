@@ -89,3 +89,5 @@ Use a new SQLite file. Set HOMESTORE_DSN (file URI, foreign_keys/busy_timeout op
 ## Test with the server snapshot locally
 
 See [SQLite import and start instructions](docs/SQLITE_TEST_IMPORT.md). From the repository root run `python scripts/import-postgres-to-sqlite.py`, then `powershell -ExecutionPolicy Bypass -File scripts/start-sqlite-test.ps1`. The private local `data/test.sqlite` is excluded from Git. Existing DB files are never overwritten. Actual server dump must not be used by public CI.
+
+The Go server listens on `127.0.0.1:8081` by default. Override with `-listen HOST:PORT` if needed.
