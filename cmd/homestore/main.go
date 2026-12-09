@@ -7,13 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/mail"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -60,79 +59,87 @@ func main() {
 		}
 		*configPath = p
 	}
-	cfg, e := appconfig.Open(*configPath)
+	if e := runPlatform(*configPath, *bootstrap || *initSQLite, func(ctx context.Context, ready func(), service bool) error {
+		return run(ctx, ready, service, *configPath, *initSQLite, *bootstrap, *name, *email)
+	}); e != nil {
+		fatal("HomeStore stopped", "error", e.Error())
+	}
+}
+
+func run(ctx context.Context, ready func(), service bool, configPath string, initSQLite, bootstrap bool, name, email string) error {
+	cfg, e := appconfig.Open(configPath)
 	if e != nil {
-		fatal("cannot load configuration", "error", e.Error())
+		return fmt.Errorf("cannot load configuration: %w", e)
 	}
 	c := cfg.Get()
-	consolelog.Setup(c.ConsoleColors)
+	consolelog.SetColors(c.ConsoleColors && !service)
 	slog.Info("Configuration loaded", "path", cfg.Base())
-	if (*bootstrap || *initSQLite) && c.Database.Driver != "sqlite" {
-		fatal("SQLite is required for this command")
+	if (bootstrap || initSQLite) && c.Database.Driver != "sqlite" {
+		return errors.New("SQLite is required for this command")
 	}
 	dsn, e := c.DSN(cfg.Base())
 	if e != nil {
-		fatal("cannot prepare database connection")
+		return errors.New("cannot prepare database connection")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	db, e := sqlstore.Open(ctx, store.Dialect(c.Database.Driver), dsn)
+	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	db, e := sqlstore.Open(connectCtx, store.Dialect(c.Database.Driver), dsn)
 	cancel()
 	if e != nil {
-		fatal("database connection failed; check config.json", "error_type", fmt.Sprintf("%T", e))
+		return fmt.Errorf("database connection failed; check config.json (%T)", e)
 	}
 	defer db.Close()
 	if c.Database.Driver == "sqlite" {
-		if e = db.MigrateSQLite(context.Background()); e != nil {
-			fatal("SQLite migration failed", "error_type", fmt.Sprintf("%T", e))
+		if e = db.MigrateSQLite(ctx); e != nil {
+			return fmt.Errorf("SQLite migration failed (%T)", e)
 		}
 		slog.Info("SQLite schema ready", "success", true)
 	}
-	if *initSQLite {
-		return
+	if initSQLite {
+		return nil
 	}
-	if *bootstrap {
-		n, addr := strings.TrimSpace(*name), strings.TrimSpace(*email)
+	if bootstrap {
+		n, addr := strings.TrimSpace(name), strings.TrimSpace(email)
 		if a, e := mail.ParseAddress(addr); n == "" || utf8.RuneCountInString(n) > 255 || utf8.RuneCountInString(addr) > 255 || e != nil || a.Address != addr {
-			fatal("valid -name and -email required")
+			return errors.New("valid -name and -email required")
 		}
 		slog.Info("Read initial password from stdin (terminal input is visible)")
 		line, e := bufio.NewReader(os.Stdin).ReadString('\n')
 		if e != nil && len(line) == 0 {
-			fatal("password input required")
+			return errors.New("password input required")
 		}
 		password := strings.TrimRight(line, "\r\n")
 		if utf8.RuneCountInString(password) < 6 || len(password) > 72 {
-			fatal("password must be at least 6 characters and at most 72 bytes")
+			return errors.New("password must be at least 6 characters and at most 72 bytes")
 		}
-		u, e := db.BootstrapUser(context.Background(), store.UserPatch{Name: &n, Email: &addr, Password: &password})
+		u, e := db.BootstrapUser(ctx, store.UserPatch{Name: &n, Email: &addr, Password: &password})
 		if e != nil {
-			fatal("cannot create initial user", "error_type", fmt.Sprintf("%T", e))
+			return fmt.Errorf("cannot create initial user (%T)", e)
 		}
 		c.AdminUserID = u.ID
 		if e = cfg.Save(c); e != nil {
-			fatal("user created but administrator configuration could not be saved")
+			return errors.New("user created but administrator configuration could not be saved")
 		}
 		slog.Info("Initial user created", "id", u.ID, "success", true)
-		return
+		return nil
 	}
 	var blobs media.Blobs
 	if c.Images.Type == "s3" {
 		client, e := s3store.FromConfig(c, c.Images.S3ID)
 		if e != nil {
-			fatal("invalid image S3 configuration")
+			return errors.New("invalid image S3 configuration")
 		}
 		blobs = media.S3Blobs{Client: client}
 	} else {
 		local, e := media.OpenLocal(appconfig.Resolve(cfg.Base(), c.Images.Path))
 		if e != nil {
-			fatal("cannot open image storage")
+			return errors.New("cannot open image storage")
 		}
 		defer local.Close()
 		blobs = local
 	}
 	db.SetBlobs(blobs)
-	if e = systemadmin.Initialize(context.Background(), cfg, db); e != nil {
-		fatal("cannot initialize system administrator", "error", e.Error())
+	if e = systemadmin.Initialize(ctx, cfg, db); e != nil {
+		return fmt.Errorf("cannot initialize system administrator: %w", e)
 	}
 	if c.SingleUserMode {
 		slog.Info("Single-user mode active", "user_id", cfg.Get().AdminUserID, "success", true)
@@ -145,21 +152,38 @@ func main() {
 	}
 	handler := systemadmin.New(cfg, db, blobs, api.New(db))
 	srv := &http.Server{Addr: c.Listen, Handler: webui.Handler(handler, webui.Assets()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go func() {
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdown)
-	}()
 	if webui.Ready() {
 		slog.Info("Embedded frontend available: true", "success", true)
 	} else {
 		slog.Warn("Embedded frontend available: false")
 	}
-	slog.Info("HomeStore HTTP server starting", "address", c.Listen)
-	if e = srv.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
-		fatal("HTTP server failed", "error", e.Error())
+	if err := ctx.Err(); err != nil {
+		return nil
 	}
+	listener, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		return fmt.Errorf("HTTP listener: %w", err)
+	}
+	defer listener.Close()
+	slog.Info("HomeStore HTTP server starting", "address", c.Listen)
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(listener) }()
+	ready()
+	select {
+	case err = <-done:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("HTTP server failed: %w", err)
+		}
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		if err = srv.Shutdown(shutdown); err != nil {
+			_ = srv.Close()
+			<-done
+			return fmt.Errorf("HTTP shutdown: %w", err)
+		}
+		<-done
+	}
+	slog.Info("HomeStore stopped", "success", true)
+	return nil
 }

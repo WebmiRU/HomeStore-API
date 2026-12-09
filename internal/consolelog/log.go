@@ -20,8 +20,20 @@ type handler struct {
 	color bool
 }
 
+var output io.Writer = os.Stdout
+
 func Setup(colors bool) {
-	h := &handler{out: os.Stdout, mu: &sync.Mutex{}, color: colors}
+	SetupWriter(os.Stdout, colors)
+}
+
+// SetupWriter is called at process startup, before any worker goroutines.
+func SetupWriter(out io.Writer, colors bool) {
+	output = out
+	SetColors(colors)
+}
+
+func SetColors(colors bool) {
+	h := &handler{out: output, mu: &sync.Mutex{}, color: colors}
 	slog.SetDefault(slog.New(h))
 	log.SetOutput(writer{h})
 	log.SetFlags(0)
