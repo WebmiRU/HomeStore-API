@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go-backend/go.mod
+          go-version-file: go.mod
           cache: false
       # The old implementation is a pinned comparison fixture only.
       - name: Checkout frozen Laravel reference separately
@@ -42,7 +42,7 @@ jobs:
       - name: Unit and repository integration tests
         env:
           HOMESTORE_LARAVEL_ROUTES: ${{ github.workspace }}/.laravel-reference/routes/api.php
-        working-directory: go-backend
+
         run: |
           go mod tidy
           git diff --exit-code -- go.mod go.sum
@@ -50,7 +50,7 @@ jobs:
           go vet ./...
           HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run '^TestReleaseCoverage$' -count=1
       - name: Verify generated DataMatrix PDF using independent decoder
-        working-directory: go-backend
+
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y poppler-utils
@@ -59,7 +59,7 @@ jobs:
           HOMESTORE_TEST_PDF=/tmp/homestore-test-label.pdf go test ./internal/labelpdf -run '^TestPDFRender$' -count=1
           /tmp/homestore-pdf-test/bin/python scripts/check-label-pdf.py /tmp/homestore-test-label.pdf
       - name: Build Windows and Linux without CGO
-        working-directory: go-backend
+
         run: |
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/HomeStore.exe ./cmd/homestore
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/homestore ./cmd/homestore
@@ -79,9 +79,9 @@ jobs:
           createdb -h 127.0.0.1 -U homestore homestore_laravel
           createdb -h 127.0.0.1 -U homestore homestore_go
           createdb -h 127.0.0.1 -U homestore homestore_laravel_sqlite
-          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_laravel -f go-backend/testdata/parity-postgres.sql
-          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_go -f go-backend/testdata/parity-postgres.sql
-          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -f go-backend/testdata/parity-postgres.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_laravel -f testdata/parity-postgres.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_go -f testdata/parity-postgres.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -f testdata/parity-postgres.sql
       - name: Compare live Laravel and Go HTTP contracts
         env:
           APP_ENV: testing
@@ -112,7 +112,7 @@ jobs:
           for url in "$HOMESTORE_LARAVEL_URL" "$HOMESTORE_GO_URL"; do
             curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$url/health"
           done
-          cd go-backend
+
           go test ./internal/api -run '^TestLiveParity$' -v -count=1
           export HOMESTORE_DSN='file:/tmp/homestore-parity.sqlite?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)'
           /tmp/homestore -db sqlite -init-sqlite

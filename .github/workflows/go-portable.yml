@@ -4,7 +4,11 @@ on:
   push:
     branches: [go-backend]
     paths:
-      - 'go-backend/**'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'scripts/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/go-portable.yml'
 permissions:
   contents: read
@@ -18,17 +22,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go-backend/go.mod
+          go-version-file: go.mod
           cache: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Embed frontend and compile
-        run: python3 go-backend/scripts/build-portable.py --os ${{ matrix.os }}
+        run: python3 scripts/build-portable.py --os ${{ matrix.os }}
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-homestore-${{ matrix.os }}
-          path: go-backend/build/*
+          path: build/*
 
   smoke:
     needs: portable
@@ -52,4 +56,4 @@ jobs:
           name: experimental-homestore-${{ matrix.os }}
           path: portable
       - name: Native smoke test (isolated SQLite, embedded SPA)
-        run: python go-backend/scripts/smoke-portable.py portable/${{ matrix.binary }}
+        run: python scripts/smoke-portable.py portable/${{ matrix.binary }}
