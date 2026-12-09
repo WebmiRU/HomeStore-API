@@ -168,3 +168,5 @@ NSIS installer integrated into Windows portable build, automatic unless --portab
 Handle Explorer not ready at logon: show an accessible log window temporarily and retry notification icon registration, then hide it once the tray exists. Added conditional interactive desktop lifecycle smoke when Explorer exists in the runner session. Previous native console and cross-platform server CI passed; new installer CI pending.
 
 Fixed reported native NSIS path failure (mixed separators) by passing full platform-native executable and frontend mask paths separately; UTF-8 NSIS input explicit. Windows release builds now run on Windows runners, and assert Setup.exe exists. Release-tagged executables always resolve config/frontend adjacent to themselves even if launched from a source checkout. Desktop smoke runs in isolated directory with explicit config. CI pending.
+
+Updated default Windows icon to the approved colored scanner-and-shelves artwork, with a matching scanner-only variant for small icons (<64px). Both PNG blobs verified by Git object SHA; ICO builder preserves alpha and selects frames by size. Removed obsolete JPEG. Build/installer CI pending.

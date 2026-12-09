@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
-	"image/color"
 	_ "image/jpeg"
 	_ "image/png"
 	"os"
@@ -54,7 +53,7 @@ func frame(source image.Image, size int) []byte {
 	return b.Bytes()
 }
 
-func icon(source image.Image) []byte {
+func icon(large, small image.Image) []byte {
 	var b bytes.Buffer
 	put(&b, uint16(0))
 	put(&b, uint16(1))
@@ -62,6 +61,10 @@ func icon(source image.Image) []byte {
 	offset := 6 + 16*len(sizes)
 	frames := make([][]byte, 0, len(sizes))
 	for _, n := range sizes {
+		source := large
+		if n < 64 {
+			source = small
+		}
 		f := frame(source, n)
 		b.Write([]byte{byte(n), byte(n), 0, 0})
 		put(&b, uint16(1))
@@ -77,55 +80,29 @@ func icon(source image.Image) []byte {
 	return b.Bytes()
 }
 
+func load(path string) image.Image {
+	f, err := os.Open(path)
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+	im, _, err := image.Decode(f)
+	if err != nil {
+		panic(err)
+	}
+	if im.Bounds().Dx() != im.Bounds().Dy() {
+		panic("icon artwork must be square")
+	}
+	return im
+}
+
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: windowsicon source.jpg output.ico")
+	if len(os.Args) != 4 {
+		fmt.Fprintln(os.Stderr, "usage: windowsicon large.png small.png output.ico")
 		os.Exit(2)
 	}
-	f, err := os.Open(os.Args[1])
-	if err != nil {
-		panic(err)
-	}
-	source, _, err := image.Decode(f)
-	_ = f.Close()
-	if err != nil {
-		panic(err)
-	}
-	// Preserve the artwork itself. Only remove dark pixels connected to
-	// the exterior, not the black scanner or shelf interiors.
-	bounds := source.Bounds()
-	rgba := image.NewNRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
-	draw.Draw(rgba, rgba.Bounds(), source, bounds.Min, draw.Src)
-	w, h := rgba.Bounds().Dx(), rgba.Bounds().Dy()
-	seen := make([]bool, w*h)
-	queue := make([]image.Point, 0)
-	add := func(x, y int) {
-		if x < 0 || y < 0 || x >= w || y >= h || seen[y*w+x] {
-			return
-		}
-		seen[y*w+x] = true
-		p := rgba.NRGBAAt(x, y)
-		if p.R <= 22 && p.G <= 22 && p.B <= 22 {
-			queue = append(queue, image.Pt(x, y))
-			rgba.SetNRGBA(x, y, color.NRGBA{})
-		}
-	}
-	for x := 0; x < w; x++ {
-		add(x, 0)
-		add(x, h-1)
-	}
-	for y := 0; y < h; y++ {
-		add(0, y)
-		add(w-1, y)
-	}
-	for j := 0; j < len(queue); j++ {
-		p := queue[j]
-		add(p.X-1, p.Y)
-		add(p.X+1, p.Y)
-		add(p.X, p.Y-1)
-		add(p.X, p.Y+1)
-	}
-	if err := os.WriteFile(os.Args[2], icon(rgba), 0644); err != nil {
+	large, small := load(os.Args[1]), load(os.Args[2])
+	if err := os.WriteFile(os.Args[3], icon(large, small), 0644); err != nil {
 		panic(err)
 	}
 }

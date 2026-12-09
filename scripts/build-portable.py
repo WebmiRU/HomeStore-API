@@ -65,7 +65,11 @@ def windows_resources(backend, temporary, arch, override):
         raise SystemExit(f"Icon not found: {override}")
     else:
         run(
-            ["go", "run", "./scripts/windowsicon", str(source_dir / "HomeStore.jpg"), str(icon)],
+            [
+                "go", "run", "./scripts/windowsicon",
+                str(source_dir / "HomeStore-large.png"),
+                str(source_dir / "HomeStore-small.png"), str(icon),
+            ],
             ROOT,
         )
     run(
