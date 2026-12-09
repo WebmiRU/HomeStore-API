@@ -36,7 +36,12 @@ func runPlatform(config string, commandOnly bool, run serverRunner) error {
 	}
 	defer logFile.Close()
 	consolelog.SetupWriter(logFile, false)
-	return svc.Run(serviceName, &windowsService{run: run})
+	err = svc.Run(serviceName, &windowsService{run: run})
+	if err != nil {
+		slog.Error("Windows SCM failed", "error", err.Error())
+	}
+	consolelog.Setup(false)
+	return err
 }
 
 type windowsService struct {

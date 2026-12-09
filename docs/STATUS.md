@@ -158,3 +158,5 @@ Native Windows service hosting: SCM detection and lifecycle isolated in cmd/home
 Frontend changed to external static data/frontend for all OS targets. Build writes only binary and generated frontend; user configuration, DB, image files and backups are preserved. GoLand serves the repository's data/frontend, production resolves beside the executable independent of -config. PDF fonts remain embedded. Missing frontend intentionally permits API-only builds. Native smoke copies the distribution and verifies the actual frontend. CI pending.
 
 Fixed /categories missing photos: tree projection had dropped images; list now preserves API image metadata and uses an ID map. ItemPhoto now uses its actual fallback URL and postpones image timeout until near viewport (long lazy-loaded lists previously expired before scrolling). Browser regression verification pending.
+
+Added real Windows SCM smoke check in CI: registers isolated temporary service, exercises two start/stop cycles with HTTP and frontend checks, verifies graceful shutdown logs, then deletes service and temporary data. Artifact upload restricted to generated binary and frontend only. Latest CI pending.

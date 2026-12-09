@@ -113,7 +113,11 @@ def main():
         # Publish only generated assets and the executable. Never replace
         # config.json, SQLite, image storage or backups in the build directory.
         install_dev_assets(public, output / "data" / "frontend")
-        shutil.copy2(compiled, target)
+        # Replace the executable atomically on the output filesystem.
+        with tempfile.TemporaryDirectory(prefix=".binary-stage-", dir=output) as stage:
+            staged = Path(stage) / target.name
+            shutil.copy2(compiled, staged)
+            os.replace(staged, target)
     print(f"Built {target}")
     print(f"Static frontend: {output / 'data' / 'frontend'}")
     print("Copy the executable and data/frontend together. PDF fonts remain embedded.")

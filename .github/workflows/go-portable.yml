@@ -36,8 +36,9 @@ jobs:
         with:
           name: experimental-homestore-${{ matrix.os }}
           path: |
-            build/${{ matrix.os }}/*
-            !build/${{ matrix.os }}/data/database.sqlite
+            build/${{ matrix.os }}/HomeStore.exe
+            build/${{ matrix.os }}/homestore
+            build/${{ matrix.os }}/data/frontend/**
           if-no-files-found: error
 
   smoke:
@@ -63,3 +64,7 @@ jobs:
           path: portable
       - name: Native smoke test (isolated SQLite, external SPA)
         run: python scripts/smoke-portable.py portable/${{ matrix.binary }}
+      - name: Native Windows service lifecycle
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: ./scripts/smoke-windows-service.ps1 -Binary portable/HomeStore.exe
