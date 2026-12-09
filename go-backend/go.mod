@@ -3,6 +3,9 @@ module github.com/WebmiRU/HomeStore-API/go-backend
 go 1.27.0
 
 require (
+	github.com/gen2brain/avif v0.6.0
+	github.com/gen2brain/webp v0.6.4
+	golang.org/x/image v0.32.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	golang.org/x/crypto v0.45.0

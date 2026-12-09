@@ -55,7 +55,7 @@ def main():
         shutil.copytree(public,dest)
         env = dict(os.environ, CGO_ENABLED="0", GOOS=opts.os, GOARCH=opts.arch)
         run(["go","mod","tidy"],backend,env)
-        run(["go","build","-trimpath","-ldflags=-s -w","-o",str(target),"./cmd/homestore"],backend,env)
+        run(["go","build","-tags=nodynamic","-trimpath","-ldflags=-s -w","-o",str(target),"./cmd/homestore"],backend,env)
     print(f"Built {target} (experimental, not a complete HomeStore release)")
 
 if __name__ == "__main__":

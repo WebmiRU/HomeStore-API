@@ -87,3 +87,5 @@ Exact code: SQLite collision priority, UUID equivalence, blank label link, forei
 Label presets: SQLite seeded system layout 187, protected update/delete, custom layout 26, owner scope, duplicate title, update, soft delete preserves list; live system resource and CRUD. CI pending.
 
 Label lists: SQLite attach idempotence, foreign owner rejection, detach, blank 187 UUIDv7 bare codes and search linkage, soft-delete preserves codes; live list read, CRUD attach/detach and blank count. Nested resource parity and PDF pending. CI pending.
+
+Image foundation: static SVG safe sample and active/external/DTD/CSS/trailing-root rejection; original byte equality, PNG source → actual AVIF/WebP/JPEG and crop/no-upscale dimensions, local root path/traversal. CI pending, not full upload parity.
