@@ -18,8 +18,9 @@
     <img
       class="item-photo"
       :class="{ 'item-photo--loading': loading }"
-      :src="variants.src"
-      :srcset="variants.srcset"
+      :src="src"
+      :srcset="attempt === 0 ? variants.srcset : undefined"
+      ref="photoElement"
       :sizes="variants.sizes"
       :alt="alt ?? ''"
       loading="lazy"
@@ -142,9 +143,13 @@ const candidates = computed<string[]>(() => {
 
 const src = computed<string | null>(() => candidates.value[attempt.value] ?? null)
 
+const photoElement = ref<HTMLImageElement | null>(null)
+let observer: IntersectionObserver | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
 
 function stopWaiting() {
+  observer?.disconnect()
+  observer = null
   if (timer !== null) {
     clearTimeout(timer)
     timer = null
@@ -179,17 +184,52 @@ const frameStyle = computed(() => {
   }
 })
 
+// Native lazy loading may defer a picture for minutes while its row is
+// off screen. Do not start a timeout until the picture approaches the viewport.
+watch(
+  candidates,
+  () => {
+    attempt.value = 0
+    failed.value = false
+  },
+  { flush: 'sync' },
+)
+
 watch(
   src,
-  (url) => {
+  () => {
     stopWaiting()
     loading.value = true
     failed.value = false
-    if (url !== null) {
-      timer = setTimeout(giveUp, WAIT_MS)
-    }
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
+)
+
+watch(
+  [src, photoElement],
+  ([url, element]) => {
+    stopWaiting()
+    if (!url || !element || !loading.value || failed.value) return
+    const start = () => {
+      if (loading.value && timer === null) timer = setTimeout(giveUp, WAIT_MS)
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      // Let the browser finish a lazy request rather than expiring it off screen.
+      return
+    }
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer?.disconnect()
+          observer = null
+          start()
+        }
+      },
+      { rootMargin: '100px' },
+    )
+    observer.observe(element)
+  },
+  { immediate: true, flush: 'post' },
 )
 
 onBeforeUnmount(stopWaiting)

@@ -89,13 +89,18 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 
 /** Дерево раскладывается целиком: список категорий без пагинации. */
-const rows = computed(() =>
-  categorySelectOptions(categories.value).map((option) => {
-    const category = categories.value.find((item) => item.id === option.id)
+const rows = computed(() => {
+  const byId = new Map(categories.value.map((category) => [category.id, category]))
 
-    return { ...option, createdAt: category?.created_at ?? '' }
-  }),
-)
+  return categorySelectOptions(categories.value).map((option) => {
+    const category = byId.get(option.id)
+    return {
+      ...option,
+      images: category?.images ?? [],
+      createdAt: category?.created_at ?? '',
+    }
+  })
+})
 
 async function load() {
   loading.value = true
