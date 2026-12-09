@@ -12,6 +12,24 @@ $reg = 'HKCU:\Software\HomeStore'
 if ((Test-Path $reg) -or (Test-Path $desktop) -or (Test-Path $startup) -or (Test-Path $menu)) {
     throw 'Refusing to overwrite an existing HomeStore installation or shortcut'
 }
+# Explorer can store an 8.3 path in a shell link. Compare resolved long
+# paths, not the spelling of an otherwise valid path.
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class HomeStoreSmokePath {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint GetLongPathName(string path, StringBuilder buffer, uint size);
+}
+'@
+function Normalize-ExistingPath([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Shortcut target missing: $Path" }
+    $buffer = [System.Text.StringBuilder]::new(32768)
+    $length = [HomeStoreSmokePath]::GetLongPathName([IO.Path]::GetFullPath($Path), $buffer, [uint32]$buffer.Capacity)
+    if ($length -eq 0 -or $length -ge $buffer.Capacity) { throw "Cannot normalize path: $Path" }
+    return $buffer.ToString()
+}
 function Install-Test {
     $p = Start-Process -FilePath $setup -ArgumentList @('/S', ('/D=' + $root)) -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Installer exit code $($p.ExitCode)" }
@@ -20,7 +38,14 @@ function Install-Test {
     if (-not (Test-Path $desktop) -or -not (Test-Path $startup)) { throw 'Default shortcuts missing' }
     $shell = New-Object -ComObject WScript.Shell
     if ($shell.CreateShortcut($startup).Arguments -ne '-background') { throw 'Startup is not silent' }
-    if ($shell.CreateShortcut($desktop).TargetPath -ne (Join-Path $root 'HomeStore.exe')) { throw 'Desktop launcher target mismatch' }
+    $expected = Normalize-ExistingPath (Join-Path $root 'HomeStore.exe')
+    foreach ($shortcut in @($desktop, $startup, $menu)) {
+        $actual = $shell.CreateShortcut($shortcut).TargetPath
+        Write-Host "Shortcut $shortcut -> $actual (expected $expected)"
+        if ((Normalize-ExistingPath $actual) -ne $expected) {
+            throw "Launcher target mismatch: $actual vs $expected"
+        }
+    }
 }
 try {
     Install-Test

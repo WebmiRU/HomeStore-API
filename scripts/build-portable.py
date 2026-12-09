@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a portable application directory with external static frontend."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -127,6 +128,8 @@ def build_installer(makensis, output, binary, public, icon, temporary):
         shutil.copy2(installer, staged)
         os.replace(staged, output / installer.name)
     print(f"Installer: {output / installer.name}")
+    with (output / installer.name).open("rb") as stream:
+        print(f"Installer SHA-256: {hashlib.file_digest(stream, 'sha256').hexdigest()}")
 
 
 def main():
@@ -232,6 +235,8 @@ def main():
             if not (output / "HomeStore-Setup.exe").is_file():
                 raise SystemExit("Missing final installer")
     print(f"Built {target}")
+    with target.open("rb") as stream:
+        print(f"Executable SHA-256: {hashlib.file_digest(stream, 'sha256').hexdigest()}")
     print(f"Static frontend: {output / 'data' / 'frontend'}")
     print("Copy the executable and data/frontend together. PDF fonts remain embedded.")
 

@@ -46,6 +46,7 @@ jobs:
         run: |
           if (-not (Test-Path build/windows/HomeStore-Setup.exe)) { throw "Missing installer" }
           Get-Item build/windows/HomeStore-Setup.exe
+          Get-FileHash build/windows/HomeStore-Setup.exe,build/windows/HomeStore.exe -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-homestore-${{ matrix.os }}
