@@ -78,6 +78,8 @@ def main():
                     body, headers = request(path)
                     assert body == svg and headers.get("Content-Type") == "image/svg+xml", path
                     assert headers.get("X-Content-Type-Options") == "nosniff"
+                pdf, headers = request("/api/label/generate", {"labels":[{"code":"018f0000-0000-7000-8000-000000000001","title":"Гайка М8"}]}, token=token)
+                assert pdf.startswith(b"%PDF-") and b"%%EOF" in pdf and headers.get("Content-Type") == "application/pdf"
                 print("Native binary smoke test passed")
             finally:
                 proc.terminate()

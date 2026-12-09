@@ -48,6 +48,97 @@ jobs:
           git diff --exit-code -- go.mod go.sum
           go test ./... -v -count=1
           go vet ./...
+      - name: Verify generated DataMatrix PDF using independent decoder
+        working-directory: go-backend
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils
+          python3 -m venv /tmp/homestore-pdf-test
+          /tmp/homestore-pdf-test/bin/pip install pillow zxing-cpp
+          HOMESTORE_TEST_PDF=/tmp/homestore-test-label.pdf go test ./internal/labelpdf -run '^TestPDFRender
+        working-directory: go-backend
+        run: |
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/HomeStore.exe ./cmd/homestore
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/homestore ./cmd/homestore
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, bcmath, gd, pdo_pgsql, zip, dom, fileinfo
+          tools: composer:v2
+          coverage: none
+      - name: Install original Laravel reference dependencies
+        working-directory: .laravel-reference
+        run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Prepare independent reference and Go fixture databases
+        env:
+          PGPASSWORD: fixture
+        run: |
+          createdb -h 127.0.0.1 -U homestore homestore_laravel
+          createdb -h 127.0.0.1 -U homestore homestore_go
+          createdb -h 127.0.0.1 -U homestore homestore_laravel_sqlite
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_laravel -f go-backend/testdata/parity-postgres.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_go -f go-backend/testdata/parity-postgres.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -f go-backend/testdata/parity-postgres.sql
+      - name: Compare live Laravel and Go HTTP contracts
+        env:
+          APP_ENV: testing
+          APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+          APP_DEBUG: 'false'
+          APP_LOCALE: ru
+          CACHE_STORE: array
+          SESSION_DRIVER: array
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: homestore_laravel
+          DB_USERNAME: homestore
+          DB_PASSWORD: fixture
+          HOMESTORE_DSN: postgres://homestore:fixture@127.0.0.1:5432/homestore_go?sslmode=disable
+          HOMESTORE_LARAVEL_URL: http://127.0.0.1:18080
+          HOMESTORE_GO_URL: http://127.0.0.1:18081
+          HOMESTORE_LARAVEL_TOKEN: parity-owner-a
+          HOMESTORE_GO_TOKEN: parity-owner-a
+          HOMESTORE_LARAVEL_TOKEN_2: parity-owner-b
+          HOMESTORE_GO_TOKEN_2: parity-owner-b
+        run: |
+          (cd "$GITHUB_WORKSPACE/.laravel-reference" && exec php artisan serve --host=127.0.0.1 --port=18080) >/tmp/laravel.log 2>&1 &
+          old_pid=$!
+          /tmp/homestore -db postgres -listen 127.0.0.1:18081 >/tmp/go.log 2>&1 &
+          new_pid=$!
+          trap 'kill "$old_pid" "$new_pid" 2>/dev/null || true' EXIT
+          for url in "$HOMESTORE_LARAVEL_URL" "$HOMESTORE_GO_URL"; do
+            curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$url/health"
+          done
+          cd go-backend
+          go test ./internal/api -run '^TestLiveParity$' -v -count=1
+          export HOMESTORE_DSN='file:/tmp/homestore-parity.sqlite?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)'
+          /tmp/homestore -db sqlite -init-sqlite
+          python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); c.execute("PRAGMA foreign_keys=ON"); c.executescript(open("testdata/parity-sqlite.sql").read()); c.close()'
+          /tmp/homestore -db sqlite -listen 127.0.0.1:18082 >/tmp/go-sqlite.log 2>&1 &
+          sqlite_pid=$!
+          trap 'kill "$old_pid" "$new_pid" "$sqlite_pid" 2>/dev/null || true' EXIT
+          kill "$old_pid"
+          (cd "$GITHUB_WORKSPACE/.laravel-reference" && exec env DB_DATABASE=homestore_laravel_sqlite php artisan serve --host=127.0.0.1 --port=18083) >/tmp/laravel-sqlite-reference.log 2>&1 &
+          old_pid=$!
+          export HOMESTORE_LARAVEL_URL=http://127.0.0.1:18083
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$HOMESTORE_LARAVEL_URL/health"
+          export HOMESTORE_GO_URL=http://127.0.0.1:18082
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$HOMESTORE_GO_URL/health"
+          go test ./internal/api -run '^TestLiveParity$' -v -count=1
+          python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); assert c.execute("SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL").fetchone()[0]==1; assert c.execute("SELECT action FROM audit_log WHERE substr(action,1,5)=char(97,117,116,104,46) ORDER BY id").fetchall()==[("auth.login",),("auth.logout",)]'
+          export PGPASSWORD=fixture
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 1
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 1
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -Atc 'SELECT count(*) FROM user_token WHERE revoked_at IS NOT NULL')" = 1
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
+          test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
+      - name: Server logs on failure
+        if: failure()
+        run: |
+          cat /tmp/laravel.log /tmp/laravel-sqlite-reference.log /tmp/go.log /tmp/go-sqlite.log 2>/dev/null || true
+ -count=1
+          /tmp/homestore-pdf-test/bin/python scripts/check-label-pdf.py /tmp/homestore-test-label.pdf
       - name: Build Windows and Linux without CGO
         working-directory: go-backend
         run: |

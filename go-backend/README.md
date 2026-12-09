@@ -12,13 +12,15 @@ Reference Laravel commit: `591cf04ef98add424de5de6218d27267239c2093`. PHP code i
 
 SQLite and PostgreSQL must provide the same core functionality. Differences in advanced text search are explicitly allowed; never disable inventory, permissions, exact code lookup or other core operations based on database choice. Update these documents with each migration milestone.
 
-## Implemented slice
+## Implemented API and remaining release work
 
-- All 138 Laravel API route/method pairs inventoried in `internal/api/routes.json`.
-- 105 of 138 routes currently implemented in code; consult the manifest and STATUS.md for exact coverage and CI evidence. The inventory and file operations are not ready.
-- Bearer authentication reads the legacy token schema and updates usage metadata. Deleted owners are denied explicitly. Login/logout and transactional authentication audit now implemented; user CRUD (except avatar) implemented; full audit and file serving still pending.
-- Shared repository contract and database/sql implementations using pgx (PostgreSQL) and modernc (SQLite without CGO).
-- Other routes explicitly return 501 after authentication; no mock success. The release gate must fail until all routes have been migrated. No frontend or installer change yet.
+All 138 reference route signatures now have Go handlers. This is implementation coverage, not proof of full functional equivalence. The last confirmed CI covered 135 routes, including purge. The new label PDFs use vector DataMatrix, embedded TrueType fonts and adaptive text; independent scanner and PDF checks are added to CI.
+
+- SQLite and PostgreSQL use common business logic; advanced search may differ.
+- Images use local content-addressed storage. S3 adapter and safe import of existing S3 files still pending.
+- SQLite v15; PostgreSQL still expects the original database schema. A Go-owned PostgreSQL migration, data transfer, backup/restore and full real-schema tests remain.
+- Documented differences include unrepresentable multi-property stock combinations, stricter ownership/cascade checks, and Unicode font substitutions.
+- Native Windows/Linux build includes web UI and fonts; no PHP/Node/Docker required at runtime.
 
 ## Build and tests
 
@@ -50,9 +52,9 @@ Run the original Laravel API and Go API against separate copies of the same popu
 
 Run `go test ./internal/api -run TestLiveParity -v -count=1`. Every protected route is compared for anonymous access, and health, invalid token, authenticated unit collection, login validation (ru/en), login user resource, token shape, logout and revoked-token behavior are compared. Fixture login is a@example.test / fixture-password (test only). Use non-empty fixtures with two owners, deleted records, active/deleted properties. No global exclusion of IDs, timestamps or business data. Tests skip visibly when live servers are absent; that is not parity evidence.
 
-For full release readiness run `HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run TestReleaseCoverage`. It intentionally fails today. For each new port add live success/error scenarios and state comparisons, not only mark a route implemented. Expand gate to require scenario coverage and executed live suite before release.
+For full release readiness run `HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run TestReleaseCoverage`. Route coverage should pass once the latest CI is green; it is not the final release acceptance gate. For each new port add live success/error scenarios and state comparisons, not only mark a route implemented. Expand gate to require scenario coverage and executed live suite before release.
 
-## Next stages
+## Original migration stages (historical)
 
 1. Port login, logout, token throttling, user resources and audit atomically; test sessions, expired/revoked tokens, password hashes, permissions.
 2. Port CRUD, soft deletion, owner scope, validation, duplicate handling, audit payloads and pagination; compare responses and resulting DB rows with Laravel.
@@ -80,4 +82,4 @@ Optional --frontend PATH copies a local WWW checkout, otherwise the script clone
 
 ## Initial local test account
 
-Use a new SQLite file. Set HOMESTORE_DSN (file URI, foreign_keys/busy_timeout options), then run the binary with -db sqlite -bootstrap-user -name NAME -email EMAIL. Password is read from stdin; use a private pipe and do not put real passwords in shell history. This creates a first account and initializes the partial SQLite schema; repeat attempts refuse to replace any existing account. Start the server normally afterward. Default warehouse provisioning and full first-run wizard remain pending. User administration deliberately denies cross-account update/delete until roles are agreed; avatar upload is pending.
+Use a new SQLite file. Set HOMESTORE_DSN (file URI, foreign_keys/busy_timeout options), then run the binary with -db sqlite -bootstrap-user -name NAME -email EMAIL. Password is read from stdin; use a private pipe and do not put real passwords in shell history. This creates a first account and initializes the partial SQLite schema; repeat attempts refuse to replace any existing account. Start the server normally afterward. Default warehouse provisioning and full first-run wizard remain pending. User administration deliberately denies cross-account update/delete until roles are agreed; avatar upload is implemented.
