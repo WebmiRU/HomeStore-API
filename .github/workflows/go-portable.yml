@@ -16,10 +16,14 @@ permissions:
   contents: read
 jobs:
   portable:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        os: [windows, linux]
+        include:
+          - os: windows
+            runner: windows-latest
+          - os: linux
+            runner: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -31,11 +35,17 @@ jobs:
           node-version: '24'
       - name: Install NSIS for Windows installer
         if: matrix.os == 'windows'
-        run: sudo apt-get update && sudo apt-get install -y nsis
+        run: choco install nsis -y --no-progress
       - name: Test build output paths
-        run: python3 scripts/test-build-portable.py
+        run: python scripts/test-build-portable.py
       - name: Build executable and external frontend
-        run: python3 scripts/build-portable.py --os ${{ matrix.os }}
+        run: python scripts/build-portable.py --os ${{ matrix.os }}
+      - name: Verify Windows setup output
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path build/windows/HomeStore-Setup.exe)) { throw "Missing installer" }
+          Get-Item build/windows/HomeStore-Setup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-homestore-${{ matrix.os }}

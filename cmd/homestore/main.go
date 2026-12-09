@@ -28,6 +28,8 @@ import (
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/webui"
 )
 
+var releaseBuild bool
+
 func fatal(msg string, args ...any) { slog.Error(msg, args...); os.Exit(1) }
 func defaultConfigPath() (string, error) {
 	exe, e := os.Executable()
@@ -35,6 +37,7 @@ func defaultConfigPath() (string, error) {
 		return "", e
 	}
 	target := filepath.Join(filepath.Dir(exe), "config.json")
+	if !releaseBuild {
 	if cwd, e := os.Getwd(); e == nil {
 		if _, e = os.Stat(filepath.Join(cwd, "go.mod")); e == nil {
 			rel, e := filepath.Rel(cwd, exe)
@@ -42,6 +45,7 @@ func defaultConfigPath() (string, error) {
 				target = filepath.Join(cwd, "config.json")
 			}
 		}
+	}
 	}
 	return target, nil
 }

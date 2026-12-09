@@ -2,8 +2,11 @@ Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 
-!ifndef PAYLOAD
-  !error "PAYLOAD must point to a clean portable release"
+!ifndef PAYLOAD_EXE
+  !error "PAYLOAD_EXE must point to the compiled executable"
+!endif
+!ifndef PAYLOAD_FRONTEND
+  !error "PAYLOAD_FRONTEND must point to the generated frontend file mask"
 !endif
 !ifndef OUTPUT
   !error "OUTPUT must be the installer executable"
@@ -75,10 +78,10 @@ Section "$(Core)" SEC_CORE
   install_files:
   ; Only generated program files; never recursively delete data/.
   SetOverwrite on
-  File /oname=HomeStore.exe "${PAYLOAD}/HomeStore.exe"
+  File /oname=HomeStore.exe "${PAYLOAD_EXE}"
   RMDir /r "$INSTDIR\data\frontend"
   SetOutPath "$INSTDIR\data\frontend"
-  File /r "${PAYLOAD}/data/frontend/*"
+  File /r "${PAYLOAD_FRONTEND}"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\HomeStore" "InstallDir" "$INSTDIR"

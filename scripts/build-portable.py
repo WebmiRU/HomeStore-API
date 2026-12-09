@@ -106,14 +106,17 @@ def build_installer(makensis, output, binary, public, icon, temporary):
     run(
         [
             makensis,
-            prefix + "PAYLOAD=" + str(payload),
+            "/INPUTCHARSET" if os.name == "nt" else "-INPUTCHARSET",
+            "UTF8",
+            prefix + "PAYLOAD_EXE=" + str(payload / "HomeStore.exe"),
+            prefix + "PAYLOAD_FRONTEND=" + str(payload / "data" / "frontend" / "*"),
             prefix + "OUTPUT=" + str(installer),
             prefix + "APPICON=" + str(icon),
             str(ROOT / "installer" / "windows" / "HomeStore.nsi"),
         ],
         ROOT,
     )
-    if not installer.is_file():
+    if not installer.is_file() or installer.stat().st_size == 0:
         raise SystemExit("NSIS did not generate the installer")
     with tempfile.TemporaryDirectory(prefix=".setup-stage-", dir=output) as stage:
         staged = Path(stage) / installer.name
@@ -187,7 +190,7 @@ def main():
         for directory in ("cmd", "internal"):
             shutil.copytree(ROOT / directory, backend / directory)
         compiled = tmp / target.name
-        tags = "nodynamic"
+        tags = "nodynamic,release"
         ldflags = "-s -w"
         if opts.os == "windows":
             icon = windows_resources(
@@ -220,7 +223,10 @@ def main():
             shutil.copy2(compiled, staged)
             os.replace(staged, target)
         if makensis:
+            print("Building NSIS installer...", flush=True)
             build_installer(makensis, output, compiled, public, icon, tmp)
+            if not (output / "HomeStore-Setup.exe").is_file():
+                raise SystemExit("Missing final installer")
     print(f"Built {target}")
     print(f"Static frontend: {output / 'data' / 'frontend'}")
     print("Copy the executable and data/frontend together. PDF fonts remain embedded.")
