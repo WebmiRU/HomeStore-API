@@ -2,6 +2,7 @@
 /homestore
 /homestore.exe
 
+.idea
 /.laravel-reference/
 /portable/
 /data/
