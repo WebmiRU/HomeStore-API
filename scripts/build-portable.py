@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = ROOT / "frontend"
@@ -17,21 +18,56 @@ def run(args, cwd, env=None):
     subprocess.run(args, cwd=cwd, env=env, check=True)
 
 
+def rename_asset_directory(source, target):
+    """Retry transient Windows sharing violations without modifying live files."""
+    for attempt in range(10):
+        try:
+            source.rename(target)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 9:
+                raise
+            if attempt == 0:
+                print(f"Waiting for Windows to release {source} ...", flush=True)
+            time.sleep(0.5)
+
+
 def install_dev_assets(public, dest):
     """Stage an installation resource directory before replacing only that directory."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".webui-stage-", dir=dest.parent) as tmp:
-        tmp = Path(tmp)
-        stage, backup = tmp / "new", tmp / "old"
+    tmp = Path(tempfile.mkdtemp(prefix=".webui-stage-", dir=dest.parent))
+    stage, backup = tmp / "new", tmp / "old"
+    published = False
+    try:
         shutil.copytree(public, stage)
         if dest.exists():
-            dest.rename(backup)
+            rename_asset_directory(dest, backup)
         try:
-            stage.rename(dest)
+            rename_asset_directory(stage, dest)
+            published = True
         except OSError:
             if backup.exists():
-                backup.rename(dest)
+                try:
+                    rename_asset_directory(backup, dest)
+                except OSError as exc:
+                    raise SystemExit(
+                        f"Cannot restore {dest}: {exc}\n"
+                        f"Previous assets preserved at {backup}. "
+                        "Close HomeStore and restore this directory before rebuilding."
+                    ) from exc
             raise
+    except OSError as exc:
+        if getattr(exc, "winerror", None) in (5, 32, 33):
+            raise SystemExit(
+                f"Cannot update {dest}: {exc}\n"
+                "Stop HomeStore (including GoLand Run/Debug), close programs using "
+                "this directory, then run the build again."
+            ) from exc
+        raise
+    finally:
+        # Never delete the only copy of the previous assets if rollback fails.
+        if published or not backup.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def release_directory(output, target_os, arch):
