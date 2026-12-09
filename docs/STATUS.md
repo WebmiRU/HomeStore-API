@@ -142,3 +142,5 @@ Runtime configuration is JSON-only: removed DSN and file-base env overrides, DB/
 Config-only native smoke now covers adjacent default file creation, database initialization, admin/non-admin access, persisted settings, ZIP with image, restore and session revocation. Added isolated PostgreSQL API round-trip to CI after parity assertions; runs pending. Removed optional frontend API-base environment overrides; static UI is same-origin. Console color preference exposed in server settings.
 
 Added single-user default and mode settings, local-only implicit actor, startup seeder, existing admin reuse, password check before multi-user restart, local host/origin restrictions and explicit multi-user test configs. Restore preserves local auth mode. Tests added; latest CI not yet verified.
+
+Fixed distinct user-mode tab key to preserve the existing inventory operation mode; added test coverage for passwordless local startup, account ownership, nonlocal/cross-origin requests, profile password prerequisite, multi-user authentication, and existing owner reuse.

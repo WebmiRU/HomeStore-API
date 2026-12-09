@@ -13,3 +13,5 @@ func TestDefaultsAndSecrets(t *testing.T){
 func TestInvalidConfigNotOverwritten(t *testing.T){p:=filepath.Join(t.TempDir(),"config.json");if e:=os.WriteFile(p,[]byte("{bad"),0600);e!=nil{t.Fatal(e)};if _,e:=Open(p);e==nil{t.Fatal("invalid config accepted")};b,_:=os.ReadFile(p);if string(b)!="{bad"{t.Fatal("overwritten")}}
 
 func TestIndependentBackupCredentials(t *testing.T){c:=Default();c.Database.Postgres.Password="db-secret";c.S3=[]S3{{SecretKey:"s3-secret",AccessKey:"key"}};a:=c.ForBackup(true,false);b:=c.ForBackup(false,true);if a.Database.Postgres.Password!="db-secret"||a.S3[0].SecretKey!=""||b.Database.Postgres.Password!=""||b.S3[0].SecretKey!="s3-secret"{t.Fatal("independent backup redaction failed")}}
+
+func TestSingleModeDefaultsAndListen(t *testing.T){c:=Default();if !c.SingleUserMode{t.Fatal("single user mode must be default")};for _,addr:=range []string{"0.0.0.0:8081","192.168.1.1:8081","[::]:8081"}{c.Listen=addr;if c.Validate()==nil{t.Fatal("nonlocal single user listen accepted",addr)}};c.Listen="[::1]:8081";if e:=c.Validate();e!=nil{t.Fatal(e)};c.SingleUserMode=false;c.Listen="0.0.0.0:8081";if e:=c.Validate();e!=nil{t.Fatal(e)}}

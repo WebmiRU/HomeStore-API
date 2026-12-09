@@ -58,8 +58,8 @@ async function restore() {
  if(!file.value||!confirmed.value||!window.confirm(t('system.confirm_restore'))) return
  busy.value=true;error.value='';message.value=''
  try {
-  const r=await systemJSON<{data_restored:boolean;config_saved:boolean}>('backups/restore?confirm=replace&restore_config='+restoreConfig.value,{method:'POST',headers:{'Content-Type':'application/zip'},body:file.value})
-  if(r.data_restored){window.alert(t(r.config_saved?'system.restored':'system.config_not_saved'));localStorage.removeItem('home-store-token');localStorage.removeItem('home-store-user-id');window.location.assign('/login')}
+  const r=await systemJSON<{data_restored:boolean;config_saved:boolean;reauthenticate:boolean}>('backups/restore?confirm=replace&restore_config='+restoreConfig.value,{method:'POST',headers:{'Content-Type':'application/zip'},body:file.value})
+  if(r.data_restored){window.alert(t(r.config_saved?(r.reauthenticate?'system.restored':'system.local_restored'):'system.config_not_saved'));localStorage.removeItem('home-store-token');localStorage.removeItem('home-store-user-id');window.location.assign(r.reauthenticate?'/login':'/')}
  } catch(e) {showError(e)} finally {busy.value=false}
 }
 onMounted(load)

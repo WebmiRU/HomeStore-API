@@ -174,7 +174,7 @@ func(a *Admin) download(w http.ResponseWriter,r *http.Request,c appconfig.Config
 type limitedWriter struct{w io.Writer;n int64}
 func(l *limitedWriter)Write(p []byte)(int,error){if int64(len(p))>l.n{return 0,errors.New("archive size limit exceeded")};n,e:=l.w.Write(p);l.n-=int64(n);return n,e}
 func(a *Admin) create(w http.ResponseWriter,r *http.Request,c appconfig.Config){
- if a.dataPending(c){fail(w,409,"Restart HomeStore before backing up a changed database/image configuration");return}
+ if a.dataPending(c)||c.SingleUserMode!=a.active.SingleUserMode{fail(w,409,"Restart HomeStore before backing up a changed database/image configuration or mode");return}
  opt:=backup.Options{IncludeImages:c.Backup.IncludeImages,IncludeConfig:c.Backup.IncludeConfig,IncludeDBCredentials:c.Backup.IncludeDBCredentials,IncludeS3Credentials:c.Backup.IncludeS3Credentials}
  if r.ContentLength!=0{if e:=decode(w,r,&opt);e!=nil{fail(w,400,"Invalid backup options");return}}
  name:="homestore-"+time.Now().UTC().Format("20060102T150405Z")+"-"+uuid.NewString()+".zip"

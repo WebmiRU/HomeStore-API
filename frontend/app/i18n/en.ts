@@ -9,6 +9,7 @@ import type { TranslationKey } from './ru'
  */
 export const en: Record<TranslationKey, string> = {
   system: {
+    "local_restored": "Data restored.",
     "mode": "Mode",
     "single_user_mode": "Single-user mode",
     "single_user_hint": "No login is required. All operations run as the local user. Access is limited to this computer.",

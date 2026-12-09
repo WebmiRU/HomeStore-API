@@ -79,7 +79,7 @@ func main(){
   local,e:=media.OpenLocal(appconfig.Resolve(cfg.Base(),c.Images.Path));if e!=nil{fatal("cannot open image storage")};defer local.Close();blobs=local
  }
  db.SetBlobs(blobs)
- if e=systemadmin.Initialize(context.Background(),cfg,db);e!=nil{fatal("cannot initialize system administrator")}
+ if e=systemadmin.Initialize(context.Background(),cfg,db);e!=nil{fatal("cannot initialize system administrator","error",e.Error())}
  if c.SingleUserMode{slog.Info("Single-user mode active","user_id",cfg.Get().AdminUserID,"success",true)}
  if cfg.Get().AdminUserID==0{slog.Warn("No initial account; run with -bootstrap-user -name NAME -email EMAIL before signing in")}
  handler:=systemadmin.New(cfg,db,blobs,api.New(db))

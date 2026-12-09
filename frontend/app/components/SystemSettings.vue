@@ -4,7 +4,7 @@
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <form v-if="config" @submit.prevent="save">
    <fieldset :disabled="busy" class="fields">
-    <template v-if="section === 'mode'">
+    <template v-if="section === 'user-mode'">
      <h4>{{ t('system.mode') }}</h4>
      <label><input v-model="config.single_user_mode" type="checkbox" /> {{ t('system.single_user_mode') }}</label>
      <p class="hint">{{ t(config.single_user_mode ? 'system.single_user_hint' : 'system.multi_user_hint') }}</p>
@@ -56,7 +56,7 @@
      <h4>{{ t('system.configured_destination') }}</h4><StorageLocationFields :location="config.backup" :profiles="config.s3" />
      <h4>{{ t('system.backup_defaults') }}</h4><BackupOptionsFields :options="config.backup" :disabled="busy" /><NuxtLink to="/backups">{{ t('nav.backups') }}</NuxtLink>
     </template>
-    <p v-if="section !== 'backup'" class="hint">{{ t('system.restart') }}</p>
+    <p v-if="section !== 'backup' && section !== 'user-mode'" class="hint">{{ t('system.restart') }}</p>
     <p v-if="restartRequired" class="notice">{{ t('system.restart_required') }}</p><p v-else-if="saved" class="notice">{{ t('system.saved') }}</p>
     <button type="submit" class="btn-confirm save">{{ busy ? t('system.busy') : t('system.save') }}</button>
    </fieldset>
