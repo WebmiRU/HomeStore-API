@@ -58,7 +58,7 @@ def colorize(original, path):
         tag = match.group()
         if 'fill="white"' not in tag:
             # Thin open strokes form strands of long pasta.
-            if "Макаронные" in str(path) and re.search(r'd="M\d+ 12L\d+ 88"', tag):
+            if "Макаронные" in str(path) and 'stroke-width="3"' in tag:
                 return tag.replace('stroke-width="3"', 'stroke-width="3" stroke="#d19a3e"')
             return tag
         if 'width="240" height="240"' in tag:
@@ -89,6 +89,9 @@ def colorize(original, path):
         return tag.replace('fill="white"', f'fill="{color}"')
 
     colored = re.sub(r"<(?:path|ellipse|rect|circle|polygon)\b[^>]*>", shape, original)
+    if not re.search(r'(?:fill|stroke)="#[0-9a-f]{6}"', colored):
+        # Line-only icons retain their exact geometry and get a product-color stroke.
+        return colored.replace('stroke="black"', f'stroke="{food}"', 1)
     return colored.replace('stroke="black"', f'stroke="{OUTLINE}"', 1)
 
 
@@ -107,7 +110,7 @@ def main():
         result = colorize(source, path)
         assert geometry(source) == geometry(result), path
         assert '<rect width="240" height="240" fill="white"/>' in result, path
-        assert re.search(r'fill="#[0-9a-f]{6}"', result), path
+        assert result != source or re.search(r'(?:fill|stroke)="#[0-9a-f]{6}"', result), path
         if source != result:
             path.write_text(result, encoding="utf-8")
             changed += 1

@@ -5,6 +5,7 @@ on:
     branches: [go-backend]
     paths:
       - .github/workflows/color-food.yml
+      - scripts/color-food-icons.py
 permissions:
   contents: write
 jobs:
