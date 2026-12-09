@@ -94,3 +94,5 @@ CI 48191149128/48191149124 and 48191541681/48191541686: all 105 routes in latest
 - Image API: 18 routes implemented, schema v15, local content-addressed storage, public originals and cached thumbnails; multipart upload, deduplication, edit permissions, alt, reorder, detach. CI pending. S3 adapter and logo/avatar integration remain. No automatic blob deletion yet.
 
 - Vendor logo upload/removal and self-avatar upload implemented with 5 MiB limit, shared deduplication and audit. Total 126/138 routes in source. Added SQLite lifecycle test and native SVG upload/download smoke test. Old unreferenced image blobs deliberately retained until safe garbage collection is implemented. CI pending.
+
+- General search migrated: permission-scoped item/storage results; SQLite Unicode literal OR matching, PostgreSQL legacy Hunspell + morph vector + trigram ranking when installed, fallback when fixture schema lacks those features. SQLite Cyrillic and owner isolation test added. PostgreSQL advanced search requires a real migrated schema integration test. 127/138 routes in source; CI pending.

@@ -46,6 +46,8 @@ func New(repo store.Repository) http.Handler {
  h=imageReadHandler(repo,false)
  case "POST /image", "POST /image/item/{model}", "POST /image/store/{model}", "POST /image/warehouse/{model}", "POST /image/category/{model}", "PATCH /image/item/{model}/image/{image}/alt", "PATCH /image/store/{model}/image/{image}/alt", "PATCH /image/warehouse/{model}/image/{image}/alt", "PATCH /image/category/{model}/image/{image}/alt", "POST /image/item/{model}/image/reorder", "POST /image/store/{model}/image/reorder", "POST /image/warehouse/{model}/image/reorder", "POST /image/category/{model}/image/reorder", "DELETE /image/item/{model}/image/{image}", "DELETE /image/store/{model}/image/{image}", "DELETE /image/warehouse/{model}/image/{image}", "DELETE /image/category/{model}/image/{image}":
  h=imageHandler(repo,route.Path)
+ case "GET /search":
+ h=searchHandler(repo)
  case "GET /health":
 			h=func(w http.ResponseWriter,r *http.Request){jsonResponse(w,200,map[string]string{"status":"ok","version":"1.0.0"})}
 		case "POST /login":

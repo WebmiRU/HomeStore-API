@@ -27,7 +27,7 @@
     "method": "GET",
     "path": "/search",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
