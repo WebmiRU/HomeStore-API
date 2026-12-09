@@ -108,17 +108,26 @@ Section "$(Desktop)" SEC_DESKTOP
   CreateShortCut "$DESKTOP\HomeStore.lnk" "$INSTDIR\HomeStore.exe" "" "$INSTDIR\HomeStore.exe" 0
 SectionEnd
 
-Section "$(Startup)" SEC_STARTUP
-  SetOutPath "$INSTDIR"
-  CreateShortCut "$SMSTARTUP\HomeStore.lnk" "$INSTDIR\HomeStore.exe" "-background" "$INSTDIR\HomeStore.exe" 0
+; Autostart is opt-in and applies only to the installing Windows user.
+Section /o "$(Startup)" SEC_STARTUP
+  ClearErrors
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HomeStore" '"$INSTDIR\HomeStore.exe" -background'
+  ${If} ${Errors}
+    MessageBox MB_ICONEXCLAMATION "Could not enable HomeStore autostart." /SD IDOK
+  ${EndIf}
 SectionEnd
 
-; Reconcile autostart with the user's explicit component selection.
-; A fresh install with autostart unchecked has no shortcut to remove.
+; Honor the user's selection on upgrades, and remove the old startup shortcut.
 Section "-ReconcileStartup"
   SectionGetFlags ${SEC_STARTUP} $0
   IntOp $0 $0 & ${SF_SELECTED}
-  StrCmp $0 0 0 startup_done
+  ${If} $0 == 0
+    ClearErrors
+    ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HomeStore"
+    ${IfNot} ${Errors}
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HomeStore"
+    ${EndIf}
+  ${EndIf}
   IfFileExists "$SMSTARTUP\HomeStore.lnk" 0 startup_done
   Delete "$SMSTARTUP\HomeStore.lnk"
   startup_done:
@@ -138,6 +147,7 @@ Section "Uninstall"
     SetErrorLevel 1
     Abort
   remove_files:
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HomeStore"
   Delete "$DESKTOP\HomeStore.lnk"
   Delete "$SMSTARTUP\HomeStore.lnk"
   Delete "$SMPROGRAMS\HomeStore.lnk"
