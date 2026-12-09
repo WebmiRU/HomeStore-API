@@ -91,3 +91,7 @@ Use a new SQLite file. Set HOMESTORE_DSN (file URI, foreign_keys/busy_timeout op
 See [SQLite import and start instructions](docs/SQLITE_TEST_IMPORT.md). From the repository root run `python scripts/import-postgres-to-sqlite.py`, then `powershell -ExecutionPolicy Bypass -File scripts/start-sqlite-test.ps1`. The private local `data/test.sqlite` is excluded from Git. Existing DB files are never overwritten. Actual server dump must not be used by public CI.
 
 The Go server listens on `127.0.0.1:8081` by default. Override with `-listen HOST:PORT` if needed.
+
+## Run the full web application from GoLand
+
+Prepare the pinned frontend once from the repository root: `python scripts/build-portable.py --frontend-only`. Node.js/npm and Git are required for preparation only. Generated assets are placed in the Git-ignored `internal/webui/dist` directory and embedded on the next Go build. Stop and rerun the `cmd/homestore` GoLand configuration; the server log should say `Embedded frontend available: true`. Open http://127.0.0.1:8081/. Repeat frontend preparation when the frontend changes. For an independent release binary, continue using `python scripts/build-portable.py --os windows`. The SQLite database is not changed by either build.

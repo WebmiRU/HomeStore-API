@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a self-contained executable. Node/npm are build-only dependencies."""
+"""Build a self-contained executable or prepare embedded assets for IDE runs."""
 import argparse
 import os
 from pathlib import Path
@@ -13,9 +13,29 @@ FRONTEND_REF = "d700cac2ee9dcfbc1c130277a75a5eebdcfdd4bc"
 def run(args, cwd, env=None):
     subprocess.run(args, cwd=cwd, env=env, check=True)
 
+def install_dev_assets(public, dest):
+    """Stage a complete SPA before replacing the ignored local dist directory."""
+    with tempfile.TemporaryDirectory(prefix=".webui-stage-", dir=dest.parent) as tmp:
+        tmp = Path(tmp)
+        stage, backup = tmp / "new", tmp / "old"
+        shutil.copytree(public, stage)
+        marker = dest / "BUILD_REQUIRED.txt"
+        if marker.is_file():
+            shutil.copy2(marker, stage / marker.name)
+        if dest.exists():
+            dest.rename(backup)
+        try:
+            stage.rename(dest)
+        except OSError:
+            if backup.exists():
+                backup.rename(dest)
+            raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frontend", type=Path, help="Local HomeStore-WWW checkout (copied, never modified)")
+    parser.add_argument("--frontend-only", action="store_true", help="Generate local internal/webui/dist assets for GoLand/go run; do not build a binary")
     parser.add_argument("--os", choices=["windows", "linux", "darwin"], default="windows" if os.name == "nt" else "linux")
     parser.add_argument("--arch", choices=["amd64", "arm64"], default="amd64")
     parser.add_argument("--output", type=Path, default=ROOT / "build")
@@ -24,7 +44,8 @@ def main():
     if not npm:
         raise SystemExit("Node.js/npm required on build machine only")
     output = opts.output.resolve()
-    output.mkdir(parents=True, exist_ok=True)
+    if not opts.frontend_only:
+        output.mkdir(parents=True, exist_ok=True)
     target = output / ("HomeStore.exe" if opts.os == "windows" else "homestore")
     with tempfile.TemporaryDirectory(prefix="homestore-build-") as tmp:
         tmp = Path(tmp)
@@ -35,13 +56,6 @@ def main():
         else:
             run(["git","clone","--no-checkout","https://github.com/WebmiRU/HomeStore-WWW.git",str(frontend)],tmp)
             run(["git","checkout","--detach",FRONTEND_REF],frontend)
-        # The Go module is now the repository root. Copy only build inputs,
-        # not demo catalogs, historical references, or CI checkouts.
-        backend.mkdir()
-        for filename in ("go.mod", "go.sum"):
-            shutil.copy2(ROOT / filename, backend / filename)
-        for directory in ("cmd", "internal"):
-            shutil.copytree(ROOT / directory, backend / directory)
         config = frontend / "nuxt.config.ts"
         original = config.read_text(encoding="utf-8")
         marker = "export default defineNuxtConfig({"
@@ -56,6 +70,18 @@ def main():
         public = frontend / ".output" / "public"
         if not (public / "index.html").is_file() or not (public / "_nuxt").is_dir():
             raise SystemExit("Nuxt did not generate a complete static SPA")
+        if opts.frontend_only:
+            dest = ROOT / "internal" / "webui" / "dist"
+            install_dev_assets(public, dest)
+            print(f"Frontend ready: {dest}")
+            print("Rebuild/restart HomeStore in GoLand or with go run.")
+            return
+        # Copy only Go build inputs, not demo catalogs, private data or CI checkouts.
+        backend.mkdir()
+        for filename in ("go.mod", "go.sum"):
+            shutil.copy2(ROOT / filename, backend / filename)
+        for directory in ("cmd", "internal"):
+            shutil.copytree(ROOT / directory, backend / directory)
         dest = backend / "internal" / "webui" / "dist"
         shutil.rmtree(dest)
         shutil.copytree(public,dest)

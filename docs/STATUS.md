@@ -122,3 +122,5 @@ Added local PostgreSQL archive → SQLite import and Windows test startup script
 2026-12-09: user import now reached validation with 22 dangling store.warehouse_root_id values. Verified the Laravel migration defines this as a derived indexed column without a FK, and Go uses it for warehouse visibility. Import rebuilds all cached roots from actual parent/warehouse relationships, including soft-deleted rows; rejects cycles, missing real links and conflicting warehouse assignments; reports repair count and retains strict FK/integrity checks. Synthetic tests added. Private source dump remains untested here.
 
 2026-12-09: default Go HTTP port and Windows startup script changed to 8081 at the user's request (Docker occupies 8080). Explicit CI/test ports remain unchanged.
+
+2026-12-09: user confirmed API health on port 8081, but IDE build lacked embedded SPA. Added `--frontend-only` mode to portable builder to generate ignored local embed assets without compiling an executable; existing portable build behavior retained. Local frontend generation and IDE restart still need verification.
