@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
+ "github.com/WebmiRU/HomeStore-API/go-backend/internal/media"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
@@ -17,6 +18,7 @@ import (
 type DB struct {
 	SQL *sql.DB
 	dialect store.Dialect
+ blobs media.Blobs
 }
 
 var _ store.Repository = (*DB)(nil)

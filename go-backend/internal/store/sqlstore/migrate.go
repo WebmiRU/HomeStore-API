@@ -16,7 +16,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>14{return errors.New("database schema is newer than this binary")}
+	if version>15{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -171,7 +171,12 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 			"INSERT INTO label_preset(title,is_system,cell_width,cell_height,cell_pad_top,cell_pad_right,cell_pad_bottom,cell_pad_left,barcode_text_gap,barcode_size,show_text,font_id) VALUES('Мини-этикетки 16×16 (без текста)',true,16,16,3,3,3,3,0,10,false,(SELECT id FROM font WHERE key='dejavusanscondensedb'))",
 		}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (14)");err!=nil{return err}
+ version=14
 	}
+ if version==14{
+  for _,q:=range []string{"CREATE TABLE thumbnail(id INTEGER PRIMARY KEY AUTOINCREMENT,key TEXT NOT NULL UNIQUE,width INTEGER NOT NULL,height INTEGER NOT NULL,crop TEXT NOT NULL,format TEXT NOT NULL,created_at TIMESTAMP,updated_at TIMESTAMP)","INSERT INTO thumbnail(key,width,height,crop,format) VALUES ('22x22_cover',22,22,'cover','avif'),('28x28_cover',28,28,'cover','avif'),('33x33_cover',33,33,'cover','avif'),('38x38_cover',38,38,'cover','avif'),('42x42_cover',42,42,'cover','avif'),('44x44_cover',44,44,'cover','avif'),('48x48_cover',48,48,'cover','avif'),('56x56_cover',56,56,'cover','avif'),('57x57_cover',57,57,'cover','avif'),('70x70_cover',70,70,'cover','avif'),('76x76_cover',76,76,'cover','avif'),('84x84_cover',84,84,'cover','avif'),('96x96_cover',96,96,'cover','avif'),('105x105_cover',105,105,'cover','avif'),('112x112_cover',112,112,'cover','avif'),('120x120_cover',120,120,'cover','avif'),('126x126_cover',126,126,'cover','avif'),('140x140_cover',140,140,'cover','avif'),('168x168_cover',168,168,'cover','avif'),('180x180_cover',180,180,'cover','avif'),('200x200_cover',200,200,'cover','avif'),('240x240_cover',240,240,'cover','avif'),('300x300_cover',300,300,'cover','avif'),('400x400_cover',400,400,'cover','avif'),('38x38_contain',38,38,'contain','avif'),('57x57_contain',57,57,'contain','avif'),('76x76_contain',76,76,'contain','avif'),('80x80_contain',80,80,'contain','avif'),('120x120_contain',120,120,'contain','avif'),('160x160_contain',160,160,'contain','avif'),('180x180_contain',180,180,'contain','avif'),('240x240_contain',240,240,'contain','avif'),('800x800_contain',800,800,'contain','avif'),('1200x1200_contain',1200,1200,'contain','avif'),('1600x1600_contain',1600,1600,'contain','avif')"}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+  if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (15)");err!=nil{return err}
+ }
 	return tx.Commit()
 }
 var migration1=[]string{

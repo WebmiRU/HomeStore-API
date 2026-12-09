@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/api"
+ "github.com/WebmiRU/HomeStore-API/go-backend/internal/media"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/webui"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store/sqlstore"
@@ -29,7 +30,8 @@ func main(){
 	bootstrap:=flag.Bool("bootstrap-user",false,"create first local SQLite user; read password from stdin, then exit")
 	name:=flag.String("name","","initial user name")
 	email:=flag.String("email","","initial user email")
-	flag.Parse()
+	files:=flag.String("files","data/files","local image storage directory")
+ flag.Parse()
 	// No default file: the migration branch must not silently open or mutate
 	// production databases. Pass an isolated fixture database explicitly.
 	dsn:=os.Getenv("HOMESTORE_DSN")
@@ -51,7 +53,8 @@ func main(){
 		log.Printf("Initial user created: %d",u.ID);return
 	}
 	if *initSQLite{if err:=db.MigrateSQLite(context.Background());err!=nil{log.Fatal(err)};return}
-	srv:=&http.Server{Addr:*addr,Handler:webui.Handler(api.New(db),webui.Assets()),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
+	blobs,err:=media.OpenLocal(*files);if err!=nil{log.Fatal("cannot open image storage: ",err)};defer blobs.Close();db.SetBlobs(blobs)
+ srv:=&http.Server{Addr:*addr,Handler:webui.Handler(api.New(db),webui.Assets()),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
 	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
 	defer stop()
 	go func(){<-ctx.Done();shutdown,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();_ = srv.Shutdown(shutdown)}()

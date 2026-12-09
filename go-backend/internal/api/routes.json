@@ -9,7 +9,7 @@
     "method": "GET",
     "path": "/image/{thumb}/{hash}",
     "auth": false,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
@@ -537,103 +537,103 @@
     "method": "POST",
     "path": "/image",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/image/item/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/image/store/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/image/warehouse/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/image/category/{model}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PATCH",
     "path": "/image/item/{model}/image/{image}/alt",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PATCH",
     "path": "/image/store/{model}/image/{image}/alt",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PATCH",
     "path": "/image/warehouse/{model}/image/{image}/alt",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PATCH",
     "path": "/image/category/{model}/image/{image}/alt",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/image/item/{model}/image/reorder",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/image/store/{model}/image/reorder",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/image/warehouse/{model}/image/reorder",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/image/category/{model}/image/reorder",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/image/item/{model}/image/{image}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/image/store/{model}/image/{image}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/image/warehouse/{model}/image/{image}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/image/category/{model}/image/{image}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
