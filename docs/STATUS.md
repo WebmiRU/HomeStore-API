@@ -128,3 +128,5 @@ Added local PostgreSQL archive → SQLite import and Windows test startup script
 Frontend source vendored into frontend/ from pinned HomeStore-WWW commit, static same-origin Nuxt build. Added config.json defaults and auto SQLite initialization for config-based launches; legacy explicit DSN stays isolated for import and CI. Host configuration has backup include_config=true and include_credentials=false. Configuration and console logger untested in CI; S3 and web administration not yet wired.
 
 Backup credential policy split into independent include_db_credentials and include_s3_credentials flags, both default false; config inclusion defaults true. ForBackup takes two switches. Archived config with redacted secrets requires local credentials to be re-entered or preserved during restore.
+
+S3 object adapter (SigV4 GET/PUT, path-style or virtual-host, bounded image reads, no redirects) wired to configured image backend. Mock HTTP round-trip test added; real S3 not verified. Backup API and UI follow.

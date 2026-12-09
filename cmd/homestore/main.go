@@ -22,6 +22,7 @@ import (
 
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/api"
  "github.com/WebmiRU/HomeStore-API/go-backend/internal/media"
+ "github.com/WebmiRU/HomeStore-API/go-backend/internal/s3store"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/webui"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store/sqlstore"
@@ -51,7 +52,6 @@ func main(){
   if !explicit["listen"]{*addr=c.Listen};if !explicit["db"]{*driver=c.Database.Driver}
   if !explicit["files"]{*files=appconfig.Resolve(cfg.Base(),c.Images.Path)}
   if dsn==""{if *driver!=c.Database.Driver{log.Fatal("driver override requires HOMESTORE_DSN")};dsn,err=c.DSN(cfg.Base());if err!=nil{log.Fatal("cannot prepare database path")}}
-  if c.Images.Type!="local"&&!explicit["files"]{log.Fatal("S3 runtime adapter is not yet enabled")}
  }
  ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
 	db,err:=sqlstore.Open(ctx,store.Dialect(*driver),dsn)
@@ -68,11 +68,15 @@ func main(){
 		if utf8.RuneCountInString(password)<6||len(password)>72{log.Fatal("password must be at least 6 characters and at most 72 bytes")}
 		if err:=db.MigrateSQLite(context.Background());err!=nil{log.Fatal(err)}
 		u,err:=db.BootstrapUser(context.Background(),store.UserPatch{Name:&n,Email:&e,Password:&password});if err!=nil{log.Fatal(err)}
-		log.Printf("Initial user created: %d",u.ID);return
+		slog.Info("Initial user created","id",u.ID,"success",true);return
 	}
 	if *driver=="sqlite" && (*initSQLite||cfg!=nil){if err:=db.MigrateSQLite(context.Background());err!=nil{log.Fatal("SQLite migration failed: ",err)};slog.Info("SQLite schema ready","success",true)}
  if *initSQLite{return}
-	blobs,err:=media.OpenLocal(*files);if err!=nil{log.Fatal("cannot open image storage: ",err)};defer blobs.Close();db.SetBlobs(blobs)
+	var blobs media.Blobs
+ if cfg!=nil&&cfg.Get().Images.Type=="s3"&&!explicit["files"]{
+  c:=cfg.Get();client,e:=s3store.FromConfig(c,c.Images.S3ID);if e!=nil{log.Fatal("invalid image S3 configuration")};blobs=media.S3Blobs{Client:client}
+ }else{local,e:=media.OpenLocal(*files);if e!=nil{log.Fatal("cannot open image storage: ",e)};defer local.Close();blobs=local}
+ db.SetBlobs(blobs)
  srv:=&http.Server{Addr:*addr,Handler:webui.Handler(api.New(db),webui.Assets()),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
 	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
 	defer stop()
