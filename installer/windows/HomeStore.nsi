@@ -108,8 +108,8 @@ Section "$(Desktop)" SEC_DESKTOP
   CreateShortCut "$DESKTOP\HomeStore.lnk" "$INSTDIR\HomeStore.exe" "" "$INSTDIR\HomeStore.exe" 0
 SectionEnd
 
-; Autostart is opt-in and applies only to the installing Windows user.
-Section /o "$(Startup)" SEC_STARTUP
+; Autostart is selected by default and applies only to the installing Windows user.
+Section "$(Startup)" SEC_STARTUP
   ClearErrors
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HomeStore" '"$INSTDIR\HomeStore.exe" -background'
   ${If} ${Errors}
