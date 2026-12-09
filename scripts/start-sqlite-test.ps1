@@ -5,13 +5,14 @@ if (-not (Test-Path $database)) {
     python scripts/import-postgres-to-sqlite.py
     if ($LASTEXITCODE -ne 0) { throw 'SQLite import failed' }
 }
-$env:HOMESTORE_DSN = ([System.Uri]::new($database)).AbsoluteUri + '?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)'
+$config = Join-Path (Get-Location) 'data/test-config.json'
+if (-not (Test-Path $config)) {
+    $settings = @{database=@{driver='sqlite';sqlite_path=$database}; images=@{type='local';path=(Join-Path (Get-Location) 'data/files')};backup=@{type='local';path=(Join-Path (Get-Location) 'data/backups')}}
+    [IO.File]::WriteAllText($config, ($settings | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+}
 $exe = Join-Path (Get-Location) 'build/HomeStore.exe'
-if (Test-Path $exe) {
-    & $exe -db sqlite -files data/files -listen 127.0.0.1:8081
-} else {
-    Write-Host 'No portable executable found. Building with embedded UI...'
+if (-not (Test-Path $exe)) {
     python scripts/build-portable.py --os windows
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-    & $exe -db sqlite -files data/files -listen 127.0.0.1:8081
 }
+& $exe -config $config

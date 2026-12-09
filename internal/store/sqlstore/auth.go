@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"os"
 	"strings"
 
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
@@ -33,9 +32,7 @@ func (d *DB) Login(ctx context.Context,email,password,ip,agent string)(store.Log
 	if created.Valid{s:=store.LaravelTime(created.Time);out.User.CreatedAt=&s}
 	if updated.Valid{s:=store.LaravelTime(updated.Time);out.User.UpdatedAt=&s}
 	if path.Valid{
-		base:=strings.TrimRight(os.Getenv("HOMESTORE_FILE_BASE_URL"),"/")
-		if base==""{base="/files"}
-		url:=base+"/"+strings.TrimLeft(path.String,"/")
+		url:=imageURL(path.String)
 		out.User.AvatarURL=&url
 	}
 	if sha.Valid{out.User.AvatarSHA=&sha.String}

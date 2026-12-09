@@ -52,6 +52,7 @@ type Backup struct {
 }
 type Config struct {
  Version int `json:"version"`
+ ConsoleColors bool `json:"console_colors"`
  Listen string `json:"listen"`
  Database Database `json:"database"`
  Images Location `json:"images"`
@@ -60,7 +61,7 @@ type Config struct {
  AdminUserID int64 `json:"admin_user_id"`
 }
 func Default() Config {
- return Config{Version:1,Listen:"127.0.0.1:8081",Database:Database{Driver:"sqlite",SQLitePath:"data/database.sqlite",Postgres:Postgres{Port:5432,SSLMode:"require"}},Images:Location{Type:"local",Path:"data/files"},Backup:Backup{Location:Location{Type:"local",Path:"data/backups"},IncludeConfig:true,IncludeImages:true,IncludeDBCredentials:false,IncludeS3Credentials:false},S3:[]S3{}}
+ return Config{Version:1,ConsoleColors:true,Listen:"127.0.0.1:8081",Database:Database{Driver:"sqlite",SQLitePath:"data/database.sqlite",Postgres:Postgres{Port:5432,SSLMode:"require"}},Images:Location{Type:"local",Path:"data/files"},Backup:Backup{Location:Location{Type:"local",Path:"data/backups"},IncludeConfig:true,IncludeImages:true,IncludeDBCredentials:false,IncludeS3Credentials:false},S3:[]S3{}}
 }
 func(c Config) ForBackup(includeDBCredentials,includeS3Credentials bool) Config {
  if !includeDBCredentials{c.Database.Postgres=Postgres{Port:5432,SSLMode:"require"}}

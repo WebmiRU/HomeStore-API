@@ -5,6 +5,7 @@ No PostgreSQL server required. pg_restore decodes the archive to COPY data;
 this program never executes SQL supplied by the dump.
 """
 import argparse
+import json
 import math
 import os
 from pathlib import Path
@@ -315,10 +316,10 @@ def initialize(path, binary):
             cmd = [str(default)]
         else:
             raise ImportFailure("Build HomeStore first or supply --binary PATH")
-    env = dict(os.environ, CGO_ENABLED="0",
-               HOMESTORE_DSN=path.as_uri() + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+    config = path.parent / "import-config.json"
+    config.write_text(json.dumps({"database": {"driver": "sqlite", "sqlite_path": str(path)}, "console_colors": False}), encoding="utf-8")
     print("Initializing Go SQLite schema...", flush=True)
-    subprocess.run([*cmd, "-db", "sqlite", "-init-sqlite"], cwd=ROOT, env=env, check=True)
+    subprocess.run([*cmd, "-config", str(config), "-init-sqlite"], cwd=ROOT, env=dict(os.environ, CGO_ENABLED="0"), check=True)
 
 
 def main():

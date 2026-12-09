@@ -1,9 +1,9 @@
 package consolelog
 import("context";"fmt";"io";"log";"log/slog";"os";"strings";"sync";"time")
 type handler struct{out io.Writer;mu *sync.Mutex;attrs []slog.Attr;group string;color bool}
-func Setup(){h:=&handler{out:os.Stdout,mu:&sync.Mutex{},color:os.Getenv("NO_COLOR")==""};slog.SetDefault(slog.New(h));log.SetOutput(writer{h});log.SetFlags(0)}
+func Setup(colors bool){h:=&handler{out:os.Stdout,mu:&sync.Mutex{},color:colors};slog.SetDefault(slog.New(h));log.SetOutput(writer{h});log.SetFlags(0)}
 type writer struct{h *handler}
-func(w writer)Write(p []byte)(int,error){r:=slog.NewRecord(time.Now(),slog.LevelError,strings.TrimSpace(string(p)),0);e:=w.h.Handle(context.Background(),r);return len(p),e}
+func(w writer)Write(p []byte)(int,error){r:=slog.NewRecord(time.Now(),slog.LevelInfo,strings.TrimSpace(string(p)),0);e:=w.h.Handle(context.Background(),r);return len(p),e}
 func(h *handler)Enabled(context.Context,slog.Level)bool{return true}
 func(h *handler)WithAttrs(a []slog.Attr)slog.Handler{n:=*h;n.attrs=append(append([]slog.Attr{},h.attrs...),a...);return &n}
 func(h *handler)WithGroup(g string)slog.Handler{n:=*h;n.group=h.group+g+".";return &n}

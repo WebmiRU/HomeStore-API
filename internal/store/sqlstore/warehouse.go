@@ -7,7 +7,6 @@ import(
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -57,8 +56,7 @@ func(d *DB) warehouse(ctx context.Context,q queryer,actor,id int64,lock,visible 
 }
 func imageURL(path string)string{
 	if path==""{return ""}
-	base:=strings.TrimRight(os.Getenv("HOMESTORE_FILE_BASE_URL"),"/");if base==""{base="/files"}
-	return base+"/"+strings.TrimLeft(path,"/")
+	return "/files/"+strings.TrimLeft(path,"/")
 }
 func(d *DB) imagesFor(ctx context.Context,q rowQuerier,entity string,id int64)([]store.Image,error){
 	if !slices.Contains([]string{"warehouse","store","item","category"},entity){return nil,errors.New("invalid image entity")}

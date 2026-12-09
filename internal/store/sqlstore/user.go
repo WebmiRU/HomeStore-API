@@ -6,7 +6,6 @@ import(
 	"encoding/json"
 	"errors"
 	"net"
-	"os"
 	"strings"
 
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
@@ -22,7 +21,7 @@ func scanUser(s scanner)(store.User,*int64,error){
 	if errors.Is(err,sql.ErrNoRows){return u,nil,store.ErrNotFound}
 	if err!=nil{return u,nil,err}
 	u.CreatedAt=timePtr(created);u.UpdatedAt=timePtr(updated)
-	if path.Valid{base:=strings.TrimRight(os.Getenv("HOMESTORE_FILE_BASE_URL"),"/");if base==""{base="/files"};v:=base+"/"+strings.TrimLeft(path.String,"/");u.AvatarURL=&v}
+	if path.Valid{v:=imageURL(path.String);u.AvatarURL=&v}
 	if sha.Valid{u.AvatarSHA=&sha.String}
 	u.AvatarWidth=intPtr(width);u.AvatarHeight=intPtr(height)
 	if width.Valid&&height.Valid&&mime.String!="image/svg+xml"{u.AvatarThumbs=map[string]int64{"cover":min(width.Int64,height.Int64),"contain":max(width.Int64,height.Int64)}}

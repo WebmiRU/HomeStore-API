@@ -41,7 +41,7 @@ Dependency checksums are committed. SQLite integration tests use an in-memory fi
 HOMESTORE_TEST_POSTGRES_DSN='postgres://.../homestore_test?sslmode=disable' go test ./... -count=1
 ```
 
-Use a dedicated fixture database only. PostgreSQL uses the existing Laravel schema. SQLite has a versioned initial schema for the migrated slice (`-init-sqlite`), not the full production schema. PostgreSQL still relies on Laravel migrations. Test fixtures are deliberately limited. Start with `HOMESTORE_DSN` set to the isolated test database and `go run ./cmd/homestore -db postgres` or `-db sqlite`. For SQLite use a file URI with `_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)`; WAL will be enabled in the production migration/initialization phase.
+Use a dedicated fixture database only. PostgreSQL uses the existing Laravel schema. SQLite has a versioned initial schema for the migrated slice (`-init-sqlite`), not the full production schema. PostgreSQL still relies on Laravel migrations. Test fixtures are deliberately limited. Set the isolated database in a separate JSON config and run `go run ./cmd/homestore -config path/to/config.json`. For SQLite use a file URI with `_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)`; WAL will be enabled in the production migration/initialization phase.
 
 ## Live comparison (not a mock)
 
@@ -69,7 +69,7 @@ Do not rewrite historical Laravel migrations, and do not share live databases be
 
 CI workflow `go-backend.yml` runs tests with both drivers, compiles Windows/Linux without CGO, and compares actual HTTP responses against two separately seeded PostgreSQL fixture databases. The minimal fixture SQL tests only the migrated slice; it is not evidence that the whole production schema is portable. Optional second-owner tokens exercise isolation in live comparisons.
 
-2026-12-09: CI now also initializes and seeds a separate SQLite database, compares it against Laravel/PG, and checks revoked token/audit counts. Auth rollback tested on SQLite. Go-only login throttling is in-process; multi-instance shared throttling, complete validation parity, avatar file serving and PostgreSQL migration ownership are still pending. Set HOMESTORE_FILE_BASE_URL to the legacy public storage URL for avatar metadata in PostgreSQL mode.
+2026-12-09: CI now also initializes and seeds a separate SQLite database, compares it against Laravel/PG, and checks revoked token/audit counts. Auth rollback tested on SQLite. Go-only login throttling is in-process; multi-instance shared throttling, complete validation parity, avatar file serving and PostgreSQL migration ownership are still pending. Image URLs now use the same-origin Go file gateway.
 
 ## Experimental one-file build
 
@@ -84,13 +84,13 @@ Optional --frontend PATH copies another local checkout; otherwise it builds the 
 
 ## Initial local test account
 
-Use a new SQLite file. Set HOMESTORE_DSN (file URI, foreign_keys/busy_timeout options), then run the binary with -db sqlite -bootstrap-user -name NAME -email EMAIL. Password is read from stdin; use a private pipe and do not put real passwords in shell history. This creates a first account and initializes the partial SQLite schema; repeat attempts refuse to replace any existing account. Start the server normally afterward. Default warehouse provisioning and full first-run wizard remain pending. User administration deliberately denies cross-account update/delete until roles are agreed; avatar upload is implemented.
+Use a new SQLite file. Configure SQLite in config.json, then run the binary with -bootstrap-user -name NAME -email EMAIL. Password is read from stdin; use a private pipe and do not put real passwords in shell history. This creates a first account and initializes the partial SQLite schema; repeat attempts refuse to replace any existing account. Start the server normally afterward. Default warehouse provisioning and full first-run wizard remain pending. User administration deliberately denies cross-account update/delete until roles are agreed; avatar upload is implemented.
 
 ## Test with the server snapshot locally
 
 See [SQLite import and start instructions](docs/SQLITE_TEST_IMPORT.md). From the repository root run `python scripts/import-postgres-to-sqlite.py`, then `powershell -ExecutionPolicy Bypass -File scripts/start-sqlite-test.ps1`. The private local `data/test.sqlite` is excluded from Git. Existing DB files are never overwritten. Actual server dump must not be used by public CI.
 
-The Go server listens on `127.0.0.1:8081` by default. Override with `-listen HOST:PORT` if needed.
+The Go server listens on `127.0.0.1:8081` by default. Change `listen` in config.json if needed.
 
 ## Run the full web application from GoLand
 
@@ -98,6 +98,6 @@ Prepare the bundled frontend from the repository root: `python scripts/build-fro
 
 ## Application configuration and backups
 
-Run without HOMESTORE_DSN or database/listen/files overrides to enable system settings. In GoLand set the working directory to the project root and program arguments to `-config config.json`. On first launch the configuration is created automatically. The normal executable uses config.json beside itself. Relative paths resolve beside the config, not the current directory. Defaults: SQLite data/database.sqlite, HTTP 127.0.0.1:8081, images data/files, backups data/backups. On an existing imported test database set database.sqlite_path to data/test.sqlite **before** the next ordinary start. Never rename or overwrite the imported file just to switch settings. For a new empty database, create the first user using -bootstrap-user (password read from stdin); it becomes the administrator. Existing databases default to the lowest active user ID; admin_user_id can be assigned explicitly by the local operator in config.json. Keep that ID valid after database changes.
+All runtime settings are read from config.json; no HomeStore environment variables or DB/listen/files command-line overrides are supported. In GoLand set the working directory to the project root and program arguments to `-config config.json`. On first launch the configuration is created automatically. The normal executable uses config.json beside itself. Relative paths resolve beside the config, not the current directory. Defaults: SQLite data/database.sqlite, HTTP 127.0.0.1:8081, images data/files, backups data/backups. On an existing imported test database set database.sqlite_path to data/test.sqlite **before** the next ordinary start. Never rename or overwrite the imported file just to switch settings. For a new empty database, create the first user using -bootstrap-user (password read from stdin); it becomes the administrator. Existing databases default to the lowest active user ID; admin_user_id can be assigned explicitly by the local operator in config.json. Keep that ID valid after database changes.
 
 The settings UI is available only to the configured administrator over loopback HTTP or HTTPS. SQLite paths and PostgreSQL connection settings, port, image storage and saved S3 profiles are configurable. Database/port/image storage changes require restart; backup location changes apply immediately. Switching databases or storage does not copy data. PostgreSQL requires an existing compatible application schema. For local or S3 backups the single ZIP contains versioned manifest.json, data/*.json and optionally original images (thumbnails are regenerated), plus optional config.json. Config inclusion defaults on; database and S3 credentials are independent opt-ins, both off. Backups contain password hashes and private data even with those flags off. Keep config and backups outside Git and restrict permissions. Restore replaces data in a compatible schema, validates archive entries and checksums, and revokes sessions. Optional config restoration keeps the active DB/image destination, so it cannot silently redirect restored data; redacted S3 secrets may need re-entry. Back up current data first. Limits: 4 GiB archive, 64 MiB per JSON table, 256 MiB total JSON. Real S3/provider and full PostgreSQL-schema round-trip tests remain necessary.

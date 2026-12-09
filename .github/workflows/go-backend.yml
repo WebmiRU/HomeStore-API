@@ -97,7 +97,6 @@ jobs:
           DB_DATABASE: homestore_laravel
           DB_USERNAME: homestore
           DB_PASSWORD: fixture
-          HOMESTORE_DSN: postgres://homestore:fixture@127.0.0.1:5432/homestore_go?sslmode=disable
           HOMESTORE_LARAVEL_URL: http://127.0.0.1:18080
           HOMESTORE_GO_URL: http://127.0.0.1:18081
           HOMESTORE_LARAVEL_TOKEN: parity-owner-a
@@ -107,7 +106,8 @@ jobs:
         run: |
           (cd "$GITHUB_WORKSPACE/.laravel-reference" && exec php artisan serve --host=127.0.0.1 --port=18080) >/tmp/laravel.log 2>&1 &
           old_pid=$!
-          /tmp/homestore -db postgres -listen 127.0.0.1:18081 >/tmp/go.log 2>&1 &
+          printf '%s\n' '{"listen":"127.0.0.1:18081","console_colors":false,"database":{"driver":"postgres","postgres":{"host":"127.0.0.1","port":5432,"database":"homestore_go","user":"homestore","password":"fixture","ssl_mode":"disable"}}}' >/tmp/homestore-pg-config.json
+          /tmp/homestore -config /tmp/homestore-pg-config.json >/tmp/go.log 2>&1 &
           new_pid=$!
           trap 'kill "$old_pid" "$new_pid" 2>/dev/null || true' EXIT
           for url in "$HOMESTORE_LARAVEL_URL" "$HOMESTORE_GO_URL"; do
@@ -115,10 +115,10 @@ jobs:
           done
 
           go test ./internal/api -run '^TestLiveParity$' -v -count=1
-          export HOMESTORE_DSN='file:/tmp/homestore-parity.sqlite?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)'
-          /tmp/homestore -db sqlite -init-sqlite
+          printf '%s\n' '{"listen":"127.0.0.1:18082","console_colors":false,"database":{"driver":"sqlite","sqlite_path":"/tmp/homestore-parity.sqlite"}}' >/tmp/homestore-sqlite-config.json
+          /tmp/homestore -config /tmp/homestore-sqlite-config.json -init-sqlite
           python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); c.execute("PRAGMA foreign_keys=ON"); c.executescript(open("testdata/parity-sqlite.sql").read()); c.close()'
-          /tmp/homestore -db sqlite -listen 127.0.0.1:18082 >/tmp/go-sqlite.log 2>&1 &
+          /tmp/homestore -config /tmp/homestore-sqlite-config.json >/tmp/go-sqlite.log 2>&1 &
           sqlite_pid=$!
           trap 'kill "$old_pid" "$new_pid" "$sqlite_pid" 2>/dev/null || true' EXIT
           kill "$old_pid"

@@ -21,12 +21,12 @@ def main():
         binary.chmod(0o755)
     with tempfile.TemporaryDirectory(prefix="homestore-smoke-") as directory:
         root = Path(directory)
-        env = dict(os.environ, HOMESTORE_DSN="file:smoke.sqlite?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
-        # Only the executable is needed; no source tree, PHP, npm or DB server.
-        subprocess.run([str(binary), "-db", "sqlite", "-bootstrap-user", "-name", "Smoke User", "-email", "smoke@example.test"], input="smoke-password\n", text=True, cwd=root, env=env, check=True, timeout=30)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
+        config = root / "config.json"
+        config.write_text(json.dumps({"listen": f"127.0.0.1:{port}", "database": {"driver": "sqlite", "sqlite_path": "smoke.sqlite"}, "console_colors": False}), encoding="utf-8")
+        subprocess.run([str(binary), "-config", str(config), "-bootstrap-user", "-name", "Smoke User", "-email", "smoke@example.test"], input="smoke-password\n", text=True, cwd=root, check=True, timeout=30)
         origin = f"http://127.0.0.1:{port}"
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         def request(path, data=None, token=None):
@@ -40,7 +40,7 @@ def main():
                 return response.read(), response.headers
         log = root / "server.log"
         with log.open("wb") as stream:
-            proc = subprocess.Popen([str(binary), "-db", "sqlite", "-listen", f"127.0.0.1:{port}"], cwd=root, env=env, stdout=stream, stderr=subprocess.STDOUT)
+            proc = subprocess.Popen([str(binary), "-config", str(config)], cwd=root, stdout=stream, stderr=subprocess.STDOUT)
             try:
                 for _ in range(60):
                     if proc.poll() is not None:
