@@ -6,6 +6,7 @@ import(
  "crypto/hmac"
  "crypto/sha256"
  "encoding/hex"
+ "encoding/xml"
  "errors"
  "fmt"
  "io"
@@ -39,7 +40,7 @@ func(c *Client) sign(r *http.Request,payload string,now time.Time){
  r.Header.Set("X-Amz-Date",stamp);r.Header.Set("X-Amz-Content-Sha256",payload)
  signed:="host;x-amz-content-sha256;x-amz-date"
  headers:="host:"+r.URL.Host+"\nx-amz-content-sha256:"+payload+"\nx-amz-date:"+stamp+"\n"
- canonical:=r.Method+"\n"+r.URL.EscapedPath()+"\n\n"+headers+"\n"+signed+"\n"+payload
+ canonical:=r.Method+"\n"+r.URL.EscapedPath()+"\n"+strings.ReplaceAll(r.URL.Query().Encode(),"+","%20")+"\n"+headers+"\n"+signed+"\n"+payload
  scope:=day+"/"+c.cfg.Region+"/s3/aws4_request"
  msg:="AWS4-HMAC-SHA256\n"+stamp+"\n"+scope+"\n"+hexSHA([]byte(canonical))
  key:=mac(mac(mac(mac([]byte("AWS4"+c.cfg.SecretKey),day),c.cfg.Region),"s3"),"aws4_request")
@@ -68,3 +69,21 @@ func(c *Client) Put(ctx context.Context,key string,src io.ReadSeeker,size int64,
 }
 func(c *Client) PutBytes(ctx context.Context,key string,b []byte,ctype string)error{return c.Put(ctx,key,bytes.NewReader(b),int64(len(b)),ctype)}
 func FromConfig(c appconfig.Config,id string)(*Client,error){for _,s:=range c.S3{if s.ID==id{return New(s)}};return nil,errors.New("unknown S3 storage")}
+
+type Object struct{Key string;Size int64;Modified time.Time}
+func(c *Client) ListBackups(ctx context.Context)([]Object,error){
+ out:=[]Object{};token:=""
+ for page:=0;page<100;page++{
+  u:=c.endpoint
+  if c.cfg.PathStyle{u.Path=strings.TrimRight(u.Path,"/")+"/"+c.cfg.Bucket}else{u.Host=c.cfg.Bucket+"."+u.Host;u.Path=strings.TrimRight(u.Path,"/")+"/"}
+  q:=url.Values{"list-type":{"2"},"prefix":{"backups/"},"max-keys":{"1000"}};if token!=""{q.Set("continuation-token",token)};u.RawQuery=strings.ReplaceAll(q.Encode(),"+","%20")
+  r,e:=http.NewRequestWithContext(ctx,http.MethodGet,u.String(),nil);if e!=nil{return nil,errors.New("invalid S3 list request")};c.sign(r,hexSHA(nil),time.Now())
+  res,e:=c.http.Do(r);if e!=nil{return nil,fmt.Errorf("S3 list transport failure: %T",e)}
+  if res.StatusCode!=200{res.Body.Close();return nil,fmt.Errorf("S3 list returned HTTP %d",res.StatusCode)}
+  var v struct{Contents []struct{Key string;Size int64;LastModified time.Time};IsTruncated bool;NextContinuationToken string}
+  e=xml.NewDecoder(io.LimitReader(res.Body,4<<20)).Decode(&v);res.Body.Close();if e!=nil{return nil,errors.New("invalid S3 list response")}
+  for _,o:=range v.Contents{out=append(out,Object{o.Key,o.Size,o.LastModified})}
+  if !v.IsTruncated{return out,nil};if v.NextContinuationToken==""||v.NextContinuationToken==token{return nil,errors.New("invalid S3 continuation token")};token=v.NextContinuationToken
+ }
+ return nil,errors.New("too many S3 backup objects")
+}

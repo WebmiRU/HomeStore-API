@@ -124,3 +124,15 @@ func(f *File) save(c Config)error{
  if e==nil{e=tmp.Sync()};ce:=tmp.Close();if e!=nil{return e};if ce!=nil{return ce}
  return os.Rename(tmp.Name(),f.path)
 }
+
+// MergeSecrets fills redacted values only for an unchanged destination.
+// A changed host/bucket must never silently receive another host's secret.
+func(c *Config) MergeSecrets(old Config){
+ p,o:=&c.Database.Postgres,old.Database.Postgres
+ if p.Password==""&&p.Host==o.Host&&p.Port==o.Port&&p.Database==o.Database&&p.User==o.User&&p.SSLMode==o.SSLMode{p.Password=o.Password}
+ for i:=range c.S3{n:=&c.S3[i];for _,s:=range old.S3{
+  if n.ID==s.ID&&n.Endpoint==s.Endpoint&&n.Bucket==s.Bucket&&n.Region==s.Region&&n.PathStyle==s.PathStyle{
+   if n.AccessKey==""{n.AccessKey=s.AccessKey};if n.SecretKey==""&&n.AccessKey==s.AccessKey{n.SecretKey=s.SecretKey};break
+  }
+ }}
+}

@@ -25,7 +25,8 @@ import (
 )
 
 const MaxArchive int64=4<<30
-const maxTable int64=256<<20
+const maxTable int64=64<<20
+const maxJSON int64=256<<20
 const maxEntries=100000
 const Format="homestore-backup-v1"
 var identifier=regexp.MustCompile("^[a-z_][a-z0-9_]*$")
@@ -133,8 +134,8 @@ func Open(reader io.ReaderAt,size int64)(*Archive,error){
  if size<=0||size>MaxArchive{return nil,errors.New("invalid archive size")}
  z,e:=zip.NewReader(reader,size);if e!=nil{return nil,e};if len(z.File)>maxEntries{return nil,errors.New("too many backup entries")}
  a:=&Archive{files:map[string]*zip.File{},Data:map[string]Table{}}
- var total uint64
- for _,f:=range z.File{if a.files[f.Name]!=nil||f.FileInfo().IsDir()||f.Mode()&os.ModeSymlink!=0{return nil,errors.New("duplicate or invalid archive entry")};if f.UncompressedSize64>uint64(MaxArchive)||total>uint64(MaxArchive)-f.UncompressedSize64{return nil,errors.New("expanded backup too large")};total+=f.UncompressedSize64;a.files[f.Name]=f}
+ var total,jsonTotal uint64
+ for _,f:=range z.File{if a.files[f.Name]!=nil||f.FileInfo().IsDir()||f.Mode()&os.ModeSymlink!=0{return nil,errors.New("duplicate or invalid archive entry")};if f.UncompressedSize64>uint64(MaxArchive)||total>uint64(MaxArchive)-f.UncompressedSize64{return nil,errors.New("expanded backup too large")};total+=f.UncompressedSize64;if strings.HasSuffix(f.Name,".json"){jsonTotal+=f.UncompressedSize64;if jsonTotal>uint64(maxJSON){return nil,errors.New("backup JSON exceeds memory safety limit")}};a.files[f.Name]=f}
  if e=readJSON(a.files["manifest.json"],1<<20,&a.Manifest);e!=nil{return nil,e};m:=a.Manifest
  if m.Format!=Format||(m.Dialect!="sqlite"&&m.Dialect!="postgres")||len(m.Tables)>len(tables){return nil,errors.New("unsupported backup format")}
  known:=map[string]bool{};for _,t:=range tables{known[t]=true};expected:=map[string]bool{"manifest.json":true};seen:=map[string]bool{}
@@ -192,6 +193,10 @@ func Restore(ctx context.Context,db *sql.DB,driver string,blobs media.Blobs,a *A
  }
  for _,t:=range names{if e=insertTable(ctx,tx,driver,t,a.Data[t]);e!=nil{return e};if e=resetSequence(ctx,tx,driver,t,a.Manifest.Sequences[t]);e!=nil{return e}}
  if driver=="postgres"{if _,e=tx.ExecContext(ctx,"SET CONSTRAINTS ALL IMMEDIATE");e!=nil{return e};for _,c:=range constraints{if _,e=tx.ExecContext(ctx,"ALTER TABLE "+tableName(driver,c.table)+" ALTER CONSTRAINT "+qi(c.name)+" NOT DEFERRABLE INITIALLY IMMEDIATE");e!=nil{return e}}}else{r,e:=tx.QueryContext(ctx,"PRAGMA foreign_key_check");if e!=nil{return e};bad:=r.Next();e=r.Err();r.Close();if e!=nil{return e};if bad{return errors.New("restored database has broken foreign keys")}}
+ for _,v:=range [][3]string{{"store","warehouse_root_id","warehouse"},{"code","label_list_id","label_list"}}{
+  var n int64;q:="SELECT count(*) FROM "+tableName(driver,v[0])+" x WHERE x."+qi(v[1])+" IS NOT NULL AND NOT EXISTS(SELECT 1 FROM "+tableName(driver,v[2])+" y WHERE y.id=x."+qi(v[1])+")"
+  if e=tx.QueryRowContext(ctx,q).Scan(&n);e!=nil{return e};if n!=0{return errors.New("restored database has invalid derived references")}
+ }
  // Content-addressed originals can safely be written before commit. A failed
  // DB transaction can leave unused blobs, not references to missing content.
  if a.Manifest.Options.IncludeImages{if blobs==nil{return errors.New("image storage unavailable")};for k,h:=range a.keys{b,e:=a.image(k);if e!=nil||!checkHash(b,h){return errors.New("image checksum mismatch")};meta,e:=media.Inspect(b);if e!=nil{return errors.New("unsupported archived image")};if e=blobs.Put(ctx,k,b,meta.MIME);e!=nil{return errors.New("cannot restore image storage")}}}
