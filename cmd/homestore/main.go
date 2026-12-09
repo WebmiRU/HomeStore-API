@@ -47,8 +47,15 @@ func main(){
  if dsn==""||explicit["config"]{
   if *configPath==""{
    exe,err:=os.Executable();if err!=nil{log.Fatal("cannot locate executable")}
-   binary:=strings.ToLower(filepath.Base(exe))
-   if _,err:=os.Stat("go.mod");err==nil&&binary!="homestore.exe"&&binary!="homestore"{*configPath="config.json"}else{*configPath=filepath.Join(filepath.Dir(exe),"config.json")}
+   *configPath=filepath.Join(filepath.Dir(exe),"config.json")
+   // go run / GoLand create temporary executables outside the source tree.
+   // Released binaries (including build/HomeStore.exe) keep adjacent config.
+   if cwd,e:=os.Getwd();e==nil{
+    if _,e=os.Stat(filepath.Join(cwd,"go.mod"));e==nil{
+     rel,e:=filepath.Rel(cwd,exe)
+     if e!=nil||rel==".."||strings.HasPrefix(rel,".."+string(os.PathSeparator)){*configPath=filepath.Join(cwd,"config.json")}
+    }
+   }
   }
   var err error;cfg,err=appconfig.Open(*configPath);if err!=nil{log.Fatal("cannot load configuration: ",err)}
   c:=cfg.Get()
@@ -84,6 +91,7 @@ func main(){
  handler:=api.New(db)
  if cfg!=nil&&os.Getenv("HOMESTORE_DSN")==""&&!explicit["files"]&&!explicit["listen"]{
   if err:=systemadmin.Initialize(context.Background(),cfg,db);err!=nil{log.Fatal("cannot initialize system administrator")}
+  if cfg.Get().AdminUserID==0{slog.Warn("No initial account; run with -bootstrap-user -name NAME -email EMAIL before signing in")}
   handler=systemadmin.New(cfg,db,blobs,handler)
  }
  srv:=&http.Server{Addr:*addr,Handler:webui.Handler(handler,webui.Assets()),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}

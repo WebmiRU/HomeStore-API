@@ -4,6 +4,7 @@ on:
   push:
     branches: [go-backend]
     paths:
+      - 'frontend/**'
       - 'cmd/**'
       - 'internal/**'
       - 'scripts/**'
