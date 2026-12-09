@@ -84,6 +84,8 @@ func New(repo store.Repository) http.Handler {
 			h=labelListHandler(repo,route.Path)
 		case "GET /label-preset", "GET /label-preset/{model}", "POST /label-preset", "PUT /label-preset/{model}", "DELETE /label-preset/{model}":
 			h=labelPresetHandler(repo)
+		case "POST /label/generate", "GET /label-list/{labelList}/generate", "GET /code/orphans/preview":
+			h=labelPDFHandler(repo,route.Path)
 		case "GET /code/search":
 			h=codeSearchHandler(repo)
 		case "GET /code":

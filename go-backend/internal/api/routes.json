@@ -405,7 +405,7 @@
     "method": "GET",
     "path": "/code/orphans/preview",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
@@ -639,7 +639,7 @@
     "method": "POST",
     "path": "/label/generate",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
@@ -687,7 +687,7 @@
     "method": "GET",
     "path": "/label-list/{labelList}/generate",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",

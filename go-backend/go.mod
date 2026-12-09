@@ -3,6 +3,8 @@ module github.com/WebmiRU/HomeStore-API/go-backend
 go 1.27.0
 
 require (
+	github.com/boombuler/barcode v1.1.0
+	github.com/go-pdf/fpdf v0.9.0
 	github.com/gen2brain/avif v0.6.0
 	github.com/gen2brain/webp v0.6.4
 	github.com/google/uuid v1.6.0
