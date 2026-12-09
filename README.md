@@ -85,3 +85,7 @@ Optional --frontend PATH copies a local WWW checkout, otherwise the script clone
 ## Initial local test account
 
 Use a new SQLite file. Set HOMESTORE_DSN (file URI, foreign_keys/busy_timeout options), then run the binary with -db sqlite -bootstrap-user -name NAME -email EMAIL. Password is read from stdin; use a private pipe and do not put real passwords in shell history. This creates a first account and initializes the partial SQLite schema; repeat attempts refuse to replace any existing account. Start the server normally afterward. Default warehouse provisioning and full first-run wizard remain pending. User administration deliberately denies cross-account update/delete until roles are agreed; avatar upload is implemented.
+
+## Test with the server snapshot locally
+
+See [SQLite import and start instructions](docs/SQLITE_TEST_IMPORT.md). From the repository root run `python scripts/import-postgres-to-sqlite.py`, then `powershell -ExecutionPolicy Bypass -File scripts/start-sqlite-test.ps1`. The private local `data/test.sqlite` is excluded from Git. Existing DB files are never overwritten. Actual server dump must not be used by public CI.

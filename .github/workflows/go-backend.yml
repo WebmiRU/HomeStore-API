@@ -48,6 +48,7 @@ jobs:
           git diff --exit-code -- go.mod go.sum
           go test ./... -v -count=1
           go vet ./...
+          python3 scripts/test-import-postgres-to-sqlite.py
           HOMESTORE_RELEASE_GATE=1 go test ./internal/api -run '^TestReleaseCoverage$' -count=1
       - name: Verify generated DataMatrix PDF using independent decoder
 
