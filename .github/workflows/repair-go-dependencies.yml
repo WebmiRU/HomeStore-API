@@ -1,0 +1,92 @@
+name: Repair Go dependency advisories
+on:
+  workflow_dispatch:
+  push:
+    branches: [go-backend]
+    paths:
+      - .github/workflows/repair-go-dependencies.yml
+permissions:
+  contents: read
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/go-backend'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Update affected font library
+        run: |
+          go get golang.org/x/image@v0.39.0
+          go mod tidy
+          git diff --check
+          git diff -- go.mod go.sum
+          git diff -- go.mod go.sum > /tmp/go-dependencies.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-dependency-patch
+          path: /tmp/go-dependencies.patch
+  verify:
+    needs: resolve
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    env:
+      CGO_ENABLED: '0'
+      GOFLAGS: -tags=nodynamic
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: go-dependency-patch
+          path: dependency-patch
+      - name: Apply proposed versions
+        shell: bash
+        run: |
+          if [ -s dependency-patch/go-dependencies.patch ]; then git apply dependency-patch/go-dependencies.patch; fi
+          go mod verify
+      - name: Run tests including embedded fonts, PDFs and image processing
+        run: go test ./... -count=1
+      - name: Audit production call paths
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags=nodynamic,release,desktop -show verbose ./cmd/homestore
+      - name: Audit all project packages
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags=nodynamic -show verbose ./...
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: go-dependency-patch
+          path: /tmp/go-patch
+      - name: Publish tested module versions
+        run: |
+          if [ ! -s /tmp/go-patch/go-dependencies.patch ]; then exit 0; fi
+          git apply --index /tmp/go-patch/go-dependencies.patch
+          git diff --cached --check
+          python3 - <<'PY'
+          import subprocess
+          paths = subprocess.check_output(["git", "diff", "--cached", "--name-only", "-z"]).decode().split(chr(0))
+          if set(filter(None, paths)) - {"go.mod", "go.sum"}:
+              raise SystemExit("Unexpected paths")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Fix GO-2026-4962 in font decoding"
+          git push origin HEAD:refs/heads/go-backend
