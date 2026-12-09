@@ -34,6 +34,12 @@ def install_dev_assets(public, dest):
             raise
 
 
+def release_directory(output, target_os, arch):
+    """Keep operating systems and non-default architectures separate."""
+    directory = output / target_os
+    return directory if arch == "amd64" else directory / arch
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -55,7 +61,7 @@ def main():
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if not npm:
         raise SystemExit("Node.js/npm required on build machine only")
-    output = opts.output.resolve()
+    output = release_directory(opts.output.resolve(), opts.os, opts.arch)
     if not opts.frontend_only:
         output.mkdir(parents=True, exist_ok=True)
     target = output / ("HomeStore.exe" if opts.os == "windows" else "homestore")
@@ -108,7 +114,8 @@ def main():
             backend,
             env,
         )
-    print(f"Built {target} (experimental, not a complete HomeStore release)")
+    print(f"Built {target}")
+    print("Static frontend and PDF fonts are embedded; no external frontend directory required.")
 
 
 if __name__ == "__main__":

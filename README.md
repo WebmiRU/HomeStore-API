@@ -80,7 +80,7 @@ python scripts/build-portable.py --os windows
 python scripts/build-portable.py --os linux
 ```
 
-Optional --frontend PATH copies another local checkout; otherwise it builds the bundled frontend/ directory. Builds in a temporary directory, forces SPA mode and same-origin API, embeds Nuxt assets with go:embed and compiles without CGO. Output: build/HomeStore.exe or homestore. GitHub Actions also builds these experimental artifacts and runs a native Windows/Linux smoke test. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
+Optional --frontend PATH copies another local checkout; otherwise it builds the bundled frontend/ directory. Builds in a temporary directory, forces SPA mode and same-origin API, embeds Nuxt assets with go:embed and compiles without CGO. Output: `build/windows/HomeStore.exe` or `build/linux/homestore` (macOS: `build/darwin/homestore`). Non-default architectures are placed in a subdirectory, e.g. `build/linux/arm64/homestore`. Only the executable is needed; the static frontend and PDF fonts are embedded. The build never copies the working config or database. GitHub Actions also builds these experimental artifacts and runs a native Windows/Linux smoke test. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
 
 ## Initial local test account
 

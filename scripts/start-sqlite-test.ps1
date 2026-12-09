@@ -25,7 +25,7 @@ if (-not (Test-Path $config)) {
     }
     [IO.File]::WriteAllText($config, ($settings | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
 }
-$exe = Join-Path (Get-Location) 'build/HomeStore.exe'
+$exe = Join-Path (Get-Location) 'build/windows/HomeStore.exe'
 if (-not (Test-Path $exe)) {
     python scripts/build-portable.py --os windows
     if ($LASTEXITCODE -ne 0) {

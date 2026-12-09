@@ -28,12 +28,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Test build output paths
+        run: python3 scripts/test-build-portable.py
       - name: Embed frontend and compile
         run: python3 scripts/build-portable.py --os ${{ matrix.os }}
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-homestore-${{ matrix.os }}
-          path: build/*
+          path: build/${{ matrix.os }}/*
+          if-no-files-found: error
 
   smoke:
     needs: portable
