@@ -31,7 +31,9 @@ def batches(paths, size=40):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check formatting without writing")
-    parser.add_argument("--install", action="store_true", help="Install the pinned Python formatter")
+    parser.add_argument(
+        "--install", action="store_true", help="Install the pinned Python formatter"
+    )
     args = parser.parse_args()
     if args.install:
         run([sys.executable, "-m", "pip", "install", f"black=={BLACK}"])
@@ -40,7 +42,8 @@ def main():
     go_files = [p for p in tracked if p.endswith(".go") and p.startswith(("cmd/", "internal/"))]
     python_files = [p for p in tracked if p.startswith("scripts/") and p.endswith(".py")]
     prettier_files = [
-        p for p in tracked
+        p
+        for p in tracked
         if (
             p.startswith("frontend/")
             and p.endswith((".vue", ".ts", ".js", ".mjs", ".css", ".scss", ".json"))
@@ -50,7 +53,10 @@ def main():
     ]
     gofmt = executable("gofmt")
     npm = executable("npm")
-    print(f"Go: {len(go_files)}, Python: {len(python_files)}, frontend/config: {len(prettier_files)}", flush=True)
+    print(
+        f"Go: {len(go_files)}, Python: {len(python_files)}, frontend/config: {len(prettier_files)}",
+        flush=True,
+    )
     for batch in batches(go_files):
         if args.check:
             changed = subprocess.check_output([gofmt, "-l", *batch], cwd=ROOT).decode()
@@ -59,12 +65,30 @@ def main():
         else:
             run([gofmt, "-w", *batch])
     if python_files:
-        run([sys.executable, "-m", "black", "--line-length", "100", *(["--check"] if args.check else []), *python_files])
+        run(
+            [
+                sys.executable,
+                "-m",
+                "black",
+                "--line-length",
+                "100",
+                *(["--check"] if args.check else []),
+                *python_files,
+            ]
+        )
     for batch in batches(prettier_files):
-        run([
-            npm, "exec", "--yes", f"--package=prettier@{PRETTIER}", "--",
-            "prettier", "--check" if args.check else "--write", *batch,
-        ])
+        run(
+            [
+                npm,
+                "exec",
+                "--yes",
+                f"--package=prettier@{PRETTIER}",
+                "--",
+                "prettier",
+                "--check" if args.check else "--write",
+                *batch,
+            ]
+        )
 
 
 if __name__ == "__main__":

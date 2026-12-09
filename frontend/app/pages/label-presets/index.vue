@@ -24,9 +24,13 @@
       </template>
       <template #cell-page="{ row: p }">{{ p.page_width }}×{{ p.page_height }}</template>
       <template #cell-cell="{ row: p }">{{ p.cell_width }}×{{ p.cell_height }}</template>
-      <template #cell-font="{ row: p }">{{ p.font?.name ?? (p.font_id ? '#' + p.font_id : '—') }}</template>
+      <template #cell-font="{ row: p }">{{
+        p.font?.name ?? (p.font_id ? '#' + p.font_id : '—')
+      }}</template>
       <template #cell-user="{ row: p }">
-        <NuxtLink v-if="p.user" :to="`/users/${p.user.id}`" class="row-link">{{ p.user.name }}</NuxtLink>
+        <NuxtLink v-if="p.user" :to="`/users/${p.user.id}`" class="row-link">{{
+          p.user.name
+        }}</NuxtLink>
         <span v-else class="muted">—</span>
       </template>
       <template #actions="{ row: p }">
@@ -36,10 +40,21 @@
           <img src="/img/icon/view.svg" class="action-icon" alt="" />
         </span>
         <template v-else>
-          <NuxtLink :to="`/label-presets/${p.id}`" class="action-link action-edit" :title="t('common.edit')" :aria-label="t('common.edit')">
+          <NuxtLink
+            :to="`/label-presets/${p.id}`"
+            class="action-link action-edit"
+            :title="t('common.edit')"
+            :aria-label="t('common.edit')"
+          >
             <img src="/img/icon/edit.svg" class="action-icon" alt="" />
           </NuxtLink>
-          <a href="#" class="action-link action-del" :title="t('common.delete')" :aria-label="t('common.delete')" @click.prevent="deletePreset(p.id)">
+          <a
+            href="#"
+            class="action-link action-del"
+            :title="t('common.delete')"
+            :aria-label="t('common.delete')"
+            @click.prevent="deletePreset(p.id)"
+          >
             <img src="/img/icon/delete.svg" class="action-icon" alt="" />
           </a>
         </template>
@@ -72,7 +87,7 @@ const meta = ref<{ current_page: number; last_page: number }>({ current_page: 0,
 const openTo = (p: { id: number; is_system: boolean }): string | undefined =>
   p.is_system ? undefined : `/label-presets/${p.id}`
 
-const showOwnerColumn = computed(() => presets.value.some(p => p.user && p.user.id))
+const showOwnerColumn = computed(() => presets.value.some((p) => p.user && p.user.id))
 
 const columns = computed(() => [
   { key: 'id', label: 'ID' },
@@ -122,10 +137,13 @@ onMounted(() => {
   loadPresets(page)
 })
 
-watch(() => route.query.page, (newPage) => {
-  const page = Number(newPage) || 1
-  loadPresets(page)
-})
+watch(
+  () => route.query.page,
+  (newPage) => {
+    const page = Number(newPage) || 1
+    loadPresets(page)
+  },
+)
 </script>
 
 <style scoped>

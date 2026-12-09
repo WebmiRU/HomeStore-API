@@ -44,10 +44,7 @@ export function currentMonthRange(): [string, string] {
 
 export function currentYearRange(): [string, string] {
   const to = new Date()
-  return [
-    isoLocal(new Date(to.getFullYear(), 0, 1)),
-    isoLocal(new Date(to.getFullYear(), 11, 31)),
-  ]
+  return [isoLocal(new Date(to.getFullYear(), 0, 1)), isoLocal(new Date(to.getFullYear(), 11, 31))]
 }
 
 export function lastNDaysRange(n: number): [string, string] {

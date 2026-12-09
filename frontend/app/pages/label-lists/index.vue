@@ -21,27 +21,49 @@
     >
       <template #cell-title="{ row: list }">
         {{ list.title }}
-        <span v-if="list.codes_count" class="blank-badge" :title="t('label_lists.codes_generated', { count: list.codes_count })">
+        <span
+          v-if="list.codes_count"
+          class="blank-badge"
+          :title="t('label_lists.codes_generated', { count: list.codes_count })"
+        >
           {{ t('label_lists.preset_without_text') }}
         </span>
       </template>
       <template #cell-label_preset="{ row: list }">
         <!-- Шаблон удаляется мягко, а список его переживает: название остаётся
              видимым с пометкой, назначить можно другой. -->
-        <span v-if="list.label_preset">{{ list.label_preset.title }}<template v-if="list.label_preset.deleted">{{ t('placeholders.deleted') }}</template></span>
+        <span v-if="list.label_preset"
+          >{{ list.label_preset.title
+          }}<template v-if="list.label_preset.deleted">{{
+            t('placeholders.deleted')
+          }}</template></span
+        >
         <span v-else class="muted">{{ t('label_lists.no_template') }}</span>
       </template>
       <template #cell-user="{ row: list }">
-        <NuxtLink v-if="list.user" :to="`/users/${list.user.id}`" class="row-link">{{ list.user.name }}</NuxtLink>
+        <NuxtLink v-if="list.user" :to="`/users/${list.user.id}`" class="row-link">{{
+          list.user.name
+        }}</NuxtLink>
         <span v-else class="muted">—</span>
       </template>
       <template #cell-created_at="{ row: list }">{{ formatDate(list.created_at) }}</template>
       <template #cell-updated_at="{ row: list }">{{ formatDate(list.updated_at) }}</template>
       <template #actions="{ row: list }">
-        <NuxtLink :to="`/label-lists/${list.id}`" class="action-link action-edit" :title="t('common.edit')" :aria-label="t('common.edit')">
+        <NuxtLink
+          :to="`/label-lists/${list.id}`"
+          class="action-link action-edit"
+          :title="t('common.edit')"
+          :aria-label="t('common.edit')"
+        >
           <img src="/img/icon/edit.svg" class="action-icon" alt="" />
         </NuxtLink>
-        <a href="#" class="action-link action-del" :title="t('common.delete')" :aria-label="t('common.delete')" @click.prevent="deleteList(list)">
+        <a
+          href="#"
+          class="action-link action-del"
+          :title="t('common.delete')"
+          :aria-label="t('common.delete')"
+          @click.prevent="deleteList(list)"
+        >
           <img src="/img/icon/delete.svg" class="action-icon" alt="" />
         </a>
         <a
@@ -50,7 +72,12 @@
           :class="{ disabled: downloading === list.id }"
           @click.prevent="downloadPdf(list.id)"
         >
-          <img v-if="downloading !== list.id" src="/img/icon/download.svg" class="action-icon" alt="" />
+          <img
+            v-if="downloading !== list.id"
+            src="/img/icon/download.svg"
+            class="action-icon"
+            alt=""
+          />
           <span v-else class="download-spinner">...</span>
         </a>
       </template>
@@ -75,7 +102,7 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const meta = ref<{ current_page: number; last_page: number }>({ current_page: 0, last_page: 0 })
 
-const showOwnerColumn = computed(() => lists.value.some(l => l.user && l.user.id))
+const showOwnerColumn = computed(() => lists.value.some((l) => l.user && l.user.id))
 
 const columns = computed(() => [
   { key: 'id', label: 'ID' },
@@ -134,7 +161,10 @@ async function downloadPdf(id: number) {
     URL.revokeObjectURL(url)
     $notify.add(t('label_lists.download_started'), { type: 'success' })
   } catch (err: any) {
-    $notify.add(await readBlobApiError(err, t('label_lists.download_failed')), { type: 'error', timer: 10 })
+    $notify.add(await readBlobApiError(err, t('label_lists.download_failed')), {
+      type: 'error',
+      timer: 10,
+    })
   } finally {
     downloading.value = null
   }
@@ -164,10 +194,13 @@ onMounted(() => {
   loadLists(page)
 })
 
-watch(() => route.query.page, (newPage) => {
-  const page = Number(newPage) || 1
-  loadLists(page)
-})
+watch(
+  () => route.query.page,
+  (newPage) => {
+    const page = Number(newPage) || 1
+    loadLists(page)
+  },
+)
 </script>
 
 <style scoped>

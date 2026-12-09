@@ -32,7 +32,8 @@
           v-if="collisionCount > 1"
           class="item-card__collision"
           :title="tp('item_card.collision_title', collisionCount)"
-        >{{ t('items.collision_of', { count: tp('words.item_gen', collisionCount) }) }}</span>
+          >{{ t('items.collision_of', { count: tp('words.item_gen', collisionCount) }) }}</span
+        >
       </div>
 
       <!--
@@ -45,12 +46,18 @@
       -->
       <div class="item-card__foot">
         <slot name="foot">
-          <div v-if="item.quantity != null" class="item-card__stock">{{ t('item_card.in_stock', { count: item.quantity }) }}</div>
-          <div v-else-if="kind !== 'store'" class="item-card__hint">{{ t('item_card.single_hint') }}</div>
+          <div v-if="item.quantity != null" class="item-card__stock">{{
+            t('item_card.in_stock', { count: item.quantity })
+          }}</div>
+          <div v-else-if="kind !== 'store'" class="item-card__hint">{{
+            t('item_card.single_hint')
+          }}</div>
         </slot>
       </div>
 
-      <div class="item-card__meta">{{ t('item_card.created_at', { date: formatDate(item.created_at) }) }}</div>
+      <div class="item-card__meta">{{
+        t('item_card.created_at', { date: formatDate(item.created_at) })
+      }}</div>
     </div>
 
     <!--
@@ -73,7 +80,8 @@
         v-if="kind"
         class="item-card__kind"
         :class="kind === 'store' ? 'item-card__kind--store' : 'item-card__kind--item'"
-      >{{ kind === 'store' ? t('form.store') : t('items.one') }}</span>
+        >{{ kind === 'store' ? t('form.store') : t('items.one') }}</span
+      >
     </div>
 
     <div class="item-card__where">
@@ -81,11 +89,14 @@
         <span
           class="owner-name"
           :class="item.user.id === myUserId ? 'owner--me' : 'owner--other'"
-        >{{ item.user.name }}</span>
+          >{{ item.user.name }}</span
+        >
       </span>
 
       <LocationChain :chain="chain" />
-      <span v-if="chain.length === 0" class="item-card__none">{{ t('item_card.no_warehouse') }}</span>
+      <span v-if="chain.length === 0" class="item-card__none">{{
+        t('item_card.no_warehouse')
+      }}</span>
     </div>
   </component>
 </template>
@@ -131,31 +142,34 @@ type CardItem = {
 
 const { t, tp } = useI18n()
 
-const props = withDefaults(defineProps<{
-  item: CardItem
-  /** Показывать строку кода: он и есть причина, по которой предмет нашлись. */
-  code?: string | null
-  /** Что за запись: предмет или хранилище. Плашка нужна в выдаче поиска. */
-  kind?: 'item' | 'store' | null
-  /** Сколько предметов делят этот код — для метки «код у N предметов». */
-  collisionCount?: number
-  chain?: ChainCrumb[]
-  /**
-   * Корневой элемент. Карточка бывает блоком, кнопкой выбора и — в строке
-   * сканирования — контейнером с полями ввода: одна вёрстка, разное
-   * поведение.
-   */
-  as?: string
-  /** Адрес карточки для названия. Не задан — название обычным текстом. */
-  titleTo?: string | null
-}>(), {
-  code: null,
-  kind: null,
-  titleTo: null,
-  collisionCount: 1,
-  chain: () => [],
-  as: 'div',
-})
+const props = withDefaults(
+  defineProps<{
+    item: CardItem
+    /** Показывать строку кода: он и есть причина, по которой предмет нашлись. */
+    code?: string | null
+    /** Что за запись: предмет или хранилище. Плашка нужна в выдаче поиска. */
+    kind?: 'item' | 'store' | null
+    /** Сколько предметов делят этот код — для метки «код у N предметов». */
+    collisionCount?: number
+    chain?: ChainCrumb[]
+    /**
+     * Корневой элемент. Карточка бывает блоком, кнопкой выбора и — в строке
+     * сканирования — контейнером с полями ввода: одна вёрстка, разное
+     * поведение.
+     */
+    as?: string
+    /** Адрес карточки для названия. Не задан — название обычным текстом. */
+    titleTo?: string | null
+  }>(),
+  {
+    code: null,
+    kind: null,
+    titleTo: null,
+    collisionCount: 1,
+    chain: () => [],
+    as: 'div',
+  },
+)
 
 const { currentUserId } = useCurrentUser()
 const myUserId = computed(() => currentUserId.value)
@@ -164,5 +178,4 @@ function formatDate(iso: string): string {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('ru-RU')
 }
-
 </script>

@@ -29,8 +29,19 @@
                 class="logo-file"
                 @change="onLogoChange"
               />
-              <button type="button" class="btn-logo" :disabled="uploading" @click="logoInput?.click()">
-                {{ uploading ? t('form.loading') : hasLogo ? t('vendors.logo_replace') : t('vendors.logo_upload') }}
+              <button
+                type="button"
+                class="btn-logo"
+                :disabled="uploading"
+                @click="logoInput?.click()"
+              >
+                {{
+                  uploading
+                    ? t('form.loading')
+                    : hasLogo
+                      ? t('vendors.logo_replace')
+                      : t('vendors.logo_upload')
+                }}
               </button>
               <button
                 v-if="hasLogo"
@@ -113,7 +124,10 @@ const tabs = computed(() => {
   const q = route.query.tab
 
   return typeof q === 'string' && q === 'stats'
-    ? [{ key: 'main', label: t('vendors.main_tab') }, { key: 'stats', label: t('vendors.stats_tab') }]
+    ? [
+        { key: 'main', label: t('vendors.main_tab') },
+        { key: 'stats', label: t('vendors.stats_tab') },
+      ]
     : [{ key: 'main', label: t('vendors.main_tab') }]
 })
 

@@ -35,16 +35,7 @@ const { t } = useI18n()
  * Список акцентов. Следит за ним сервер: Option::accents() отвергнет значение,
  * которого здесь нет, а лишний пункт молча не появился бы.
  */
-const options: Accent[] = [
-  'green',
-  'purple',
-  'blue',
-  'amber',
-  'red',
-  'teal',
-  'pink',
-  'slate',
-]
+const options: Accent[] = ['green', 'purple', 'blue', 'amber', 'red', 'teal', 'pink', 'slate']
 
 /**
  * Подпись акцента — по ключу с его именем.
@@ -74,7 +65,9 @@ const labelOf = (option: Accent): string => t(`options_page.accent_${option}`)
   color: var(--text-muted);
   font: inherit;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .accent-swatch:hover {

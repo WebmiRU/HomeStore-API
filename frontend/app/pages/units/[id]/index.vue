@@ -12,13 +12,25 @@
         <section v-if="activeTab === 'main'" class="tab-section">
           <label class="field">
             <span class="field-label">{{ t('properties.abbreviation') }}</span>
-            <input v-model="form.title_short" type="text" class="field-input" maxlength="50" required />
+            <input
+              v-model="form.title_short"
+              type="text"
+              class="field-input"
+              maxlength="50"
+              required
+            />
             <span class="field-hint">{{ t('properties.unit_unique_hint') }}</span>
           </label>
 
           <label class="field">
             <span class="field-label">{{ t('form.title') }}</span>
-            <input v-model="form.title_full" type="text" class="field-input" maxlength="200" required />
+            <input
+              v-model="form.title_full"
+              type="text"
+              class="field-input"
+              maxlength="200"
+              required
+            />
           </label>
 
           <div class="form-actions">
@@ -58,7 +70,10 @@ const tabs = computed(() => {
   const q = route.query.tab
 
   return typeof q === 'string' && q === 'stats'
-    ? [{ key: 'main', label: t('properties.main_tab') }, { key: 'stats', label: t('properties.stats_tab') }]
+    ? [
+        { key: 'main', label: t('properties.main_tab') },
+        { key: 'stats', label: t('properties.stats_tab') },
+      ]
     : [{ key: 'main', label: t('properties.main_tab') }]
 })
 

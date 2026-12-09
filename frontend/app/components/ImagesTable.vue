@@ -14,8 +14,18 @@
         class="file-input"
         @change="onFileChange"
       />
-      <button v-if="!readonly" type="button" class="btn-upload" :disabled="uploading" @click="fileInput?.click()">
-        {{ uploading ? t('images.uploading_progress', { done: progress.done, total: progress.total }) : t('images.upload') }}
+      <button
+        v-if="!readonly"
+        type="button"
+        class="btn-upload"
+        :disabled="uploading"
+        @click="fileInput?.click()"
+      >
+        {{
+          uploading
+            ? t('images.uploading_progress', { done: progress.done, total: progress.total })
+            : t('images.upload')
+        }}
       </button>
     </div>
 
@@ -51,18 +61,20 @@
                   :title="t('images.order_up')"
                   :disabled="readonly || idx === 0 || reordering"
                   @click="moveUp(idx)"
-                >↑</button>
+                  >↑</button
+                >
                 <button
                   type="button"
                   class="btn-order"
                   :title="t('images.order_down')"
                   :disabled="readonly || idx === sortedImages.length - 1 || reordering"
                   @click="moveDown(idx)"
-                >↓</button>
+                  >↓</button
+                >
               </div>
             </td>
-            <td class="col-id" >{{ img.id }}</td>
-            <td class="col-thumb" >
+            <td class="col-id">{{ img.id }}</td>
+            <td class="col-thumb">
               <div class="thumb-wrap">
                 <span v-if="!loadedIds.has(img.id)" class="thumb-spinner" aria-hidden="true" />
                 <img
@@ -77,7 +89,7 @@
                 />
               </div>
             </td>
-            <td class="col-alt" >
+            <td class="col-alt">
               <input
                 type="text"
                 class="field-input alt-input"
@@ -111,19 +123,22 @@
 import { ref, computed, watch } from 'vue'
 import type { ImageResponse } from '~/repository/modules/image'
 
-const props = withDefaults(defineProps<{
-  entity: 'item' | 'store' | 'warehouse' | 'category'
-  /**
-   * Id сущности. В форме создания его ещё нет, и компонент переходит в
-   * черновой режим: файлы грузятся без привязки, порядок и подписи живут
-   * только в списке, а при сохранении отправляются вместе с сущностью.
-   */
-  entityId?: number
-  modelValue: ImageResponse[]
-  readonly?: boolean
-}>(), {
-  readonly: false,
-})
+const props = withDefaults(
+  defineProps<{
+    entity: 'item' | 'store' | 'warehouse' | 'category'
+    /**
+     * Id сущности. В форме создания его ещё нет, и компонент переходит в
+     * черновой режим: файлы грузятся без привязки, порядок и подписи живут
+     * только в списке, а при сохранении отправляются вместе с сущностью.
+     */
+    entityId?: number
+    modelValue: ImageResponse[]
+    readonly?: boolean
+  }>(),
+  {
+    readonly: false,
+  },
+)
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: ImageResponse[]): void
@@ -144,25 +159,29 @@ const METHODS = {
   item: {
     upload: (id: number, file: File) => $api.image.uploadForItem(id, file),
     remove: (id: number, imageId: number) => $api.image.deleteForItem(id, imageId),
-    saveAlt: (id: number, imageId: number, alt: string | null) => $api.image.updateAltForItem(id, imageId, alt),
+    saveAlt: (id: number, imageId: number, alt: string | null) =>
+      $api.image.updateAltForItem(id, imageId, alt),
     reorder: (id: number, ids: number[]) => $api.image.reorderForItem(id, ids),
   },
   store: {
     upload: (id: number, file: File) => $api.image.uploadForStore(id, file),
     remove: (id: number, imageId: number) => $api.image.deleteForStore(id, imageId),
-    saveAlt: (id: number, imageId: number, alt: string | null) => $api.image.updateAltForStore(id, imageId, alt),
+    saveAlt: (id: number, imageId: number, alt: string | null) =>
+      $api.image.updateAltForStore(id, imageId, alt),
     reorder: (id: number, ids: number[]) => $api.image.reorderForStore(id, ids),
   },
   warehouse: {
     upload: (id: number, file: File) => $api.image.uploadForWarehouse(id, file),
     remove: (id: number, imageId: number) => $api.image.deleteForWarehouse(id, imageId),
-    saveAlt: (id: number, imageId: number, alt: string | null) => $api.image.updateAltForWarehouse(id, imageId, alt),
+    saveAlt: (id: number, imageId: number, alt: string | null) =>
+      $api.image.updateAltForWarehouse(id, imageId, alt),
     reorder: (id: number, ids: number[]) => $api.image.reorderForWarehouse(id, ids),
   },
   category: {
     upload: (id: number, file: File) => $api.image.uploadForCategory(id, file),
     remove: (id: number, imageId: number) => $api.image.deleteForCategory(id, imageId),
-    saveAlt: (id: number, imageId: number, alt: string | null) => $api.image.updateAltForCategory(id, imageId, alt),
+    saveAlt: (id: number, imageId: number, alt: string | null) =>
+      $api.image.updateAltForCategory(id, imageId, alt),
     reorder: (id: number, ids: number[]) => $api.image.reorderForCategory(id, ids),
   },
 } as const
@@ -222,11 +241,13 @@ watch(
   () => props.modelValue,
   (value) => {
     items.value = [...value]
-  }
+  },
 )
 
 const sortedImages = computed<ImageResponse[]>(() =>
-  [...items.value].sort((a, b) => (a.weight ?? Number.MAX_SAFE_INTEGER) - (b.weight ?? Number.MAX_SAFE_INTEGER))
+  [...items.value].sort(
+    (a, b) => (a.weight ?? Number.MAX_SAFE_INTEGER) - (b.weight ?? Number.MAX_SAFE_INTEGER),
+  ),
 )
 
 function emitItems() {
@@ -354,8 +375,7 @@ async function onFileChange(event: Event) {
         continue
       }
 
-      const uploaded =
-        await methods.value.upload(props.entityId as number, file)
+      const uploaded = await methods.value.upload(props.entityId as number, file)
 
       // Дубль: картинка уже была в списке, сервер новую привязку не создал.
       // В списке она уже есть, добавлять её второй раз нельзя — вместо
@@ -374,7 +394,10 @@ async function onFileChange(event: Event) {
       emitItems()
       $notify.add(t('images.uploaded', { name: file.name }), { type: 'success' })
     } catch (err: any) {
-      $notify.add(`${file.name}: ${formatApiError(err, t('images.upload_failed'))}`, { type: 'error', timer: 10 })
+      $notify.add(`${file.name}: ${formatApiError(err, t('images.upload_failed'))}`, {
+        type: 'error',
+        timer: 10,
+      })
     }
   }
 
@@ -430,8 +453,7 @@ async function onAltBlur(event: Event, img: ImageResponse) {
 
   savingAltId.value = img.id
   try {
-    const updated =
-      await methods.value.saveAlt(props.entityId as number, img.id, value || null)
+    const updated = await methods.value.saveAlt(props.entityId as number, img.id, value || null)
     const idx = items.value.findIndex((i) => i.id === img.id)
     if (idx !== -1) {
       items.value[idx] = { ...items.value[idx], alt: updated.alt ?? null }
@@ -697,9 +719,9 @@ async function onAltBlur(event: Event, img: ImageResponse) {
     display: grid;
     grid-template-columns: auto 1fr auto;
     grid-template-areas:
-      "order id actions"
-      "thumb thumb thumb"
-      "alt   alt   alt";
+      'order id actions'
+      'thumb thumb thumb'
+      'alt   alt   alt';
     gap: 10px;
     align-items: center;
     margin-bottom: 14px;

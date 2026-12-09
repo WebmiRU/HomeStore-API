@@ -21,7 +21,9 @@
           class="header-search__input"
           @keydown.enter.prevent="doSearch"
         />
-        <button type="button" class="header-search__btn" @click="doSearch">{{ t('common.search') }}</button>
+        <button type="button" class="header-search__btn" @click="doSearch">{{
+          t('common.search')
+        }}</button>
       </form>
 
       <button
@@ -99,7 +101,12 @@
             class="entity-group__menu"
             :class="{ 'entity-group__menu--right': menuAlignRight }"
           >
-            <NuxtLink v-for="item in entry.items" :key="item.key" :to="item.to" class="entity-group__item">
+            <NuxtLink
+              v-for="item in entry.items"
+              :key="item.key"
+              :to="item.to"
+              class="entity-group__item"
+            >
               {{ t(item.labelKey) }}
             </NuxtLink>
           </div>
@@ -128,7 +135,9 @@ const route = useRoute()
 const { currentUserId, setCurrentUserId } = useCurrentUser()
 const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const { refresh: refreshSystemAccess } = useSystemAccess()
-watch(currentUserId, () => { void refreshSystemAccess() })
+watch(currentUserId, () => {
+  void refreshSystemAccess()
+})
 const { profile, load: loadProfile, clear: clearProfile } = useUserProfile()
 const { visibleTree, load: loadOptions, reset: resetOptions } = useOptions()
 // Тема и акцент живут в useState, поэтому шапка читает их и обновляет сама:
@@ -232,10 +241,7 @@ function onDocumentKeydown(event: KeyboardEvent) {
 // Любой переход закрывает раскрытую группу. Ориентироваться пользователю есть
 // чем: у родителя подсвечено активное состояние, а у пункта в самой группе —
 // подсветка по маршруту.
-watch(
-  () => route.fullPath,
-  closeGroup,
-)
+watch(() => route.fullPath, closeGroup)
 
 // Подставляем текущий запрос из URL (например, при открытии /search?q=...),
 // чтобы строка поиска отражала то, что уже ищем.
@@ -250,7 +256,7 @@ watch(
 )
 
 const profileHref = computed<string | null>(() =>
-  currentUserId.value !== null ? `/users/${currentUserId.value}` : null
+  currentUserId.value !== null ? `/users/${currentUserId.value}` : null,
 )
 
 function doSearch() {
@@ -317,7 +323,9 @@ onUnmounted(() => {
 }
 
 a.header-avatar:hover {
-  box-shadow: 0 0 0 2px var(--accent-bg), 0 0 0 4px var(--accent-bg);
+  box-shadow:
+    0 0 0 2px var(--accent-bg),
+    0 0 0 4px var(--accent-bg);
 }
 
 .header-search {
@@ -397,7 +405,10 @@ a.header-avatar:hover {
   border-radius: 6px;
   color: var(--text-muted);
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .header-theme:hover {

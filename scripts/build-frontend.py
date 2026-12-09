@@ -6,4 +6,6 @@ from pathlib import Path
 
 if __name__ == "__main__":
     script = Path(__file__).with_name("build-portable.py")
-    raise SystemExit(subprocess.call([sys.executable, str(script), "--frontend-only", *sys.argv[1:]]))
+    raise SystemExit(
+        subprocess.call([sys.executable, str(script), "--frontend-only", *sys.argv[1:]])
+    )

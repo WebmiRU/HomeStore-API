@@ -35,14 +35,22 @@
         <div class="children">
           <div class="children__head">
             <span class="children__title">{{ t('categories.children') }}</span>
-            <NuxtLink :to="`/categories/create?parent_id=${id}`" class="btn-add">{{ t('categories.add_inside') }}</NuxtLink>
+            <NuxtLink :to="`/categories/create?parent_id=${id}`" class="btn-add">{{
+              t('categories.add_inside')
+            }}</NuxtLink>
           </div>
 
           <ul v-if="children.length" class="children__list">
             <li v-for="child in children" :key="child.id" class="children__item">
-              <NuxtLink :to="`/categories/${child.id}`" class="children__link">{{ child.title }}</NuxtLink>
+              <NuxtLink :to="`/categories/${child.id}`" class="children__link">{{
+                child.title
+              }}</NuxtLink>
               <span class="children__count">
-                {{ child.items_count ? t('categories.items_short', { count: child.items_count }) : t('categories.empty_word') }}
+                {{
+                  child.items_count
+                    ? t('categories.items_short', { count: child.items_count })
+                    : t('categories.empty_word')
+                }}
               </span>
             </li>
           </ul>
@@ -63,8 +71,7 @@
         <div v-else-if="propertiesError" class="error">{{ propertiesError }}</div>
 
         <template v-else>
-          <p class="section-hint">
-            {{ t('categories.properties_hint') }}</p>
+          <p class="section-hint"> {{ t('categories.properties_hint') }}</p>
 
           <table v-if="properties.length" class="props-table">
             <thead>
@@ -81,7 +88,9 @@
               <tr v-for="property in properties" :key="property.id">
                 <td data-label="ID">{{ property.id }}</td>
                 <td :data-label="t('common.title')">
-                  <NuxtLink :to="`/properties/${property.id}`" class="row-link">{{ property.title }}</NuxtLink>
+                  <NuxtLink :to="`/properties/${property.id}`" class="row-link">{{
+                    property.title
+                  }}</NuxtLink>
                 </td>
                 <td :data-label="t('properties.type')">{{ property.type_label }}</td>
                 <td :data-label="t('properties.group')">
@@ -94,7 +103,10 @@
                 </td>
                 <td :data-label="t('properties.dictionary')">
                   <span v-if="property.dictionary">
-                    <NuxtLink :to="`/dictionaries/${property.dictionary.id}?tab=values`" class="row-link">
+                    <NuxtLink
+                      :to="`/dictionaries/${property.dictionary.id}?tab=values`"
+                      class="row-link"
+                    >
                       {{ property.dictionary.title }}
                     </NuxtLink>
                   </span>
@@ -127,7 +139,7 @@ import type { PropertyResponse } from '~/repository/modules/property'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
-definePageMeta({ key: route => route.path })
+definePageMeta({ key: (route) => route.path })
 const route = useRoute()
 
 const id = route.params.id as string
@@ -164,17 +176,14 @@ const images = ref<ImageResponse[]>([])
 const children = computed(() =>
   categories.value
     .filter((category) => category.parent_id === Number(id))
-    .sort((a, b) => a.id - b.id)
+    .sort((a, b) => a.id - b.id),
 )
 
 async function load() {
   loading.value = true
   loadError.value = null
   try {
-    const [category, all] = await Promise.all([
-      $api.category.get(Number(id)),
-      $api.category.all(),
-    ])
+    const [category, all] = await Promise.all([$api.category.get(Number(id)), $api.category.all()])
     form.title = category.title
     form.parent_id = category.parent_id
     images.value = category.images ?? []
@@ -213,11 +222,15 @@ async function save() {
   }
 }
 
-watch(activeTab, (tab) => {
-  if (tab === 'properties' && properties.value.length === 0 && !propertiesError.value) {
-    loadProperties()
-  }
-}, { immediate: true })
+watch(
+  activeTab,
+  (tab) => {
+    if (tab === 'properties' && properties.value.length === 0 && !propertiesError.value) {
+      loadProperties()
+    }
+  },
+  { immediate: true },
+)
 
 onMounted(load)
 </script>

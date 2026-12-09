@@ -44,7 +44,9 @@
               <td>
                 <ul class="items">
                   <li v-for="item in row.items" :key="item.id">
-                    <NuxtLink :to="`/items/${item.id}`" class="item-link">{{ item.title }}</NuxtLink>
+                    <NuxtLink :to="`/items/${item.id}`" class="item-link">{{
+                      item.title
+                    }}</NuxtLink>
                     <span class="item-id">#{{ item.id }}</span>
                   </li>
                 </ul>
@@ -54,9 +56,19 @@
         </table>
 
         <div v-if="meta.last_page > 1" class="pager">
-          <button type="button" class="pager__btn" :disabled="page <= 1" @click="go(page - 1)">← {{ t('common.back') }}</button>
-          <span class="pager__label">{{ t('codes.pager', { page, last: meta.last_page, total: meta.total }) }}</span>
-          <button type="button" class="pager__btn" :disabled="page >= meta.last_page" @click="go(page + 1)">{{ t('common.next') }} →</button>
+          <button type="button" class="pager__btn" :disabled="page <= 1" @click="go(page - 1)"
+            >← {{ t('common.back') }}</button
+          >
+          <span class="pager__label">{{
+            t('codes.pager', { page, last: meta.last_page, total: meta.total })
+          }}</span>
+          <button
+            type="button"
+            class="pager__btn"
+            :disabled="page >= meta.last_page"
+            @click="go(page + 1)"
+            >{{ t('common.next') }} →</button
+          >
         </div>
       </template>
     </template>

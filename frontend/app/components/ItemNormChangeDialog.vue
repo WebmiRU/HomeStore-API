@@ -3,7 +3,9 @@
     <div class="modal">
       <div class="modal__head">
         <span class="modal__title">{{ t('norm_change.title') }}</span>
-        <button type="button" class="modal__close" :aria-label="t('common.close')" @click="cancel">×</button>
+        <button type="button" class="modal__close" :aria-label="t('common.close')" @click="cancel"
+          >×</button
+        >
       </div>
 
       <p class="modal__lead">
@@ -17,7 +19,9 @@
             <td class="norm-change__change">
               {{ formatAmount(row.from) }} → {{ formatAmount(row.to) }} {{ row.unit ?? '' }}
             </td>
-            <td class="norm-change__now">{{ t('norm_change.now') }}: {{ formatAmount(row.current) }} {{ row.unit ?? '' }}</td>
+            <td class="norm-change__now"
+              >{{ t('norm_change.now') }}: {{ formatAmount(row.current) }} {{ row.unit ?? '' }}</td
+            >
           </tr>
         </tbody>
       </table>
@@ -40,16 +44,24 @@
           class="norm-change__option"
           :class="{ 'norm-change__option--off': !option.fits }"
         >
-          <input v-model="mode" type="radio" :value="option.value" :disabled="!option.fits">
+          <input v-model="mode" type="radio" :value="option.value" :disabled="!option.fits" />
           <span>
             <b>{{ option.title }}</b>
             <span class="norm-change__option-hint">{{ option.hint }}</span>
             <span class="norm-change__result">
               <span class="norm-change__result-line">
-                {{ t('norm_change.will_be') }}:&nbsp;<b class="norm-change__num">{{ option.quantity }}</b>&nbsp;{{ t('norm_change.pieces') }}
+                {{ t('norm_change.will_be') }}:&nbsp;<b class="norm-change__num">{{
+                  option.quantity
+                }}</b
+                >&nbsp;{{ t('norm_change.pieces') }}
               </span>
-              <span v-for="line in option.lines" :key="line.property_id" class="norm-change__result-line">
-                {{ line.title }}:&nbsp;<b class="norm-change__num">{{ line.stock }}</b>&nbsp;{{ line.unit }}
+              <span
+                v-for="line in option.lines"
+                :key="line.property_id"
+                class="norm-change__result-line"
+              >
+                {{ line.title }}:&nbsp;<b class="norm-change__num">{{ line.stock }}</b
+                >&nbsp;{{ line.unit }}
               </span>
             </span>
             <!--
@@ -63,8 +75,11 @@
           </span>
         </label>
 
-        <label class="norm-change__option" :class="{ 'norm-change__option--on': mode === 'custom' }">
-          <input v-model="mode" type="radio" value="custom">
+        <label
+          class="norm-change__option"
+          :class="{ 'norm-change__option--on': mode === 'custom' }"
+        >
+          <input v-model="mode" type="radio" value="custom" />
           <span>
             <b>{{ t('norm_change.custom') }}</b>
             <span class="norm-change__option-hint">{{ t('norm_change.custom_hint') }}</span>
@@ -82,7 +97,13 @@
       <div v-if="mode === 'custom'" class="norm-change__actual">
         <label class="modal__field">
           <span class="modal__label">{{ t('norm_change.actual_quantity') }}</span>
-          <input v-model.number="actualQuantity" type="number" class="modal__input" min="0" step="1">
+          <input
+            v-model.number="actualQuantity"
+            type="number"
+            class="modal__input"
+            min="0"
+            step="1"
+          />
         </label>
         <label v-for="row in rows" :key="row.property_id" class="modal__field">
           <span class="modal__label">
@@ -94,21 +115,42 @@
             class="modal__input"
             min="0"
             step="any"
-          >
+          />
         </label>
-        <div v-if="actualLines.length" class="norm-change__actual-note" :class="{ 'norm-change__actual-note--bad': actualHintBad }">
-          <p v-if="actualHintBad" class="norm-change__actual-head">{{ t('norm_change.does_not_fit_hint') }}</p>
+        <div
+          v-if="actualLines.length"
+          class="norm-change__actual-note"
+          :class="{ 'norm-change__actual-note--bad': actualHintBad }"
+        >
+          <p v-if="actualHintBad" class="norm-change__actual-head">{{
+            t('norm_change.does_not_fit_hint')
+          }}</p>
           <!--
             Числа — теми же голубыми, что и в готовых вариантах выше: человек
             сравнивает «это 5 шт» с «Будет 5 шт» и делает это глазами по цифрам,
             а не по словам.
           -->
           <p v-for="line in actualLines" :key="line.property_id" class="norm-change__actual-line">
-            {{ line.title }}:
-            <b class="norm-change__num">{{ line.total }}</b> {{ line.unit }}
+            {{ line.title }}: <b class="norm-change__num">{{ line.total }}</b> {{ line.unit }}
             <span class="norm-change__actual-as">
-              — {{ t('norm_change.that_is') }}
-              <b class="norm-change__num">{{ line.whole }}</b> {{ plural(line.whole, t('norm_change.whole_one'), t('norm_change.whole_few'), t('norm_change.whole_many')) }}<span v-if="line.remainder !== '0'">, {{ t('norm_change.plus') }} <b class="norm-change__num">{{ line.remainder }}</b> {{ line.unit }}</span> — {{ t('norm_change.total_pieces') }} <b class="norm-change__num">{{ line.pieces }}</b> {{ t('norm_change.pieces') }}<span v-if="line.entered !== null">, {{ t('norm_change.entered_word') }} <b class="norm-change__num">{{ line.entered }}</b></span>
+              — {{ t('norm_change.that_is') }} <b class="norm-change__num">{{ line.whole }}</b>
+              {{
+                plural(
+                  line.whole,
+                  t('norm_change.whole_one'),
+                  t('norm_change.whole_few'),
+                  t('norm_change.whole_many'),
+                )
+              }}<span v-if="line.remainder !== '0'"
+                >, {{ t('norm_change.plus') }} <b class="norm-change__num">{{ line.remainder }}</b>
+                {{ line.unit }}</span
+              >
+              — {{ t('norm_change.total_pieces') }}
+              <b class="norm-change__num">{{ line.pieces }}</b> {{ t('norm_change.pieces')
+              }}<span v-if="line.entered !== null"
+                >, {{ t('norm_change.entered_word') }}
+                <b class="norm-change__num">{{ line.entered }}</b></span
+              >
             </span>
           </p>
         </div>
@@ -118,7 +160,9 @@
 
       <div class="modal__actions">
         <button type="button" class="btn-plain" @click="cancel">{{ t('common.cancel') }}</button>
-        <button type="button" class="btn-confirm" :disabled="!canApply" @click="apply">{{ t('norm_change.apply') }}</button>
+        <button type="button" class="btn-confirm" :disabled="!canApply" @click="apply">{{
+          t('norm_change.apply')
+        }}</button>
       </div>
     </div>
   </div>
@@ -166,7 +210,11 @@ const emit = defineEmits<{
    * и что из этого выйдет, сервер проверяет сам и откажет, если числа
    * несовместимы (5 штук по 10 000 при 4 500 на руках).
    */
-  (e: 'apply', mode: NormDecision, actual: { quantity: number; properties: Record<number, number> } | null): void
+  (
+    e: 'apply',
+    mode: NormDecision,
+    actual: { quantity: number; properties: Record<number, number> } | null,
+  ): void
 }>()
 
 const { t } = useI18n()
@@ -196,7 +244,9 @@ function firstOutcome(key: 'recalculate' | 'keep'): { quantity: number; stock: n
   return props.rows.find((row) => row.outcomes?.[key])?.outcomes?.[key] ?? null
 }
 
-function outcomeLines(key: 'recalculate' | 'keep'): { property_id: number; title: string; stock: string; unit: string }[] {
+function outcomeLines(
+  key: 'recalculate' | 'keep',
+): { property_id: number; title: string; stock: string; unit: string }[] {
   return props.rows
     .filter((row) => row.outcomes?.[key])
     .map((row) => ({
@@ -226,7 +276,8 @@ const error = ref<string | null>(null)
  */
 const actualLines = computed(() => {
   const quantity = Number(actualQuantity.value)
-  const quantityFilled = actualQuantity.value !== '' && actualQuantity.value !== null && Number.isFinite(quantity)
+  const quantityFilled =
+    actualQuantity.value !== '' && actualQuantity.value !== null && Number.isFinite(quantity)
 
   const lines: {
     property_id: number
@@ -341,7 +392,7 @@ watch(
     const firstFit = options.value.find((option) => option.fits)
     mode.value = firstFit ? firstFit.value : 'custom'
   },
-  { immediate: true }
+  { immediate: true },
 )
 
 function cancel() {

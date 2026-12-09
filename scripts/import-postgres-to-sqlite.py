@@ -21,8 +21,17 @@ from datetime import datetime, timezone
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DUMP = ROOT / "reference/migration/homestore_20261209_002536.dump"
 DEFAULT_OUTPUT = ROOT / "data/test.sqlite"
-FRAMEWORK = {"migrations", "users", "password_reset_tokens", "sessions",
-             "cache", "cache_locks", "jobs", "job_batches", "failed_jobs"}
+FRAMEWORK = {
+    "migrations",
+    "users",
+    "password_reset_tokens",
+    "sessions",
+    "cache",
+    "cache_locks",
+    "jobs",
+    "job_batches",
+    "failed_jobs",
+}
 GENERATED = {
     "item": {"search_vector", "morph_vector"},
     "store": {"search_vector", "morph_vector"},
@@ -30,11 +39,20 @@ GENERATED = {
     "item_property": {"value_text", "value_int", "value_float", "value_bool"},
 }
 IDENT = r'(?:"[A-Za-z_][A-Za-z_0-9]*"|[A-Za-z_][A-Za-z_0-9]*)'
-COPY = re.compile(r'^COPY (?:public\.)?(' + IDENT + r') \(([^)]+)\) FROM stdin;$')
-SEQUENCE = re.compile(r"^SELECT pg_catalog\.setval\('(?:public\.)?\"?([A-Za-z_][A-Za-z_0-9]*)\"?', ([0-9]+), (true|false)\);$")
-ESCAPE = re.compile(rb'\\(?:[0-7]{1,3}|x[0-9A-Fa-f]{1,2}|.)', re.DOTALL)
-ESCAPES = {b"b": b"\b", b"f": b"\f", b"n": b"\n", b"r": b"\r",
-           b"t": b"\t", b"v": b"\v", b"\\": b"\\"}
+COPY = re.compile(r"^COPY (?:public\.)?(" + IDENT + r") \(([^)]+)\) FROM stdin;$")
+SEQUENCE = re.compile(
+    r"^SELECT pg_catalog\.setval\('(?:public\.)?\"?([A-Za-z_][A-Za-z_0-9]*)\"?', ([0-9]+), (true|false)\);$"
+)
+ESCAPE = re.compile(rb"\\(?:[0-7]{1,3}|x[0-9A-Fa-f]{1,2}|.)", re.DOTALL)
+ESCAPES = {
+    b"b": b"\b",
+    b"f": b"\f",
+    b"n": b"\n",
+    b"r": b"\r",
+    b"t": b"\t",
+    b"v": b"\v",
+    b"\\": b"\\",
+}
 
 
 class ImportFailure(Exception):
@@ -88,7 +106,9 @@ def convert(value, kind):
 
 def table_columns(db):
     result = {}
-    for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+    for (name,) in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+    ):
         result[name] = {r[1]: r[2] for r in db.execute("PRAGMA table_info(" + quoted(name) + ")")}
     return result
 
@@ -125,7 +145,9 @@ def import_copy(db, stream):
             if table == "file" and table not in columns:
                 # The old placeholder file table has no Go API. Preserve its
                 # metadata rather than dropping any potentially useful records.
-                db.execute("CREATE TABLE file(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TIMESTAMP, updated_at TIMESTAMP)")
+                db.execute(
+                    "CREATE TABLE file(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TIMESTAMP, updated_at TIMESTAMP)"
+                )
                 columns = table_columns(db)
             skip = table in FRAMEWORK or table not in columns
             if skip:
@@ -135,7 +157,9 @@ def import_copy(db, stream):
             else:
                 unknown = set(source) - set(columns[table]) - GENERATED.get(table, set())
                 if unknown:
-                    raise ImportFailure("Unmapped columns in " + table + ": " + ", ".join(sorted(unknown)))
+                    raise ImportFailure(
+                        "Unmapped columns in " + table + ": " + ", ".join(sorted(unknown))
+                    )
                 indexes = [i for i, c in enumerate(source) if c in columns[table]]
                 target = [source[i] for i in indexes]
                 if not target:
@@ -145,9 +169,15 @@ def import_copy(db, stream):
                 # The Go initializer seeds fonts, presets and thumbnails. Replace
                 # their defaults with the source IDs and rows, not merged IDs.
                 db.execute("DELETE FROM " + quoted(table))
-                stmt = ("INSERT INTO " + quoted(table) + "("
-                        + ",".join(map(quoted, target)) + ") VALUES ("
-                        + ",".join("?" for _ in target) + ")")
+                stmt = (
+                    "INSERT INTO "
+                    + quoted(table)
+                    + "("
+                    + ",".join(map(quoted, target))
+                    + ") VALUES ("
+                    + ",".join("?" for _ in target)
+                    + ")"
+                )
             current = (table, source, indexes, target, stmt)
             counts[table] = 0
             continue
@@ -170,7 +200,9 @@ def import_copy(db, stream):
                 try:
                     values.append(convert(decode_field(parts[i]), columns[table][c]))
                 except (ValueError, OverflowError, UnicodeError):
-                    raise ImportFailure(f"{table}, row {n}, column {c}: invalid {columns[table][c]} value") from None
+                    raise ImportFailure(
+                        f"{table}, row {n}, column {c}: invalid {columns[table][c]} value"
+                    ) from None
             if table == "user_token":
                 # Preserve token IDs/history but never reuse live bearer secrets.
                 if "token" not in target or "revoked_at" not in target:
@@ -187,7 +219,7 @@ def import_copy(db, stream):
             detail = ""
             for prefix in ("NOT NULL constraint failed: ", "UNIQUE constraint failed: "):
                 if str(exc).startswith(prefix):
-                    fields = str(exc)[len(prefix):].split(", ")
+                    fields = str(exc)[len(prefix) :].split(", ")
                     valid = {f"{table}.{c}" for c in columns[table]}
                     if fields and all(field in valid for field in fields):
                         detail = " (" + ", ".join(fields) + ")"
@@ -232,8 +264,10 @@ def rebuild_warehouse_roots(db):
     and must remain usable for historical records and restore.
     """
     warehouses = {row[0] for row in db.execute("SELECT id FROM warehouse")}
-    stores = {row[0]: row[1:] for row in db.execute(
-        "SELECT id, parent_id, warehouse_id, warehouse_root_id FROM store")}
+    stores = {
+        row[0]: row[1:]
+        for row in db.execute("SELECT id, parent_id, warehouse_id, warehouse_root_id FROM store")
+    }
     roots = {}
     for start in stores:
         trail, visiting = [], set()
@@ -252,14 +286,15 @@ def rebuild_warehouse_roots(db):
             if direct is not None and direct not in warehouses:
                 raise ImportFailure("Broken store.warehouse_id; cannot rebuild warehouse roots")
             if direct is not None and inherited is not None and direct != inherited:
-                raise ImportFailure("Conflicting direct and inherited warehouse IDs; cannot safely rebuild warehouse roots")
+                raise ImportFailure(
+                    "Conflicting direct and inherited warehouse IDs; cannot safely rebuild warehouse roots"
+                )
             inherited = direct if direct is not None else inherited
             roots[store_id] = inherited
 
     # Resolve the entire graph before applying anything. Preserve all IDs,
     # physical relations, timestamps, stock and historical audit records.
-    changes = [(root, store_id) for store_id, root in roots.items()
-               if stores[store_id][2] != root]
+    changes = [(root, store_id) for store_id, root in roots.items() if stores[store_id][2] != root]
     db.executemany("UPDATE store SET warehouse_root_id=? WHERE id=?", changes)
     return len(changes)
 
@@ -270,10 +305,14 @@ def check_database(db):
         tables = sorted({str(r[0]) for r in violations})
         raise ImportFailure(f"{len(violations)} broken foreign keys: " + ", ".join(tables))
     # These are denormalized/legacy links without a SQLite FK constraint.
-    for table, col, target in (("code", "label_list_id", "label_list"),
-                                ("store", "warehouse_root_id", "warehouse")):
-        n = db.execute(f"SELECT count(*) FROM {table} x WHERE x.{col} IS NOT NULL AND "
-                       f"NOT EXISTS(SELECT 1 FROM {target} y WHERE y.id=x.{col})").fetchone()[0]
+    for table, col, target in (
+        ("code", "label_list_id", "label_list"),
+        ("store", "warehouse_root_id", "warehouse"),
+    ):
+        n = db.execute(
+            f"SELECT count(*) FROM {table} x WHERE x.{col} IS NOT NULL AND "
+            f"NOT EXISTS(SELECT 1 FROM {target} y WHERE y.id=x.{col})"
+        ).fetchone()[0]
         if n:
             raise ImportFailure(f"{n} broken references in {table}.{col}")
     if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
@@ -283,26 +322,44 @@ def check_database(db):
 def extract(dump, output, restore):
     executable = restore or shutil.which("pg_restore")
     if not executable and os.name == "nt":
-        candidates = sorted(Path(os.environ.get("ProgramFiles", r"C:\Program Files")).glob("PostgreSQL/*/bin/pg_restore.exe"),
-                            key=lambda p: int(p.parents[1].name) if p.parents[1].name.isdigit() else 0,
-                            reverse=True)
+        candidates = sorted(
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")).glob(
+                "PostgreSQL/*/bin/pg_restore.exe"
+            ),
+            key=lambda p: int(p.parents[1].name) if p.parents[1].name.isdigit() else 0,
+            reverse=True,
+        )
         executable = str(candidates[0]) if candidates else None
     args = ["--data-only", "--no-owner", "--no-privileges", "--file=-"]
     if executable:
         cmd = [str(executable), *args, str(dump)]
     elif shutil.which("docker"):
         # No DB server and no exposed ports: only a temporary pg_restore process.
-        cmd = ["docker", "run", "--rm", "--network", "none", "--mount",
-               f"type=bind,source={dump},target=/input.dump,readonly",
-               "postgres:18", "pg_restore", *args, "/input.dump"]
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--mount",
+            f"type=bind,source={dump},target=/input.dump,readonly",
+            "postgres:18",
+            "pg_restore",
+            *args,
+            "/input.dump",
+        ]
     else:
-        raise ImportFailure("pg_restore not found. Install PostgreSQL client tools or start Docker Desktop.")
+        raise ImportFailure(
+            "pg_restore not found. Install PostgreSQL client tools or start Docker Desktop."
+        )
     print("Extracting COPY data (no PostgreSQL server needed)...", flush=True)
     with output.open("wb") as dst:
         result = subprocess.run(cmd, stdout=dst, stderr=subprocess.PIPE)
     if result.returncode:
         # Never echo pg_restore stderr: some archives contain private SQL/data.
-        raise ImportFailure("pg_restore failed. Check dump format, client version and Docker availability.")
+        raise ImportFailure(
+            "pg_restore failed. Check dump format, client version and Docker availability."
+        )
 
 
 def initialize(path, binary):
@@ -317,23 +374,39 @@ def initialize(path, binary):
         else:
             raise ImportFailure("Build HomeStore first or supply --binary PATH")
     config = path.parent / "import-config.json"
-    config.write_text(json.dumps({"database": {"driver": "sqlite", "sqlite_path": str(path)}, "console_colors": False}), encoding="utf-8")
+    config.write_text(
+        json.dumps(
+            {"database": {"driver": "sqlite", "sqlite_path": str(path)}, "console_colors": False}
+        ),
+        encoding="utf-8",
+    )
     print("Initializing Go SQLite schema...", flush=True)
-    subprocess.run([*cmd, "-config", str(config), "-init-sqlite"], cwd=ROOT, env=dict(os.environ, CGO_ENABLED="0"), check=True)
+    subprocess.run(
+        [*cmd, "-config", str(config), "-init-sqlite"],
+        cwd=ROOT,
+        env=dict(os.environ, CGO_ENABLED="0"),
+        check=True,
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dump", type=Path, default=DEFAULT_DUMP)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--binary", type=Path, help="HomeStore binary; otherwise use build/ or go run")
+    parser.add_argument(
+        "--binary", type=Path, help="HomeStore binary; otherwise use build/ or go run"
+    )
     parser.add_argument("--pg-restore", help="Path to compatible pg_restore")
-    parser.add_argument("--copy-sql", type=Path, help="Already extracted COPY-format data; mainly for tests")
+    parser.add_argument(
+        "--copy-sql", type=Path, help="Already extracted COPY-format data; mainly for tests"
+    )
     args = parser.parse_args()
     output = args.output.resolve()
     dump = args.dump.resolve()
     if output.exists():
-        raise ImportFailure("Output already exists; choose a NEW --output path (will not overwrite)")
+        raise ImportFailure(
+            "Output already exists; choose a NEW --output path (will not overwrite)"
+        )
     if args.copy_sql is None and not dump.is_file():
         raise ImportFailure("Dump not found: " + str(dump))
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -388,5 +461,9 @@ if __name__ == "__main__":
     except (ImportFailure, OSError, subprocess.SubprocessError, sqlite3.Error) as exc:
         # ImportFailure messages are deliberately data-free. Other errors may
         # contain SQL/values; report only their type.
-        print("Import failed:", str(exc) if isinstance(exc, ImportFailure) else type(exc).__name__, file=sys.stderr)
+        print(
+            "Import failed:",
+            str(exc) if isinstance(exc, ImportFailure) else type(exc).__name__,
+            file=sys.stderr,
+        )
         sys.exit(1)

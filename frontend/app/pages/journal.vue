@@ -36,86 +36,90 @@
       <div v-else-if="statsError" class="error">{{ statsError }}</div>
 
       <div v-else class="charts-grid">
-      <section class="chart-card chart-card--wide">
-        <div class="chart-head">
-          <h4 class="chart-title">{{ t('journal.activity') }}</h4>
-          <span v-if="activityTotal" class="stats-summary">{{ t('journal.total_for_period') }}<b>{{ activityTotal }}</b></span>
-        </div>
-        <p class="chart-subtitle">{{ t('journal.chart_x_hint') }}</p>
-        <AuditActivityChart :points="actionSeries" :labels="actionLabels" />
-      </section>
+        <section class="chart-card chart-card--wide">
+          <div class="chart-head">
+            <h4 class="chart-title">{{ t('journal.activity') }}</h4>
+            <span v-if="activityTotal" class="stats-summary"
+              >{{ t('journal.total_for_period') }}<b>{{ activityTotal }}</b></span
+            >
+          </div>
+          <p class="chart-subtitle">{{ t('journal.chart_x_hint') }}</p>
+          <AuditActivityChart :points="actionSeries" :labels="actionLabels" />
+        </section>
 
-      <section class="chart-card chart-card--wide">
-        <h4 class="chart-title">{{ t('journal.activity_by_object') }}</h4>
-        <p class="chart-subtitle">{{ t('journal.chart_entities_hint') }}</p>
-        <AuditActivityChart :points="entitySeries" :labels="entityLabels" />
-      </section>
+        <section class="chart-card chart-card--wide">
+          <h4 class="chart-title">{{ t('journal.activity_by_object') }}</h4>
+          <p class="chart-subtitle">{{ t('journal.chart_entities_hint') }}</p>
+          <AuditActivityChart :points="entitySeries" :labels="entityLabels" />
+        </section>
       </div>
     </template>
 
     <template v-else>
       <div class="journal-table-head">
-        <span class="total" v-if="meta.total">{{ t('journal.total_entries', { count: meta.total }) }}</span>
+        <span class="total" v-if="meta.total">{{
+          t('journal.total_entries', { count: meta.total })
+        }}</span>
       </div>
 
       <div v-if="listLoading" class="loading">{{ t('common.loading') }}</div>
       <div v-else-if="listError" class="error">{{ listError }}</div>
 
       <template v-else>
-      <table class="journal-table" v-if="entries.length">
-        <thead>
-          <tr>
-            <th>{{ t('journal.when') }}</th>
-            <th>{{ t('journal.action') }}</th>
-            <th>{{ t('journal.object') }}</th>
-            <th>{{ t('journal.actor') }}</th>
-            <th>{{ t('journal.details') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="entry in entries" :key="entry.id">
-            <td :data-label="t('journal.when')">{{ formatDate(entry.created_at) }}</td>
-            <td :data-label="t('journal.action')">
-              <span class="action-badge" :class="actionBadgeClass(entry.action)">
-                {{ actionLabel(entry.action) }}
-              </span>
-            </td>
-            <td :data-label="t('journal.object')">
-              <template v-if="entry.entity_type">
-                {{ entityLabel(entry.entity_type) }}
-                <span class="entity-id" v-if="entry.entity_id">#{{ entry.entity_id }}</span>
-              </template>
-              <span v-else class="muted">—</span>
-            </td>
-            <td :data-label="t('journal.actor')">
-              <UserLink :user="entry.actor" />
-            </td>
-            <td :data-label="t('journal.details')" class="details-cell">
-              <span class="details-text">{{ summarize(entry) }}</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+        <table class="journal-table" v-if="entries.length">
+          <thead>
+            <tr>
+              <th>{{ t('journal.when') }}</th>
+              <th>{{ t('journal.action') }}</th>
+              <th>{{ t('journal.object') }}</th>
+              <th>{{ t('journal.actor') }}</th>
+              <th>{{ t('journal.details') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="entry in entries" :key="entry.id">
+              <td :data-label="t('journal.when')">{{ formatDate(entry.created_at) }}</td>
+              <td :data-label="t('journal.action')">
+                <span class="action-badge" :class="actionBadgeClass(entry.action)">
+                  {{ actionLabel(entry.action) }}
+                </span>
+              </td>
+              <td :data-label="t('journal.object')">
+                <template v-if="entry.entity_type">
+                  {{ entityLabel(entry.entity_type) }}
+                  <span class="entity-id" v-if="entry.entity_id">#{{ entry.entity_id }}</span>
+                </template>
+                <span v-else class="muted">—</span>
+              </td>
+              <td :data-label="t('journal.actor')">
+                <UserLink :user="entry.actor" />
+              </td>
+              <td :data-label="t('journal.details')" class="details-cell">
+                <span class="details-text">{{ summarize(entry) }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
 
-      <div v-else class="empty">{{ t('journal.empty') }}</div>
+        <div v-else class="empty">{{ t('journal.empty') }}</div>
 
-      <div class="pagination" v-if="meta.last_page > 1">
-        <button
-          :disabled="!meta.current_page || meta.current_page <= 1"
-          @click="goToPage((meta.current_page || 1) - 1)"
-          class="page-btn"
-        >
-          ← {{ t('common.back') }}
-        </button>
-        <span class="page-info">{{ meta.current_page }} / {{ meta.last_page }}</span>
-        <button
-          :disabled="!meta.current_page || meta.current_page >= meta.last_page"
-          @click="goToPage((meta.current_page || 1) + 1)"
-          class="page-btn"
-        >
-          {{ t('common.forward') }} →
-        </button>
-      </div>
+        <div class="pagination" v-if="meta.last_page > 1">
+          <button
+            :disabled="!meta.current_page || meta.current_page <= 1"
+            @click="goToPage((meta.current_page || 1) - 1)"
+            class="page-btn"
+          >
+            ← {{ t('common.back') }}
+          </button>
+          <span class="page-info">{{ meta.current_page }} / {{ meta.last_page }}</span>
+          <button
+            :disabled="!meta.current_page || meta.current_page >= meta.last_page"
+            @click="goToPage((meta.current_page || 1) + 1)"
+            class="page-btn"
+          >
+            {{ t('common.forward') }} →
+          </button>
+        </div>
       </template>
     </template>
   </div>
@@ -149,7 +153,9 @@ const tabDefs = computed(() => [
 
 const activeTab = computed(() => {
   const q = route.query.tab
-  return typeof q === 'string' && tabDefs.value.some((tab) => tab.key === q) ? q : tabDefs.value[0]?.key ?? 'analytics'
+  return typeof q === 'string' && tabDefs.value.some((tab) => tab.key === q)
+    ? q
+    : (tabDefs.value[0]?.key ?? 'analytics')
 })
 
 // ---- объекты (фильтр) ----
@@ -172,7 +178,9 @@ const ENTITY_FILTER_OPTIONS = computed<Record<string, string>>(() => ({
   user: t('access_sections.users'),
 }))
 
-const entityOptions = computed(() => Object.entries(ENTITY_FILTER_OPTIONS.value).map(([value, label]) => ({ value, label })))
+const entityOptions = computed(() =>
+  Object.entries(ENTITY_FILTER_OPTIONS.value).map(([value, label]) => ({ value, label })),
+)
 const entityFilter = ref<string>('')
 
 // ---- шаг ----
@@ -192,7 +200,10 @@ watch([dateRange, granularity], () => reloadAll())
 function rangeParams(): { date_from?: string; date_to?: string } {
   const r = dateRange.value
   if (!r || !r[0] || !r[1]) return {}
-  return { date_from: new Date(r[0] + 'T00:00:00').toISOString(), date_to: new Date(r[1] + 'T23:59:59').toISOString() }
+  return {
+    date_from: new Date(r[0] + 'T00:00:00').toISOString(),
+    date_to: new Date(r[1] + 'T23:59:59').toISOString(),
+  }
 }
 
 // ---- статистика ----
@@ -272,8 +283,6 @@ function loadActive() {
   else loadList()
 }
 
-
-
 function applyFilters() {
   reloadAll()
 }
@@ -286,7 +295,10 @@ onMounted(() => {
   loadActive()
 })
 
-watch(() => route.query.page, () => loadList())
+watch(
+  () => route.query.page,
+  () => loadList(),
+)
 watch(activeTab, () => loadActive())
 </script>
 

@@ -36,11 +36,15 @@
             <!-- Ноль выводим прочерком: «0 мл» в графе «Пополнено» выглядит
                  как ещё одно число, хотя за период ничего не приходило. -->
             <td :data-label="t('journal.writeoff_word')">
-              <template v-if="row.writeoff">{{ formatAmount(row.writeoff) }} {{ row.unit }}</template>
+              <template v-if="row.writeoff"
+                >{{ formatAmount(row.writeoff) }} {{ row.unit }}</template
+              >
               <span v-else class="muted">—</span>
             </td>
             <td :data-label="t('journal.replenish_word')">
-              <template v-if="row.replenish">{{ formatAmount(row.replenish) }} {{ row.unit }}</template>
+              <template v-if="row.replenish"
+                >{{ formatAmount(row.replenish) }} {{ row.unit }}</template
+              >
               <span v-else class="muted">—</span>
             </td>
           </tr>
@@ -54,7 +58,9 @@
     <div v-else class="chart-card chart-card--wide">
       <div class="chart-head">
         <h4 class="chart-title">{{ t('journal.activity') }}</h4>
-        <span v-if="activityTotal" class="stats-summary">{{ t('journal.total_for_period') }} <b>{{ activityTotal }}</b></span>
+        <span v-if="activityTotal" class="stats-summary"
+          >{{ t('journal.total_for_period') }} <b>{{ activityTotal }}</b></span
+        >
       </div>
       <p class="chart-subtitle">
         {{ t('journal.chart_x_hint') }}
@@ -65,7 +71,9 @@
     <hr class="section-divider" />
 
     <div class="journal-table-head">
-      <span class="total" v-if="meta.total">{{ t('journal.total_entries', { count: meta.total }) }}</span>
+      <span class="total" v-if="meta.total">{{
+        t('journal.total_entries', { count: meta.total })
+      }}</span>
     </div>
 
     <div v-if="listLoading" class="loading">{{ t('common.loading') }}</div>
@@ -127,9 +135,19 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import { defineAsyncComponent } from 'vue'
-import { actionLabel, actionBadgeClass, formatDate, summarize, useAuditLabelMaps } from '~/utils/auditLabels'
+import {
+  actionLabel,
+  actionBadgeClass,
+  formatDate,
+  summarize,
+  useAuditLabelMaps,
+} from '~/utils/auditLabels'
 import { todayRange } from '~/utils/periodPresets'
-import type { AuditLogEntry, AuditLogStatsPoint, AuditLogPartialSummaryRow } from '~/repository/modules/auditLog'
+import type {
+  AuditLogEntry,
+  AuditLogStatsPoint,
+  AuditLogPartialSummaryRow,
+} from '~/repository/modules/auditLog'
 import { formatAmount } from '~/utils/amount'
 
 const props = defineProps<{
@@ -173,7 +191,10 @@ watch([dateRange, granularity], () => reloadAll())
 function rangeParams(): { date_from?: string; date_to?: string } {
   const r = dateRange.value
   if (!r || !r[0] || !r[1]) return {}
-  return { date_from: new Date(r[0] + 'T00:00:00').toISOString(), date_to: new Date(r[1] + 'T23:59:59').toISOString() }
+  return {
+    date_from: new Date(r[0] + 'T00:00:00').toISOString(),
+    date_to: new Date(r[1] + 'T23:59:59').toISOString(),
+  }
 }
 
 function requestBase() {
@@ -233,7 +254,7 @@ const partialRows = computed(() =>
       writeoff: row.writeoff,
       replenish: row.replenish,
     }
-  })
+  }),
 )
 
 /** Остатки предмета кладёт страница карточки: считать их второй раз незачем. */
@@ -497,7 +518,6 @@ watch(
   color: var(--text-faint);
   line-height: 1.5;
 }
-
 
 .section-divider {
   border: none;

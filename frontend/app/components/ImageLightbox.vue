@@ -1,7 +1,13 @@
 <template>
   <Teleport to="body">
     <div class="lightbox" @click.self="emit('close')">
-      <button type="button" class="lightbox__close" :aria-label="t('images.close')" @click="emit('close')">×</button>
+      <button
+        type="button"
+        class="lightbox__close"
+        :aria-label="t('images.close')"
+        @click="emit('close')"
+        >×</button
+      >
 
       <button
         v-if="multiple"
@@ -9,7 +15,8 @@
         class="lightbox__nav lightbox__nav--prev"
         :aria-label="t('images.previous')"
         @click="step(-1)"
-      >‹</button>
+        >‹</button
+      >
 
       <div class="lightbox__stage">
         <span v-if="loading" class="lightbox__spinner" aria-hidden="true" />
@@ -33,7 +40,8 @@
         class="lightbox__nav lightbox__nav--next"
         :aria-label="t('images.next')"
         @click="step(1)"
-      >›</button>
+        >›</button
+      >
 
       <p v-if="caption" class="lightbox__caption">{{ caption }}</p>
     </div>
@@ -107,7 +115,13 @@ const current = computed<LightboxImage | null>(() => props.images[index.value] ?
  * единственный вариант для него — сам оригинал.
  */
 const variants = computed(() =>
-  thumbVariants(current.value, MAX_DISPLAY, 'contain', current.value?.url ?? null, 'min(800px, calc(100vw - 60px))'),
+  thumbVariants(
+    current.value,
+    MAX_DISPLAY,
+    'contain',
+    current.value?.url ?? null,
+    'min(800px, calc(100vw - 60px))',
+  ),
 )
 
 /**
@@ -142,7 +156,9 @@ const emptyMessage = computed(() =>
 )
 
 const attempt = ref(0)
-const src = computed<string | null>(() => (failed.value ? null : (candidates.value[attempt.value] ?? null)))
+const src = computed<string | null>(() =>
+  failed.value ? null : (candidates.value[attempt.value] ?? null),
+)
 
 let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -160,11 +176,15 @@ function stopWaiting() {
  * после неудачи — это тоже ожидание, и молчаливый оригинал показался бы
  * картинкой, которая «просто не успела».
  */
-watch(current, () => {
-  attempt.value = 0
-  failed.value = false
-  startWaiting()
-}, { immediate: true })
+watch(
+  current,
+  () => {
+    attempt.value = 0
+    failed.value = false
+    startWaiting()
+  },
+  { immediate: true },
+)
 
 watch(src, () => {
   failed.value = false

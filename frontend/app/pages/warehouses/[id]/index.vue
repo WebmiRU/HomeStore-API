@@ -12,18 +12,34 @@
         <section v-if="activeTab === 'main'" class="tab-section">
           <label class="field">
             <span class="field-label">{{ t('form.title') }}</span>
-            <input v-model="form.title" type="text" class="field-input" maxlength="500" required :readonly="!canEdit" />
+            <input
+              v-model="form.title"
+              type="text"
+              class="field-input"
+              maxlength="500"
+              required
+              :readonly="!canEdit"
+            />
           </label>
 
           <label class="field">
             <span class="field-label">{{ t('access_rights.user') }}</span>
-            <select v-model.number="form.user_id" class="field-select" required :disabled="!canEdit">
-              <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }} ({{ u.email }})</option>
+            <select
+              v-model.number="form.user_id"
+              class="field-select"
+              required
+              :disabled="!canEdit"
+            >
+              <option v-for="u in users" :key="u.id" :value="u.id"
+                >{{ u.name }} ({{ u.email }})</option
+              >
             </select>
           </label>
 
           <div class="form-actions">
-            <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{ t('form.save') }}</button>
+            <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{
+              t('form.save')
+            }}</button>
             <NuxtLink to="/warehouses" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
           </div>
         </section>
@@ -33,7 +49,12 @@
         </section>
 
         <section v-if="activeTab === 'images'" class="tab-section">
-          <ImagesTable v-model="images" entity="warehouse" :entity-id="Number(id)" :readonly="!canEdit" />
+          <ImagesTable
+            v-model="images"
+            entity="warehouse"
+            :entity-id="Number(id)"
+            :readonly="!canEdit"
+          />
         </section>
 
         <section v-if="activeTab === 'rights'" class="tab-section">

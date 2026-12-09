@@ -12,12 +12,25 @@
         <section v-if="activeTab === 'main'" class="tab-section">
           <label class="field">
             <span class="field-label">{{ t('form.title') }}</span>
-            <input v-model="form.title" type="text" class="field-input" maxlength="500" required :readonly="!canEdit" />
+            <input
+              v-model="form.title"
+              type="text"
+              class="field-input"
+              maxlength="500"
+              required
+              :readonly="!canEdit"
+            />
           </label>
 
           <label class="field">
             <span class="field-label">{{ t('form.title_print') }}</span>
-            <input v-model="form.title_print" type="text" class="field-input" maxlength="500" :readonly="!canEdit" />
+            <input
+              v-model="form.title_print"
+              type="text"
+              class="field-input"
+              maxlength="500"
+              :readonly="!canEdit"
+            />
           </label>
 
           <label class="field">
@@ -37,17 +50,23 @@
             <span class="field-label">{{ t('form.parent') }}</span>
             <select v-model.number="form.parent_id" class="field-select" :disabled="!canEdit">
               <option :value="null">{{ t('placeholders.none') }}</option>
-              <option
-                v-for="opt in parentOptions"
-                :key="opt.id"
-                :value="opt.id"
-              >{{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option>
+              <option v-for="opt in parentOptions" :key="opt.id" :value="opt.id"
+                >{{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : ''
+                }}{{ opt.title }}</option
+              >
             </select>
           </label>
 
           <label class="field">
             <span class="field-label">{{ t('form.code') }}</span>
-            <input v-model="form.code" type="text" class="field-input" maxlength="256" :readonly="!canEdit" @keydown="onKeydown" />
+            <input
+              v-model="form.code"
+              type="text"
+              class="field-input"
+              maxlength="256"
+              :readonly="!canEdit"
+              @keydown="onKeydown"
+            />
           </label>
         </section>
 
@@ -56,7 +75,12 @@
         </section>
 
         <section v-if="activeTab === 'images'" class="tab-section">
-          <ImagesTable v-model="images" entity="store" :entity-id="Number(id)" :readonly="!canEdit" />
+          <ImagesTable
+            v-model="images"
+            entity="store"
+            :entity-id="Number(id)"
+            :readonly="!canEdit"
+          />
         </section>
 
         <section v-if="activeTab === 'stats'" class="tab-section">
@@ -64,7 +88,9 @@
         </section>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{ t('form.save') }}</button>
+          <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{
+            t('form.save')
+          }}</button>
           <NuxtLink
             v-if="canEdit"
             :to="{
@@ -77,7 +103,8 @@
               },
             }"
             class="btn-copy"
-          >{{ t('form.clone') }}</NuxtLink>
+            >{{ t('form.clone') }}</NuxtLink
+          >
           <NuxtLink to="/stores" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
         </div>
       </form>
@@ -205,7 +232,7 @@ async function load() {
     warehouseOptions.value = warehouses
 
     // Строим дерево для селекта, исключая текущее хранилище
-    const filtered = stores.filter(s => s.id !== store.id)
+    const filtered = stores.filter((s) => s.id !== store.id)
     const tree = buildTree(filtered)
     parentOptions.value = flattenTree(tree)
   } catch (err: any) {

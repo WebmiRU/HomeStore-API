@@ -85,7 +85,10 @@ function goToPage(page: number) {
 async function deleteDictionary(d: DictionaryResponse) {
   // Справочник удаляется вместе со значениями, а значения могут быть
   // выбраны в свойствах, — их придётся перезаполнить.
-  if (!confirm(t('properties.dictionary_delete_confirm', { title: d.title, count: d.values_count }))) return
+  if (
+    !confirm(t('properties.dictionary_delete_confirm', { title: d.title, count: d.values_count }))
+  )
+    return
 
   try {
     await $api.dictionary.delete(d.id)

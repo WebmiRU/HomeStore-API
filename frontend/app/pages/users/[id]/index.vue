@@ -21,7 +21,12 @@
                 class="avatar-file"
                 @change="onAvatarChange"
               />
-              <button type="button" class="btn-avatar" :disabled="uploading" @click="avatarInput?.click()">
+              <button
+                type="button"
+                class="btn-avatar"
+                :disabled="uploading"
+                @click="avatarInput?.click()"
+              >
                 {{ uploading ? t('form.loading') : t('team.avatar_upload') }}
               </button>
             </div>
@@ -58,7 +63,13 @@
         <div class="form-actions">
           <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
           <NuxtLink to="/users" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
-          <button v-if="isMe && !singleUserMode" type="button" class="btn-logout" :disabled="loggingOut" @click="logout">
+          <button
+            v-if="isMe && !singleUserMode"
+            type="button"
+            class="btn-logout"
+            :disabled="loggingOut"
+            @click="logout"
+          >
             {{ loggingOut ? t('common.logging_out') : t('common.logout') }}
           </button>
         </div>

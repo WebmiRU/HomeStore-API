@@ -17,7 +17,10 @@ interface TreeNode {
   children: TreeNode[]
 }
 
-export function useStoreSelectOptions(stores: StoreResponse[], keepId: number | null = null): StoreSelectGroup[] {
+export function useStoreSelectOptions(
+  stores: StoreResponse[],
+  keepId: number | null = null,
+): StoreSelectGroup[] {
   const map = new Map<number, TreeNode>()
   const roots: TreeNode[] = []
 

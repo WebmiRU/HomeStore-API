@@ -31,7 +31,7 @@ export const useNotifyPool = () => {
   }
 
   const remove = (id: number) => {
-    const index = items.value.findIndex(item => item.id === id)
+    const index = items.value.findIndex((item) => item.id === id)
     if (index !== -1) {
       items.value.splice(index, 1)
     }

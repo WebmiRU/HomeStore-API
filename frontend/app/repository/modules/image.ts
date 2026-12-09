@@ -101,26 +101,56 @@ class ImageModule extends FetchFactory<any> {
     }
   }
 
-  async updateAltForItem(itemId: number, imageId: number, alt: string | null): Promise<ImageResponse> {
-    const result = await this.call('PATCH', `${this.baseUrl}/item/${itemId}/image/${imageId}/alt`, { alt })
+  async updateAltForItem(
+    itemId: number,
+    imageId: number,
+    alt: string | null,
+  ): Promise<ImageResponse> {
+    const result = await this.call('PATCH', `${this.baseUrl}/item/${itemId}/image/${imageId}/alt`, {
+      alt,
+    })
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as ImageResponse
   }
 
-  async updateAltForStore(storeId: number, imageId: number, alt: string | null): Promise<ImageResponse> {
-    const result = await this.call('PATCH', `${this.baseUrl}/store/${storeId}/image/${imageId}/alt`, { alt })
+  async updateAltForStore(
+    storeId: number,
+    imageId: number,
+    alt: string | null,
+  ): Promise<ImageResponse> {
+    const result = await this.call(
+      'PATCH',
+      `${this.baseUrl}/store/${storeId}/image/${imageId}/alt`,
+      { alt },
+    )
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as ImageResponse
   }
 
-  async updateAltForWarehouse(warehouseId: number, imageId: number, alt: string | null): Promise<ImageResponse> {
-    const result = await this.call('PATCH', `${this.baseUrl}/warehouse/${warehouseId}/image/${imageId}/alt`, { alt })
+  async updateAltForWarehouse(
+    warehouseId: number,
+    imageId: number,
+    alt: string | null,
+  ): Promise<ImageResponse> {
+    const result = await this.call(
+      'PATCH',
+      `${this.baseUrl}/warehouse/${warehouseId}/image/${imageId}/alt`,
+      { alt },
+    )
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as ImageResponse
   }
 
-  async updateAltForCategory(categoryId: number, imageId: number, alt: string | null): Promise<ImageResponse> {
-    const result = await this.call('PATCH', `${this.baseUrl}/category/${categoryId}/image/${imageId}/alt`, { alt })
+  async updateAltForCategory(
+    categoryId: number,
+    imageId: number,
+    alt: string | null,
+  ): Promise<ImageResponse> {
+    const result = await this.call(
+      'PATCH',
+      `${this.baseUrl}/category/${categoryId}/image/${imageId}/alt`,
+      { alt },
+    )
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as ImageResponse
   }

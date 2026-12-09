@@ -25,14 +25,16 @@
           :title="t('images.order_up')"
           :disabled="!canMoveUp(index)"
           @click="moveCode(index, -1)"
-        >▲</button>
+          >▲</button
+        >
         <button
           type="button"
           class="input-group__btn input-group__btn--move input-group__btn--icon"
           :title="t('images.order_down')"
           :disabled="!canMoveDown(index)"
           @click="moveCode(index, 1)"
-        >▼</button>
+          >▼</button
+        >
       </template>
 
       <input
@@ -59,7 +61,8 @@
         class="input-group__btn input-group__btn--minus input-group__btn--icon"
         :title="index === 0 ? t('items.code_clear') : t('items.code_remove')"
         @click="removeCode(index)"
-      >−</button>
+        >−</button
+      >
     </div>
 
     <p class="field-hint">
@@ -87,13 +90,16 @@
         :checked="releaseCodeOnWriteoff"
         :disabled="releaseBlocked"
         @change="toggleReleaseCode"
-      >
+      />
       <span>{{ t('items.release_code_on_writeoff') }}</span>
       <span class="field-hint">
         {{ t('items.release_code_on_writeoff_hint') }}
       </span>
     </label>
-    <p v-if="!readonly && releaseBlocked && !releaseCodeOnWriteoff" class="field-hint field-hint--block">
+    <p
+      v-if="!readonly && releaseBlocked && !releaseCodeOnWriteoff"
+      class="field-hint field-hint--block"
+    >
       {{ t('items.release_blocked_by_partial') }}
     </p>
   </div>
@@ -115,25 +121,28 @@ import { useScanIntoField } from '~/composables/useScanIntoField'
 
 const { t } = useI18n()
 
-const props = withDefaults(defineProps<{
-  modelValue: string[]
-  readonly?: boolean
-  /** Пометка «списывать по коду» живёт в карточке предмета, а не здесь. */
-  releaseCodeOnWriteoff?: boolean
-  /**
-   * У предмета настроено списание частями по свойствам.
-   *
-   * Два режима списания несовместимы: количество у одного считается по кодам,
-   * у другого — по остатку свойств, и при обоих включённых количество уезжало
-   * бы двумя несовместимыми способами. Здесь не даём включить второй, пока не
-   * снят первый.
-   */
-  releaseBlocked?: boolean
-}>(), {
-  readonly: false,
-  releaseCodeOnWriteoff: false,
-  releaseBlocked: false,
-})
+const props = withDefaults(
+  defineProps<{
+    modelValue: string[]
+    readonly?: boolean
+    /** Пометка «списывать по коду» живёт в карточке предмета, а не здесь. */
+    releaseCodeOnWriteoff?: boolean
+    /**
+     * У предмета настроено списание частями по свойствам.
+     *
+     * Два режима списания несовместимы: количество у одного считается по кодам,
+     * у другого — по остатку свойств, и при обоих включённых количество уезжало
+     * бы двумя несовместимыми способами. Здесь не даём включить второй, пока не
+     * снят первый.
+     */
+    releaseBlocked?: boolean
+  }>(),
+  {
+    readonly: false,
+    releaseCodeOnWriteoff: false,
+    releaseBlocked: false,
+  },
+)
 
 const emit = defineEmits<{
   'update:modelValue': [string[]]
@@ -264,9 +273,7 @@ function onInput(index: number, e: Event) {
     // человек увидел бы после сохранения, что его код исчез. Вместо этого
     // мигает строка, где код уже лежит, — так видно, что скан принят и дубль
     // не создан.
-    const existing = codes.value.findIndex(
-      (code, at) => at !== index && code.trim() === typed,
-    )
+    const existing = codes.value.findIndex((code, at) => at !== index && code.trim() === typed)
 
     if (existing !== -1) {
       // Поле возвращается к тому, что было: сканер пишет значение прямо в
@@ -553,7 +560,6 @@ async function focusRow(index: number) {
 .codes-editor__row--plain .input-group__control {
   border-radius: 4px;
 }
-
 
 /*
  * Перестановка — служебное действие, а не «добавить» и не «убрать», поэтому

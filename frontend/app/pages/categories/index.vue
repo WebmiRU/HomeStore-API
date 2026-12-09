@@ -63,8 +63,7 @@
       </template>
     </IndexTable>
 
-    <p class="page-hint">
-      {{ t('categories.counter_hint') }}</p>
+    <p class="page-hint"> {{ t('categories.counter_hint') }}</p>
   </div>
 </template>
 
@@ -95,7 +94,7 @@ const rows = computed(() =>
     const category = categories.value.find((item) => item.id === option.id)
 
     return { ...option, createdAt: category?.created_at ?? '' }
-  })
+  }),
 )
 
 async function load() {
@@ -134,10 +133,12 @@ function branchSize(selfId: number): number {
 
 async function deleteCategory(row: { id: number; title: string }) {
   const size = branchSize(row.id)
-  const message = size > 1
-    ? t('categories.delete_branch_confirm', { title: row.title, count: size }) + '\n\n' +
-      t('categories.keep_warning')
-    : t('categories.delete_confirm', { title: row.title }) + '\n\n' + t('categories.keep_warning')
+  const message =
+    size > 1
+      ? t('categories.delete_branch_confirm', { title: row.title, count: size }) +
+        '\n\n' +
+        t('categories.keep_warning')
+      : t('categories.delete_confirm', { title: row.title }) + '\n\n' + t('categories.keep_warning')
 
   if (!confirm(message)) return
 

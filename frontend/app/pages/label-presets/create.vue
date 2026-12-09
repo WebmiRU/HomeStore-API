@@ -20,31 +20,73 @@
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.width') }}</span>
-            <input v-model.number="form.page_width" type="number" class="field-input" min="1" step="0.1" required />
+            <input
+              v-model.number="form.page_width"
+              type="number"
+              class="field-input"
+              min="1"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.height') }}</span>
-            <input v-model.number="form.page_height" type="number" class="field-input" min="1" step="0.1" required />
+            <input
+              v-model.number="form.page_height"
+              type="number"
+              class="field-input"
+              min="1"
+              step="0.1"
+              required
+            />
           </label>
         </div>
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.margin_top') }}</span>
-            <input v-model.number="form.page_margin_top" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.page_margin_top"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.margin_right') }}</span>
-            <input v-model.number="form.page_margin_right" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.page_margin_right"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
         </div>
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.margin_bottom') }}</span>
-            <input v-model.number="form.page_margin_bottom" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.page_margin_bottom"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.margin_left') }}</span>
-            <input v-model.number="form.page_margin_left" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.page_margin_left"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
         </div>
       </fieldset>
@@ -55,31 +97,73 @@
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.width') }}</span>
-            <input v-model.number="form.cell_width" type="number" class="field-input" min="1" step="0.1" required />
+            <input
+              v-model.number="form.cell_width"
+              type="number"
+              class="field-input"
+              min="1"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.height') }}</span>
-            <input v-model.number="form.cell_height" type="number" class="field-input" min="1" step="0.1" required />
+            <input
+              v-model.number="form.cell_height"
+              type="number"
+              class="field-input"
+              min="1"
+              step="0.1"
+              required
+            />
           </label>
         </div>
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.margin_top') }}</span>
-            <input v-model.number="form.cell_pad_top" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.cell_pad_top"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.margin_right') }}</span>
-            <input v-model.number="form.cell_pad_right" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.cell_pad_right"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
         </div>
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.margin_bottom') }}</span>
-            <input v-model.number="form.cell_pad_bottom" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.cell_pad_bottom"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.margin_left') }}</span>
-            <input v-model.number="form.cell_pad_left" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.cell_pad_left"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
         </div>
       </fieldset>
@@ -99,11 +183,25 @@
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.text_offset') }}</span>
-            <input v-model.number="form.barcode_text_gap" type="number" class="field-input" min="0" step="0.1" required />
+            <input
+              v-model.number="form.barcode_text_gap"
+              type="number"
+              class="field-input"
+              min="0"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.size') }}</span>
-            <input v-model.number="form.barcode_size" type="number" class="field-input" min="1" step="0.1" required />
+            <input
+              v-model.number="form.barcode_size"
+              type="number"
+              class="field-input"
+              min="1"
+              step="0.1"
+              required
+            />
           </label>
         </div>
         <label class="field field-check">
@@ -122,21 +220,49 @@
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.font_min') }}</span>
-            <input v-model.number="form.font_size_min" type="number" class="field-input" min="1" step="0.1" required />
+            <input
+              v-model.number="form.font_size_min"
+              type="number"
+              class="field-input"
+              min="1"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.font_max') }}</span>
-            <input v-model.number="form.font_size_max" type="number" class="field-input" min="1" step="0.1" required />
+            <input
+              v-model.number="form.font_size_max"
+              type="number"
+              class="field-input"
+              min="1"
+              step="0.1"
+              required
+            />
           </label>
         </div>
         <div class="field-row">
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.font_step') }}</span>
-            <input v-model.number="form.font_size_step" type="number" class="field-input" min="0.1" step="0.1" required />
+            <input
+              v-model.number="form.font_size_step"
+              type="number"
+              class="field-input"
+              min="0.1"
+              step="0.1"
+              required
+            />
           </label>
           <label class="field field-half">
             <span class="field-label">{{ t('label_presets.line_height') }}</span>
-            <input v-model.number="form.line_height_factor" type="number" class="field-input" min="0.5" step="0.1" required />
+            <input
+              v-model.number="form.line_height_factor"
+              type="number"
+              class="field-input"
+              min="0.5"
+              step="0.1"
+              required
+            />
           </label>
         </div>
       </fieldset>

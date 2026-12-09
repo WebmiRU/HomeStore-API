@@ -8,57 +8,71 @@
     <div v-else-if="loadError" class="error">{{ loadError }}</div>
 
     <template v-else-if="activeTab === 'main'">
-    <form @submit.prevent="save" class="create-form">
-      <label class="field">
-        <span class="field-label">{{ t('form.title') }}</span>
-        <input v-model="form.title" type="text" class="field-input" maxlength="500" required />
-      </label>
+      <form @submit.prevent="save" class="create-form">
+        <label class="field">
+          <span class="field-label">{{ t('form.title') }}</span>
+          <input v-model="form.title" type="text" class="field-input" maxlength="500" required />
+        </label>
 
-      <label class="field">
-        <span class="field-label">{{ t('form.title_print') }}</span>
-        <input v-model="form.title_print" type="text" class="field-input" maxlength="500" />
-      </label>
+        <label class="field">
+          <span class="field-label">{{ t('form.title_print') }}</span>
+          <input v-model="form.title_print" type="text" class="field-input" maxlength="500" />
+        </label>
 
-      <label class="field">
-        <span class="field-label">{{ t('form.warehouse') }}</span>
-        <select v-model.number="form.warehouse_id" class="field-select">
-          <option :value="null">{{ t('placeholders.none') }}</option>
-          <option v-for="opt in warehouseOptions" :key="opt.id" :value="opt.id" :disabled="!opt.can_create">
-            {{ opt.title }}<template v-if="!opt.can_create"> — {{ t('form.readonly_word') }}</template>
-          </option>
-        </select>
-      </label>
+        <label class="field">
+          <span class="field-label">{{ t('form.warehouse') }}</span>
+          <select v-model.number="form.warehouse_id" class="field-select">
+            <option :value="null">{{ t('placeholders.none') }}</option>
+            <option
+              v-for="opt in warehouseOptions"
+              :key="opt.id"
+              :value="opt.id"
+              :disabled="!opt.can_create"
+            >
+              {{ opt.title
+              }}<template v-if="!opt.can_create"> — {{ t('form.readonly_word') }}</template>
+            </option>
+          </select>
+        </label>
 
-      <label class="field">
-        <span class="field-label">{{ t('form.parent') }}</span>
-        <select v-model.number="form.parent_id" class="field-select">
-          <option :value="null">{{ t('placeholders.none') }}</option>
-          <option
-            v-for="opt in parentOptions"
-            :key="opt.id"
-            :value="opt.id"
-          >{{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option>
-        </select>
-      </label>
+        <label class="field">
+          <span class="field-label">{{ t('form.parent') }}</span>
+          <select v-model.number="form.parent_id" class="field-select">
+            <option :value="null">{{ t('placeholders.none') }}</option>
+            <option v-for="opt in parentOptions" :key="opt.id" :value="opt.id"
+              >{{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option
+            >
+          </select>
+        </label>
 
-      <label class="field">
-        <span class="field-label">{{ t('form.code') }}</span>
-        <input v-model="form.code" type="text" class="field-input" maxlength="256" @keydown="onKeydown" />
-      </label>
+        <label class="field">
+          <span class="field-label">{{ t('form.code') }}</span>
+          <input
+            v-model="form.code"
+            type="text"
+            class="field-input"
+            maxlength="256"
+            @keydown="onKeydown"
+          />
+        </label>
 
-      <div class="form-actions">
-        <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
-        <button type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving">{{ t('form.save_and_clone') }}</button>
-        <NuxtLink to="/stores" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
-      </div>
-    </form>
+        <div class="form-actions">
+          <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
+          <button type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving">{{
+            t('form.save_and_clone')
+          }}</button>
+          <NuxtLink to="/stores" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
+        </div>
+      </form>
     </template>
 
     <div v-else class="create-form">
       <ImagesTable v-model="images" entity="store" />
 
       <div class="form-actions">
-        <button type="button" @click="save" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
+        <button type="button" @click="save" class="btn-save" :disabled="saving">{{
+          t('form.save')
+        }}</button>
         <NuxtLink to="/stores" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
       </div>
     </div>
@@ -81,9 +95,12 @@ const { onKeydown } = useScanIntoField()
 
 const scannedCode = typeof route.query.code === 'string' ? route.query.code : ''
 const copyTitle = typeof route.query.copy_title === 'string' ? route.query.copy_title : ''
-const copyTitlePrint = typeof route.query.copy_title_print === 'string' ? route.query.copy_title_print : ''
-const copyParentId = typeof route.query.copy_parent_id === 'string' ? Number(route.query.copy_parent_id) : null
-const copyWarehouseId = typeof route.query.copy_warehouse_id === 'string' ? Number(route.query.copy_warehouse_id) : null
+const copyTitlePrint =
+  typeof route.query.copy_title_print === 'string' ? route.query.copy_title_print : ''
+const copyParentId =
+  typeof route.query.copy_parent_id === 'string' ? Number(route.query.copy_parent_id) : null
+const copyWarehouseId =
+  typeof route.query.copy_warehouse_id === 'string' ? Number(route.query.copy_warehouse_id) : null
 
 const tabs = computed(() => [
   { key: 'main', label: t('stores.main_tab') },
@@ -174,10 +191,7 @@ async function load() {
   loading.value = true
   loadError.value = null
   try {
-    const [stores, warehouses] = await Promise.all([
-      $api.store.list(),
-      $api.warehouse.all(),
-    ])
+    const [stores, warehouses] = await Promise.all([$api.store.list(), $api.warehouse.all()])
     warehouseOptions.value = warehouses
     const canCreateIn = (s: StoreResponse): boolean => {
       if (!s.warehouse_id) return true

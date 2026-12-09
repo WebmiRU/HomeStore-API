@@ -19,7 +19,9 @@
         </span>
       </div>
       <div v-else-if="points.length" class="summary">
-        <span>{{ t('balance.remainder') }}: <b class="sum-val">{{ lastQty }}</b></span>
+        <span
+          >{{ t('balance.remainder') }}: <b class="sum-val">{{ lastQty }}</b></span
+        >
         <span>{{ t('balance.min') }}: {{ minQty }}</span>
         <span>{{ t('balance.max') }}: {{ maxQty }}</span>
       </div>
@@ -98,18 +100,26 @@ const hasQtySeries = computed(() => points.value.length > 0)
  */
 const hasVisibleData = computed(() => visible.value.length > 0 || points.value.length > 0)
 
-const lastQty = computed(() => (points.value.length ? points.value[points.value.length - 1].qty : 0))
-const minQty = computed(() => (points.value.length ? Math.min(...points.value.map((p) => p.qty)) : 0))
-const maxQty = computed(() => (points.value.length ? Math.max(...points.value.map((p) => p.qty)) : 0))
+const lastQty = computed(() =>
+  points.value.length ? points.value[points.value.length - 1].qty : 0,
+)
+const minQty = computed(() =>
+  points.value.length ? Math.min(...points.value.map((p) => p.qty)) : 0,
+)
+const maxQty = computed(() =>
+  points.value.length ? Math.max(...points.value.map((p) => p.qty)) : 0,
+)
 
 /** Остаток на конец периода по каждому расходуемому свойству. */
-const propertyRemainders = computed(() => series.value
-  .filter((row) => row.points.length > 0)
-  .map((row) => ({
-    property_id: row.property_id,
-    title: row.title,
-    qty: row.points[row.points.length - 1].qty,
-  })))
+const propertyRemainders = computed(() =>
+  series.value
+    .filter((row) => row.points.length > 0)
+    .map((row) => ({
+      property_id: row.property_id,
+      title: row.title,
+      qty: row.points[row.points.length - 1].qty,
+    })),
+)
 
 function rangeParams(): { date_from?: string; date_to?: string } {
   const r = range.value
@@ -154,9 +164,7 @@ const visible = computed(() => {
   // Ряд по свойствам — источник истины для расходуемого предмета: резать
   // «статичные хвосты» надо по нему, иначе у одного свойства хвост обрежется,
   // а у другого нет.
-  const source = hasPropertySeries.value
-    ? (series.value[0]?.points ?? [])
-    : points.value
+  const source = hasPropertySeries.value ? (series.value[0]?.points ?? []) : points.value
   const pts = source
   if (pts.length < 2) return pts
   const ts = allTs.value
@@ -188,51 +196,52 @@ function buildOption(): any {
   // сбивают масштаб линий, которые смотрят ради расхода.
   const propertySeries = hasPropertySeries.value
     ? series.value
-      .filter((row) => row.points.length > 0)
-      .map((row, index) => {
-        const byTime = new Map<number, number>()
-        for (const point of row.points) byTime.set(timestamp(point), point.qty)
+        .filter((row) => row.points.length > 0)
+        .map((row, index) => {
+          const byTime = new Map<number, number>()
+          for (const point of row.points) byTime.set(timestamp(point), point.qty)
 
-        return {
-          name: row.title,
-          type: 'line',
-          step: 'end',
-          // Дыры в сетке не соединяются: без этого линия прыгала бы через
-          // месяц без операций, будто остаток менялся задним числом.
-          connectNulls: false,
-          data: visible.value.map((p) => [timestamp(p), byTime.get(timestamp(p)) ?? null]),
-          symbol: 'circle',
-          // При одной точке линии не видно вовсе, и остаётся пустое поле с
-          // подписью о периоде. Маркер показывает, что отсчёт есть.
-          symbolSize: visible.value.length < 2 ? 6 : 0,
-          lineStyle: { color: seriesColor(index), width: 2 },
-          itemStyle: { color: seriesColor(index) },
-        }
-      })
+          return {
+            name: row.title,
+            type: 'line',
+            step: 'end',
+            // Дыры в сетке не соединяются: без этого линия прыгала бы через
+            // месяц без операций, будто остаток менялся задним числом.
+            connectNulls: false,
+            data: visible.value.map((p) => [timestamp(p), byTime.get(timestamp(p)) ?? null]),
+            symbol: 'circle',
+            // При одной точке линии не видно вовсе, и остаётся пустое поле с
+            // подписью о периоде. Маркер показывает, что отсчёт есть.
+            symbolSize: visible.value.length < 2 ? 6 : 0,
+            lineStyle: { color: seriesColor(index), width: 2 },
+            itemStyle: { color: seriesColor(index) },
+          }
+        })
     : []
 
   // Штуки — на своей оси. В одной с линиями свойств они были бы не видны:
   // «2 шт» и «1800 мл» разного порядка, и линия штук улетала бы в самое дно
   // графика, где её не отличить от оси.
-  const qtySeries = hasPropertySeries.value && points.value.length > 0
-    ? [
-        {
-          name: `${t('balance.pieces')} (${t('balance.pieces_hint')})`,
-          type: 'line',
-          step: 'end',
-          yAxisIndex: 1,
-          connectNulls: false,
-          // Штуки меняются редко, поэтому по времени берём каждую запись, а не
-          // только те, где совпало с шагом сетки свойств: иначе изменение
-          // количества попало бы в точку, которой на оси нет.
-          data: points.value.map((p) => [timestamp(p), p.qty]),
-          symbol: 'circle',
-          symbolSize: points.value.length < 2 ? 6 : 0,
-          lineStyle: { color: themeToken('--text-dim'), width: 2, type: 'dashed' },
-          itemStyle: { color: themeToken('--text-dim') },
-        },
-      ]
-    : []
+  const qtySeries =
+    hasPropertySeries.value && points.value.length > 0
+      ? [
+          {
+            name: `${t('balance.pieces')} (${t('balance.pieces_hint')})`,
+            type: 'line',
+            step: 'end',
+            yAxisIndex: 1,
+            connectNulls: false,
+            // Штуки меняются редко, поэтому по времени берём каждую запись, а не
+            // только те, где совпало с шагом сетки свойств: иначе изменение
+            // количества попало бы в точку, которой на оси нет.
+            data: points.value.map((p) => [timestamp(p), p.qty]),
+            symbol: 'circle',
+            symbolSize: points.value.length < 2 ? 6 : 0,
+            lineStyle: { color: themeToken('--text-dim'), width: 2, type: 'dashed' },
+            itemStyle: { color: themeToken('--text-dim') },
+          },
+        ]
+      : []
 
   return {
     animation: false,
@@ -297,32 +306,39 @@ function buildOption(): any {
         }
       : { show: false },
     // Справа место под подпись второй оси, иначе она наезжает на край.
-    grid: { left: 44, right: qtySeries.length ? 46 : 14, top: 12, bottom: propertySeries.length ? 44 : 28 },
-    series: propertySeries.length ? [...propertySeries, ...qtySeries] : [
-      {
-        name: t('balance.remainder_word'),
-        type: 'line',
-        step: 'end',
-        data,
-        symbol: 'circle',
-        symbolSize: data.length < 2 ? 6 : 0,
-        lineStyle: { color: themeToken('--chart-line', '#7aa8a4'), width: 2 },
-        itemStyle: { color: themeToken('--chart-line', '#7aa8a4') },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: themeTokenAlpha('--chart-line', 30, '#7aa8a4') },
-              { offset: 1, color: themeTokenAlpha('--chart-line', 2, '#7aa8a4') },
-            ],
+    grid: {
+      left: 44,
+      right: qtySeries.length ? 46 : 14,
+      top: 12,
+      bottom: propertySeries.length ? 44 : 28,
+    },
+    series: propertySeries.length
+      ? [...propertySeries, ...qtySeries]
+      : [
+          {
+            name: t('balance.remainder_word'),
+            type: 'line',
+            step: 'end',
+            data,
+            symbol: 'circle',
+            symbolSize: data.length < 2 ? 6 : 0,
+            lineStyle: { color: themeToken('--chart-line', '#7aa8a4'), width: 2 },
+            itemStyle: { color: themeToken('--chart-line', '#7aa8a4') },
+            areaStyle: {
+              color: {
+                type: 'linear',
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 1,
+                colorStops: [
+                  { offset: 0, color: themeTokenAlpha('--chart-line', 30, '#7aa8a4') },
+                  { offset: 1, color: themeTokenAlpha('--chart-line', 2, '#7aa8a4') },
+                ],
+              },
+            },
           },
-        },
-      },
-    ],
+        ],
   }
 }
 

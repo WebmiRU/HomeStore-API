@@ -29,7 +29,9 @@
             <ItemPhoto :images="category.images" :alt="category.title" :size="200" square />
           </span>
           <span class="tile__title">{{ category.title }}</span>
-          <span class="tile__count">{{ t('catalog.items_count', { count: category.items_count ?? 0 }) }}</span>
+          <span class="tile__count">{{
+            t('catalog.items_count', { count: category.items_count ?? 0 })
+          }}</span>
         </button>
 
         <div v-if="!rootCategories.length" class="empty">{{ t('catalog.no_categories') }}</div>
@@ -44,7 +46,9 @@
         <div class="catalog-head">
           <ItemPhoto :images="selected?.images" :alt="selected?.title ?? ''" :size="48" square />
           <h4 class="catalog-head__title">{{ selected?.title }}</h4>
-          <NuxtLink :to="`/items?category_id=${selectedId}`" class="btn-add">{{ t('catalog.all_items') }}</NuxtLink>
+          <NuxtLink :to="`/items?category_id=${selectedId}`" class="btn-add">{{
+            t('catalog.all_items')
+          }}</NuxtLink>
         </div>
 
         <template v-if="children.length || items.length">
@@ -62,7 +66,9 @@
                   <ItemPhoto :images="child.images" :alt="child.title" :size="200" square />
                 </span>
                 <span class="tile__title">{{ child.title }}</span>
-                <span class="tile__count">{{ t('catalog.items_count', { count: child.items_count ?? 0 }) }}</span>
+                <span class="tile__count">{{
+                  t('catalog.items_count', { count: child.items_count ?? 0 })
+                }}</span>
               </button>
             </div>
           </div>
@@ -80,7 +86,9 @@
                   <ItemPhoto :images="item.images" :alt="item.payload.title" :size="200" square />
                 </span>
                 <span class="tile__title">{{ item.payload.title }}</span>
-                <span class="tile__count">{{ t('catalog.pieces', { count: item.payload.quantity ?? 0 }) }}</span>
+                <span class="tile__count">{{
+                  t('catalog.pieces', { count: item.payload.quantity ?? 0 })
+                }}</span>
               </NuxtLink>
             </div>
 

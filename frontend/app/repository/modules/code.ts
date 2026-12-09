@@ -219,13 +219,25 @@ class CodeModule extends FetchFactory<CodeSearchResponse> {
     const result = await this.call('GET', `${this.baseUrl}/conflicts`, undefined, {
       params: page && page > 1 ? { page } : undefined,
     })
-    return (result as unknown as CodeConflictsPage) ?? { data: [], meta: { current_page: 1, per_page: 25, total: 0, last_page: 1 } }
+    return (
+      (result as unknown as CodeConflictsPage) ?? {
+        data: [],
+        meta: { current_page: 1, per_page: 25, total: 0, last_page: 1 },
+      }
+    )
   }
 
   /** Сводка по кодам, потерявшим связь с набором этикеток. */
   async orphanedCodes(): Promise<OrphanedCodesSummary> {
     const result = await this.call('GET', `${this.baseUrl}/orphans`)
-    return (result as unknown as OrphanedCodesSummary) ?? { total: 0, oldest: null, newest: null, buckets: [] }
+    return (
+      (result as unknown as OrphanedCodesSummary) ?? {
+        total: 0,
+        oldest: null,
+        newest: null,
+        buckets: [],
+      }
+    )
   }
 
   /**
@@ -236,19 +248,14 @@ class CodeModule extends FetchFactory<CodeSearchResponse> {
     let total = 0
     let rendered = 0
 
-    const blob = await this.call(
-      'GET',
-      `${this.baseUrl}/orphans/preview`,
-      undefined,
-      {
-        params: { older_than_days: days },
-        responseType: 'blob',
-        onResponse({ response }) {
-          total = Number(response.headers.get('x-codes-total') ?? 0)
-          rendered = Number(response.headers.get('x-codes-rendered') ?? 0)
-        },
-      }
-    )
+    const blob = await this.call('GET', `${this.baseUrl}/orphans/preview`, undefined, {
+      params: { older_than_days: days },
+      responseType: 'blob',
+      onResponse({ response }) {
+        total = Number(response.headers.get('x-codes-total') ?? 0)
+        rendered = Number(response.headers.get('x-codes-rendered') ?? 0)
+      },
+    })
 
     return { blob: blob as unknown as Blob, total, rendered }
   }

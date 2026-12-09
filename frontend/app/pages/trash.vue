@@ -23,7 +23,12 @@
       <span class="trash-count">{{ t('trash.selected') }}: {{ selected.size }}</span>
 
       <div class="trash-actions">
-        <button type="button" class="btn-restore" :disabled="!selected.size || busy" @click="restoreSelected">
+        <button
+          type="button"
+          class="btn-restore"
+          :disabled="!selected.size || busy"
+          @click="restoreSelected"
+        >
           {{ t('trash.restore') }}
         </button>
         <button
@@ -71,7 +76,13 @@
         >
           ← {{ t('common.back') }}
         </button>
-        <span class="page-info">{{ t('trash.page_info', { current: meta.current_page, last: meta.last_page, total: meta.total }) }}</span>
+        <span class="page-info">{{
+          t('trash.page_info', {
+            current: meta.current_page,
+            last: meta.last_page,
+            total: meta.total,
+          })
+        }}</span>
         <button
           :disabled="!meta.current_page || meta.current_page >= meta.last_page"
           class="page-btn"
@@ -226,7 +237,9 @@ async function restoreSelected() {
       // Причины показываем списком: иначе непонятно, что делать дальше —
       // молчаливый отказ читается как «ничего не произошло».
       $notify.add(
-        t('trash.not_restored', { items: refused.map((title) => `${title} — ${result.failed[title]}`).join('; ') }),
+        t('trash.not_restored', {
+          items: refused.map((title) => `${title} — ${result.failed[title]}`).join('; '),
+        }),
         { type: 'error', timer: 15 },
       )
     }

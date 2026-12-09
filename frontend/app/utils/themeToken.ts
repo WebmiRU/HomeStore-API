@@ -17,7 +17,10 @@ export function themeToken(name: string, fallback = '#888'): string {
 
 /** Тот же токен, но с прозрачностью: для заливки под линией. */
 export function themeTokenAlpha(name: string, percent: number, fallback = '#888'): string {
-  if (import.meta.server) return `${fallback}${Math.round((percent / 100) * 255).toString(16).padStart(2, '0')}`
+  if (import.meta.server)
+    return `${fallback}${Math.round((percent / 100) * 255)
+      .toString(16)
+      .padStart(2, '0')}`
 
   return `color-mix(in srgb, ${themeToken(name, fallback)} ${percent}%, transparent)`
 }

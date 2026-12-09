@@ -6,7 +6,9 @@ from pathlib import Path
 import sqlite3
 import unittest
 
-spec = importlib.util.spec_from_file_location("importer", Path(__file__).with_name("import-postgres-to-sqlite.py"))
+spec = importlib.util.spec_from_file_location(
+    "importer", Path(__file__).with_name("import-postgres-to-sqlite.py")
+)
 imp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(imp)
 
@@ -61,8 +63,12 @@ class ImportTest(unittest.TestCase):
         imp.check_database(self.db)
         self.assertEqual(counts["item"], 1)
         self.assertNotIn("sessions", counts)
-        self.assertEqual(self.db.execute("SELECT id,title,quantity,release_code_on_writeoff FROM item").fetchone(),
-                         (20, "Гайка\tМ8\nстрока\\N", 3, 1))
+        self.assertEqual(
+            self.db.execute(
+                "SELECT id,title,quantity,release_code_on_writeoff FROM item"
+            ).fetchone(),
+            (20, "Гайка\tМ8\nстрока\\N", 3, 1),
+        )
         self.assertEqual(self.db.execute("SELECT password FROM user").fetchone()[0], "$2y$fixture")
         token, revoked = self.db.execute("SELECT token,revoked_at FROM user_token").fetchone()
         self.assertNotEqual(token, "original-secret")
@@ -73,7 +79,9 @@ class ImportTest(unittest.TestCase):
 
     def test_reject_unknown_nonempty_table(self):
         with self.assertRaises(imp.ImportFailure):
-            imp.import_copy(self.db, io.StringIO(COPY + "COPY public.unknown (id) FROM stdin;\n1\n\\.\n"))
+            imp.import_copy(
+                self.db, io.StringIO(COPY + "COPY public.unknown (id) FROM stdin;\n1\n\\.\n")
+            )
 
     def test_reject_unknown_column(self):
         with self.assertRaises(imp.ImportFailure):
@@ -86,7 +94,8 @@ class ImportTest(unittest.TestCase):
 
     def test_rebuild_warehouse_roots(self):
         imp.import_copy(self.db, io.StringIO(COPY))
-        self.db.executescript("""
+        self.db.executescript(
+            """
             INSERT INTO warehouse(id,deleted_at) VALUES(7,NULL),(8,'2026-01-01');
             UPDATE store SET warehouse_root_id=999 WHERE id=4;
             INSERT INTO store(id,parent_id,warehouse_id,warehouse_root_id,deleted_at)
@@ -94,31 +103,47 @@ class ImportTest(unittest.TestCase):
                    (12,11,NULL,NULL,'2026-01-01'), (13,4,NULL,999,NULL),
                    (14,NULL,8,8,NULL), (15,14,NULL,999,NULL),
                    (16,NULL,7,7,NULL), (17,16,NULL,8,NULL);
-        """)
-        before = self.db.execute("SELECT id,parent_id,warehouse_id,deleted_at FROM store ORDER BY id").fetchall()
+        """
+        )
+        before = self.db.execute(
+            "SELECT id,parent_id,warehouse_id,deleted_at FROM store ORDER BY id"
+        ).fetchall()
         self.assertEqual(imp.rebuild_warehouse_roots(self.db), 7)
-        self.assertEqual(self.db.execute("SELECT id,warehouse_root_id FROM store ORDER BY id").fetchall(),
-                         [(4,None),(10,7),(11,7),(12,7),(13,None),(14,8),(15,8),(16,7),(17,7)])
-        self.assertEqual(before, self.db.execute("SELECT id,parent_id,warehouse_id,deleted_at FROM store ORDER BY id").fetchall())
+        self.assertEqual(
+            self.db.execute("SELECT id,warehouse_root_id FROM store ORDER BY id").fetchall(),
+            [(4, None), (10, 7), (11, 7), (12, 7), (13, None), (14, 8), (15, 8), (16, 7), (17, 7)],
+        )
+        self.assertEqual(
+            before,
+            self.db.execute(
+                "SELECT id,parent_id,warehouse_id,deleted_at FROM store ORDER BY id"
+            ).fetchall(),
+        )
         self.assertEqual(imp.rebuild_warehouse_roots(self.db), 0)
         imp.check_database(self.db)
 
     def test_rebuild_rejects_cycles_without_partial_updates(self):
         imp.import_copy(self.db, io.StringIO(COPY))
-        self.db.executescript("""
+        self.db.executescript(
+            """
             UPDATE store SET warehouse_root_id=999 WHERE id=4;
             INSERT INTO store(id,parent_id,warehouse_root_id) VALUES(10,11,999),(11,10,999);
-        """)
+        """
+        )
         with self.assertRaisesRegex(imp.ImportFailure, "Cycle"):
             imp.rebuild_warehouse_roots(self.db)
-        self.assertEqual(self.db.execute("SELECT warehouse_root_id FROM store WHERE id=4").fetchone(), (999,))
+        self.assertEqual(
+            self.db.execute("SELECT warehouse_root_id FROM store WHERE id=4").fetchone(), (999,)
+        )
 
     def test_rebuild_rejects_conflicting_warehouses(self):
         imp.import_copy(self.db, io.StringIO(COPY))
-        self.db.executescript("""
+        self.db.executescript(
+            """
             INSERT INTO warehouse(id) VALUES(7),(8);
             INSERT INTO store(id,parent_id,warehouse_id) VALUES(10,NULL,7),(11,10,8);
-        """)
+        """
+        )
         with self.assertRaisesRegex(imp.ImportFailure, "Conflicting"):
             imp.rebuild_warehouse_roots(self.db)
 
@@ -135,13 +160,19 @@ class ImportTest(unittest.TestCase):
         extra = "COPY public.image (id, path, sha256, mime) FROM stdin;\n1\t\\N\t\\N\t\\N\n2\t\\N\t\\N\t\\N\n\\.\n"
         counts = imp.import_copy(self.db, io.StringIO(COPY + extra))
         self.assertEqual(counts["image"], 2)
-        self.assertEqual(self.db.execute("SELECT id,path,sha256,mime FROM image ORDER BY id").fetchall(),
-                         [(1, None, None, None), (2, None, None, None)])
+        self.assertEqual(
+            self.db.execute("SELECT id,path,sha256,mime FROM image ORDER BY id").fetchall(),
+            [(1, None, None, None), (2, None, None, None)],
+        )
 
     def test_safe_constraint_diagnostic(self):
-        self.db.execute("CREATE TABLE example(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL)")
+        self.db.execute(
+            "CREATE TABLE example(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL)"
+        )
         extra = "COPY public.example (id, title) FROM stdin;\n1\t\\N\n\\.\n"
-        with self.assertRaisesRegex(imp.ImportFailure, r"example, row 1: .*NOTNULL.*example\.title"):
+        with self.assertRaisesRegex(
+            imp.ImportFailure, r"example, row 1: .*NOTNULL.*example\.title"
+        ):
             imp.import_copy(self.db, io.StringIO(COPY + extra))
 
     def test_escape(self):

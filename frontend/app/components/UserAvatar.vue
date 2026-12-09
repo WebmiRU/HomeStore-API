@@ -47,7 +47,7 @@ const props = withDefaults(
     /** Открывать ли аватар по клику в просмотре крупным кадром. */
     lightbox?: boolean
   }>(),
-  { size: 56 }
+  { size: 56 },
 )
 
 const { thumbVariants } = useThumbnail()
@@ -110,10 +110,12 @@ watch(
   () => props.user?.avatar_sha,
   () => {
     failed.value = false
-  }
+  },
 )
 
-const src = computed(() => (failed.value ? props.user?.avatar_url ?? '' : variants.value.src ?? ''))
+const src = computed(() =>
+  failed.value ? (props.user?.avatar_url ?? '') : (variants.value.src ?? ''),
+)
 
 function onError() {
   failed.value = true

@@ -19,7 +19,6 @@
     <hr class="page-divider" />
 
     <NuxtPage />
-
   </div>
 </template>
 
@@ -125,7 +124,6 @@ async function doSearch(q: string) {
     $notify.add(formatApiError(err, t('notify.search_failed')), { type: 'error', timer: 10 })
   }
 }
-
 </script>
 
 <style>
@@ -144,8 +142,12 @@ body {
 }
 
 @keyframes progress {
-  0%   { transform: scaleX(0); }
-  100% { transform: scaleX(1); }
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
 }
 
 .notify-pool {
@@ -261,7 +263,9 @@ body {
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .notification .delete::before,
@@ -309,7 +313,9 @@ body {
     padding: 12px !important;
   }
 
-  input, select, textarea {
+  input,
+  select,
+  textarea {
     font-size: 16px !important;
   }
 }

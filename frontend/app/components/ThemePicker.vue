@@ -91,7 +91,9 @@ const labelOf = (option: (typeof options)[number]): string =>
   color: var(--text-muted);
   font: inherit;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .theme-card:hover {

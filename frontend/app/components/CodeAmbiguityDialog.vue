@@ -3,12 +3,15 @@
     <div class="modal modal--wide">
       <div class="modal__head">
         <span class="modal__title">{{ t('code_ambiguity.title') }}</span>
-        <button type="button" class="modal__close" :aria-label="t('common.close')" @click="cancel">×</button>
+        <button type="button" class="modal__close" :aria-label="t('common.close')" @click="cancel"
+          >×</button
+        >
       </div>
 
       <p class="modal__lead">
         {{ t('code_ambiguity.code_on_several', { code: request.code }) }}
-        {{ t('code_ambiguity.choose') }}{{ pendingCount > 0 ? t('code_ambiguity.in_queue', { count: pendingCount }) : '' }}
+        {{ t('code_ambiguity.choose')
+        }}{{ pendingCount > 0 ? t('code_ambiguity.in_queue', { count: pendingCount }) : '' }}
       </p>
 
       <!--
@@ -32,17 +35,18 @@
             @click="choose(item)"
           >
             <template v-if="item.id === request.preselectedId" #side>
-              <span
-                class="item-card__prev"
-                :title="t('code_ambiguity.last_choice')"
-              >{{ t('code_ambiguity.previous_choice') }}</span>
+              <span class="item-card__prev" :title="t('code_ambiguity.last_choice')">{{
+                t('code_ambiguity.previous_choice')
+              }}</span>
             </template>
           </ItemCard>
         </li>
       </ul>
 
       <div class="modal__actions">
-        <button type="button" class="btn-plain" @click="cancel">{{ t('code_ambiguity.skip') }}</button>
+        <button type="button" class="btn-plain" @click="cancel">{{
+          t('code_ambiguity.skip')
+        }}</button>
       </div>
     </div>
   </div>

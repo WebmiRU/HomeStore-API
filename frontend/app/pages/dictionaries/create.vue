@@ -27,7 +27,9 @@
             maxlength="200"
             :placeholder="t('properties.new_value')"
           />
-          <button type="submit" class="btn-add" :disabled="newValue.trim() === ''">{{ t('common.add') }}</button>
+          <button type="submit" class="btn-add" :disabled="newValue.trim() === ''">{{
+            t('common.add')
+          }}</button>
         </form>
 
         <ul v-if="values.length" class="values-list">

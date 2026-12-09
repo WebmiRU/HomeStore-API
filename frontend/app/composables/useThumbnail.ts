@@ -64,7 +64,8 @@ export function useThumbnail() {
   function thumbKeyFor(cssSize: number, factor = 1, crop: Crop = 'cover'): string {
     const side = stepFor(cssSize, factor, crop)
 
-    if (side === null) throw new Error(`Нет размера миниатюры для ${cssSize}px ×${factor} (${crop})`)
+    if (side === null)
+      throw new Error(`Нет размера миниатюры для ${cssSize}px ×${factor} (${crop})`)
 
     return `${side}x${side}_${crop}`
   }
@@ -227,8 +228,7 @@ const FACTORS = [1, 1.5, 2]
  * вместе, иначе появится ключ, которого сервер не знает.
  */
 const COVER_SIZES = [
-  22, 28, 33, 38, 42, 44, 56, 57, 70, 76, 84, 105, 112, 120, 126, 140, 168, 180, 200,
-  240, 300, 400,
+  22, 28, 33, 38, 42, 44, 56, 57, 70, 76, 84, 105, 112, 120, 126, 140, 168, 180, 200, 240, 300, 400,
 ]
 
 /** Логотип вписывается, а не обрезается: края у логотипа и есть логотип. */

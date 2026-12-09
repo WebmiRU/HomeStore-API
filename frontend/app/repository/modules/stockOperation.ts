@@ -103,9 +103,7 @@ class StockOperationModule extends FetchFactory<any> {
     super(fetcher)
   }
 
-  async list(
-    filters: StockOperationFilters
-  ): Promise<PaginatedResponse<StockOperation>> {
+  async list(filters: StockOperationFilters): Promise<PaginatedResponse<StockOperation>> {
     const result = await this.call('GET', this.baseUrl, undefined, {
       params: { ...filters },
     })
@@ -134,7 +132,7 @@ class StockOperationModule extends FetchFactory<any> {
   /** История движений по предмету — для карточки. */
   async forItem(
     itemId: number,
-    params?: { page?: number; per_page?: number }
+    params?: { page?: number; per_page?: number },
   ): Promise<PaginatedResponse<StockOperation>> {
     const result = await this.call('GET', `/item/${itemId}/movements`, undefined, { params })
     return result as unknown as PaginatedResponse<StockOperation>

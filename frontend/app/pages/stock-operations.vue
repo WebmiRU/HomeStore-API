@@ -63,7 +63,9 @@
             :placeholder="t('movements.search_comment')"
             @keyup.enter="applyFilters"
           />
-          <button type="button" class="ctl-btn" @click="applyFilters">{{ t('common.search') }}</button>
+          <button type="button" class="ctl-btn" @click="applyFilters">{{
+            t('common.search')
+          }}</button>
           <button
             v-if="hasCustomFilters"
             type="button"
@@ -80,17 +82,23 @@
       <div class="sum-card sum-card--writeoff">
         <div class="sum-card__label">{{ t('main.done_writeoff') }}</div>
         <div class="sum-card__units">{{ summary?.writeoff.units ?? 0 }} {{ t('units.pcs') }}</div>
-        <div class="sum-card__ops">{{ summary?.writeoff.operations ?? 0 }} {{ t('movements.operations_word') }}</div>
+        <div class="sum-card__ops"
+          >{{ summary?.writeoff.operations ?? 0 }} {{ t('movements.operations_word') }}</div
+        >
       </div>
       <div class="sum-card sum-card--replenish">
         <div class="sum-card__label">{{ t('main.done_replenish') }}</div>
         <div class="sum-card__units">{{ summary?.replenish.units ?? 0 }} {{ t('units.pcs') }}</div>
-        <div class="sum-card__ops">{{ summary?.replenish.operations ?? 0 }} {{ t('movements.operations_word') }}</div>
+        <div class="sum-card__ops"
+          >{{ summary?.replenish.operations ?? 0 }} {{ t('movements.operations_word') }}</div
+        >
       </div>
       <div class="sum-card">
         <div class="sum-card__label">{{ t('movements.reversals') }}</div>
         <div class="sum-card__units">{{ summary?.reversed ?? 0 }}</div>
-        <div class="sum-card__ops">{{ t('movements.reversals_count', { count: summary?.reversals ?? 0 }) }}</div>
+        <div class="sum-card__ops">{{
+          t('movements.reversals_count', { count: summary?.reversals ?? 0 })
+        }}</div>
       </div>
     </div>
 
@@ -117,7 +125,9 @@
           <span v-if="op.is_reversal" class="mv-badge mv-badge--return">
             {{ t('movements.reverse_of', { id: op.reversed_operation_id }) }}
           </span>
-          <span v-else-if="op.is_reversed" class="mv-badge mv-badge--reversed">{{ t('movements.reversed') }}</span>
+          <span v-else-if="op.is_reversed" class="mv-badge mv-badge--reversed">{{
+            t('movements.reversed')
+          }}</span>
 
           <span class="mv-card__spacer" />
 
@@ -128,7 +138,9 @@
         </header>
 
         <p v-if="op.comment" class="mv-card__comment">{{ op.comment }}</p>
-        <p v-else class="mv-card__comment mv-card__comment--empty">{{ t('movements.no_comment') }}</p>
+        <p v-else class="mv-card__comment mv-card__comment--empty">{{
+          t('movements.no_comment')
+        }}</p>
 
         <table class="mv-rows">
           <tbody>
@@ -149,12 +161,21 @@
                 -->
                 <span v-if="row.is_partial" class="mv-row__partial">
                   {{ row.property_title }}:
-                  {{ t('movements.partial_of', { amount: row.amount, total: row.property_before ?? row.amount }) }}
+                  {{
+                    t('movements.partial_of', {
+                      amount: row.amount,
+                      total: row.property_before ?? row.amount,
+                    })
+                  }}
                 </span>
               </td>
               <td class="mv-row__qty">
-                <span v-if="row.is_partial" class="mv-row__delta">{{ signOf(op.direction) }}{{ row.amount }}</span>
-                <span v-else class="mv-row__delta">{{ signOf(op.direction) }}{{ row.quantity }}</span>
+                <span v-if="row.is_partial" class="mv-row__delta"
+                  >{{ signOf(op.direction) }}{{ row.amount }}</span
+                >
+                <span v-else class="mv-row__delta"
+                  >{{ signOf(op.direction) }}{{ row.quantity }}</span
+                >
               </td>
               <td class="mv-row__balance">
                 <!--
@@ -163,17 +184,29 @@
                   сколько именно расхода ушло.
                 -->
                 <span v-if="row.is_partial && row.property_before != null">
-                  {{ t('movements.partial_of', { amount: row.property_after ?? 0, total: row.property_before }) }}
+                  {{
+                    t('movements.partial_of', {
+                      amount: row.property_after ?? 0,
+                      total: row.property_before,
+                    })
+                  }}
                 </span>
                 <span v-else-if="row.before != null">{{ row.before }} → {{ row.after }}</span>
                 <span v-else>—</span>
               </td>
               <td class="mv-row__returned">
                 <span v-if="row.is_partial && row.is_returned" class="mv-row__return-note">
-                  {{ t('movements.partial_of', { amount: row.reversed_amount, total: row.amount }) }}
+                  {{
+                    t('movements.partial_of', { amount: row.reversed_amount, total: row.amount })
+                  }}
                 </span>
                 <span v-else-if="row.is_returned" class="mv-row__return-note">
-                  {{ t('movements.returned_of', { returned: row.reversed_quantity, total: row.quantity }) }}
+                  {{
+                    t('movements.returned_of', {
+                      returned: row.reversed_quantity,
+                      total: row.quantity,
+                    })
+                  }}
                 </span>
               </td>
             </tr>
@@ -185,7 +218,12 @@
             {{ t('movements.reverse') }}
           </button>
           <span v-if="totalRemaining(op) < totalQuantity(op)" class="mv-card__foot-hint">
-            {{ t('movements.already_returned', { returned: totalQuantity(op) - totalRemaining(op), total: totalQuantity(op) }) }}
+            {{
+              t('movements.already_returned', {
+                returned: totalQuantity(op) - totalRemaining(op),
+                total: totalQuantity(op),
+              })
+            }}
           </span>
         </footer>
       </article>
@@ -216,11 +254,22 @@
       <div class="modal">
         <div class="modal__head">
           <span class="modal__title">{{ t('movements.reverse_title', { id: reversing.id }) }}</span>
-          <button type="button" class="modal__close" :aria-label="t('common.close')" @click="closeReverse">×</button>
+          <button
+            type="button"
+            class="modal__close"
+            :aria-label="t('common.close')"
+            @click="closeReverse"
+            >×</button
+          >
         </div>
 
         <p class="modal__lead">
-          {{ t('movements.on_quantity', { direction: reversing.direction_label, count: totalQuantity(reversing) }) }}
+          {{
+            t('movements.on_quantity', {
+              direction: reversing.direction_label,
+              count: totalQuantity(reversing),
+            })
+          }}
           {{ reverseEffect }}
         </p>
 
@@ -247,7 +296,9 @@
                     {{ t('movements.partial_of', { amount: row.remaining, total: row.amount }) }}
                   </template>
                   <template v-else>
-                    {{ t('movements.remaining_of', { remaining: row.remaining, total: row.quantity }) }}
+                    {{
+                      t('movements.remaining_of', { remaining: row.remaining, total: row.quantity })
+                    }}
                   </template>
                 </label>
                 <input
@@ -331,7 +382,6 @@ const onlyActive = ref(false)
 const onlyReversed = ref(false)
 const onlyReversals = ref(false)
 
-
 const hasCustomFilters = computed(
   () =>
     dateRange.value !== null ||
@@ -339,7 +389,7 @@ const hasCustomFilters = computed(
     comment.value !== '' ||
     onlyActive.value ||
     onlyReversed.value ||
-    onlyReversals.value
+    onlyReversals.value,
 )
 
 function currentFilters() {
@@ -445,7 +495,7 @@ function canReverse(op: StockOperation): boolean {
 }
 
 const reversibleRows = computed(() =>
-  reversing.value ? reversing.value.rows.filter((row) => row.remaining > 0) : []
+  reversing.value ? reversing.value.rows.filter((row) => row.remaining > 0) : [],
 )
 
 // ── Форма отката ───────────────────────────────────────────────────────────
@@ -456,13 +506,13 @@ const reverseComment = ref('')
 const selection = reactive<Record<number, { on: boolean; quantity: number }>>({})
 
 const selectedCount = computed(
-  () => reversibleRows.value.filter((row) => selection[row.id]?.on).length
+  () => reversibleRows.value.filter((row) => selection[row.id]?.on).length,
 )
 
 const reverseCommentPlaceholder = computed(() =>
   reversing.value?.direction === 'writeoff'
     ? t('movements.reverse_hint_replenish')
-    : t('movements.reverse_hint_writeoff')
+    : t('movements.reverse_hint_writeoff'),
 )
 
 // Что произойдёт с остатком. Откат меняет направление на противоположное:
@@ -471,7 +521,7 @@ const reverseCommentPlaceholder = computed(() =>
 const reverseEffect = computed(() =>
   reversing.value?.direction === 'writeoff'
     ? t('movements.reverse_effect_replenish')
-    : t('movements.reverse_effect_writeoff')
+    : t('movements.reverse_effect_writeoff'),
 )
 
 function openReverse(op: StockOperation) {
@@ -500,9 +550,11 @@ async function confirmReverse() {
   // количество у неё равно нулю, и отправлять его было бы «вернуть ноль».
   const rows = reversibleRows.value
     .filter((row) => selection[row.id]?.on)
-    .map((row) => (row.is_partial
-      ? { row_id: row.id, quantity: 1, amount: Number(selection[row.id].quantity) }
-      : { row_id: row.id, quantity: Number(selection[row.id].quantity) }))
+    .map((row) =>
+      row.is_partial
+        ? { row_id: row.id, quantity: 1, amount: Number(selection[row.id].quantity) }
+        : { row_id: row.id, quantity: Number(selection[row.id].quantity) },
+    )
 
   if (rows.length === 0) return
 
@@ -514,8 +566,12 @@ async function confirmReverse() {
       comment: reverseComment.value || null,
     })
     $notify.add(
-      t('movements.reverse_done', { direction: result.direction_label, id: op.id, rows: rows.length }),
-      { type: 'success', timer: 6 }
+      t('movements.reverse_done', {
+        direction: result.direction_label,
+        id: op.id,
+        rows: rows.length,
+      }),
+      { type: 'success', timer: 6 },
     )
     reversing.value = null
     await load(meta.value.current_page)
@@ -544,7 +600,7 @@ watch(
     onlyReversals.value = route.query.only_reversals === '1'
     load(Number(route.query.page) || 1)
   },
-  { immediate: true, deep: true }
+  { immediate: true, deep: true },
 )
 </script>
 

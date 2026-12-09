@@ -17,18 +17,21 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-const props = withDefaults(defineProps<{
-  tabs: { key: string; label: string }[]
-  /**
-   * Переносить вкладки на следующую строку вместо горизонтальной прокрутки.
-   *
-   * Прокрутка полосой вверх не годится там, где вкладок много: полоса
-   * скрыта, активная вкладка может оказаться за краем, и человек решает,
-   * что части разделов просто нет. С переносом видно всё, и на телефоне
-   * вкладки просто ложатся в несколько строк.
-   */
-  wrap?: boolean
-}>(), { wrap: false })
+const props = withDefaults(
+  defineProps<{
+    tabs: { key: string; label: string }[]
+    /**
+     * Переносить вкладки на следующую строку вместо горизонтальной прокрутки.
+     *
+     * Прокрутка полосой вверх не годится там, где вкладок много: полоса
+     * скрыта, активная вкладка может оказаться за краем, и человек решает,
+     * что части разделов просто нет. С переносом видно всё, и на телефоне
+     * вкладки просто ложатся в несколько строк.
+     */
+    wrap?: boolean
+  }>(),
+  { wrap: false },
+)
 
 const route = useRoute()
 
@@ -88,7 +91,9 @@ function isActive(key: string): boolean {
   text-decoration: none;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .tabbar__item:hover {

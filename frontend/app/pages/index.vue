@@ -88,7 +88,10 @@
     </div>
 
     <!-- Несколько предметов с одним кодом: показываем все варианты -->
-    <div v-else-if="activeMode === 'search' && ambiguousMatches && ambiguousMatches.length" class="ambiguous-list">
+    <div
+      v-else-if="activeMode === 'search' && ambiguousMatches && ambiguousMatches.length"
+      class="ambiguous-list"
+    >
       <div class="ambiguous-list__title">
         {{ t('main.ambiguous_found', { count: tp('words.item_nom', ambiguousMatches.length) }) }}
       </div>
@@ -118,14 +121,22 @@
          Дальше всё как у «не найдено»: можно завести предмет или хранилище. -->
     <div v-else-if="activeMode === 'search' && blankCode" class="blank-label">
       <div class="blank-label__text">{{ t('main.blank_code_title') }}</div>
-      <div v-if="blankCode.set" class="blank-label__set">{{ t('main.set_label') }}: {{ blankCode.set.title }}</div>
+      <div v-if="blankCode.set" class="blank-label__set"
+        >{{ t('main.set_label') }}: {{ blankCode.set.title }}</div
+      >
       <div class="blank-label__ask">
         {{ t('main.add_word') }}
-        <NuxtLink :to="{ path: '/items/create', query: { code: blankCode.value } }" class="blank-label__link">
+        <NuxtLink
+          :to="{ path: '/items/create', query: { code: blankCode.value } }"
+          class="blank-label__link"
+        >
           {{ t('main.item_word') }}
         </NuxtLink>
         {{ t('main.or_word') }}
-        <NuxtLink :to="{ path: '/stores/create', query: { code: blankCode.value } }" class="blank-label__link">
+        <NuxtLink
+          :to="{ path: '/stores/create', query: { code: blankCode.value } }"
+          class="blank-label__link"
+        >
           {{ t('main.store_word') }}
         </NuxtLink>
         ?
@@ -137,11 +148,17 @@
       <div class="not-found__text">{{ t('main.not_found') }}</div>
       <div class="not-found__ask">
         {{ t('main.add_word') }}
-        <NuxtLink :to="{ path: '/items/create', query: { code: notFoundCode } }" class="not-found__link">
+        <NuxtLink
+          :to="{ path: '/items/create', query: { code: notFoundCode } }"
+          class="not-found__link"
+        >
           {{ t('main.item_word') }}
         </NuxtLink>
         {{ t('main.or_word') }}
-        <NuxtLink :to="{ path: '/stores/create', query: { code: notFoundCode } }" class="not-found__link">
+        <NuxtLink
+          :to="{ path: '/stores/create', query: { code: notFoundCode } }"
+          class="not-found__link"
+        >
           {{ t('main.store_word') }}
         </NuxtLink>
         ?
@@ -171,43 +188,45 @@
         :chain="scanChains[keyOf(entry)] ?? []"
         :title-to="`/items/${entry.item_id}`"
       >
-          <!--
+        <!--
             Слот безусловный, с решением внутри. Пока содержимое слота целиком
             под v-if/v-else-if, оно может оказаться пустым, и тогда Vue
             показывает запасной вариант из ItemCard — тот самый «В наличии»,
             который у расходуемого предмета показывать нельзя. Слот всегда
             непустой, значит, подмены не происходит.
           -->
-          <template #foot>
-            <div v-if="!entry.done && !entry.spendable && entry.payload.quantity != null" class="item-card__stock">
-              {{ t('main.in_stock', { count: entry.payload.quantity }) }}
-            </div>
-            <div v-else-if="entry.done" class="item-card__stock">
-              <span
-                class="scan-row__done"
-                :class="`scan-row__done--${entry.doneMode}`"
-                :title="t('main.done_at', { date: formatDate(entry.doneAt) })"
-              >
-                {{ entry.doneMode === 'replenish' ? t('main.done_replenish') : t('main.done_writeoff') }}
-              </span>
-              <span v-if="!entry.spendable" class="scan-row__residue">
+        <template #foot>
+          <div
+            v-if="!entry.done && !entry.spendable && entry.payload.quantity != null"
+            class="item-card__stock"
+          >
+            {{ t('main.in_stock', { count: entry.payload.quantity }) }}
+          </div>
+          <div v-else-if="entry.done" class="item-card__stock">
+            <span
+              class="scan-row__done"
+              :class="`scan-row__done--${entry.doneMode}`"
+              :title="t('main.done_at', { date: formatDate(entry.doneAt) })"
+            >
+              {{
+                entry.doneMode === 'replenish' ? t('main.done_replenish') : t('main.done_writeoff')
+              }}
+            </span>
+            <span v-if="!entry.spendable" class="scan-row__residue">
+              {{ t('balance.remainder') }}: {{ entry.payload.quantity }} ({{
+                entry.doneMode === 'replenish' ? '+' : '−'
+              }}{{ entry.doneDelta }})
+            </span>
+            <template v-else>
+              <span class="scan-row__residue">
                 {{ t('balance.remainder') }}: {{ entry.payload.quantity }}
-                ({{ entry.doneMode === 'replenish' ? '+' : '−' }}{{ entry.doneDelta }})
               </span>
-              <template v-else>
-                <span class="scan-row__residue">
-                  {{ t('balance.remainder') }}: {{ entry.payload.quantity }}
-                </span>
-                <span
-                  v-for="part in entry.parts"
-                  :key="part.property_id"
-                  class="scan-row__spent"
-                >
-                  {{ part.title }}: {{ entry.doneMode === 'replenish' ? '+' : '−' }}{{ part.amount }}
-                </span>
-              </template>
-            </div>
-            <!--
+              <span v-for="part in entry.parts" :key="part.property_id" class="scan-row__spent">
+                {{ part.title }}: {{ entry.doneMode === 'replenish' ? '+' : '−' }}{{ part.amount }}
+              </span>
+            </template>
+          </div>
+          <!--
               Контейнер, а не <template>: содержимое слота обязано быть непустым
               всегда. Если все три ветки выше окажутся ложными, слот вернёт пусто,
               и Vue покажет запасной вариант из ItemCard — «В наличии» у предмета,
@@ -216,101 +235,96 @@
               display: contents у контейнера, поэтому в разметку он ничего не
               добавляет: ни отступов, ни рамок, ни высоты.
             -->
-            <div v-else class="scan-row__foot">
-              <div
-                v-if="entry.payload.quantity == null"
-                class="scan-row__hint"
-              >
-                {{ t('item_card.single_hint') }}
-              </div>
-              <div
-                v-if="entryProblem(entry) !== null"
-                class="scan-row__hint scan-row__hint--error"
-              >
-                {{ entryProblem(entry) }}
-              </div>
+          <div v-else class="scan-row__foot">
+            <div v-if="entry.payload.quantity == null" class="scan-row__hint">
+              {{ t('item_card.single_hint') }}
             </div>
-          </template>
+            <div v-if="entryProblem(entry) !== null" class="scan-row__hint scan-row__hint--error">
+              {{ entryProblem(entry) }}
+            </div>
+          </div>
+        </template>
 
-          <template #side>
-            <div class="scan-row__action">
-              <template v-if="!entry.done">
-                <!--
+        <template #side>
+          <div class="scan-row__action">
+            <template v-if="!entry.done">
+              <!--
                   У предмета, который живёт по кодам, количество равно числу
                   кодов, и менять его в строке нельзя: списание по коду снимает
                   ровно единицу за штуку. Показываем 1 и гасим поле, чтобы
                   было видно, что количество задано самими кодами.
                 -->
-                <span v-if="entry.payload.release_code_on_writeoff" class="scan-row__whole">
-                  1 {{ t('units.pcs') }}
-                </span>
+              <span v-if="entry.payload.release_code_on_writeoff" class="scan-row__whole">
+                1 {{ t('units.pcs') }}
+              </span>
 
-                <!--
+              <!--
                   Расходуемый предмет: полей столько, сколько у него
                   расходуемых свойств, и в каждом — сколько забрать. Значение
                   по умолчанию взято из шага настройки, но правится здесь,
                   до отправки: за один скан у мешка уходит и картошка, и рис.
                 -->
-                <div v-else-if="entry.spendable" class="scan-row__parts">
-                  <label
-                    v-for="part in entry.parts"
-                    :key="part.property_id"
-                    class="scan-row__part"
-                  >
-                    <span class="scan-row__part-title">{{ part.title }}</span>
-                    <input
-                      v-model.number="part.amount"
-                      type="number"
-                      min="0"
-                      step="any"
-                      class="scan-row__part-input"
-                    >
+              <div v-else-if="entry.spendable" class="scan-row__parts">
+                <label v-for="part in entry.parts" :key="part.property_id" class="scan-row__part">
+                  <span class="scan-row__part-title">{{ part.title }}</span>
+                  <input
+                    v-model.number="part.amount"
+                    type="number"
+                    min="0"
+                    step="any"
+                    class="scan-row__part-input"
+                  />
 
-                    <!--
+                  <!--
                       Два числа: сколько осталось по складу и в скобках сколько
                       в той штуке, которая расходуется сейчас. Второе нужно,
                       чтобы видеть, докуда пойдёт следующий шаг: у мешка в одной
                       штуке может лежать половина объёма и четверть веса.
                     -->
-                    <span class="scan-row__part-stock">
-                      <span class="scan-row__part-total">{{ t('main.partial_left') }}: {{ entry.partStock[part.property_id] ?? 0 }}</span>
-                      <span class="scan-row__part-unit">({{ t('main.partial_in_unit') }}: {{ part.remaining }})</span>
-                    </span>
-                  </label>
-                </div>
+                  <span class="scan-row__part-stock">
+                    <span class="scan-row__part-total"
+                      >{{ t('main.partial_left') }}:
+                      {{ entry.partStock[part.property_id] ?? 0 }}</span
+                    >
+                    <span class="scan-row__part-unit"
+                      >({{ t('main.partial_in_unit') }}: {{ part.remaining }})</span
+                    >
+                  </span>
+                </label>
+              </div>
 
-                <input
-                  v-else-if="entry.payload.quantity != null"
-                  v-model.number="entry.count"
-                  type="number"
-                  min="1"
-                  step="1"
-                  class="scan-row__count"
-                />
-                <span v-else class="scan-row__whole">1 {{ t('units.pcs') }}</span>
-              </template>
-            </div>
+              <input
+                v-else-if="entry.payload.quantity != null"
+                v-model.number="entry.count"
+                type="number"
+                min="1"
+                step="1"
+                class="scan-row__count"
+              />
+              <span v-else class="scan-row__whole">1 {{ t('units.pcs') }}</span>
+            </template>
+          </div>
 
-            <button
-              type="button"
-              class="scan-row__remove"
-              :aria-label="t('main.delete_entry', { title: entry.payload.title })"
-              :title="t('common.delete')"
-              @click="removeFromScanList(entry)"
+          <button
+            type="button"
+            class="scan-row__remove"
+            :aria-label="t('main.delete_entry', { title: entry.payload.title })"
+            :title="t('common.delete')"
+            @click="removeFromScanList(entry)"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <line x1="6" y1="6" x2="18" y2="18" />
-                <line x1="18" y1="6" x2="6" y2="18" />
-              </svg>
-            </button>
-          </template>
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+        </template>
       </ItemCard>
 
       <div class="scan-comment">
@@ -323,9 +337,11 @@
           v-model.trim="comment"
           type="text"
           class="scan-comment__input"
-          :placeholder="activeMode === 'replenish'
-            ? t('main.comment_replenish_hint')
-            : t('main.comment_writeoff_hint')"
+          :placeholder="
+            activeMode === 'replenish'
+              ? t('main.comment_replenish_hint')
+              : t('main.comment_writeoff_hint')
+          "
           :disabled="submitting"
           @keyup.enter="submitList"
         />
@@ -339,7 +355,13 @@
           :disabled="submitting || pendingEntries === 0"
           @click="submitList"
         >
-          {{ submitting ? t('main.submitting') : activeMode === 'replenish' ? t('options_page.mode_replenish') : t('options_page.mode_writeoff') }}
+          {{
+            submitting
+              ? t('main.submitting')
+              : activeMode === 'replenish'
+                ? t('options_page.mode_replenish')
+                : t('options_page.mode_writeoff')
+          }}
           <!--
             Сумма штук в скобках показывается, только когда в списке нет
             расходуемых строк. У них количество не вводится, а остаётся тем, что
@@ -376,7 +398,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import type { CodeMatch, CodeSearchBlank, CodeSearchResponse, ItemPartialProperty, ItemPayload, StorePayload } from '~/repository/modules/code'
+import type {
+  CodeMatch,
+  CodeSearchBlank,
+  CodeSearchResponse,
+  ItemPartialProperty,
+  ItemPayload,
+  StorePayload,
+} from '~/repository/modules/code'
 import type { OperationRow, OperationType } from '~/repository/modules/operation'
 import type { OperationMode } from '~/composables/useOperationMode'
 import type { ChainCrumb } from '~/composables/useLocationChain'
@@ -502,7 +531,9 @@ const pendingEntries = computed(() => scanList.value.filter((entry) => !entry.do
  * показать в сводке число, которого на складе нет.
  */
 /** Есть ли в списке расходуемые строки: у них своя арифметика. */
-const hasPartialEntries = computed(() => scanList.value.some((entry) => !entry.done && entry.spendable))
+const hasPartialEntries = computed(() =>
+  scanList.value.some((entry) => !entry.done && entry.spendable),
+)
 
 const pendingTotal = computed(() =>
   scanList.value
@@ -562,7 +593,11 @@ function entryProblem(entry: ScanEntry): string | null {
   if (!Number.isInteger(entry.count) || entry.count < 1) {
     return t('main.quantity_hint')
   }
-  if (activeMode.value === 'writeoff' && entry.payload.quantity != null && entry.count > entry.payload.quantity) {
+  if (
+    activeMode.value === 'writeoff' &&
+    entry.payload.quantity != null &&
+    entry.count > entry.payload.quantity
+  ) {
     return t('main.stock_line', { quantity: entry.payload.quantity, count: entry.count })
   }
   return null
@@ -766,7 +801,12 @@ async function handleScan(code: string) {
     }
   } catch (err: any) {
     if (activeMode.value === 'search') {
-      if (err?.statusCode === 404 || err?.status === 404 || err?.statusCode === 400 || err?.status === 400) {
+      if (
+        err?.statusCode === 404 ||
+        err?.status === 404 ||
+        err?.statusCode === 400 ||
+        err?.status === 400
+      ) {
         notFoundCode.value = code
       } else {
         $notify.add(formatApiError(err, t('notify.search_failed')), { type: 'error', timer: 10 })
@@ -777,7 +817,9 @@ async function handleScan(code: string) {
   }
 }
 
-function isAmbiguous(result: CodeSearchResponse): result is CodeSearchResponse & { ambiguous: true; matches: CodeMatch[] } {
+function isAmbiguous(
+  result: CodeSearchResponse,
+): result is CodeSearchResponse & { ambiguous: true; matches: CodeMatch[] } {
   return (result as { ambiguous?: unknown }).ambiguous === true
 }
 
@@ -824,10 +866,7 @@ function onAmbiguityCancelled() {
   if (!request) return
 
   ambiguityQueue.value = ambiguityQueue.value.slice(1)
-  $notify.add(
-    t('main.item_not_chosen', { code: request.code }),
-    { type: 'warning', timer: 6 },
-  )
+  $notify.add(t('main.item_not_chosen', { code: request.code }), { type: 'warning', timer: 6 })
 }
 
 function addToScanList(code: string, payload: ItemPayload, matches?: ItemPayload[]) {
@@ -881,26 +920,28 @@ function addToScanList(code: string, payload: ItemPayload, matches?: ItemPayload
     doneDelta: 0,
     doneMode: null,
     spendable: partial !== null,
-    parts: partial === null
-      ? []
-      : partial.map((property) => ({
-          property_id: property.property_id,
-          title: property.property_title ?? String(property.property_id),
-          amount: property.step,
-          step: property.step,
-          norm: property.norm,
-          remaining: property.remaining,
-          available: property.available ?? property.total,
-        })),
-    partStock: partial === null
-      ? {}
-      : Object.fromEntries(partial.map((property) => [property.property_id, property.total])),
-    partAvailable: partial === null
-      ? {}
-      : Object.fromEntries(partial.map((property) => [
-          property.property_id,
-          property.available ?? property.total,
-        ])),
+    parts:
+      partial === null
+        ? []
+        : partial.map((property) => ({
+            property_id: property.property_id,
+            title: property.property_title ?? String(property.property_id),
+            amount: property.step,
+            step: property.step,
+            norm: property.norm,
+            remaining: property.remaining,
+            available: property.available ?? property.total,
+          })),
+    partStock:
+      partial === null
+        ? {}
+        : Object.fromEntries(partial.map((property) => [property.property_id, property.total])),
+    partAvailable:
+      partial === null
+        ? {}
+        : Object.fromEntries(
+            partial.map((property) => [property.property_id, property.available ?? property.total]),
+          ),
   })
   void setScanChain(key, payload)
   if (matchList.length > 1) void loadMatchChains(matchList)
@@ -1041,7 +1082,9 @@ async function submitList() {
       payload: rows,
       comment: comment.value || null,
     })
-    const rowsByKey = new Map((result?.rows ?? []).map((row) => [`${row.code}|${row.item_id}`, row]))
+    const rowsByKey = new Map(
+      (result?.rows ?? []).map((row) => [`${row.code}|${row.item_id}`, row]),
+    )
     const now = new Date().toISOString()
 
     for (const entry of pending) {
@@ -1069,9 +1112,7 @@ async function submitList() {
       } else {
         // Сервер не вернул строки (например, старый api) — считаем остаток локально.
         const base = entry.payload.quantity != null ? entry.payload.quantity : 1
-        entry.payload.quantity = isReplenish
-          ? base + entry.count
-          : base - entry.count
+        entry.payload.quantity = isReplenish ? base + entry.count : base - entry.count
         entry.doneDelta = entry.count
       }
       entry.done = true
@@ -1083,9 +1124,7 @@ async function submitList() {
     // и несводимые: 300 мл сиропа и 20 кг риса не складываются в «−5». У
     // таких строк показывается число позиций расхода, а не сумма штук.
     const hasPartialRows = rows.some((row) => row.parts !== undefined)
-    const deltaSum = hasPartialRows
-      ? 0
-      : rows.reduce((sum, row) => sum + (row.quantity ?? 0), 0)
+    const deltaSum = hasPartialRows ? 0 : rows.reduce((sum, row) => sum + (row.quantity ?? 0), 0)
     // Уведомление выводится текстом, а не HTML, поэтому здесь нужен настоящий
     // знак «минус», а не сущность &minus; — она попадала в текст как есть.
     const sign = isReplenish ? '+' : '−'
@@ -1097,11 +1136,15 @@ async function submitList() {
     $notify.add(
       hasPartialRows
         ? t('main.operation_done_partial', { verb, count: tp('words.position', rows.length) })
-        : t('main.operation_done', { verb, count: tp('words.position', rows.length), amount: `${sign}${deltaSum}` }),
+        : t('main.operation_done', {
+            verb,
+            count: tp('words.position', rows.length),
+            amount: `${sign}${deltaSum}`,
+          }),
       {
         type: 'success',
         timer: 6,
-      }
+      },
     )
   } catch (err: any) {
     $notify.add(formatApiError(err, t('main.operation_failed_short')), { type: 'error', timer: 10 })

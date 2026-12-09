@@ -35,11 +35,10 @@
           <select v-model.number="form.store_id" class="field-select">
             <option :value="null">{{ t('placeholders.none') }}</option>
             <optgroup v-for="group in storeGroups" :key="group.label" :label="group.label">
-              <option
-                v-for="opt in group.options"
-                :key="opt.id"
-                :value="opt.id"
-              >{{ opt.own ? '●' : '○' }} {{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option>
+              <option v-for="opt in group.options" :key="opt.id" :value="opt.id"
+                >{{ opt.own ? '●' : '○' }} {{ '\u2014'.repeat(opt.depth)
+                }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option
+              >
             </optgroup>
           </select>
           <span class="field-hint">{{ t('items.own_storage_hint') }}</span>
@@ -127,7 +126,9 @@
 
       <div class="form-actions">
         <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
-        <button type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving">{{ t('form.save_and_clone') }}</button>
+        <button type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving">{{
+          t('form.save_and_clone')
+        }}</button>
         <NuxtLink to="/items" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
       </div>
     </form>
@@ -156,7 +157,8 @@ const route = useRoute()
 
 const scannedCode = typeof route.query.code === 'string' ? route.query.code : ''
 const copyTitle = typeof route.query.copy_title === 'string' ? route.query.copy_title : ''
-const copyTitlePrint = typeof route.query.copy_title_print === 'string' ? route.query.copy_title_print : ''
+const copyTitlePrint =
+  typeof route.query.copy_title_print === 'string' ? route.query.copy_title_print : ''
 const copyStoreId = copyIdParam(route.query.copy_store_id)
 /**
  * Число из параметра ссылки либо null.
@@ -214,8 +216,9 @@ function parseCopiedCodes(raw: unknown, scanned: unknown): string[] {
   // отсутствует. Берём первый непустой вариант: без этого в списке кодов
   // оказывалось undefined, и любое обращение к нему падало — страница
   // создания не открывалась вовсе.
-  const candidates = (Array.isArray(scanned) ? scanned : [scanned])
-    .filter((value): value is string => typeof value === 'string' && value !== '')
+  const candidates = (Array.isArray(scanned) ? scanned : [scanned]).filter(
+    (value): value is string => typeof value === 'string' && value !== '',
+  )
 
   return candidates.length > 0 ? [candidates[0]] : ['']
 }
@@ -371,7 +374,6 @@ const vendorOptions = computed(() => vendorSelectOptions(vendors.value))
 
 const properties = ref<ItemPropertyInput[]>(copyProperties)
 
-
 const categoryProperties = ref<PropertyResponse[]>([])
 const propertiesLoading = ref(false)
 /** Редактор перечитывает значения только при смене ключа — так его не затирает собственная выдача. */
@@ -410,7 +412,10 @@ async function loadProperties(categoryId: number | null) {
     propertiesKey.value = String(categoryId)
   } catch (err: any) {
     categoryProperties.value = []
-    $notify.add(formatApiError(err, t('categories.properties_load_failed')), { type: 'error', timer: 10 })
+    $notify.add(formatApiError(err, t('categories.properties_load_failed')), {
+      type: 'error',
+      timer: 10,
+    })
   } finally {
     propertiesLoading.value = false
   }

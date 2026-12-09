@@ -43,7 +43,9 @@
       </form>
 
       <section v-if="activeTab === 'items'" class="content-section">
-        <h4 class="section-title">{{ t('label_lists.stores_in_set', { count: listStores.length }) }}</h4>
+        <h4 class="section-title">{{
+          t('label_lists.stores_in_set', { count: listStores.length })
+        }}</h4>
         <div v-if="listItems.length === 0" class="section-empty">{{ t('items.no_items') }}</div>
         <table v-else class="content-table">
           <thead>
@@ -68,7 +70,12 @@
                   :aria-label="t('common.delete')"
                   @click.prevent="removeItem(item.payload.id)"
                 >
-                  <img v-if="removingItem === item.payload.id" src="/img/icon/add.svg" class="action-icon" alt="" />
+                  <img
+                    v-if="removingItem === item.payload.id"
+                    src="/img/icon/add.svg"
+                    class="action-icon"
+                    alt=""
+                  />
                   <img v-else src="/img/icon/delete.svg" class="action-icon" alt="" />
                 </a>
               </td>
@@ -78,7 +85,9 @@
       </section>
 
       <section v-if="activeTab === 'stores'" class="content-section">
-        <h4 class="section-title">{{ t('label_lists.stores_in_set', { count: listStores.length }) }}</h4>
+        <h4 class="section-title">{{
+          t('label_lists.stores_in_set', { count: listStores.length })
+        }}</h4>
         <div v-if="listStores.length === 0" class="section-empty">{{ t('stores.no_stores') }}</div>
         <table v-else class="content-table">
           <thead>
@@ -101,7 +110,12 @@
                   :aria-label="t('common.delete')"
                   @click.prevent="removeStore(store.id)"
                 >
-                  <img v-if="removingStore === store.id" src="/img/icon/add.svg" class="action-icon" alt="" />
+                  <img
+                    v-if="removingStore === store.id"
+                    src="/img/icon/add.svg"
+                    class="action-icon"
+                    alt=""
+                  />
                   <img v-else src="/img/icon/delete.svg" class="action-icon" alt="" />
                 </a>
               </td>
@@ -202,7 +216,7 @@ async function removeItem(itemId: number) {
   removingItem.value = itemId
   try {
     await $api.labelList.detachItem(Number(id), itemId)
-    listItems.value = listItems.value.filter(i => i.payload.id !== itemId)
+    listItems.value = listItems.value.filter((i) => i.payload.id !== itemId)
     $notify.add(t('label_lists.item_removed'), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
@@ -215,7 +229,7 @@ async function removeStore(storeId: number) {
   removingStore.value = storeId
   try {
     await $api.labelList.detachStore(Number(id), storeId)
-    listStores.value = listStores.value.filter(s => s.id !== storeId)
+    listStores.value = listStores.value.filter((s) => s.id !== storeId)
     $notify.add(t('label_lists.store_removed'), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
@@ -238,7 +252,10 @@ async function downloadPdf() {
     URL.revokeObjectURL(url)
     $notify.add(t('label_lists.download_started'), { type: 'success' })
   } catch (err: any) {
-    $notify.add(await readBlobApiError(err, t('label_lists.download_failed')), { type: 'error', timer: 10 })
+    $notify.add(await readBlobApiError(err, t('label_lists.download_failed')), {
+      type: 'error',
+      timer: 10,
+    })
   } finally {
     downloading.value = false
   }
@@ -557,7 +574,7 @@ onMounted(load)
     padding: 0;
   }
 
-  .content-table td.cb-col input[type="checkbox"] {
+  .content-table td.cb-col input[type='checkbox'] {
     width: 20px;
     height: 20px;
   }

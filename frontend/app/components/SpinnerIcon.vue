@@ -29,11 +29,14 @@
 
 <script setup lang="ts">
 const { t } = useI18n()
-const props = withDefaults(defineProps<{
-  size?: number | string
-}>(), {
-  size: 24,
-})
+const props = withDefaults(
+  defineProps<{
+    size?: number | string
+  }>(),
+  {
+    size: 24,
+  },
+)
 </script>
 
 <style scoped>

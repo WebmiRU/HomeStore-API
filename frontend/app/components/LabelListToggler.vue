@@ -69,10 +69,10 @@ watch(activeUid, (val) => {
 
 function isInList(list: LabelListResponse): boolean {
   if (props.itemId) {
-    return list.items?.some(i => i.payload.id === props.itemId) ?? false
+    return list.items?.some((i) => i.payload.id === props.itemId) ?? false
   }
   if (props.storeId) {
-    return list.stores?.some(s => s.id === props.storeId) ?? false
+    return list.stores?.some((s) => s.id === props.storeId) ?? false
   }
   return false
 }
@@ -108,16 +108,31 @@ async function onToggle(list: LabelListResponse) {
     if (props.itemId) {
       if (checked) {
         await $api.labelList.detachItem(list.id, props.itemId)
-        list.items = (list.items ?? []).filter(i => i.payload.id !== props.itemId)
+        list.items = (list.items ?? []).filter((i) => i.payload.id !== props.itemId)
       } else {
         await $api.labelList.attachItem(list.id, props.itemId)
-        list.items = [...(list.items ?? []), { type: 'item' as const, code: null, payload: { id: props.itemId, title: '', title_print: null, store_id: null, created_at: '', updated_at: '' }, store: null }]
+        list.items = [
+          ...(list.items ?? []),
+          {
+            type: 'item' as const,
+            code: null,
+            payload: {
+              id: props.itemId,
+              title: '',
+              title_print: null,
+              store_id: null,
+              created_at: '',
+              updated_at: '',
+            },
+            store: null,
+          },
+        ]
       }
       emit('changed', { itemId: props.itemId, added: !checked })
     } else if (props.storeId) {
       if (checked) {
         await $api.labelList.detachStore(list.id, props.storeId)
-        list.stores = (list.stores ?? []).filter(s => s.id !== props.storeId)
+        list.stores = (list.stores ?? []).filter((s) => s.id !== props.storeId)
       } else {
         await $api.labelList.attachStore(list.id, props.storeId)
         list.stores = [...(list.stores ?? []), { id: props.storeId } as any]
@@ -163,7 +178,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
   line-height: 1;
   color: var(--text-muted);
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s;
 }
 
 .toggler-btn:hover {
@@ -231,12 +249,12 @@ onBeforeUnmount(() => {
   cursor: wait;
 }
 
-.toggler-item input[type="checkbox"] {
+.toggler-item input[type='checkbox'] {
   accent-color: var(--accent);
   cursor: pointer;
 }
 
-.toggler-item.disabled input[type="checkbox"] {
+.toggler-item.disabled input[type='checkbox'] {
   cursor: wait;
 }
 

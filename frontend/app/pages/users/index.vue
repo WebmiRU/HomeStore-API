@@ -22,10 +22,21 @@
       <template #cell-name="{ row: u }">{{ u.name }}</template>
       <template #cell-created_at="{ row: u }">{{ formatDate(u.created_at) }}</template>
       <template #actions="{ row: u }">
-        <NuxtLink :to="`/users/${u.id}`" class="action-link action-edit" :title="t('common.edit')" :aria-label="t('common.edit')">
+        <NuxtLink
+          :to="`/users/${u.id}`"
+          class="action-link action-edit"
+          :title="t('common.edit')"
+          :aria-label="t('common.edit')"
+        >
           <img src="/img/icon/edit.svg" class="action-icon" alt="" />
         </NuxtLink>
-        <a href="#" class="action-link action-del" :title="t('common.delete')" :aria-label="t('common.delete')" @click.prevent="deleteUser(u.id)">
+        <a
+          href="#"
+          class="action-link action-del"
+          :title="t('common.delete')"
+          :aria-label="t('common.delete')"
+          @click.prevent="deleteUser(u.id)"
+        >
           <img src="/img/icon/delete.svg" class="action-icon" alt="" />
         </a>
       </template>
@@ -104,10 +115,13 @@ onMounted(() => {
   loadUsers(page)
 })
 
-watch(() => route.query.page, (newPage) => {
-  const page = Number(newPage) || 1
-  loadUsers(page)
-})
+watch(
+  () => route.query.page,
+  (newPage) => {
+    const page = Number(newPage) || 1
+    loadUsers(page)
+  },
+)
 </script>
 
 <style scoped>

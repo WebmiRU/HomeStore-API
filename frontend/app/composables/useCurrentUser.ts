@@ -25,7 +25,10 @@ export function useCurrentUser() {
   }
 
   const isOwner = (user?: UserBrief | null): boolean =>
-    user !== undefined && user !== null && currentUserId.value !== null && currentUserId.value === user.id
+    user !== undefined &&
+    user !== null &&
+    currentUserId.value !== null &&
+    currentUserId.value === user.id
 
   function setCurrentUserId(id: number | null) {
     currentUserId.value = id

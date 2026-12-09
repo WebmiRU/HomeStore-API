@@ -10,8 +10,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = ROOT / "frontend"
 
+
 def run(args, cwd, env=None):
     subprocess.run(args, cwd=cwd, env=env, check=True)
+
 
 def install_dev_assets(public, dest):
     """Stage a complete SPA before replacing the ignored local dist directory."""
@@ -34,9 +36,19 @@ def install_dev_assets(public, dest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--frontend", type=Path, help="Local HomeStore-WWW checkout (copied, never modified)")
-    parser.add_argument("--frontend-only", action="store_true", help="Generate local internal/webui/dist assets for GoLand/go run; do not build a binary")
-    parser.add_argument("--os", choices=["windows", "linux", "darwin"], default="windows" if os.name == "nt" else "linux")
+    parser.add_argument(
+        "--frontend", type=Path, help="Local HomeStore-WWW checkout (copied, never modified)"
+    )
+    parser.add_argument(
+        "--frontend-only",
+        action="store_true",
+        help="Generate local internal/webui/dist assets for GoLand/go run; do not build a binary",
+    )
+    parser.add_argument(
+        "--os",
+        choices=["windows", "linux", "darwin"],
+        default="windows" if os.name == "nt" else "linux",
+    )
     parser.add_argument("--arch", choices=["amd64", "arm64"], default="amd64")
     parser.add_argument("--output", type=Path, default=ROOT / "build")
     opts = parser.parse_args()
@@ -52,12 +64,16 @@ def main():
         frontend = tmp / "www"
         backend = tmp / "api"
         source = (opts.frontend or FRONTEND_ROOT).resolve()
-        shutil.copytree(source, frontend, ignore=shutil.ignore_patterns(".git","node_modules",".nuxt",".output"))
+        shutil.copytree(
+            source,
+            frontend,
+            ignore=shutil.ignore_patterns(".git", "node_modules", ".nuxt", ".output"),
+        )
         # A nonempty relative API origin produces same-origin /image URLs.
         # The Go gateway strips the /api prefix for frontend requests.
         env = dict(os.environ, NUXT_TELEMETRY_DISABLED="1")
-        run([npm,"ci"],frontend,env)
-        run([npm,"run","generate"],frontend,env)
+        run([npm, "ci"], frontend, env)
+        run([npm, "run", "generate"], frontend, env)
         public = frontend / ".output" / "public"
         if not (public / "index.html").is_file() or not (public / "_nuxt").is_dir():
             raise SystemExit("Nuxt did not generate a complete static SPA")
@@ -75,11 +91,25 @@ def main():
             shutil.copytree(ROOT / directory, backend / directory)
         dest = backend / "internal" / "webui" / "dist"
         shutil.rmtree(dest)
-        shutil.copytree(public,dest)
+        shutil.copytree(public, dest)
         env = dict(os.environ, CGO_ENABLED="0", GOOS=opts.os, GOARCH=opts.arch)
-        run(["go","mod","tidy"],backend,env)
-        run(["go","build","-tags=nodynamic","-trimpath","-ldflags=-s -w","-o",str(target),"./cmd/homestore"],backend,env)
+        run(["go", "mod", "tidy"], backend, env)
+        run(
+            [
+                "go",
+                "build",
+                "-tags=nodynamic",
+                "-trimpath",
+                "-ldflags=-s -w",
+                "-o",
+                str(target),
+                "./cmd/homestore",
+            ],
+            backend,
+            env,
+        )
     print(f"Built {target} (experimental, not a complete HomeStore release)")
+
 
 if __name__ == "__main__":
     main()
