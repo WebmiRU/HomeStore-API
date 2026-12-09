@@ -24,7 +24,8 @@
           v-if="w.user"
           class="owner-name"
           :class="isOwner(w.user) ? 'owner--me' : 'owner--other'"
-        >{{ w.user.name }}</span>
+          >{{ w.user.name }}</span
+        >
         <span v-else>—</span>
       </template>
       <template #cell-created_at="{ row: w }">{{ formatDate(w.created_at) }}</template>
@@ -80,7 +81,7 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const meta = ref<{ current_page: number; last_page: number }>({ current_page: 0, last_page: 0 })
 
-const showOwnerColumn = computed(() => warehouses.value.some(w => w.user && w.user.id))
+const showOwnerColumn = computed(() => warehouses.value.some((w) => w.user && w.user.id))
 
 const columns = computed(() => [
   { key: 'id', label: 'ID' },
@@ -144,10 +145,13 @@ onMounted(() => {
   loadWarehouses(page)
 })
 
-watch(() => route.query.page, (newPage) => {
-  const page = Number(newPage) || 1
-  loadWarehouses(page)
-})
+watch(
+  () => route.query.page,
+  (newPage) => {
+    const page = Number(newPage) || 1
+    loadWarehouses(page)
+  },
+)
 </script>
 
 <style scoped>

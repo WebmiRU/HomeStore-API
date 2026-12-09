@@ -17,7 +17,9 @@
               <option v-if="deletedGroup" :value="deletedGroup.id" disabled>
                 {{ deletedGroup.label }}
               </option>
-              <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.title }}</option>
+              <option v-for="group in groups" :key="group.id" :value="group.id">{{
+                group.title
+              }}</option>
             </select>
             <span class="field-hint">{{ t('properties.group_hint_short') }}</span>
           </label>
@@ -57,8 +59,13 @@
               <option v-if="deletedDictionary" :value="deletedDictionary.id" disabled>
                 {{ deletedDictionary.label }}
               </option>
-              <option v-for="dictionary in dictionaries" :key="dictionary.id" :value="dictionary.id">
-                {{ dictionary.title }} ({{ dictionary.values_count }} {{ t('properties.values_short') }})
+              <option
+                v-for="dictionary in dictionaries"
+                :key="dictionary.id"
+                :value="dictionary.id"
+              >
+                {{ dictionary.title }} ({{ dictionary.values_count }}
+                {{ t('properties.values_short') }})
               </option>
             </select>
             <span v-if="dictionary" class="field-hint">
@@ -150,9 +157,7 @@ const dictionary = computed(
  */
 const propertyEntity = ref<PropertyResponse | null>(null)
 
-const deletedGroup = computed(() =>
-  deletedOption(groups.value, form.group_id, groupRelation.value),
-)
+const deletedGroup = computed(() => deletedOption(groups.value, form.group_id, groupRelation.value))
 
 const deletedUnit = computed(() => deletedOption(units.value, form.unit_id, unitRelation.value))
 

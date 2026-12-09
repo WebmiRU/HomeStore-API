@@ -3,11 +3,7 @@
     <div class="page-header">
       <h3 class="page-title">{{ t('stores.list') }}</h3>
       <div class="page-header-actions">
-        <MassLabelListButton
-          :item-ids="[]"
-          :store-ids="selectedIds"
-          @done="clearSelection"
-        />
+        <MassLabelListButton :item-ids="[]" :store-ids="selectedIds" @done="clearSelection" />
         <NuxtLink to="/stores/create" class="btn-add">{{ t('stores.add') }}</NuxtLink>
       </div>
     </div>
@@ -55,11 +51,16 @@
           v-if="node.store.user"
           class="owner-name"
           :class="isOwner(node.store.user) ? 'owner--me' : 'owner--other'"
-        >{{ node.store.user.name }}</span>
+          >{{ node.store.user.name }}</span
+        >
         <span v-else>—</span>
       </template>
       <template #actions="{ row: node }">
-        <LabelListToggler :store-id="node.store.id" :in-any-list="storesInLists.has(node.store.id)" @changed="onTogglerChanged" />
+        <LabelListToggler
+          :store-id="node.store.id"
+          :in-any-list="storesInLists.has(node.store.id)"
+          @changed="onTogglerChanged"
+        />
         <NuxtLink
           v-if="canEdit(node.store)"
           :to="`/stores/${node.store.id}`"
@@ -120,7 +121,7 @@ const page = ref(1)
 const PER_PAGE = 10
 const lastPage = computed(() => Math.max(1, Math.ceil(flatList.value.length / PER_PAGE)))
 const pageList = computed(() =>
-  flatList.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE)
+  flatList.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE),
 )
 
 function goToPage(to: number) {
@@ -142,8 +143,10 @@ function syncPage() {
 const selectedIds = computed(() => [...selected.value])
 const someSelected = computed(() => selected.value.size > 0)
 // «Выделить все» отмечает то, что видно на странице, а не всё дерево разом.
-const allSelected = computed(() => pageList.value.length > 0 && pageList.value.every(n => selected.value.has(n.store.id)))
-const showOwnerColumn = computed(() => flatList.value.some(n => n.store.user && n.store.user.id))
+const allSelected = computed(
+  () => pageList.value.length > 0 && pageList.value.every((n) => selected.value.has(n.store.id)),
+)
+const showOwnerColumn = computed(() => flatList.value.some((n) => n.store.user && n.store.user.id))
 
 const columns = computed(() => [
   { key: 'id', label: 'ID' },
@@ -162,7 +165,7 @@ function toggleAll() {
   if (allSelected.value) {
     selected.value = new Set()
   } else {
-    selected.value = new Set(pageList.value.map(n => n.store.id))
+    selected.value = new Set(pageList.value.map((n) => n.store.id))
   }
 }
 
@@ -227,7 +230,10 @@ function buildTree(stores: StoreResponse[]): TreeNode[] {
   return roots
 }
 
-function flattenTree(nodes: TreeNode[], depth: number = 0): { store: StoreResponse; depth: number }[] {
+function flattenTree(
+  nodes: TreeNode[],
+  depth: number = 0,
+): { store: StoreResponse; depth: number }[] {
   const result: { store: StoreResponse; depth: number }[] = []
   for (const node of nodes) {
     result.push({ store: node.store, depth })
@@ -271,7 +277,7 @@ async function loadLabelListInfo() {
 }
 
 async function deleteStore(id: number) {
-  const store = flatList.value.find(n => n.store.id === id)?.store
+  const store = flatList.value.find((n) => n.store.id === id)?.store
   if (store && !canDelete(store)) return
   if (!confirm(t('stores.delete_confirm'))) return
   try {

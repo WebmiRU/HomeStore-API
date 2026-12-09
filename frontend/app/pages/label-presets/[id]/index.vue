@@ -17,141 +17,273 @@
           <!-- disabled у fieldset гасит все поля разом, включая те,
                что появятся ниже, — править системный шаблон нельзя. -->
           <fieldset :disabled="readonly" class="fieldset-plain">
-          <!-- Основное -->
-          <fieldset class="fieldset">
-            <legend class="legend">{{ t('label_presets.legend_main') }}</legend>
-            <label class="field">
-              <span class="field-label">{{ t('form.title') }}</span>
-              <input v-model="form.title" type="text" class="field-input" maxlength="500" required />
-            </label>
-          </fieldset>
+            <!-- Основное -->
+            <fieldset class="fieldset">
+              <legend class="legend">{{ t('label_presets.legend_main') }}</legend>
+              <label class="field">
+                <span class="field-label">{{ t('form.title') }}</span>
+                <input
+                  v-model="form.title"
+                  type="text"
+                  class="field-input"
+                  maxlength="500"
+                  required
+                />
+              </label>
+            </fieldset>
 
-          <!-- Страница -->
-          <fieldset class="fieldset">
-            <legend class="legend">{{ t('label_presets.legend_page') }}</legend>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.width') }}</span>
-                <input v-model.number="form.page_width" type="number" class="field-input" min="1" step="0.1" required />
-              </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.height') }}</span>
-                <input v-model.number="form.page_height" type="number" class="field-input" min="1" step="0.1" required />
-              </label>
-            </div>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.margin_top') }}</span>
-                <input v-model.number="form.page_margin_top" type="number" class="field-input" min="0" step="0.1" required />
-              </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.margin_right') }}</span>
-                <input v-model.number="form.page_margin_right" type="number" class="field-input" min="0" step="0.1" required />
-              </label>
-            </div>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.margin_bottom') }}</span>
-                <input v-model.number="form.page_margin_bottom" type="number" class="field-input" min="0" step="0.1" required />
-              </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.margin_left') }}</span>
-                <input v-model.number="form.page_margin_left" type="number" class="field-input" min="0" step="0.1" required />
-              </label>
-            </div>
-          </fieldset>
+            <!-- Страница -->
+            <fieldset class="fieldset">
+              <legend class="legend">{{ t('label_presets.legend_page') }}</legend>
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.width') }}</span>
+                  <input
+                    v-model.number="form.page_width"
+                    type="number"
+                    class="field-input"
+                    min="1"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.height') }}</span>
+                  <input
+                    v-model.number="form.page_height"
+                    type="number"
+                    class="field-input"
+                    min="1"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.margin_top') }}</span>
+                  <input
+                    v-model.number="form.page_margin_top"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.margin_right') }}</span>
+                  <input
+                    v-model.number="form.page_margin_right"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.margin_bottom') }}</span>
+                  <input
+                    v-model.number="form.page_margin_bottom"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.margin_left') }}</span>
+                  <input
+                    v-model.number="form.page_margin_left"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+            </fieldset>
 
-          <!-- Ячейка -->
-          <fieldset class="fieldset">
-            <legend class="legend">{{ t('label_presets.legend_cell') }}</legend>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.width') }}</span>
-                <input v-model.number="form.cell_width" type="number" class="field-input" min="1" step="0.1" required />
-              </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.height') }}</span>
-                <input v-model.number="form.cell_height" type="number" class="field-input" min="1" step="0.1" required />
-              </label>
-            </div>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.margin_top') }}</span>
-                <input v-model.number="form.cell_pad_top" type="number" class="field-input" min="0" step="0.1" required />
-              </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.margin_right') }}</span>
-                <input v-model.number="form.cell_pad_right" type="number" class="field-input" min="0" step="0.1" required />
-              </label>
-            </div>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.margin_bottom') }}</span>
-                <input v-model.number="form.cell_pad_bottom" type="number" class="field-input" min="0" step="0.1" required />
-              </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.margin_left') }}</span>
-                <input v-model.number="form.cell_pad_left" type="number" class="field-input" min="0" step="0.1" required />
-              </label>
-            </div>
-          </fieldset>
+            <!-- Ячейка -->
+            <fieldset class="fieldset">
+              <legend class="legend">{{ t('label_presets.legend_cell') }}</legend>
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.width') }}</span>
+                  <input
+                    v-model.number="form.cell_width"
+                    type="number"
+                    class="field-input"
+                    min="1"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.height') }}</span>
+                  <input
+                    v-model.number="form.cell_height"
+                    type="number"
+                    class="field-input"
+                    min="1"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.margin_top') }}</span>
+                  <input
+                    v-model.number="form.cell_pad_top"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.margin_right') }}</span>
+                  <input
+                    v-model.number="form.cell_pad_right"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.margin_bottom') }}</span>
+                  <input
+                    v-model.number="form.cell_pad_bottom"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.margin_left') }}</span>
+                  <input
+                    v-model.number="form.cell_pad_left"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+            </fieldset>
 
-          <!-- Штрих-код -->
-          <fieldset class="fieldset">
-            <legend class="legend">{{ t('label_presets.legend_barcode') }}</legend>
-            <label class="field">
-              <span class="field-label">{{ t('label_presets.position') }}</span>
-              <select v-model="form.barcode_position" class="field-select" required>
-                <option value="left">{{ t('label_presets.pos_left') }}</option>
-                <option value="right">{{ t('label_presets.pos_right') }}</option>
-                <option value="top">{{ t('label_presets.pos_top') }}</option>
-                <option value="bottom">{{ t('label_presets.pos_bottom') }}</option>
-              </select>
-            </label>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.text_offset') }}</span>
-                <input v-model.number="form.barcode_text_gap" type="number" class="field-input" min="0" step="0.1" required />
+            <!-- Штрих-код -->
+            <fieldset class="fieldset">
+              <legend class="legend">{{ t('label_presets.legend_barcode') }}</legend>
+              <label class="field">
+                <span class="field-label">{{ t('label_presets.position') }}</span>
+                <select v-model="form.barcode_position" class="field-select" required>
+                  <option value="left">{{ t('label_presets.pos_left') }}</option>
+                  <option value="right">{{ t('label_presets.pos_right') }}</option>
+                  <option value="top">{{ t('label_presets.pos_top') }}</option>
+                  <option value="bottom">{{ t('label_presets.pos_bottom') }}</option>
+                </select>
               </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.size') }}</span>
-                <input v-model.number="form.barcode_size" type="number" class="field-input" min="1" step="0.1" required />
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.text_offset') }}</span>
+                  <input
+                    v-model.number="form.barcode_text_gap"
+                    type="number"
+                    class="field-input"
+                    min="0"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.size') }}</span>
+                  <input
+                    v-model.number="form.barcode_size"
+                    type="number"
+                    class="field-input"
+                    min="1"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+              <label class="field field-check">
+                <input v-model="form.show_text" type="checkbox" class="field-checkbox" />
+                <span class="field-label">{{ t('label_presets.print_label') }}</span>
               </label>
-            </div>
-            <label class="field field-check">
-              <input v-model="form.show_text" type="checkbox" class="field-checkbox" />
-              <span class="field-label">{{ t('label_presets.print_label') }}</span>
-            </label>
-          </fieldset>
+            </fieldset>
 
-          <!-- Шрифт -->
-          <fieldset class="fieldset">
-            <legend class="legend">{{ t('label_presets.legend_font') }}</legend>
-            <label class="field">
-              <span class="field-label">font_id</span>
-              <input v-model.number="form.font_id" type="number" class="field-input" />
-            </label>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.font_min') }}</span>
-                <input v-model.number="form.font_size_min" type="number" class="field-input" min="1" step="0.1" required />
+            <!-- Шрифт -->
+            <fieldset class="fieldset">
+              <legend class="legend">{{ t('label_presets.legend_font') }}</legend>
+              <label class="field">
+                <span class="field-label">font_id</span>
+                <input v-model.number="form.font_id" type="number" class="field-input" />
               </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.font_max') }}</span>
-                <input v-model.number="form.font_size_max" type="number" class="field-input" min="1" step="0.1" required />
-              </label>
-            </div>
-            <div class="field-row">
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.font_step') }}</span>
-                <input v-model.number="form.font_size_step" type="number" class="field-input" min="0.1" step="0.1" required />
-              </label>
-              <label class="field field-half">
-                <span class="field-label">{{ t('label_presets.line_height') }}</span>
-                <input v-model.number="form.line_height_factor" type="number" class="field-input" min="0.5" step="0.1" required />
-              </label>
-            </div>
-          </fieldset>
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.font_min') }}</span>
+                  <input
+                    v-model.number="form.font_size_min"
+                    type="number"
+                    class="field-input"
+                    min="1"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.font_max') }}</span>
+                  <input
+                    v-model.number="form.font_size_max"
+                    type="number"
+                    class="field-input"
+                    min="1"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.font_step') }}</span>
+                  <input
+                    v-model.number="form.font_size_step"
+                    type="number"
+                    class="field-input"
+                    min="0.1"
+                    step="0.1"
+                    required
+                  />
+                </label>
+                <label class="field field-half">
+                  <span class="field-label">{{ t('label_presets.line_height') }}</span>
+                  <input
+                    v-model.number="form.line_height_factor"
+                    type="number"
+                    class="field-input"
+                    min="0.5"
+                    step="0.1"
+                    required
+                  />
+                </label>
+              </div>
+            </fieldset>
           </fieldset>
         </section>
 
@@ -160,7 +292,9 @@
         </section>
 
         <div class="form-actions">
-          <button v-if="!readonly" type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
+          <button v-if="!readonly" type="submit" class="btn-save" :disabled="saving">{{
+            t('form.save')
+          }}</button>
           <NuxtLink to="/label-presets" class="btn-cancel">
             {{ readonly ? t('common.back') : t('form.cancel') }}
           </NuxtLink>

@@ -1,10 +1,6 @@
 <template>
   <div class="mass-btn-wrap" ref="rootEl">
-    <button
-      v-if="totalCount > 0"
-      class="mass-btn"
-      @click.stop="toggle"
-    >
+    <button v-if="totalCount > 0" class="mass-btn" @click.stop="toggle">
       {{ t('label_lists.add_to_labels', { count: totalCount }) }}
     </button>
 

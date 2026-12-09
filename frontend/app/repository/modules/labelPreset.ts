@@ -42,7 +42,9 @@ export type LabelPresetResponse = {
   } | null
 }
 
-export type LabelPresetCreateData = Partial<Omit<LabelPresetResponse, 'id' | 'created_at' | 'updated_at' | 'font'>>
+export type LabelPresetCreateData = Partial<
+  Omit<LabelPresetResponse, 'id' | 'created_at' | 'updated_at' | 'font'>
+>
 
 type PaginatedResponse<T> = {
   data: T[]

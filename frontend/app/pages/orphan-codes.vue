@@ -71,7 +71,11 @@
             :disabled="!selectedCount || previewing"
             @click="downloadPreview"
           >
-            {{ previewing ? t('codes.orphans_preparing') : t('codes.orphans_preview', { count: selectedCount }) }}
+            {{
+              previewing
+                ? t('codes.orphans_preparing')
+                : t('codes.orphans_preview', { count: selectedCount })
+            }}
           </button>
 
           <button
@@ -80,7 +84,11 @@
             :disabled="!selectedCount || deleting"
             @click="armed = !armed"
           >
-            {{ deleting ? t('codes.orphans_deleting') : t('codes.orphans_delete', { count: selectedCount }) }}
+            {{
+              deleting
+                ? t('codes.orphans_deleting')
+                : t('codes.orphans_delete', { count: selectedCount })
+            }}
           </button>
         </div>
 
@@ -129,7 +137,7 @@ const deleting = ref(false)
 const previewing = ref(false)
 
 const selectedBucket = computed<OrphanAgeBucket | null>(
-  () => summary.value.buckets.find((b) => b.days === selectedDays.value) ?? null
+  () => summary.value.buckets.find((b) => b.days === selectedDays.value) ?? null,
 )
 const selectedCount = computed(() => selectedBucket.value?.count ?? 0)
 const selectedLabel = computed(() => selectedBucket.value?.label ?? '')
@@ -146,7 +154,6 @@ function formatDate(iso: string | null): string {
     minute: '2-digit',
   })
 }
-
 
 /**
  * Подставляет самую «залежавшуюся» непустую корзину: если код пролежал
@@ -186,10 +193,7 @@ async function downloadPreview() {
     URL.revokeObjectURL(url)
 
     if (rendered < total) {
-      $notify.add(
-        t('codes.pdf_partial', { rendered, total }),
-        { type: 'warning', timer: 10 }
-      )
+      $notify.add(t('codes.pdf_partial', { rendered, total }), { type: 'warning', timer: 10 })
     } else {
       $notify.add(t('codes.preview_ready', { count: tp('words.code_nom', rendered) }), {
         type: 'success',
@@ -211,10 +215,9 @@ async function runDelete() {
   try {
     const deleted = await $api.code.deleteOrphanedCodes(selectedDays.value)
     armed.value = false
-    $notify.add(
-      t('codes.deleted_count', { count: tp('words.code_nom', deleted) }),
-      { type: 'success' }
-    )
+    $notify.add(t('codes.deleted_count', { count: tp('words.code_nom', deleted) }), {
+      type: 'success',
+    })
     await load()
   } catch (err: any) {
     $notify.add(formatApiError(err, t('codes.delete_failed')), { type: 'error', timer: 10 })

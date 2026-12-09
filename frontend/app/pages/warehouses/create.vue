@@ -5,32 +5,36 @@
     <TabBar :tabs="tabs" class="create-tabs" />
 
     <template v-if="activeTab === 'main'">
-    <form @submit.prevent="save" class="create-form">
-      <label class="field">
-        <span class="field-label">{{ t('form.title') }}</span>
-        <input v-model="form.title" type="text" class="field-input" maxlength="500" required />
-      </label>
+      <form @submit.prevent="save" class="create-form">
+        <label class="field">
+          <span class="field-label">{{ t('form.title') }}</span>
+          <input v-model="form.title" type="text" class="field-input" maxlength="500" required />
+        </label>
 
-      <label class="field">
-        <span class="field-label">{{ t('access_rights.user') }}</span>
-        <select v-model.number="form.user_id" class="field-select" required>
-          <option :value="null" disabled>{{ t('placeholders.pick') }}</option>
-          <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }} ({{ u.email }})</option>
-        </select>
-      </label>
+        <label class="field">
+          <span class="field-label">{{ t('access_rights.user') }}</span>
+          <select v-model.number="form.user_id" class="field-select" required>
+            <option :value="null" disabled>{{ t('placeholders.pick') }}</option>
+            <option v-for="u in users" :key="u.id" :value="u.id"
+              >{{ u.name }} ({{ u.email }})</option
+            >
+          </select>
+        </label>
 
-      <div class="form-actions">
-        <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
-        <NuxtLink to="/warehouses" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
-      </div>
-    </form>
+        <div class="form-actions">
+          <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
+          <NuxtLink to="/warehouses" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
+        </div>
+      </form>
     </template>
 
     <div v-else class="create-form">
       <ImagesTable v-model="images" entity="warehouse" />
 
       <div class="form-actions">
-        <button type="button" @click="save" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
+        <button type="button" @click="save" class="btn-save" :disabled="saving">{{
+          t('form.save')
+        }}</button>
         <NuxtLink to="/warehouses" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
       </div>
     </div>

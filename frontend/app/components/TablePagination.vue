@@ -1,18 +1,10 @@
 <template>
   <div class="pagination" v-if="lastPage > 1">
-    <button
-      :disabled="page <= 1"
-      @click="$emit('go', page - 1)"
-      class="page-btn"
-    >
+    <button :disabled="page <= 1" @click="$emit('go', page - 1)" class="page-btn">
       ← {{ t('common.back') }}
     </button>
     <span class="page-info">{{ page }} / {{ lastPage }}</span>
-    <button
-      :disabled="page >= lastPage"
-      @click="$emit('go', page + 1)"
-      class="page-btn"
-    >
+    <button :disabled="page >= lastPage" @click="$emit('go', page + 1)" class="page-btn">
       {{ t('common.forward') }} →
     </button>
   </div>
@@ -27,13 +19,16 @@
 
 const { t } = useI18n()
 
-withDefaults(defineProps<{
-  page: number
-  lastPage: number
-}>(), {
-  page: 1,
-  lastPage: 1,
-})
+withDefaults(
+  defineProps<{
+    page: number
+    lastPage: number
+  }>(),
+  {
+    page: 1,
+    lastPage: 1,
+  },
+)
 
 defineEmits<{ go: [page: number] }>()
 </script>

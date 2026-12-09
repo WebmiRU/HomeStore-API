@@ -41,7 +41,12 @@
         Корень на странице склада — сам склад, и он тоже открывается: раньше
         ссылка была только у хранилищ, и «Домашний склад» оставался текстом.
       -->
-      <NuxtLink v-if="nodeHref" :to="nodeHref" class="cnode__title" :class="{ 'cnode__title--root': isRoot }">
+      <NuxtLink
+        v-if="nodeHref"
+        :to="nodeHref"
+        class="cnode__title"
+        :class="{ 'cnode__title--root': isRoot }"
+      >
         {{ node.title }}
       </NuxtLink>
       <span v-else class="cnode__title cnode__title--root">{{ node.title }}</span>

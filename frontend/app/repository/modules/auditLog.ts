@@ -133,7 +133,12 @@ class AuditLogModule extends FetchFactory<any> {
    * Расход по расходуемым свойствам за период: сколько списано и сколько
    * пришло. Текущий остаток сюда не входит — он есть в карточке.
    */
-  async partialSummary(params: { entity_type: string; entity_id: number; date_from?: string; date_to?: string }): Promise<AuditLogPartialSummaryRow[]> {
+  async partialSummary(params: {
+    entity_type: string
+    entity_id: number
+    date_from?: string
+    date_to?: string
+  }): Promise<AuditLogPartialSummaryRow[]> {
     const result = await this.call('GET', `${this.baseUrl}/partial-summary`, undefined, {
       params: { ...params },
     })

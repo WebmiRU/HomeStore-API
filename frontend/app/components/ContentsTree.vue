@@ -6,8 +6,12 @@
         v {{ nodeWord }}
       </span>
       <div class="contents__tools">
-        <button type="button" class="btn-tool" @click="expandAll(true)">{{ t('contents.expand_all') }}</button>
-        <button type="button" class="btn-tool" @click="expandAll(false)">{{ t('contents.collapse_all') }}</button>
+        <button type="button" class="btn-tool" @click="expandAll(true)">{{
+          t('contents.expand_all')
+        }}</button>
+        <button type="button" class="btn-tool" @click="expandAll(false)">{{
+          t('contents.collapse_all')
+        }}</button>
       </div>
     </div>
 
@@ -52,8 +56,10 @@ const expanded = ref<Set<number>>(new Set())
 const shownItems = ref<Record<number, Node['items']>>({})
 
 // Предложный падеж: «в складе» или «в хранилище» — от рода узла зависит
-    // и подпись в подсказке, поэтому она тоже из словаря.
-    const nodeWord = computed(() => t(props.kind === 'warehouse' ? 'contents.in_warehouse' : 'contents.in_storage'))
+// и подпись в подсказке, поэтому она тоже из словаря.
+const nodeWord = computed(() =>
+  t(props.kind === 'warehouse' ? 'contents.in_warehouse' : 'contents.in_storage'),
+)
 
 /**
  * Все узлы дерева сразу.

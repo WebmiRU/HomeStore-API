@@ -1,10 +1,6 @@
 <template>
   <div class="blank-wrap" ref="rootEl">
-    <button
-      class="blank-btn"
-      :disabled="busy"
-      @click.stop="toggle"
-    >
+    <button class="blank-btn" :disabled="busy" @click.stop="toggle">
       {{ busy ? t('blank_label.busy') : t('blank_label.generate') }}
     </button>
 
@@ -96,7 +92,10 @@ async function generate(preset: LabelPresetResponse) {
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
     } catch (err: any) {
-      $notify.add(await readBlobApiError(err, t('blank_label.download_failed')), { type: 'error', timer: 10 })
+      $notify.add(await readBlobApiError(err, t('blank_label.download_failed')), {
+        type: 'error',
+        timer: 10,
+      })
     }
 
     emit('done')

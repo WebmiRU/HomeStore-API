@@ -31,9 +31,17 @@
         </span>
       </div>
       <div v-else class="mvlist__sum">
-        <span class="mvlist__sum-item">{{ t('main.done_writeoff') }}: <b>{{ summary.writeoff.units }}</b> {{ t('units.pcs') }}</span>
-        <span class="mvlist__sum-item">{{ t('main.done_replenish') }}: <b>{{ summary.replenish.units }}</b> {{ t('units.pcs') }}</span>
-        <span class="mvlist__sum-item">{{ t('movements.reversals') }}: <b>{{ summary.reversals }}</b></span>
+        <span class="mvlist__sum-item"
+          >{{ t('main.done_writeoff') }}: <b>{{ summary.writeoff.units }}</b>
+          {{ t('units.pcs') }}</span
+        >
+        <span class="mvlist__sum-item"
+          >{{ t('main.done_replenish') }}: <b>{{ summary.replenish.units }}</b>
+          {{ t('units.pcs') }}</span
+        >
+        <span class="mvlist__sum-item"
+          >{{ t('movements.reversals') }}: <b>{{ summary.reversals }}</b></span
+        >
       </div>
 
       <table class="mvlist__table">
@@ -48,14 +56,20 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="op in operations" :key="op.id" :class="{ 'mvlist__row--return': op.is_reversal }">
+          <tr
+            v-for="op in operations"
+            :key="op.id"
+            :class="{ 'mvlist__row--return': op.is_reversal }"
+          >
             <td class="mvlist__cell-date">{{ formatDate(op.created_at) }}</td>
             <td class="mvlist__cell-kind">
               <span class="mvlist__sign" :class="`mvlist__sign--${op.direction}`">
                 {{ op.direction === 'replenish' ? '+' : '−' }}
               </span>
               {{ op.direction_label }}
-              <span v-if="op.is_reversal" class="mvlist__tag">{{ t('item_movements.reversal_of', { id: op.reversed_operation_id }) }}</span>
+              <span v-if="op.is_reversal" class="mvlist__tag">{{
+                t('item_movements.reversal_of', { id: op.reversed_operation_id })
+              }}</span>
             </td>
             <td class="mvlist__cell-comment">{{ op.comment || '—' }}</td>
             <td class="mvlist__cell-qty">
@@ -67,7 +81,8 @@
               -->
               <span v-if="partialsOf(op).length" class="mvlist__partials">
                 <span v-for="row in partialsOf(op)" :key="row.id" class="mvlist__partial">
-                  {{ row.property_title }}: {{ op.direction === 'replenish' ? '+' : '−' }}{{ row.amount }}
+                  {{ row.property_title }}: {{ op.direction === 'replenish' ? '+' : '−'
+                  }}{{ row.amount }}
                 </span>
               </span>
               <template v-else>{{ mineOf(op) }}</template>
@@ -78,9 +93,7 @@
               -->
               <span v-if="reversedPartial(op) !== null" class="mvlist__returned">
                 {{ t('movements.partial_returned', { amount: reversedPartial(op) ?? 0 }) }}
-                <span class="mvlist__returned-by">
-                  ({{ returnedByTitle(op) }})
-                </span>
+                <span class="mvlist__returned-by"> ({{ returnedByTitle(op) }}) </span>
               </span>
               <span v-else-if="op.rows.some((r) => r.is_returned)" class="mvlist__returned">
                 {{ t('item_movements.reversal_of', { id: reversalOf(op) }) }}
@@ -107,7 +120,12 @@
       </table>
 
       <div v-if="meta.last_page > 1" class="mvlist__pager">
-        <button type="button" class="mvlist__page" :disabled="meta.current_page <= 1" @click="load(meta.current_page - 1)">
+        <button
+          type="button"
+          class="mvlist__page"
+          :disabled="meta.current_page <= 1"
+          @click="load(meta.current_page - 1)"
+        >
           ←
         </button>
         <span class="mvlist__page-info">{{ meta.current_page }} / {{ meta.last_page }}</span>

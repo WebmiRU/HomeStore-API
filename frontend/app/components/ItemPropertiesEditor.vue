@@ -6,9 +6,17 @@
     </div>
 
     <div v-if="!readonly" class="input-group props-picker">
-      <select v-model="pendingId" class="field-select input-group__control" :disabled="!pickGroups.length">
+      <select
+        v-model="pendingId"
+        class="field-select input-group__control"
+        :disabled="!pickGroups.length"
+      >
         <option value="" disabled>
-          {{ pickGroups.length ? t('placeholders.pick_property') : t('placeholders.all_properties_added') }}
+          {{
+            pickGroups.length
+              ? t('placeholders.pick_property')
+              : t('placeholders.all_properties_added')
+          }}
         </option>
         <optgroup v-for="group in pickGroups" :key="group.key" :label="group.label">
           <option v-for="option in group.properties" :key="option.id" :value="option.id">
@@ -22,10 +30,12 @@
         :disabled="pendingId === ''"
         :title="t('item_properties.add_chosen')"
         @click="addProperty"
-      >{{ t('common.add') }}</button>
+        >{{ t('common.add') }}</button
+      >
     </div>
     <p v-if="!readonly" class="field-hint props-picker__hint">
-      {{ t('item_properties.default_set_hint') }}</p>
+      {{ t('item_properties.default_set_hint') }}</p
+    >
 
     <p v-if="!visible.length" class="props-editor__empty">
       {{ t('item_properties.empty') }}
@@ -45,11 +55,7 @@
         само: display: contents у обёртки значения убирает её из раскладки,
         и поле, единица и кнопки становятся прямо ячейками общей сетки.
       -->
-      <div
-        v-for="property in group.properties"
-        :key="property.id"
-        class="prop-row"
-      >
+      <div v-for="property in group.properties" :key="property.id" class="prop-row">
         <!--
           Крестик удаления свойства — справа от названия, а не справа от поля.
           Справа от поля он выглядел болтающимся: значение с «-» и «+» уже
@@ -73,9 +79,12 @@
               class="prop-row__remove"
               :title="t('item_properties.remove_from_item')"
               @click="removeProperty(property.id)"
-            >×</button>
+              >×</button
+            >
           </span>
-          <span v-if="isDefault(property.id)" class="prop-row__default">{{ t('item_properties.by_default') }}</span>
+          <span v-if="isDefault(property.id)" class="prop-row__default">{{
+            t('item_properties.by_default')
+          }}</span>
         </span>
 
         <!--
@@ -86,11 +95,11 @@
         -->
         <div class="prop-row__values prop-grid__values">
           <div
-              v-for="(slot, index) in valuesOf(property.id)"
-              :key="index"
-              class="input-group prop-value prop-grid__row"
-              :class="{ 'prop-grid__row--no-unit': !property.unit }"
-            >
+            v-for="(slot, index) in valuesOf(property.id)"
+            :key="index"
+            class="input-group prop-value prop-grid__row"
+            :class="{ 'prop-grid__row--no-unit': !property.unit }"
+          >
             <select
               v-if="property.type === 'dictionary'"
               class="field-select input-group__control"
@@ -99,7 +108,11 @@
               @change="onDictionaryChange(property.id, index, $event)"
             >
               <option value="">{{ t('placeholders.not_chosen') }}</option>
-              <option v-for="option in dictionaryOptions(property)" :key="option.id" :value="option.id">
+              <option
+                v-for="option in dictionaryOptions(property)"
+                :key="option.id"
+                :value="option.id"
+              >
                 {{ option.title }}
               </option>
             </select>
@@ -132,10 +145,9 @@
               и свойства с единицей, и без: строки без единицы оказывались
               короче строк с ней на ширину блока «мл».
             -->
-            <span
-              v-if="property.unit"
-              class="input-group-text"
-            >{{ property.unit.title_short }}</span>
+            <span v-if="property.unit" class="input-group-text">{{
+              property.unit.title_short
+            }}</span>
 
             <!--
               «-» в верхних строках занимает место сразу за двух: там, где в
@@ -156,9 +168,14 @@
               type="button"
               class="input-group__btn input-group__btn--minus input-group__btn--icon"
               :class="{ 'input-group__btn--wide': index !== valuesOf(property.id).length - 1 }"
-              :title="valuesOf(property.id).length === 1 ? t('item_properties.clear_value') : t('item_properties.remove_value')"
+              :title="
+                valuesOf(property.id).length === 1
+                  ? t('item_properties.clear_value')
+                  : t('item_properties.remove_value')
+              "
               @click="removeValue(property.id, index)"
-            >−</button>
+              >−</button
+            >
 
             <!--
               «+» — один на свойство, на последнем значении. В верхних строках
@@ -174,7 +191,8 @@
               class="input-group__btn input-group__btn--icon input-group__btn--add"
               :title="t('item_properties.add_more')"
               @click="addValue(property.id)"
-            >+</button>
+              >+</button
+            >
           </div>
         </div>
       </div>

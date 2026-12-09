@@ -16,7 +16,9 @@
         </thead>
         <tbody>
           <tr v-for="grant in grants" :key="grant.id">
-            <td v-if="!scopedWarehouse" :data-label="t('form.warehouse')">{{ grant.warehouse?.title ?? '—' }}</td>
+            <td v-if="!scopedWarehouse" :data-label="t('form.warehouse')">{{
+              grant.warehouse?.title ?? '—'
+            }}</td>
             <td :data-label="t('access_rights.user')">
               <div class="grant-user">{{ grant.user?.name ?? '—' }}</div>
               <div v-if="grant.user" class="grant-email">{{ grant.user.email }}</div>
@@ -24,10 +26,21 @@
             <td :data-label="t('access_rights.access')">
               <div class="grant-rights">
                 <label class="grant-check grant-check--readonly">
-                  <input type="checkbox" checked readonly @click.prevent @keydown.space.prevent @keydown.enter.prevent />
+                  <input
+                    type="checkbox"
+                    checked
+                    readonly
+                    @click.prevent
+                    @keydown.space.prevent
+                    @keydown.enter.prevent
+                  />
                   <span>{{ rightOptions[0].label }}</span>
                 </label>
-                <label class="grant-check" v-for="opt in rightOptions.slice(1)" :key="`${grant.id}-${opt.key}`">
+                <label
+                  class="grant-check"
+                  v-for="opt in rightOptions.slice(1)"
+                  :key="`${grant.id}-${opt.key}`"
+                >
                   <input
                     type="checkbox"
                     :checked="effectiveRightsFor(grant).includes(opt.key)"
@@ -40,7 +53,13 @@
             </td>
             <td :data-label="t('common.created')">{{ formatDate(grant.created_at) }}</td>
             <td class="actions">
-              <a href="#" class="action-link action-del" :title="t('common.delete')" :aria-label="t('common.delete')" @click.prevent="removeGrant(grant)">
+              <a
+                href="#"
+                class="action-link action-del"
+                :title="t('common.delete')"
+                :aria-label="t('common.delete')"
+                @click.prevent="removeGrant(grant)"
+              >
                 <img src="/img/icon/delete.svg" class="action-icon" alt="" />
               </a>
             </td>
@@ -51,7 +70,11 @@
       <div v-else class="state">{{ t('access_rights.no_grants') }}</div>
 
       <form class="grant-form" @submit.prevent="addGrant">
-        <div class="grant-form__title">{{ scopedWarehouse ? t('access_rights.grant_for', { title: scopedWarehouseTitle }) : t('access_rights.grant') }}</div>
+        <div class="grant-form__title">{{
+          scopedWarehouse
+            ? t('access_rights.grant_for', { title: scopedWarehouseTitle })
+            : t('access_rights.grant')
+        }}</div>
 
         <label v-if="!scopedWarehouse" class="field">
           <span class="field-label">{{ t('form.warehouse') }}</span>
@@ -65,7 +88,9 @@
           <span class="field-label">{{ t('access_rights.user') }}</span>
           <select v-model.number="form.user_id" class="field-select" required>
             <option :value="null" disabled>{{ t('access_rights.pick_user') }}</option>
-            <option v-for="u in grantableUsers" :key="u.id" :value="u.id">{{ u.name }} ({{ u.email }})</option>
+            <option v-for="u in grantableUsers" :key="u.id" :value="u.id"
+              >{{ u.name }} ({{ u.email }})</option
+            >
           </select>
         </label>
 
@@ -73,10 +98,21 @@
           <span class="field-label">{{ t('form.rights_tab') }}</span>
           <div class="grant-rights">
             <label class="grant-check grant-check--readonly">
-              <input type="checkbox" checked readonly @click.prevent @keydown.space.prevent @keydown.enter.prevent />
+              <input
+                type="checkbox"
+                checked
+                readonly
+                @click.prevent
+                @keydown.space.prevent
+                @keydown.enter.prevent
+              />
               <span>{{ rightOptions[0].label }}</span>
             </label>
-            <label class="grant-check" v-for="opt in rightOptions.slice(1)" :key="`form-${opt.key}-${effectiveFormRights().join(',')}`">
+            <label
+              class="grant-check"
+              v-for="opt in rightOptions.slice(1)"
+              :key="`form-${opt.key}-${effectiveFormRights().join(',')}`"
+            >
               <input
                 type="checkbox"
                 :checked="effectiveFormRights().includes(opt.key)"
@@ -88,7 +124,9 @@
           </div>
         </div>
 
-        <button type="submit" class="btn-add" :disabled="sending">{{ t('access_rights.grant_submit') }}</button>
+        <button type="submit" class="btn-add" :disabled="sending">{{
+          t('access_rights.grant_submit')
+        }}</button>
       </form>
     </template>
   </div>
@@ -136,11 +174,11 @@ const scopedWarehouse = computed(() => props.scopedWarehouse ?? null)
 const scopedWarehouseTitle = computed(() => scopedWarehouse.value?.title ?? '')
 
 const ownWarehouses = computed(() =>
-  warehouses.value.filter((w) => currentUserId.value !== null && w.user_id === currentUserId.value)
+  warehouses.value.filter((w) => currentUserId.value !== null && w.user_id === currentUserId.value),
 )
 
 const grantableUsers = computed(() =>
-  users.value.filter((u) => currentUserId.value === null || u.id !== currentUserId.value)
+  users.value.filter((u) => currentUserId.value === null || u.id !== currentUserId.value),
 )
 
 function effectiveRightsFor(grant: AccessGrantResponse): AccessRight[] {
@@ -229,7 +267,9 @@ async function toggleRight(grant: AccessGrantResponse, right: AccessRight) {
   savingRow.value = grant.id
   try {
     const updated = await $api.access.update(grant.id, { rights })
-    grants.value = grants.value.map((g) => (g.id === grant.id ? { ...g, rights: normalizeRights(updated.rights) } : g))
+    grants.value = grants.value.map((g) =>
+      g.id === grant.id ? { ...g, rights: normalizeRights(updated.rights) } : g,
+    )
     $notify.add(t('access_rights.updated'), { type: 'success', timer: 3 })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('access_rights.update_failed')), { type: 'error', timer: 10 })
@@ -239,7 +279,8 @@ async function toggleRight(grant: AccessGrantResponse, right: AccessRight) {
 }
 
 async function removeGrant(grant: AccessGrantResponse) {
-  if (!confirm(t('access_rights.revoke_confirm', { name: grant.user?.name ?? '#' + grant.id }))) return
+  if (!confirm(t('access_rights.revoke_confirm', { name: grant.user?.name ?? '#' + grant.id })))
+    return
   savingRow.value = grant.id
   try {
     await $api.access.delete(grant.id)

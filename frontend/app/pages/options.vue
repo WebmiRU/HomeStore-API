@@ -244,14 +244,16 @@ const tabs = computed(() => [
   { key: 'mode', label: t('options_page.tab_mode') },
   { key: 'interface', label: t('options_page.tab_interface') },
   { key: 'language', label: t('options_page.tab_language') },
-  ...(systemAllowed.value ? [
-    { key: 'user-mode', label: t('system.mode') },
-    { key: 'server', label: t('system.server') },
-    { key: 'database', label: t('system.database') },
-    { key: 's3', label: t('system.s3') },
-    { key: 'images', label: t('system.images') },
-    { key: 'backup', label: t('nav.backups') },
-  ] : []),
+  ...(systemAllowed.value
+    ? [
+        { key: 'user-mode', label: t('system.mode') },
+        { key: 'server', label: t('system.server') },
+        { key: 'database', label: t('system.database') },
+        { key: 's3', label: t('system.s3') },
+        { key: 'images', label: t('system.images') },
+        { key: 'backup', label: t('nav.backups') },
+      ]
+    : []),
 ])
 
 const activeTab = computed(() => {
@@ -305,7 +307,11 @@ const saving = ref(false)
  * такой же пункт меню, её можно и спрятать, и переставить. Отдельный список
  * «только ссылок» тут означал бы, что группами нельзя управлять вовсе.
  */
-const topKeys = computed(() => navTree.filter(entry => entry.key !== 'backups' || systemAllowed.value).map((entry) => entry.key))
+const topKeys = computed(() =>
+  navTree
+    .filter((entry) => entry.key !== 'backups' || systemAllowed.value)
+    .map((entry) => entry.key),
+)
 
 const shown = computed(() => new Set(navKeys().filter((key) => !hidden.value.has(key))))
 
@@ -321,9 +327,7 @@ const topEntries = computed(() =>
  * собой и «Сохранить» у человека без настроек было бы активно сразу.
  */
 function navKeys(): string[] {
-  return topKeys.value.concat(
-    navTree.filter(isNavGroup).flatMap((group) => groupKeys(group)),
-  )
+  return topKeys.value.concat(navTree.filter(isNavGroup).flatMap((group) => groupKeys(group)))
 }
 
 /**
@@ -447,7 +451,9 @@ watch([mode, accent], ([theme, value]) => {
 /** Ключи в том виде, в каком их видит человек с учётом сохранённого порядка. */
 const storedOrder = computed(() => [
   ...sortNavKeys(topKeys.value, options.value.menu_order),
-  ...navTree.filter(isNavGroup).flatMap((group) => sortNavKeys(groupKeys(group), options.value.menu_order)),
+  ...navTree
+    .filter(isNavGroup)
+    .flatMap((group) => sortNavKeys(groupKeys(group), options.value.menu_order)),
 ])
 
 const dirty = computed(

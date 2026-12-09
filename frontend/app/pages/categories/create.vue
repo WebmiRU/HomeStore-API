@@ -67,7 +67,8 @@ const tabs = computed(() => [
 const activeTab = computed(() => (route.query.tab === 'images' ? 'images' : 'main'))
 
 // Открывается как «добавить внутрь» из страницы категории: ?parent_id=3
-const preselectedParent = typeof route.query.parent_id === 'string' ? Number(route.query.parent_id) : null
+const preselectedParent =
+  typeof route.query.parent_id === 'string' ? Number(route.query.parent_id) : null
 
 const images = ref<ImageResponse[]>([])
 
@@ -102,7 +103,11 @@ async function load() {
 async function save() {
   saving.value = true
   try {
-    const created = await $api.category.create({ title: form.title, parent_id: form.parent_id, images: imagesPayload() })
+    const created = await $api.category.create({
+      title: form.title,
+      parent_id: form.parent_id,
+      images: imagesPayload(),
+    })
     $notify.add(t('form.created', { title: t('categories.one') }), { type: 'success' })
     router.push(`/categories/${created.id}`)
   } catch (err: any) {

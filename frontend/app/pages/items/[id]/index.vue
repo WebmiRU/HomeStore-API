@@ -13,29 +13,42 @@
       приходит с вкладки свойств, а вкладка основных параметров в этот момент
       не отрисована, и модалка внутри неё просто не появилась бы.
     -->
-    <ItemCorrectionDialog
-      :item="correctionOpen ? itemEntity : null"
-      @close="correctionOpen = false"
-      @applied="onCorrected"
-    />
+      <ItemCorrectionDialog
+        :item="correctionOpen ? itemEntity : null"
+        @close="correctionOpen = false"
+        @applied="onCorrected"
+      />
 
-    <ItemNormChangeDialog
-      v-if="normDialogOpen"
-      :rows="normChangeRows"
-      @cancel="normDialogOpen = false"
-      @apply="applyNormDecision"
-    />
+      <ItemNormChangeDialog
+        v-if="normDialogOpen"
+        :rows="normChangeRows"
+        @cancel="normDialogOpen = false"
+        @apply="applyNormDecision"
+      />
 
-    <form @submit.prevent="save()" class="edit-form">
+      <form @submit.prevent="save()" class="edit-form">
         <section v-if="activeTab === 'main'" class="tab-section">
           <label class="field">
             <span class="field-label">{{ t('form.title') }}</span>
-            <input v-model="form.title" type="text" class="field-input" maxlength="500" required :readonly="!canEdit" />
+            <input
+              v-model="form.title"
+              type="text"
+              class="field-input"
+              maxlength="500"
+              required
+              :readonly="!canEdit"
+            />
           </label>
 
           <label class="field">
             <span class="field-label">{{ t('form.title_print') }}</span>
-            <input v-model="form.title_print" type="text" class="field-input" maxlength="500" :readonly="!canEdit" />
+            <input
+              v-model="form.title_print"
+              type="text"
+              class="field-input"
+              maxlength="500"
+              :readonly="!canEdit"
+            />
           </label>
 
           <label class="field">
@@ -46,7 +59,7 @@
                 {{ deletedVendor.label }}
               </option>
               <option v-for="option in vendorOptions" :key="option.id" :value="option.id">
-              {{ option.title }}
+                {{ option.title }}
               </option>
             </select>
             <span class="field-hint">{{ t('items.vendor_hint') }}</span>
@@ -60,11 +73,10 @@
                 {{ deletedStore.label }}
               </option>
               <optgroup v-for="group in storeGroups" :key="group.label" :label="group.label">
-                <option
-                  v-for="opt in group.options"
-                  :key="opt.id"
-                  :value="opt.id"
-                >{{ opt.own ? '●' : '○' }} {{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option>
+                <option v-for="opt in group.options" :key="opt.id" :value="opt.id"
+                  >{{ opt.own ? '●' : '○' }} {{ '\u2014'.repeat(opt.depth)
+                  }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option
+                >
               </optgroup>
             </select>
             <span class="field-hint">{{ t('items.own_storage_hint') }}</span>
@@ -72,7 +84,12 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.category') }}</span>
-            <select v-model="form.category_id" class="field-select" :disabled="!canEdit" @change="onCategoryChange">
+            <select
+              v-model="form.category_id"
+              class="field-select"
+              :disabled="!canEdit"
+              @change="onCategoryChange"
+            >
               <option :value="null">{{ t('placeholders.none') }}</option>
               <option v-if="deletedCategory" :value="deletedCategory.id" disabled>
                 {{ deletedCategory.label }}
@@ -92,7 +109,13 @@
               :release-blocked="partialEnabled"
               :readonly="!canEdit"
             />
-            <button v-if="codesChanged && canEdit" type="button" class="btn-reset-code" @click="resetCodes">{{ t('common.reset') }}</button>
+            <button
+              v-if="codesChanged && canEdit"
+              type="button"
+              class="btn-reset-code"
+              @click="resetCodes"
+              >{{ t('common.reset') }}</button
+            >
           </div>
 
           <label class="field">
@@ -141,9 +164,6 @@
               {{ t('items.quantity_by_partial_hint') }}
             </span>
           </label>
-
-
-
         </section>
 
         <section v-if="activeTab === 'properties'" class="tab-section">
@@ -175,7 +195,12 @@
         </section>
 
         <section v-if="activeTab === 'images'" class="tab-section">
-          <ImagesTable v-model="images" entity="item" :entity-id="Number(id)" :readonly="!canEdit" />
+          <ImagesTable
+            v-model="images"
+            entity="item"
+            :entity-id="Number(id)"
+            :readonly="!canEdit"
+          />
         </section>
 
         <section v-if="activeTab === 'balance'" class="tab-section">
@@ -187,11 +212,17 @@
         </section>
 
         <section v-if="activeTab === 'stats'" class="tab-section">
-          <EntityAuditStats entity-type="item" :entity-id="Number(id)" :partial="itemEntity?.partial ?? []" />
+          <EntityAuditStats
+            entity-type="item"
+            :entity-id="Number(id)"
+            :partial="itemEntity?.partial ?? []"
+          />
         </section>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{ t('form.save') }}</button>
+          <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{
+            t('form.save')
+          }}</button>
           <NuxtLink
             v-if="canEdit"
             :to="{
@@ -212,7 +243,8 @@
               },
             }"
             class="btn-copy"
-          >{{ t('form.clone') }}</NuxtLink>
+            >{{ t('form.clone') }}</NuxtLink
+          >
           <NuxtLink to="/items" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
         </div>
       </form>
@@ -223,7 +255,11 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import type { ItemPayload } from '~/repository/modules/code'
-import type { ItemResponse, ItemPropertyInput, ItemPartialPropertyInput } from '~/repository/modules/item'
+import type {
+  ItemResponse,
+  ItemPropertyInput,
+  ItemPartialPropertyInput,
+} from '~/repository/modules/item'
 import type { ImageResponse } from '~/repository/modules/image'
 import type { StoreResponse } from '~/repository/modules/store'
 import type { CategoryResponse } from '~/repository/modules/category'
@@ -275,7 +311,9 @@ const vendors = ref<VendorResponse[]>([])
 const dictionaries = ref<DictionaryResponse[]>([])
 const allProperties = ref<PropertyResponse[]>([])
 
-const storeGroups = computed<StoreSelectGroup[]>(() => useStoreSelectOptions(stores.value, itemEntity.value?.payload?.store_id ?? null))
+const storeGroups = computed<StoreSelectGroup[]>(() =>
+  useStoreSelectOptions(stores.value, itemEntity.value?.payload?.store_id ?? null),
+)
 
 const categoryOptions = computed(() => categorySelectOptions(categories.value))
 
@@ -325,7 +363,16 @@ const correctionOpen = ref(false)
 
 /** Диалог смены нормы и решение, принятое по нему. */
 const normDialogOpen = ref(false)
-const normChangeRows = ref<{ property_id: number; title: string; from: number; to: number; current: number; unit: string | null }[]>([])
+const normChangeRows = ref<
+  {
+    property_id: number
+    title: string
+    from: number
+    to: number
+    current: number
+    unit: string | null
+  }[]
+>([])
 
 /**
  * После корректировки перечитываем предмет.
@@ -362,24 +409,21 @@ const originalReleaseCodeOnWriteoff = ref(false)
  * Сервер при сохранении считает так же — это число нужно, чтобы форма
  * показывала то, что будет записано, а не то, что было при открытии.
  */
-watch(
-  [codes, releaseCodeOnWriteoff],
-  () => {
-    if (!releaseCodeOnWriteoff.value) {
-      return
-    }
+watch([codes, releaseCodeOnWriteoff], () => {
+  if (!releaseCodeOnWriteoff.value) {
+    return
+  }
 
-    // Пустые строки кодом не считаются: строки в списке бывают, и последняя
-    // из них всегда пустая под следующий код.
-    //
-    // Ноль кодов — это ноль, а не пустое поле: пустое количество в интерфейсе
-    // значит «единичный экземпляр», то есть ровно одна штука, и предмет без
-    // кодов выглядел бы сразу непустым. Написать сюда надо именно 0.
-    const count = codes.value.filter((code) => code.trim() !== '').length
+  // Пустые строки кодом не считаются: строки в списке бывают, и последняя
+  // из них всегда пустая под следующий код.
+  //
+  // Ноль кодов — это ноль, а не пустое поле: пустое количество в интерфейсе
+  // значит «единичный экземпляр», то есть ровно одна штука, и предмет без
+  // кодов выглядел бы сразу непустым. Написать сюда надо именно 0.
+  const count = codes.value.filter((code) => code.trim() !== '').length
 
-    quantityInput.value = String(count)
-  },
-)
+  quantityInput.value = String(count)
+})
 
 const properties = ref<ItemPropertyInput[]>([])
 const categoryProperties = ref<PropertyResponse[]>([])
@@ -442,14 +486,17 @@ const propertiesKey = ref('')
  */
 const codesChanged = computed(
   () =>
-    normalizedCodes(codes.value) !== normalizedCodes(originalCodes.value)
-    || releaseCodeOnWriteoff.value !== originalReleaseCodeOnWriteoff.value,
+    normalizedCodes(codes.value) !== normalizedCodes(originalCodes.value) ||
+    releaseCodeOnWriteoff.value !== originalReleaseCodeOnWriteoff.value,
 )
 
 function normalizedCodes(list: string[]): string {
   // Разделитель нужен, чтобы «ab» + «c» и «a» + «bc» не сравнились как
   // равные: без него это один и тот же ключ от двух разных списков.
-  return list.map((c) => c.trim()).filter((c) => c !== '').join('|')
+  return list
+    .map((c) => c.trim())
+    .filter((c) => c !== '')
+    .join('|')
 }
 
 /** Коды, которые действительно поедут на сервер: без пустых строк. */
@@ -486,7 +533,10 @@ async function loadProperties(categoryId: number | null) {
     propertiesKey.value = String(categoryId)
   } catch (err: any) {
     categoryProperties.value = []
-    $notify.add(formatApiError(err, t('categories.properties_load_failed')), { type: 'error', timer: 10 })
+    $notify.add(formatApiError(err, t('categories.properties_load_failed')), {
+      type: 'error',
+      timer: 10,
+    })
   } finally {
     propertiesLoading.value = false
   }
@@ -558,7 +608,7 @@ async function load() {
  */
 async function save(
   $normDecisions: Record<number, 'recalculate' | 'keep' | 'custom'> = {},
-  $normActual?: { quantity: number; properties: Record<number, number> }
+  $normActual?: { quantity: number; properties: Record<number, number> },
 ) {
   saving.value = true
   try {
@@ -685,10 +735,10 @@ async function save(
  */
 function applyNormDecision(
   mode: 'recalculate' | 'keep' | 'custom',
-  actual: { quantity: number; properties: Record<number, number> } | null = null
+  actual: { quantity: number; properties: Record<number, number> } | null = null,
 ): void {
   const decisions = Object.fromEntries(
-    normChangeRows.value.map((row) => [row.property_id, mode])
+    normChangeRows.value.map((row) => [row.property_id, mode]),
   ) as Record<number, 'recalculate' | 'keep' | 'custom'>
 
   normDialogOpen.value = false
@@ -846,7 +896,6 @@ onMounted(load)
 .btn-reset-code:hover {
   background: color-mix(in srgb, var(--warn) 24%, var(--bg-elevated));
 }
-
 
 .form-actions {
   display: flex;

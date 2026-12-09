@@ -5,52 +5,61 @@
       <NuxtLink to="/properties/create" class="btn-add">{{ t('common.add') }}</NuxtLink>
     </div>
 
-      <IndexTable
-        :rows="properties"
-        :columns="columns"
-        :loading="loading"
-        :error="error"
-        :empty-text="t('properties.no_properties')"
-        :page="meta.current_page || 1"
-        :last-page="meta.last_page"
-        :open-to="(p) => `/properties/${p.id}`"
-        @page="goToPage"
-      >
-        <template #cell-group="{ row: p }">
-          <span v-if="p.group">{{ p.group.title }}<template v-if="p.group.deleted">{{ t('placeholders.deleted') }}</template></span>
-          <span v-else class="muted">—</span>
-        </template>
-        <template #cell-unit="{ row: p }">
-          <span v-if="p.unit">{{ p.unit.title_short }}<template v-if="p.unit.deleted">{{ t('placeholders.deleted') }}</template></span>
-          <span v-else class="muted">—</span>
-        </template>
-        <template #cell-dictionary="{ row: p }">
-          <span v-if="p.dictionary">{{ p.dictionary.title }}<template v-if="p.dictionary.deleted">{{ t('placeholders.deleted') }}</template></span>
-          <span v-else class="muted">—</span>
-        </template>
-        <template #cell-values_count="{ row: p }">
-          {{ p.values_count ?? 0 }}
-        </template>
-        <template #actions="{ row: p }">
-          <NuxtLink
-            :to="`/properties/${p.id}`"
-            class="action-link action-edit"
-            :title="t('common.edit')"
-            :aria-label="t('common.edit')"
-          >
-            <img src="/img/icon/edit.svg" class="action-icon" alt="" />
-          </NuxtLink>
-          <a
-            href="#"
-            class="action-link action-del"
-            :title="t('common.delete')"
-            :aria-label="t('common.delete')"
-            @click.prevent="deleteProperty(p)"
-          >
-            <img src="/img/icon/delete.svg" class="action-icon" alt="" />
-          </a>
-        </template>
-      </IndexTable>
+    <IndexTable
+      :rows="properties"
+      :columns="columns"
+      :loading="loading"
+      :error="error"
+      :empty-text="t('properties.no_properties')"
+      :page="meta.current_page || 1"
+      :last-page="meta.last_page"
+      :open-to="(p) => `/properties/${p.id}`"
+      @page="goToPage"
+    >
+      <template #cell-group="{ row: p }">
+        <span v-if="p.group"
+          >{{ p.group.title
+          }}<template v-if="p.group.deleted">{{ t('placeholders.deleted') }}</template></span
+        >
+        <span v-else class="muted">—</span>
+      </template>
+      <template #cell-unit="{ row: p }">
+        <span v-if="p.unit"
+          >{{ p.unit.title_short
+          }}<template v-if="p.unit.deleted">{{ t('placeholders.deleted') }}</template></span
+        >
+        <span v-else class="muted">—</span>
+      </template>
+      <template #cell-dictionary="{ row: p }">
+        <span v-if="p.dictionary"
+          >{{ p.dictionary.title
+          }}<template v-if="p.dictionary.deleted">{{ t('placeholders.deleted') }}</template></span
+        >
+        <span v-else class="muted">—</span>
+      </template>
+      <template #cell-values_count="{ row: p }">
+        {{ p.values_count ?? 0 }}
+      </template>
+      <template #actions="{ row: p }">
+        <NuxtLink
+          :to="`/properties/${p.id}`"
+          class="action-link action-edit"
+          :title="t('common.edit')"
+          :aria-label="t('common.edit')"
+        >
+          <img src="/img/icon/edit.svg" class="action-icon" alt="" />
+        </NuxtLink>
+        <a
+          href="#"
+          class="action-link action-del"
+          :title="t('common.delete')"
+          :aria-label="t('common.delete')"
+          @click.prevent="deleteProperty(p)"
+        >
+          <img src="/img/icon/delete.svg" class="action-icon" alt="" />
+        </a>
+      </template>
+    </IndexTable>
   </div>
 </template>
 
@@ -99,7 +108,14 @@ function goToPage(page: number) {
 async function deleteProperty(p: PropertyResponse) {
   // Значения свойства — это то, чем заполнены предметы: удаление стирает их
   // вместе с заполнениями, а проверить заранее, где оно заполнено, нельзя.
-  if (!confirm(t('properties.delete_confirm', { title: p.title }) + '\n\n' + t('properties.delete_confirm_tail'))) return
+  if (
+    !confirm(
+      t('properties.delete_confirm', { title: p.title }) +
+        '\n\n' +
+        t('properties.delete_confirm_tail'),
+    )
+  )
+    return
 
   try {
     await $api.property.delete(p.id)

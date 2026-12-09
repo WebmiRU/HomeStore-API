@@ -3,11 +3,7 @@
     <div class="page-header">
       <h3 class="page-title">{{ t('items.list') }}</h3>
       <div class="page-header-actions">
-        <MassLabelListButton
-          :item-ids="selectedIds"
-          :store-ids="[]"
-          @done="clearSelection"
-        />
+        <MassLabelListButton :item-ids="selectedIds" :store-ids="[]" @done="clearSelection" />
         <!--
           Фильтры свёрнуты, а кнопка живёт рядом с «Добавить».
           --
@@ -81,7 +77,8 @@
           href="#"
           class="filter-reset"
           @click.prevent="resetFilters"
-        >{{ t('common.reset') }}</a>
+          >{{ t('common.reset') }}</a
+        >
       </span>
     </div>
 
@@ -130,7 +127,9 @@
           >
             {{ item.vendor.title }}
           </NuxtLink>
-          <span v-else-if="item.vendor" class="muted">{{ item.vendor.title }} {{ t('placeholders.deleted') }}</span>
+          <span v-else-if="item.vendor" class="muted"
+            >{{ item.vendor.title }} {{ t('placeholders.deleted') }}</span
+          >
           <span v-else class="muted">—</span>
         </template>
         <template #cell-category="{ row: item }">
@@ -141,7 +140,9 @@
           >
             {{ item.category.title }}
           </NuxtLink>
-          <span v-else-if="item.category" class="muted">{{ item.category.title }} {{ t('placeholders.deleted') }}</span>
+          <span v-else-if="item.category" class="muted"
+            >{{ item.category.title }} {{ t('placeholders.deleted') }}</span
+          >
           <span v-else class="muted">—</span>
         </template>
         <template #cell-store="{ row: item }">
@@ -156,7 +157,9 @@
           >
             {{ item.store[0].title }}
           </NuxtLink>
-          <span v-else-if="item.store?.[0]" class="muted">{{ item.store[0].title }} {{ t('placeholders.deleted') }}</span>
+          <span v-else-if="item.store?.[0]" class="muted"
+            >{{ item.store[0].title }} {{ t('placeholders.deleted') }}</span
+          >
           <span v-else class="muted">—</span>
         </template>
         <!--
@@ -166,30 +169,50 @@
         -->
         <template #cell-quantity="{ row: item }">
           <template v-if="item.partial && item.partial.length">
-            <span class="qty-main">{{ item.payload.quantity ?? '—' }} {{ t('items.pieces_word') }}</span>
+            <span class="qty-main"
+              >{{ item.payload.quantity ?? '—' }} {{ t('items.pieces_word') }}</span
+            >
             <span
               class="qty-partial"
-              :title="item.partial
-                .map((p) => `${p.property_title}: ${formatAmount(p.total)} ${p.unit_full ?? p.unit_short ?? ''}`)
-                .join('; ')"
+              :title="
+                item.partial
+                  .map(
+                    (p) =>
+                      `${p.property_title}: ${formatAmount(p.total)} ${p.unit_full ?? p.unit_short ?? ''}`,
+                  )
+                  .join('; ')
+              "
             >
-              ({{ item.partial.map((p) => `${formatAmount(p.total)} ${p.unit_short ?? ''}`.trim()).join(', ') }})
+              ({{
+                item.partial
+                  .map((p) => `${formatAmount(p.total)} ${p.unit_short ?? ''}`.trim())
+                  .join(', ')
+              }})
             </span>
           </template>
           <template v-else>{{ item.payload.quantity ?? '—' }}</template>
         </template>
-        <template #cell-created_at="{ row: item }">{{ formatDate(item.payload.created_at) }}</template>
-        <template #cell-updated_at="{ row: item }">{{ formatDate(item.payload.updated_at) }}</template>
+        <template #cell-created_at="{ row: item }">{{
+          formatDate(item.payload.created_at)
+        }}</template>
+        <template #cell-updated_at="{ row: item }">{{
+          formatDate(item.payload.updated_at)
+        }}</template>
         <template #cell-owner="{ row: item }">
           <span
             v-if="item.payload.user"
             class="owner-name"
             :class="isOwner(item.payload.user) ? 'owner--me' : 'owner--other'"
-          >{{ item.payload.user.name }}</span>
+            >{{ item.payload.user.name }}</span
+          >
           <span v-else>—</span>
         </template>
         <template #actions="{ row: item }">
-          <LabelListToggler :item-id="item.payload.id" :in-any-list="itemsInLists.has(item.payload.id)" @changed="onTogglerChanged" />
+          <LabelListToggler
+            :item-id="item.payload.id"
+            :in-any-list="itemsInLists.has(item.payload.id)"
+            @changed="onTogglerChanged"
+          />
           <NuxtLink
             v-if="canEdit(item)"
             :to="`/items/${item.payload.id}`"
@@ -320,7 +343,9 @@ watch(
   { immediate: true },
 )
 
-const hasActiveFilters = computed(() => !!(categoryFilter.value || vendorFilter.value || storeFilter.value))
+const hasActiveFilters = computed(
+  () => !!(categoryFilter.value || vendorFilter.value || storeFilter.value),
+)
 
 /**
  * Куда ведёт клик по названию объекта: на его страницу или в фильтр списка.
@@ -331,7 +356,11 @@ const hasActiveFilters = computed(() => !!(categoryFilter.value || vendorFilter.
  * причине, что и прочие фильтры: его можно переслать ссылкой, а кнопка «назад»
  * возвращает к прошлому состоянию.
  */
-function objectLink(to: string, filterKey: 'vendor_id' | 'category_id' | 'store_id', id: number): string {
+function objectLink(
+  to: string,
+  filterKey: 'vendor_id' | 'category_id' | 'store_id',
+  id: number,
+): string {
   if (options.value.link_click !== 'filter') return to
 
   return `/items?${filterKey}=${id}`
@@ -339,8 +368,10 @@ function objectLink(to: string, filterKey: 'vendor_id' | 'category_id' | 'store_
 
 const selectedIds = computed(() => [...selected.value])
 const someSelected = computed(() => selected.value.size > 0)
-const allSelected = computed(() => items.value.length > 0 && items.value.every(i => selected.value.has(i.payload.id)))
-const showOwnerColumn = computed(() => items.value.some(i => i.payload.user && i.payload.user.id))
+const allSelected = computed(
+  () => items.value.length > 0 && items.value.every((i) => selected.value.has(i.payload.id)),
+)
+const showOwnerColumn = computed(() => items.value.some((i) => i.payload.user && i.payload.user.id))
 
 const columns = computed(() => [
   { key: 'id', label: 'ID' },
@@ -367,7 +398,7 @@ function toggleAll() {
   if (allSelected.value) {
     selected.value = new Set()
   } else {
-    selected.value = new Set(items.value.map(i => i.payload.id))
+    selected.value = new Set(items.value.map((i) => i.payload.id))
   }
 }
 
@@ -411,7 +442,12 @@ async function loadItems(page?: number) {
   loading.value = true
   error.value = null
   try {
-    const result = await $api.item.list(page, categoryFilter.value, vendorFilter.value, storeFilter.value)
+    const result = await $api.item.list(
+      page,
+      categoryFilter.value,
+      vendorFilter.value,
+      storeFilter.value,
+    )
     items.value = result.data
     meta.value = {
       current_page: result.meta.current_page,
@@ -468,11 +504,13 @@ function onStoreChange(event: Event) {
 
 /** Сброс снимает оба фильтра разом: сбросили категорию — остался производитель. */
 function resetFilters() {
-  router.push({ query: { ...route.query, page: undefined, category_id: undefined, vendor_id: undefined } })
+  router.push({
+    query: { ...route.query, page: undefined, category_id: undefined, vendor_id: undefined },
+  })
 }
 
 async function deleteItem(id: number) {
-  const item = items.value.find(i => i.payload.id === id)
+  const item = items.value.find((i) => i.payload.id === id)
   if (item && !canDelete(item)) return
   if (!confirm(t('items.delete_confirm'))) return
   try {
@@ -747,7 +785,6 @@ watch(
   filter: grayscale(1);
   opacity: 0.55;
 }
-
 
 @media (max-width: 768px) {
   .page-header {

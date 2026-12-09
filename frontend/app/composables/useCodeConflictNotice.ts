@@ -51,7 +51,10 @@ export function useCodeConflictNotice() {
           label: item.title,
           to: `/items/${item.id}`,
         })),
-        more: items.length > MAX_LINKS ? t('codes_plural.more', { count: items.length - MAX_LINKS }) : '',
+        more:
+          items.length > MAX_LINKS
+            ? t('codes_plural.more', { count: items.length - MAX_LINKS })
+            : '',
       },
     )
   }

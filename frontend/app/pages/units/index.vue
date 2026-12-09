@@ -93,7 +93,10 @@ async function deleteUnit(u: UnitResponse) {
   // Единицу измерения могут держать свойства, поэтому предупреждаем: у
   // них пропадёт обозначение, а проверить это заранее нельзя — счётчика
   // использования сервер не отдаёт.
-  if (!confirm(t('properties.unit_delete_confirm', { title: `${u.title_short} — ${u.title_full}` }))) return
+  if (
+    !confirm(t('properties.unit_delete_confirm', { title: `${u.title_short} — ${u.title_full}` }))
+  )
+    return
 
   try {
     await $api.unit.delete(u.id)

@@ -9,83 +9,90 @@ import type { TranslationKey } from './ru'
  */
 export const en: Record<TranslationKey, string> = {
   system: {
-    "local_restored": "Data restored.",
-    "mode": "Mode",
-    "single_user_mode": "Single-user mode",
-    "single_user_hint": "No login is required. All operations run as the local user. Access is limited to this computer.",
-    "multi_user_hint": "Each user signs in with their own account. Data and permissions are preserved.",
-    "set_password_hint": "Before switching, set a password and optionally change your email in your profile:",
-    "mode_restart": "The mode takes effect after restarting HomeStore.",
-    "server": "Web server",
-    "database": "Database",
-    "s3": "S3 storage",
-    "images": "Image storage",
-    "port": "Web server port",
-    "console_colors": "Colored console output",
-    "listen": "Listen address",
-    "driver": "Database type",
-    "sqlite_path": "SQLite file path",
-    "sqlite_hint": "Relative paths are resolved beside config.json. A missing database is initialized at startup.",
-    "pg_host": "Host",
-    "pg_port": "PostgreSQL port",
-    "pg_database": "Database name",
-    "pg_user": "User",
-    "pg_password": "Password",
-    "ssl_mode": "SSL mode",
-    "secret_hint": "Leave empty to retain the existing secret for the same destination.",
-    "add_s3": "Add S3 storage",
-    "name": "Name",
-    "endpoint": "Endpoint (URL)",
-    "region": "Region",
-    "bucket": "Bucket",
-    "access_key": "Access Key ID",
-    "secret_key": "Secret Access Key",
-    "path_style": "Path-style addressing",
-    "remove": "Remove",
-    "storage_type": "Storage type",
-    "local": "Local",
-    "path": "Directory path",
-    "s3_profile": "S3 storage",
-    "choose_s3": "Choose storage",
-    "backup_defaults": "Default backup contents",
-    "include_images": "Include images",
-    "include_config": "Include application configuration",
-    "include_db_credentials": "Include database connection settings",
-    "include_s3_credentials": "Include S3 credentials",
-    "secrets_warning": "Keep backups containing data and secrets secure.",
-    "restart": "Database, port and image storage changes require restarting HomeStore.",
-    "restart_required": "Settings saved. Restart HomeStore.",
-    "image_hint": "Transfer existing originals when changing storage. Old files are not deleted automatically.",
-    "db_hint": "Switching databases does not migrate data automatically. PostgreSQL needs a compatible schema.",
-    "active_driver": "Active database",
-    "save": "Save application settings",
-    "saved": "Application settings saved",
-    "loading": "Loading…",
-    "error": "Error",
-    "denied": "System settings require administrator access and config.json.",
-    "create": "Create backup",
-    "archive_list": "Saved backups",
-    "download": "Download",
-    "refresh": "Refresh list",
-    "restore": "Restore from ZIP",
-    "restore_config": "Restore configuration too (keep active database and image location)",
-    "restore_warning": "Restore replaces all data and ends the session. Back up current data first.",
-    "confirm_restore": "Replace all current database data with the archive?",
-    "restored": "Data restored. Sign in again.",
-    "config_not_saved": "Data restored but configuration could not be saved. Check config.json.",
-    "no_backups": "No backups yet.",
-    "busy": "Working…",
-    "backup_created": "Backup created",
-    "file": "ZIP file",
-    "configured_destination": "Backup storage",
-    "open_settings": "Backup settings",
-    "restore_button": "Upload and restore",
-    "confirm_checked": "I confirm data replacement",
-    "config_restore_hint": "If S3 secrets are omitted, configure them locally first. Active database and image storage remain unchanged.",
-    "no_s3": "Add storage on the S3 tab first."
+    local_restored: 'Data restored.',
+    mode: 'Mode',
+    single_user_mode: 'Single-user mode',
+    single_user_hint:
+      'No login is required. All operations run as the local user. Access is limited to this computer.',
+    multi_user_hint:
+      'Each user signs in with their own account. Data and permissions are preserved.',
+    set_password_hint:
+      'Before switching, set a password and optionally change your email in your profile:',
+    mode_restart: 'The mode takes effect after restarting HomeStore.',
+    server: 'Web server',
+    database: 'Database',
+    s3: 'S3 storage',
+    images: 'Image storage',
+    port: 'Web server port',
+    console_colors: 'Colored console output',
+    listen: 'Listen address',
+    driver: 'Database type',
+    sqlite_path: 'SQLite file path',
+    sqlite_hint:
+      'Relative paths are resolved beside config.json. A missing database is initialized at startup.',
+    pg_host: 'Host',
+    pg_port: 'PostgreSQL port',
+    pg_database: 'Database name',
+    pg_user: 'User',
+    pg_password: 'Password',
+    ssl_mode: 'SSL mode',
+    secret_hint: 'Leave empty to retain the existing secret for the same destination.',
+    add_s3: 'Add S3 storage',
+    name: 'Name',
+    endpoint: 'Endpoint (URL)',
+    region: 'Region',
+    bucket: 'Bucket',
+    access_key: 'Access Key ID',
+    secret_key: 'Secret Access Key',
+    path_style: 'Path-style addressing',
+    remove: 'Remove',
+    storage_type: 'Storage type',
+    local: 'Local',
+    path: 'Directory path',
+    s3_profile: 'S3 storage',
+    choose_s3: 'Choose storage',
+    backup_defaults: 'Default backup contents',
+    include_images: 'Include images',
+    include_config: 'Include application configuration',
+    include_db_credentials: 'Include database connection settings',
+    include_s3_credentials: 'Include S3 credentials',
+    secrets_warning: 'Keep backups containing data and secrets secure.',
+    restart: 'Database, port and image storage changes require restarting HomeStore.',
+    restart_required: 'Settings saved. Restart HomeStore.',
+    image_hint:
+      'Transfer existing originals when changing storage. Old files are not deleted automatically.',
+    db_hint:
+      'Switching databases does not migrate data automatically. PostgreSQL needs a compatible schema.',
+    active_driver: 'Active database',
+    save: 'Save application settings',
+    saved: 'Application settings saved',
+    loading: 'Loading…',
+    error: 'Error',
+    denied: 'System settings require administrator access and config.json.',
+    create: 'Create backup',
+    archive_list: 'Saved backups',
+    download: 'Download',
+    refresh: 'Refresh list',
+    restore: 'Restore from ZIP',
+    restore_config: 'Restore configuration too (keep active database and image location)',
+    restore_warning: 'Restore replaces all data and ends the session. Back up current data first.',
+    confirm_restore: 'Replace all current database data with the archive?',
+    restored: 'Data restored. Sign in again.',
+    config_not_saved: 'Data restored but configuration could not be saved. Check config.json.',
+    no_backups: 'No backups yet.',
+    busy: 'Working…',
+    backup_created: 'Backup created',
+    file: 'ZIP file',
+    configured_destination: 'Backup storage',
+    open_settings: 'Backup settings',
+    restore_button: 'Upload and restore',
+    confirm_checked: 'I confirm data replacement',
+    config_restore_hint:
+      'If S3 secrets are omitted, configure them locally first. Active database and image storage remain unchanged.',
+    no_s3: 'Add storage on the S3 tab first.',
   },
   nav: {
-    backups: "Backups",
+    backups: 'Backups',
     home: 'Home',
     items: 'Items',
     catalog: 'Catalog',
@@ -113,7 +120,6 @@ export const en: Record<TranslationKey, string> = {
     options: 'Settings',
   },
 
-
   list_common: {
     photo: 'Photo',
     logo: 'Logo',
@@ -125,7 +131,6 @@ export const en: Record<TranslationKey, string> = {
     delete_blocked: 'Cannot delete',
     deleted: 'Deleted',
   },
-
 
   form: {
     main: 'Main parameters',
@@ -257,7 +262,8 @@ export const en: Record<TranslationKey, string> = {
     code_hint: 'Scan the code or type it in',
     code_add: 'Add code',
     code_placeholder: 'Item code',
-    code_hint_text: 'A code is stuck on the thing itself, and the same code may belong to several items',
+    code_hint_text:
+      'A code is stuck on the thing itself, and the same code may belong to several items',
     delete_confirm: 'Delete the item?',
     delete_done: 'Item deleted',
     delete_failed: 'Could not delete the item',
@@ -277,31 +283,42 @@ export const en: Record<TranslationKey, string> = {
     category_hint: 'Sets the default set of properties on the “Properties” tab',
     quantity_placeholder: 'no quantity',
     release_code_on_writeoff: 'Write off by code',
-    release_code_on_writeoff_hint: 'The code belongs to one specific unit: writing it off releases that code, and it can be stuck on something else. Reversing the write-off brings the code back. Without this mark the codes stay in place: for an ordinary product, several labels do not mean several units.',
-    quantity_by_codes_hint: 'The quantity is counted from the codes: one code is one unit. To replenish such an item, stick a new code on it.',
-    codes_hint: 'An item can have several codes — one per label. The top one counts as the main: it is printed on the label by default and shown on the card. Put the cursor in the field and the scanner will insert the code right into it instead of taking you to the home page.',
+    release_code_on_writeoff_hint:
+      'The code belongs to one specific unit: writing it off releases that code, and it can be stuck on something else. Reversing the write-off brings the code back. Without this mark the codes stay in place: for an ordinary product, several labels do not mean several units.',
+    quantity_by_codes_hint:
+      'The quantity is counted from the codes: one code is one unit. To replenish such an item, stick a new code on it.',
+    codes_hint:
+      'An item can have several codes — one per label. The top one counts as the main: it is printed on the label by default and shown on the card. Put the cursor in the field and the scanner will insert the code right into it instead of taking you to the home page.',
     own_storage_hint: '● — your own storage, ○ — access by rights',
     partial_title: 'Write off in parts by properties',
-    partial_hint: 'A property becomes a stock rather than a description: “Volume 1000 ml” on a bottle means the bottle holds 1000 ml, and you can write off 200 without drinking it. Mark the numeric properties that get used up; the value of any other numeric property stays a description.',
-    partial_exclusive_hint: 'Writing off by code and writing off in parts do not go together: the unit is a code there and a property stock here. The enabled one turns the other off.',
-    release_blocked_by_partial: 'Remove the partial write-off settings by property first — the two modes cannot work together.',
-    partial_blocked_by_code: 'Uncheck “Write off by code” first — with it the count comes from codes, not from property balances.',
-    partial_no_properties: 'There is nothing to write off in parts: the item has no numeric properties. Fill them in on the “Properties” tab first.',
+    partial_hint:
+      'A property becomes a stock rather than a description: “Volume 1000 ml” on a bottle means the bottle holds 1000 ml, and you can write off 200 without drinking it. Mark the numeric properties that get used up; the value of any other numeric property stays a description.',
+    partial_exclusive_hint:
+      'Writing off by code and writing off in parts do not go together: the unit is a code there and a property stock here. The enabled one turns the other off.',
+    release_blocked_by_partial:
+      'Remove the partial write-off settings by property first — the two modes cannot work together.',
+    partial_blocked_by_code:
+      'Uncheck “Write off by code” first — with it the count comes from codes, not from property balances.',
+    partial_no_properties:
+      'There is nothing to write off in parts: the item has no numeric properties. Fill them in on the “Properties” tab first.',
     partial_step: 'Step',
     partial_step_hint: 'How much is offered for write-off per scan.',
     partial_full_reason: 'Running out means empty',
-    partial_full_reason_hint: 'When every marked property runs out, the item drops by one unit. Unmarked ones are used up too, but do not affect this.',
+    partial_full_reason_hint:
+      'When every marked property runs out, the item drops by one unit. Unmarked ones are used up too, but do not affect this.',
     partial_remaining: 'Left',
-    partial_remaining_hint: 'In total at the warehouse and, in brackets, how much is in the unit being used right now.',
+    partial_remaining_hint:
+      'In total at the warehouse and, in brackets, how much is in the unit being used right now.',
     partial_norm: 'Per unit',
     partial_reset: 'Reset the settings',
     partial_reset_done: 'Settings cleared: the item is written off by units again',
     partial_toggle_off: 'Write off in parts',
     partial_not_used: 'not used up',
-    quantity_by_partial_hint: 'The quantity of such an item changes on its own: it drops when a unit runs out. To change the number of units by hand, turn off the write-off in parts setting.',
-      one: 'Item',
+    quantity_by_partial_hint:
+      'The quantity of such an item changes on its own: it drops when a unit runs out. To change the number of units by hand, turn off the write-off in parts setting.',
+    one: 'Item',
     collision_of: 'code on {count}',
-},
+  },
 
   stores: {
     list: 'Storage list',
@@ -334,8 +351,8 @@ export const en: Record<TranslationKey, string> = {
     deleted: 'deleted',
     edit_title: 'Editing storage #{id}',
     create_title: 'Adding a storage',
-      one: 'Storage',
-},
+    one: 'Storage',
+  },
 
   warehouses: {
     list: 'Warehouse list',
@@ -352,11 +369,11 @@ export const en: Record<TranslationKey, string> = {
     contents_empty: 'Nothing stored in this warehouse yet',
     create_title: 'Adding a warehouse',
     edit_title: 'Editing warehouse #{id}',
-      one: 'Warehouse',
+    one: 'Warehouse',
     no_warehouses: 'No warehouses yet',
     delete_done: 'Warehouse deleted',
     delete_confirm: 'Delete the warehouse “{title}”?',
-},
+  },
 
   categories: {
     list: 'Category list',
@@ -386,12 +403,14 @@ export const en: Record<TranslationKey, string> = {
     properties_load_failed: 'Could not load the properties of the category',
     parent_hint: 'Without a parent the category sits at the root of the tree',
     no_self_hint: 'Neither the category itself nor the ones nested in it can get here',
-    properties_hint: 'The set is counted by the server from the values already filled in and includes the items of nested categories. A property shows up here on its own as soon as at least one item has it filled in.',
+    properties_hint:
+      'The set is counted by the server from the values already filled in and includes the items of nested categories. A property shows up here on its own as soon as at least one item has it filled in.',
     no_properties: 'This category has no filled-in properties yet',
-    counter_hint: 'The counter shows the items of the category itself. Deleting takes away the whole branch of nested categories, while the items stay — they simply lose the category.',
+    counter_hint:
+      'The counter shows the items of the category itself. Deleting takes away the whole branch of nested categories, while the items stay — they simply lose the category.',
     with_nested: 'Together with the nested categories.',
-      one: 'Category',
-},
+    one: 'Category',
+  },
 
   vendors: {
     items_of_vendor: 'Items of the vendor',
@@ -421,9 +440,9 @@ export const en: Record<TranslationKey, string> = {
     description_placeholder: 'Country, year founded, what they specialise in — if you like',
     description_hint: 'Optional. The logo is uploaded later, on the card page',
     title_unique_hint: 'The title is unique within your catalogue',
-      one: 'Manufacturer',
+    one: 'Manufacturer',
     stats_tab: 'Statistics',
-},
+  },
 
   properties: {
     list: 'Property list',
@@ -493,7 +512,8 @@ export const en: Record<TranslationKey, string> = {
     value_deleted: 'Value deleted',
     value_delete_failed: 'Could not delete the value',
     group_hint_short: 'A group only helps to keep similar properties together',
-    type_hint: 'The type decides what the field looks like when items are filled in. You can change it even for a property with values: they are stored as entered and read according to the new type. A value that does not fit the new type shows up empty, and it comes back if you switch the type back.',
+    type_hint:
+      'The type decides what the field looks like when items are filled in. You can change it even for a property with values: they are stored as entered and read according to the new type. A value that does not fit the new type shows up empty, and it comes back if you switch the type back.',
     card_load_failed: 'Could not load the property',
     choose_dictionary: 'Choose a dictionary for a property of the “from dictionary” type',
     unit_full_hint: 'Full name: millimetre, kilogram, piece',
@@ -502,32 +522,36 @@ export const en: Record<TranslationKey, string> = {
     form_load_failed: 'Could not load the dictionaries of the form',
     rename_hint: 'Renaming does not affect the properties of the group',
     group_card_load_failed: 'Could not load the property group',
-  unit_titles: {
-    create_title: 'Adding a unit of measure',
-    edit_title: 'Editing unit of measure #{id}',
-  },
-  dictionary_titles: {
-    create_title: 'Adding a dictionary',
-    edit_title: 'Editing dictionary #{id}',
-  },
-  group_titles: {
-    create_title: 'Adding a property group',
-    edit_title: 'Editing property group #{id}',
-  },
+    unit_titles: {
+      create_title: 'Adding a unit of measure',
+      edit_title: 'Editing unit of measure #{id}',
+    },
+    dictionary_titles: {
+      create_title: 'Adding a dictionary',
+      edit_title: 'Editing dictionary #{id}',
+    },
+    group_titles: {
+      create_title: 'Adding a property group',
+      edit_title: 'Editing property group #{id}',
+    },
     values_short: 'vals',
     no_values: 'The dictionary has no values yet — there is nothing to pick from it in properties',
-    value_delete_hint: 'A value cannot be deleted once it is chosen in some item: the server will return an error. Fill those items in with something else first.',
+    value_delete_hint:
+      'A value cannot be deleted once it is chosen in some item: the server will return an error. Fill those items in with something else first.',
     open_values: '{title}: open the values',
     title_hint: 'How the property will be labelled on the item card',
-    type_hint_create: 'The type decides what the field looks like. You can change it later, even when the property already has values: they are stored as entered and read according to the new type.',
-    dictionary_hint_create: 'The values of the property will be picked from this dictionary — create it beforehand if it does not exist yet',
-    unit_unique_hint: 'The short name is unique: you can change it, but you cannot take someone else’s',
+    type_hint_create:
+      'The type decides what the field looks like. You can change it later, even when the property already has values: they are stored as entered and read according to the new type.',
+    dictionary_hint_create:
+      'The values of the property will be picked from this dictionary — create it beforehand if it does not exist yet',
+    unit_unique_hint:
+      'The short name is unique: you can change it, but you cannot take someone else’s',
     title_unique_hint: 'The title is unique: you can change it, but you cannot take someone else’s',
-      one: 'Property',
+    one: 'Property',
     group_one: 'Property group',
     dictionary_one: 'Dictionary',
     stats_tab: 'Statistics',
-},
+  },
 
   property_types: {
     text: 'Text',
@@ -633,10 +657,12 @@ export const en: Record<TranslationKey, string> = {
     to_cleanup: 'To the code cleanup',
     pager: 'Page {page} of {last} · {total} codes in total',
     total_entries: 'Entries in total: {count}',
-    chart_x_hint: 'The X axis is the date, the Y axis is the number of events. The segment colour is the action (replenishment, write-off, change and so on); the bar height is the total activity, the white line is the total for the day/hour.',
-    chart_entities_hint: 'The same events by the type of the object touched: items, storages, warehouses, labels and so on.',
-      details: 'Details',
-},
+    chart_x_hint:
+      'The X axis is the date, the Y axis is the number of events. The segment colour is the action (replenishment, write-off, change and so on); the bar height is the total activity, the white line is the total for the day/hour.',
+    chart_entities_hint:
+      'The same events by the type of the object touched: items, storages, warehouses, labels and so on.',
+    details: 'Details',
+  },
 
   trash: {
     title: 'Trash',
@@ -678,8 +704,10 @@ export const en: Record<TranslationKey, string> = {
     orphans_delete: 'Delete {count}',
     preview_ready: 'Preview ready: {count}',
     deleted_count: 'Deleted {count}',
-    conflicts_intro: 'This page collects the codes that are on more than one item. It happens on purpose: one barcode for several identical things is perfectly normal.',
-    conflicts_tip: 'When such a code is scanned, the app will ask you to choose an item. If the codes matched by accident, keep the right item and remove the extra code on its card page. Writing off and replenishing are safe: the app will ask which item the piece belongs to.',
+    conflicts_intro:
+      'This page collects the codes that are on more than one item. It happens on purpose: one barcode for several identical things is perfectly normal.',
+    conflicts_tip:
+      'When such a code is scanned, the app will ask you to choose an item. If the codes matched by accident, keep the right item and remove the extra code on its card page. Writing off and replenishing are safe: the app will ask which item the piece belongs to.',
     conflicts_empty: 'No collisions — every code belongs to a single item.',
     to_labels: 'To the labels',
     orphans_none: 'No orphaned codes — no cleanup needed.',
@@ -688,21 +716,26 @@ export const en: Record<TranslationKey, string> = {
     will_delete: 'Will be deleted: {count}',
     confirm_delete: 'Yes, delete {count}',
     summary_failed: 'Could not load the summary',
-    pdf_partial: 'The PDF holds only the first {rendered} of {total} — check the numbers, not the pages',
+    pdf_partial:
+      'The PDF holds only the first {rendered} of {total} — check the numbers, not the pages',
     preview_failed: 'Could not build the preview',
     delete_failed: 'Could not delete the codes',
-    orphans_about: 'These are codes printed as part of a set of unnamed labels whose set was later deleted. A set is deleted without its codes on purpose: the labels are already stuck on.',
-    orphans_stale_hint: 'Refreshing the page picks the codes that have been lying around the longest: they could have been used long ago, but were not.',
-    orphans_warning: 'The labels do not go anywhere. But they stop being different from any code that was never issued: on scanning, the app will answer “code not found” until you create an item or a storage with that code again.',
+    orphans_about:
+      'These are codes printed as part of a set of unnamed labels whose set was later deleted. A set is deleted without its codes on purpose: the labels are already stuck on.',
+    orphans_stale_hint:
+      'Refreshing the page picks the codes that have been lying around the longest: they could have been used long ago, but were not.',
+    orphans_warning:
+      'The labels do not go anywhere. But they stop being different from any code that was never issued: on scanning, the app will answer “code not found” until you create an item or a storage with that code again.',
     cannot_undo: 'This cannot be undone.',
-    orphans_explain_full: 'free codes of active sets — they are working codes and are still needed: the labels waiting for a link must not be touched.',
+    orphans_explain_full:
+      'free codes of active sets — they are working codes and are still needed: the labels waiting for a link must not be touched.',
 
     to_cleanup: 'To the code cleanup',
-      what_to_do: 'What to do with it.',
+    what_to_do: 'What to do with it.',
     items_with_code: 'Items with this code',
     pager: 'Page {page} of {last} · {total} codes in total',
     code_word: 'code',
-},
+  },
 
   words: {
     item_nom: { one: '{count} item', few: '{count} items', many: '{count} items' },
@@ -745,7 +778,8 @@ export const en: Record<TranslationKey, string> = {
     download_failed: 'Could not download the file',
     delete_done: 'Label set deleted',
     delete_confirm: 'Delete the label set “{title}”?',
-    delete_confirm_codes: 'Delete the label set “{title}”?\n\nNothing happens to the {count} unnamed codes of the set — the labels stay working. You can remove them later in the code cleanup section.',
+    delete_confirm_codes:
+      'Delete the label set “{title}”?\n\nNothing happens to the {count} unnamed codes of the set — the labels stay working. You can remove them later in the code cleanup section.',
     template_label: 'Label template',
     one: 'Label set',
     load_failed: 'Could not load the label sets',
@@ -759,7 +793,8 @@ export const en: Record<TranslationKey, string> = {
     item_removed: 'Item removed from the set',
     store_removed: 'Storage removed from the set',
     add_to_labels: 'Add to labels ({count})',
-    codes_hint: 'By default the label carries the main code — the top one on the item card. The tick is needed when several labels are stuck on a thing and all of them have to be printed.',
+    codes_hint:
+      'By default the label carries the main code — the top one on the item card. The tick is needed when several labels are stuck on a thing and all of them have to be printed.',
     preset_without_text: 'without text',
   },
 
@@ -950,7 +985,8 @@ export const en: Record<TranslationKey, string> = {
     link_click_title: 'Clicking a link to an object',
     link_click_navigate: 'Go to its page',
     link_click_filter: 'Filter the list',
-    link_click_hint: 'A store, category or vendor name in the item list: either open the object\u2019s page, or stay in the list and add the object to the filter.',
+    link_click_hint:
+      'A store, category or vendor name in the item list: either open the object\u2019s page, or stay in the list and add the object to the filter.',
     remember_mode: 'Remember the chosen mode',
     remember_mode_hint:
       'When on, the home page opens in the same mode after a reload and on another device. When off, it always starts with search, and switching works only until the page is reloaded.',
@@ -1073,7 +1109,8 @@ export const en: Record<TranslationKey, string> = {
     reverse_hint_replenish: 'For example: returned to the warehouse, intake no. 4',
     reverse_hint_writeoff: 'For example: taken in by mistake, the goods belong to someone else',
     reverse_effect_replenish: 'The return will put the goods back to the warehouse.',
-    reverse_effect_writeoff: 'The return will take the goods off the warehouse — a mistaken intake is played back.',
+    reverse_effect_writeoff:
+      'The return will take the goods off the warehouse — a mistaken intake is played back.',
     operations_word: 'operations',
     state_plain: 'Not reversed',
     state_reversed: 'Reversed',
@@ -1096,14 +1133,18 @@ export const en: Record<TranslationKey, string> = {
     lead: 'The norm is what one unit holds. Changing it changes either the number of units or the balance itself. Only you know which you meant.',
     now: 'now',
     recalculate: 'Keep the volume',
-    recalculate_hint: 'The total stays as it is, and the number of units is recalculated for the new norm.',
+    recalculate_hint:
+      'The total stays as it is, and the number of units is recalculated for the new norm.',
     keep: 'Keep the number of units',
-    keep_hint: 'The number of units stays as it is, and the balance is recalculated for the new norm.',
+    keep_hint:
+      'The number of units stays as it is, and the balance is recalculated for the new norm.',
     will_be: 'Will be',
     pieces: 'pcs',
-    does_not_fit: 'the balance does not fit into these units — the stock would have to be increased',
+    does_not_fit:
+      'the balance does not fit into these units — the stock would have to be increased',
     custom: 'Enter my own figures',
-    custom_hint: 'If the norm is wrong altogether: how many units and how much in total. The norm is calculated from it.',
+    custom_hint:
+      'If the norm is wrong altogether: how many units and how much in total. The norm is calculated from it.',
     actual_quantity: 'Units on hand',
     actual_total: 'total',
     fits: 'fits',
@@ -1156,7 +1197,8 @@ export const en: Record<TranslationKey, string> = {
     remove_value: 'Remove the value',
     add_more: 'Add another value',
     default_set_empty: 'The default set for the category is empty',
-    default_set_hint: 'The default set of properties is counted by the values already filled in this category. Any other property can be added from here — the default set does not limit it.',
+    default_set_hint:
+      'The default set of properties is counted by the values already filled in this category. Any other property can be added from here — the default set does not limit it.',
     empty: 'There are no properties yet. Choose one in the list above and fill in the value.',
     by_default: 'by default',
     yes_value: 'yes',
@@ -1199,7 +1241,8 @@ export const en: Record<TranslationKey, string> = {
     created: 'Labels created: {count}',
     download_failed: 'Could not download the file',
     create_failed: 'Could not create the set',
-    template_hint: 'The template decides how many codes land in the set. The codes belong to nothing: after scanning a label you can create an item or a storage right away.',
+    template_hint:
+      'The template decides how many codes land in the set. The codes belong to nothing: after scanning a label you can create an item or a storage right away.',
     no_templates: 'Create a label template first',
   },
 
@@ -1208,11 +1251,9 @@ export const en: Record<TranslationKey, string> = {
     total: 'Total',
     other: 'Other',
     no_category: 'No category',
-      changed: 'changed: {fields}',
+    changed: 'changed: {fields}',
     labels_count: 'labels: {count}',
-},
-
-
+  },
 
   audit_actions: {
     'item.created': 'Item created',
@@ -1279,8 +1320,8 @@ export const en: Record<TranslationKey, string> = {
     'dictionary_value.restored': 'Dictionary value restored',
     'unit.restored': 'Unit restored',
     'vendor.restored': 'Manufacturer restored',
-      'option.updated': 'Settings changed',
-},
+    'option.updated': 'Settings changed',
+  },
 
   audit_entities: {
     item: 'Items',

@@ -9,7 +9,8 @@
         :to="link.to"
         class="notification__link"
         @click="close"
-      >{{ link.label }}</NuxtLink>
+        >{{ link.label }}</NuxtLink
+      >
       <span v-if="more" class="notification__more">{{ more }}</span>
       <div v-if="timer" class="progress" :style="{ animationDuration: timer + 's' }"></div>
     </div>

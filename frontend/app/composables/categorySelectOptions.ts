@@ -125,7 +125,11 @@ export function categoryParentOptions(
   while (grew) {
     grew = false
     for (const category of categories) {
-      if (category.parent_id !== null && blocked.has(category.parent_id) && !blocked.has(category.id)) {
+      if (
+        category.parent_id !== null &&
+        blocked.has(category.parent_id) &&
+        !blocked.has(category.id)
+      ) {
         blocked.add(category.id)
         grew = true
       }

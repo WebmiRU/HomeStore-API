@@ -44,7 +44,9 @@ function crumbLink(crumb: ChainCrumb): string {
   color: var(--link);
   text-decoration: none;
   border-bottom: 1px dashed transparent;
-  transition: color 0.15s ease, border-bottom-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    border-bottom-color 0.15s ease;
   white-space: nowrap;
 }
 

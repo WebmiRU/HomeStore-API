@@ -32,7 +32,11 @@ class AccessModule extends FetchFactory<any> {
     return (result as any)?.data ?? result
   }
 
-  async create(data: { warehouse_id: number; user_id: number; rights: AccessRight[] }): Promise<AccessGrantResponse> {
+  async create(data: {
+    warehouse_id: number
+    user_id: number
+    rights: AccessRight[]
+  }): Promise<AccessGrantResponse> {
     const result = await this.call('POST', this.baseUrl, data)
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as AccessGrantResponse

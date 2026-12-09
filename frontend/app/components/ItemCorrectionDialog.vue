@@ -3,7 +3,9 @@
     <div class="modal">
       <div class="modal__head">
         <span class="modal__title">{{ t('correction.title') }}</span>
-        <button type="button" class="modal__close" :aria-label="t('common.close')" @click="close">×</button>
+        <button type="button" class="modal__close" :aria-label="t('common.close')" @click="close"
+          >×</button
+        >
       </div>
 
       <p class="modal__lead">
@@ -17,15 +19,17 @@
       -->
       <div v-if="!isPartial" class="modal__field">
         <span class="modal__label">
-          {{ t('correction.quantity') }} — {{ t('correction.now') }}: {{ item.payload.quantity ?? 1 }}
+          {{ t('correction.quantity') }} — {{ t('correction.now') }}:
+          {{ item.payload.quantity ?? 1 }}
         </span>
-        <input v-model.number="quantity" type="number" class="modal__input" min="0" step="1">
+        <input v-model.number="quantity" type="number" class="modal__input" min="0" step="1" />
       </div>
 
       <div v-else class="correction__list">
         <div v-for="row in partialRows" :key="row.property_id" class="modal__field">
           <span class="modal__label">
-            {{ row.property_title }} — {{ t('correction.now') }}: {{ formatAmount(row.total) }} {{ row.unit_short ?? '' }}
+            {{ row.property_title }} — {{ t('correction.now') }}: {{ formatAmount(row.total) }}
+            {{ row.unit_short ?? '' }}
           </span>
           <input
             v-model.number="actual[row.property_id]"
@@ -34,13 +38,19 @@
             min="0"
             step="any"
             :placeholder="t('correction.untouched')"
-          >
+          />
         </div>
       </div>
 
       <div class="modal__field">
         <span class="modal__label">{{ t('correction.reason') }}</span>
-        <input v-model="comment" type="text" class="modal__input" maxlength="1000" :placeholder="t('correction.reason_hint')">
+        <input
+          v-model="comment"
+          type="text"
+          class="modal__input"
+          maxlength="1000"
+          :placeholder="t('correction.reason_hint')"
+        />
       </div>
 
       <p v-if="error" class="modal__error">{{ error }}</p>
@@ -102,7 +112,7 @@ watch(
     quantity.value = value?.payload.quantity ?? null
     actual.value = {}
   },
-  { immediate: true }
+  { immediate: true },
 )
 
 function close() {
@@ -135,7 +145,10 @@ async function save() {
   error.value = null
 
   try {
-    const operation = await $api.operation.correct({ payload: [payload], comment: comment.value.trim() || null })
+    const operation = await $api.operation.correct({
+      payload: [payload],
+      comment: comment.value.trim() || null,
+    })
     $notify.add(t('correction.applied'), { type: 'success' })
     emit('applied', operation.id)
     emit('close')

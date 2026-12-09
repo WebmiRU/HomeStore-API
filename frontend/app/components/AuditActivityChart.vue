@@ -2,7 +2,12 @@
   <div class="chart-box" :style="{ minHeight: `${props.height + 40}px` }">
     <div v-if="!series.length" class="empty">{{ t('audit_chart.no_data') }}</div>
     <ClientOnly>
-      <div v-if="series.length" ref="chartEl" class="chart" :style="{ height: `${props.height}px` }"></div>
+      <div
+        v-if="series.length"
+        ref="chartEl"
+        class="chart"
+        :style="{ height: `${props.height}px` }"
+      ></div>
     </ClientOnly>
   </div>
 </template>
@@ -138,12 +143,17 @@ function buildOption(): any {
       borderColor: themeToken('--border'),
       padding: [8, 12],
       textStyle: { color: themeToken('--text-secondary'), fontSize: 12, lineHeight: 18 },
-      axisPointer: { type: 'line', lineStyle: { color: themeToken('--border-strong'), type: 'dashed' } },
+      axisPointer: {
+        type: 'line',
+        lineStyle: { color: themeToken('--border-strong'), type: 'dashed' },
+      },
       formatter: (params: any[]) => {
         if (!params || !params.length) return ''
         const rows = params
           .filter((p) => p.seriesName !== totalName.value)
-          .map((p) => `${p.marker} ${p.seriesName}: <b style="color:var(--text)">${p.value ?? 0}</b>`)
+          .map(
+            (p) => `${p.marker} ${p.seriesName}: <b style="color:var(--text)">${p.value ?? 0}</b>`,
+          )
           .join('<br/>')
         const total = params.reduce((s, p) => s + (Number(p.value) || 0), 0)
         return `<b style="color:var(--text)">${formatBucket(params[0].axisValue)}</b><br/>${rows}<div style="border-top:1px solid var(--border);margin:4px 0 2px;padding-top:3px">${t('audit_chart.total')}: <b style="color:var(--text)">${total}</b></div>`

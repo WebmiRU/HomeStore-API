@@ -75,10 +75,20 @@ export function useLocationChain() {
       if (!firstIsRoot && lastIsRoot) parents = [...parents].reverse()
     }
     for (const parent of parents) {
-      crumbs.push({ type: 'store', id: parent.id, title: parent.title, root: parent.parent_id == null })
+      crumbs.push({
+        type: 'store',
+        id: parent.id,
+        title: parent.title,
+        root: parent.parent_id == null,
+      })
     }
     if (includeSelf) {
-      crumbs.push({ type: 'store', id: store.id, title: store.title, root: store.parent_id == null })
+      crumbs.push({
+        type: 'store',
+        id: store.id,
+        title: store.title,
+        root: store.parent_id == null,
+      })
     }
     return crumbs
   }

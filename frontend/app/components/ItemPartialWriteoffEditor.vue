@@ -20,7 +20,7 @@
             :checked="row.enabled"
             :disabled="readonly || blocked"
             @change="toggleProperty(index, $event)"
-          >
+          />
           <span class="partial-editor__name">{{ row.title }}</span>
           <span v-if="!row.enabled" class="partial-editor__idle">
             {{ t('items.partial_not_used') }}
@@ -37,7 +37,7 @@
               min="0"
               step="any"
               :readonly="readonly"
-            >
+            />
           </label>
 
           <label class="partial-editor__reason">
@@ -47,7 +47,7 @@
               :checked="row.is_full_reason"
               :disabled="readonly || blocked"
               @change="toggleReason(index, $event)"
-            >
+            />
             <span>{{ t('items.partial_full_reason') }}</span>
           </label>
         </div>
@@ -117,29 +117,32 @@ type EditorRow = {
 
 const { t } = useI18n()
 
-const props = withDefaults(defineProps<{
-  /** Свойства, которые можно расходовать: числовые и уже заполненные. */
-  properties: PartialCandidate[]
-  /** Настройки с сервера: какие свойства уже расходуются. */
-  modelValue: ItemPartialPropertyInput[]
-  readonly?: boolean
-  /** Подсказка об остатках: сервер их присылает, а из значений не вывести. */
-  totals?: Record<number, { total: number; remaining: number; norm: number }>
-  /**
-   * У предмета включено списание по коду.
-   *
-   * Тогда количество считается по кодам, а расходовать остатки свойств нельзя:
-   * при обоих режимах количество уезжало бы двумя несовместимыми способами.
-   * Раньше настройки при этом сбрасывались молча, и человек узнавал об этом
-   * из уведомления, которое к тому моменту уже исчезало. Теперь галочки не
-   * нажимаются, а под ними стоит объяснение.
-   */
-  blocked?: boolean
-}>(), {
-  readonly: false,
-  totals: () => ({}),
-  blocked: false,
-})
+const props = withDefaults(
+  defineProps<{
+    /** Свойства, которые можно расходовать: числовые и уже заполненные. */
+    properties: PartialCandidate[]
+    /** Настройки с сервера: какие свойства уже расходуются. */
+    modelValue: ItemPartialPropertyInput[]
+    readonly?: boolean
+    /** Подсказка об остатках: сервер их присылает, а из значений не вывести. */
+    totals?: Record<number, { total: number; remaining: number; norm: number }>
+    /**
+     * У предмета включено списание по коду.
+     *
+     * Тогда количество считается по кодам, а расходовать остатки свойств нельзя:
+     * при обоих режимах количество уезжало бы двумя несовместимыми способами.
+     * Раньше настройки при этом сбрасывались молча, и человек узнавал об этом
+     * из уведомления, которое к тому моменту уже исчезало. Теперь галочки не
+     * нажимаются, а под ними стоит объяснение.
+     */
+    blocked?: boolean
+  }>(),
+  {
+    readonly: false,
+    totals: () => ({}),
+    blocked: false,
+  },
+)
 
 const emit = defineEmits<{
   'update:modelValue': [ItemPartialPropertyInput[]]
@@ -150,15 +153,17 @@ const emit = defineEmits<{
  * расходовать. Нормой служит само значение — списанное делят на него при
  * переходе между штуками.
  */
-const numericProperties = computed<PartialCandidate[]>(() => props.properties.filter((property) => {
-  const value = property.value
+const numericProperties = computed<PartialCandidate[]>(() =>
+  props.properties.filter((property) => {
+    const value = property.value
 
-  if (value === null || value.trim() === '') {
-    return false
-  }
+    if (value === null || value.trim() === '') {
+      return false
+    }
 
-  return property.type === 'int' || property.type === 'float'
-}))
+    return property.type === 'int' || property.type === 'float'
+  }),
+)
 
 const rows = ref<EditorRow[]>([])
 
@@ -176,9 +181,7 @@ const rows = ref<EditorRow[]>([])
  * свойств меняется вместе с ними.
  */
 function rebuild(): void {
-  const settings = new Map(
-    props.modelValue.map((row) => [Number(row.property_id), row]),
-  )
+  const settings = new Map(props.modelValue.map((row) => [Number(row.property_id), row]))
 
   rows.value = numericProperties.value.map((property, position) => {
     const saved = settings.get(property.property_id)
@@ -203,14 +206,16 @@ watch(numericProperties, rebuild, { immediate: true })
  * Шаг и порядок отправляются все, а не только у отмеченных: сервер сверяет с
  * ними остатки, и потерянный шаг означал бы «списать целую штуку».
  */
-const payload = computed<ItemPartialPropertyInput[]>(() => rows.value
-  .filter((row) => row.enabled)
-  .map((row, position) => ({
-    property_id: row.property_id,
-    step: row.step,
-    is_full_reason: row.is_full_reason,
-    sort: position,
-  })))
+const payload = computed<ItemPartialPropertyInput[]>(() =>
+  rows.value
+    .filter((row) => row.enabled)
+    .map((row, position) => ({
+      property_id: row.property_id,
+      step: row.step,
+      is_full_reason: row.is_full_reason,
+      sort: position,
+    })),
+)
 
 /**
  * Отправка настроек вверх — только когда они действительно поменялись.

@@ -20,9 +20,7 @@ export function useOperationMode() {
   /** Помнить режим или каждый раз начинать с умолчания. */
   const remember = computed(() => options.value.remember_operation_mode)
 
-  const mode = ref<OperationMode>(
-    remember.value ? options.value.operation_mode : 'search',
-  )
+  const mode = ref<OperationMode>(remember.value ? options.value.operation_mode : 'search')
 
   /** Переключал ли человек режим до того, как пришли настройки. */
   let touched = false

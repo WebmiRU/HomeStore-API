@@ -31,7 +31,9 @@
             maxlength="200"
             :placeholder="t('properties.new_value')"
           />
-          <button type="submit" class="btn-add" :disabled="adding || newValue.trim() === ''">{{ t('common.add') }}</button>
+          <button type="submit" class="btn-add" :disabled="adding || newValue.trim() === ''">{{
+            t('common.add')
+          }}</button>
         </form>
 
         <table v-if="values.length" class="values-table">
@@ -85,8 +87,7 @@
           {{ t('properties.no_values') }}
         </div>
 
-        <p class="values-hint">
-          {{ t('properties.value_delete_hint') }}</p>
+        <p class="values-hint"> {{ t('properties.value_delete_hint') }}</p>
       </section>
 
       <section v-if="activeTab === 'stats'" class="tab-section">
@@ -194,7 +195,9 @@ async function saveValue(value: DictionaryValueResponse) {
   if (!isDirty(value)) return
 
   try {
-    const updated = await $api.dictionary.updateValue(Number(id), value.id, { title: edits[value.id] })
+    const updated = await $api.dictionary.updateValue(Number(id), value.id, {
+      title: edits[value.id],
+    })
     values.value = values.value.map((item) => (item.id === updated.id ? updated : item))
     edits[updated.id] = updated.title
     $notify.add(t('properties.value_saved'), { type: 'success' })
@@ -202,7 +205,10 @@ async function saveValue(value: DictionaryValueResponse) {
     // Название не принято — показываем то, что осталось в базе, иначе в
     // строке осталось бы правило, которое сервер отверг.
     edits[value.id] = value.title
-    $notify.add(formatApiError(err, t('properties.value_save_failed')), { type: 'error', timer: 10 })
+    $notify.add(formatApiError(err, t('properties.value_save_failed')), {
+      type: 'error',
+      timer: 10,
+    })
   }
 }
 
@@ -215,7 +221,10 @@ async function deleteValue(value: DictionaryValueResponse) {
     delete edits[value.id]
     $notify.add(t('properties.value_deleted'), { type: 'success' })
   } catch (err: any) {
-    $notify.add(formatApiError(err, t('properties.value_delete_failed')), { type: 'error', timer: 10 })
+    $notify.add(formatApiError(err, t('properties.value_delete_failed')), {
+      type: 'error',
+      timer: 10,
+    })
   }
 }
 

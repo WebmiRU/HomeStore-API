@@ -69,7 +69,10 @@ class OperationModule extends FetchFactory<OperationRequest> {
    * Дельту считает сервер. Если бы её считал клиент, ошибка в арифметике была
    * бы неотличима от ошибки в остатке, и журнал показал бы не то движение.
    */
-  async correct(data: { payload: Record<string, unknown>[]; comment?: string | null }): Promise<{ id: number }> {
+  async correct(data: {
+    payload: Record<string, unknown>[]
+    comment?: string | null
+  }): Promise<{ id: number }> {
     const result = await this.call('POST', `${this.baseUrl}/correction`, data)
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as { id: number }

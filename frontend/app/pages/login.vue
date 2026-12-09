@@ -5,12 +5,25 @@
     <form @submit.prevent="submit" class="login-form">
       <label class="field">
         <span class="field-label">E-mail</span>
-        <input v-model="form.email" type="email" class="field-input" maxlength="255" autocomplete="email" required />
+        <input
+          v-model="form.email"
+          type="email"
+          class="field-input"
+          maxlength="255"
+          autocomplete="email"
+          required
+        />
       </label>
 
       <label class="field">
         <span class="field-label">{{ t('login.password') }}</span>
-        <input v-model="form.password" type="password" class="field-input" autocomplete="current-password" required />
+        <input
+          v-model="form.password"
+          type="password"
+          class="field-input"
+          autocomplete="current-password"
+          required
+        />
       </label>
 
       <div class="form-actions">

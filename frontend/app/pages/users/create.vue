@@ -17,7 +17,15 @@
 
       <label class="field">
         <span class="field-label">{{ t('team.password') }}</span>
-        <input v-model="form.password" type="password" class="field-input" minlength="6" maxlength="255" required autocomplete="new-password" />
+        <input
+          v-model="form.password"
+          type="password"
+          class="field-input"
+          minlength="6"
+          maxlength="255"
+          required
+          autocomplete="new-password"
+        />
       </label>
 
       <div class="form-actions">

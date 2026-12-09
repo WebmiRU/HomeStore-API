@@ -45,98 +45,117 @@
               раз незачем. Клик по ссылке, кнопке или полю ввода не считается:
               двойной клик по чекбоксу отмечал бы предмет, а не открывал его.
             -->
-            <tr @dblclick="openRow($event, r.type === 'item' ? `/items/${r.payload.id}` : `/stores/${r.payload.id}`)">
+            <tr
+              @dblclick="
+                openRow(
+                  $event,
+                  r.type === 'item' ? `/items/${r.payload.id}` : `/stores/${r.payload.id}`,
+                )
+              "
+            >
               <td class="cb-col">
-              <input
-                type="checkbox"
-                :checked="isSelected(r)"
-                @change="toggleOne(r)"
-              />
-            </td>
-            <td class="img-col" :data-label="t('list_common.photo')">
-              <!-- Размер здесь больше, чем в списке предметов: в поиске смотрят
+                <input type="checkbox" :checked="isSelected(r)" @change="toggleOne(r)" />
+              </td>
+              <td class="img-col" :data-label="t('list_common.photo')">
+                <!-- Размер здесь больше, чем в списке предметов: в поиске смотрят
                    сами находки, а не список, и картинка нужна, чтобы узнать
                    предмет. При этом она всё равно много компактнее прежних
                    84px по умолчанию — те растягивали строку и съедали
                    «Название». -->
-              <ItemPhoto :images="r.payload.images" :alt="r.payload.title" :size="70" lightbox />
-            </td>
-            <td :data-label="t('search.type')">
-              <span v-if="r.type === 'item'" class="type-badge type-item">{{ t('search.type_item') }}</span>
-              <span v-else class="type-badge type-store">{{ t('search.type_store') }}</span>
-            </td>
-            <td :data-label="t('common.title')">
-              <div class="result-title">{{ r.payload.title }}</div>
-              <div v-if="r.payload.title_print" class="result-sub">{{ r.payload.title_print }}</div>
-            </td>
-            <td class="actions">
-              <div class="action-grid">
-                <LabelListToggler
-                  v-if="r.type === 'item'"
-                  :item-id="r.payload.id"
-                  :in-any-list="itemsInLists.has(r.payload.id)"
-                  @changed="onTogglerChanged"
-                />
-                <LabelListToggler
-                  v-else
-                  :store-id="r.payload.id"
-                  :in-any-list="storesInLists.has(r.payload.id)"
-                  @changed="onTogglerChanged"
-                />
-                <NuxtLink
-                  :to="r.type === 'item' ? `/items/${r.payload.id}` : `/stores/${r.payload.id}`"
-                  class="action-link"
-                  :class="canEdit(r) ? 'action-edit' : 'action-view'"
-                  :title="canEdit(r) ? t('common.edit') : t('common.open')"
-                  :aria-label="canEdit(r) ? t('common.edit') : t('common.open')"
-                >
-                  <img :src="canEdit(r) ? '/img/icon/edit.svg' : '/img/icon/view.svg'" class="action-icon" alt="" />
-                </NuxtLink>
-                <template v-if="r.type === 'item'">
-                  <button
-                    type="button"
-                    class="action-btn action-btn--replenish"
-                    :disabled="!r.payload.code"
-                    :title="r.payload.code ? t('search.replenish_title', { title: r.payload.title }) : t('search.no_code')"
-                    :aria-label="t('options_page.mode_replenish')"
-                    @click="goReplenish(r)"
+                <ItemPhoto :images="r.payload.images" :alt="r.payload.title" :size="70" lightbox />
+              </td>
+              <td :data-label="t('search.type')">
+                <span v-if="r.type === 'item'" class="type-badge type-item">{{
+                  t('search.type_item')
+                }}</span>
+                <span v-else class="type-badge type-store">{{ t('search.type_store') }}</span>
+              </td>
+              <td :data-label="t('common.title')">
+                <div class="result-title">{{ r.payload.title }}</div>
+                <div v-if="r.payload.title_print" class="result-sub">{{
+                  r.payload.title_print
+                }}</div>
+              </td>
+              <td class="actions">
+                <div class="action-grid">
+                  <LabelListToggler
+                    v-if="r.type === 'item'"
+                    :item-id="r.payload.id"
+                    :in-any-list="itemsInLists.has(r.payload.id)"
+                    @changed="onTogglerChanged"
+                  />
+                  <LabelListToggler
+                    v-else
+                    :store-id="r.payload.id"
+                    :in-any-list="storesInLists.has(r.payload.id)"
+                    @changed="onTogglerChanged"
+                  />
+                  <NuxtLink
+                    :to="r.type === 'item' ? `/items/${r.payload.id}` : `/stores/${r.payload.id}`"
+                    class="action-link"
+                    :class="canEdit(r) ? 'action-edit' : 'action-view'"
+                    :title="canEdit(r) ? t('common.edit') : t('common.open')"
+                    :aria-label="canEdit(r) ? t('common.edit') : t('common.open')"
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
+                    <img
+                      :src="canEdit(r) ? '/img/icon/edit.svg' : '/img/icon/view.svg'"
+                      class="action-icon"
+                      alt=""
+                    />
+                  </NuxtLink>
+                  <template v-if="r.type === 'item'">
+                    <button
+                      type="button"
+                      class="action-btn action-btn--replenish"
+                      :disabled="!r.payload.code"
+                      :title="
+                        r.payload.code
+                          ? t('search.replenish_title', { title: r.payload.title })
+                          : t('search.no_code')
+                      "
+                      :aria-label="t('options_page.mode_replenish')"
+                      @click="goReplenish(r)"
                     >
-                      <line x1="12" y1="5" x2="12" y2="19" />
-                      <line x1="5" y1="12" x2="19" y2="12" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    class="action-btn action-btn--writeoff"
-                    :disabled="!r.payload.code"
-                    :title="r.payload.code ? t('search.writeoff_title', { title: r.payload.title }) : t('search.no_code')"
-                    :aria-label="t('options_page.mode_writeoff')"
-                    @click="goWriteoff(r)"
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      >
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="action-btn action-btn--writeoff"
+                      :disabled="!r.payload.code"
+                      :title="
+                        r.payload.code
+                          ? t('search.writeoff_title', { title: r.payload.title })
+                          : t('search.no_code')
+                      "
+                      :aria-label="t('options_page.mode_writeoff')"
+                      @click="goWriteoff(r)"
                     >
-                      <path d="M4 4h16v16H4z" />
-                      <line x1="12" y1="8" x2="12" y2="16" />
-                      <polyline points="9 13 12 16 15 13" />
-                    </svg>
-                  </button>
-                </template>
-              </div>
-            </td>
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      >
+                        <path d="M4 4h16v16H4z" />
+                        <line x1="12" y1="8" x2="12" y2="16" />
+                        <polyline points="9 13 12 16 15 13" />
+                      </svg>
+                    </button>
+                  </template>
+                </div>
+              </td>
             </tr>
             <tr v-if="resultChains[keyFor(r)]?.length" class="result-chain-row">
               <td colspan="5">
@@ -183,7 +202,7 @@ const PER_PAGE = 10
 const page = ref(1)
 const lastPage = computed(() => Math.max(1, Math.ceil(results.value.length / PER_PAGE)))
 const pageResults = computed(() =>
-  results.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE)
+  results.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE),
 )
 
 function goToPage(to: number) {
@@ -209,7 +228,9 @@ const someSelected = computed(() => selectedItems.value.size > 0 || selectedStor
 // сразу: иначе на второй странице нажатая галочка отмечала бы строки, которых
 // на экране нет. Так же ведёт себя список предметов, где сервер отдаёт только
 // текущую страницу.
-const allSelected = computed(() => pageResults.value.length > 0 && pageResults.value.every(r => isSelected(r)))
+const allSelected = computed(
+  () => pageResults.value.length > 0 && pageResults.value.every((r) => isSelected(r)),
+)
 
 function canEdit(r: FulltextSearchResult): boolean {
   return r.payload.rights?.includes('edit') ?? false
@@ -401,9 +422,12 @@ const { trigger } = useSearchTrigger()
 
 onMounted(search)
 
-watch(() => route.query.q, () => {
-  search()
-})
+watch(
+  () => route.query.q,
+  () => {
+    search()
+  },
+)
 
 watch(() => route.query.page, syncPage)
 
@@ -505,7 +529,7 @@ watch(trigger, () => {
   padding-right: 0;
 }
 
-.cb-col input[type="checkbox"] {
+.cb-col input[type='checkbox'] {
   accent-color: var(--accent);
   cursor: pointer;
 }
@@ -585,7 +609,10 @@ watch(trigger, () => {
   color: var(--link);
   text-decoration: none;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s;
 }
 
 .action-btn {
@@ -715,7 +742,7 @@ watch(trigger, () => {
     display: none;
   }
 
-  .results-table td.cb-col input[type="checkbox"] {
+  .results-table td.cb-col input[type='checkbox'] {
     width: 20px;
     height: 20px;
   }

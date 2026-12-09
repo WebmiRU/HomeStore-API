@@ -93,7 +93,10 @@ class DictionaryModule extends FetchFactory<any> {
     return (result as any)?.data ?? result
   }
 
-  async createValue(dictionaryId: number, data: { title: string }): Promise<DictionaryValueResponse> {
+  async createValue(
+    dictionaryId: number,
+    data: { title: string },
+  ): Promise<DictionaryValueResponse> {
     const result = await this.call('POST', `${this.baseUrl}/${dictionaryId}/values`, data)
     return ((result as any)?.data ?? result) as DictionaryValueResponse
   }

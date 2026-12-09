@@ -213,7 +213,6 @@ defineExpose({ toISO })
   gap: 8px;
 }
 
-
 /* --- датапикер в тёмной теме --- */
 .date-group :deep(.dp__input) {
   --dp-input-padding: 4px 10px 4px 42px;
@@ -256,5 +255,4 @@ defineExpose({ toISO })
   --dp-action-row-color: var(--border-strong);
   --dp-icon-color: var(--border-strong);
 }
-
 </style>

@@ -119,10 +119,16 @@ export function useAuditLabelMaps() {
   const { t } = useI18n()
 
   const actions = computed<Record<string, string>>(() =>
-    Object.fromEntries(ACTION_KEYS.map((key) => [key, t(`audit_actions.${key}` as TranslationKey)])))
+    Object.fromEntries(
+      ACTION_KEYS.map((key) => [key, t(`audit_actions.${key}` as TranslationKey)]),
+    ),
+  )
 
   const entities = computed<Record<string, string>>(() =>
-    Object.fromEntries(ENTITY_KEYS.map((key) => [key, t(`audit_entities.${key}` as TranslationKey)])))
+    Object.fromEntries(
+      ENTITY_KEYS.map((key) => [key, t(`audit_entities.${key}` as TranslationKey)]),
+    ),
+  )
 
   return { actions, entities }
 }
@@ -178,7 +184,8 @@ export function summarize(entry: AuditLogEntry): string {
         )
         return parts.join(' · ')
       }
-      if (p.delta != null) parts.push(`${p.before ?? '—'} → ${p.after ?? '—'} (${p.delta > 0 ? '+' : ''}${p.delta})`)
+      if (p.delta != null)
+        parts.push(`${p.before ?? '—'} → ${p.after ?? '—'} (${p.delta > 0 ? '+' : ''}${p.delta})`)
       return parts.join(' · ')
     }
     return title
@@ -191,12 +198,15 @@ export function summarize(entry: AuditLogEntry): string {
 
     return full ? `${short} — ${full}` : short
   }
-  if (entry.action === 'label.generate' && p.count != null) return useI18n().t('audit_chart.labels_count', { count: p.count })
+  if (entry.action === 'label.generate' && p.count != null)
+    return useI18n().t('audit_chart.labels_count', { count: p.count })
   if (entry.action === 'auth.login') return p.method ?? ''
   const changes = p.changes
   if (changes) {
     const keys = Object.keys(changes)
-    return keys.length ? useI18n().t('audit_chart.changed', { fields: keys.slice(0, 3).join(', ') }) : ''
+    return keys.length
+      ? useI18n().t('audit_chart.changed', { fields: keys.slice(0, 3).join(', ') })
+      : ''
   }
   return ''
 }

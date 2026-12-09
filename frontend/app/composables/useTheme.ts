@@ -60,8 +60,14 @@ export function useTheme() {
   const { options, save, loaded } = useOptions()
 
   /** Cookie, а не localStorage: её видно при отрисовке на сервере. */
-  const storedTheme = useCookie<string | null>(THEME_COOKIE, { default: () => null, sameSite: 'lax' })
-  const storedAccent = useCookie<string | null>(ACCENT_COOKIE, { default: () => null, sameSite: 'lax' })
+  const storedTheme = useCookie<string | null>(THEME_COOKIE, {
+    default: () => null,
+    sameSite: 'lax',
+  })
+  const storedAccent = useCookie<string | null>(ACCENT_COOKIE, {
+    default: () => null,
+    sameSite: 'lax',
+  })
 
   const mode = useState<Theme>('theme', () => 'dark')
   const accent = useState<Accent>('accent', () => 'green')
@@ -75,7 +81,9 @@ export function useTheme() {
     if (isAccent(storedAccent.value)) accent.value = storedAccent.value
   }
 
-  const resolved = computed<ResolvedTheme>(() => (mode.value === 'system' ? system.value : mode.value))
+  const resolved = computed<ResolvedTheme>(() =>
+    mode.value === 'system' ? system.value : mode.value,
+  )
 
   /**
    * Настройки приехали, а человек оформление в этой вкладке не трогал: значит,

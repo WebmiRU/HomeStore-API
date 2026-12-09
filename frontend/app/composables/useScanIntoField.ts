@@ -121,9 +121,7 @@ export function useScanIntoField() {
     const value = scanned
       ? chars
       : input.value.slice(0, startPos) + chars + input.value.slice(endPos)
-    const caret = scanned
-      ? chars.length
-      : startPos + chars.length
+    const caret = scanned ? chars.length : startPos + chars.length
 
     if (value !== input.value) {
       setNativeValue(input, value)
