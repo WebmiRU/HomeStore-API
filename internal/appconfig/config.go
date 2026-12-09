@@ -47,7 +47,8 @@ type Backup struct {
  Location
  IncludeImages bool `json:"include_images"`
  IncludeConfig bool `json:"include_config"`
- IncludeCredentials bool `json:"include_credentials"`
+ IncludeDBCredentials bool `json:"include_db_credentials"`
+ IncludeS3Credentials bool `json:"include_s3_credentials"`
 }
 type Config struct {
  Version int `json:"version"`
@@ -59,13 +60,12 @@ type Config struct {
  AdminUserID int64 `json:"admin_user_id"`
 }
 func Default() Config {
- return Config{Version:1,Listen:"127.0.0.1:8081",Database:Database{Driver:"sqlite",SQLitePath:"data/database.sqlite",Postgres:Postgres{Port:5432,SSLMode:"require"}},Images:Location{Type:"local",Path:"data/files"},Backup:Backup{Location:Location{Type:"local",Path:"data/backups"},IncludeConfig:true,IncludeImages:true,IncludeCredentials:false},S3:[]S3{}}
+ return Config{Version:1,Listen:"127.0.0.1:8081",Database:Database{Driver:"sqlite",SQLitePath:"data/database.sqlite",Postgres:Postgres{Port:5432,SSLMode:"require"}},Images:Location{Type:"local",Path:"data/files"},Backup:Backup{Location:Location{Type:"local",Path:"data/backups"},IncludeConfig:true,IncludeImages:true,IncludeDBCredentials:false,IncludeS3Credentials:false},S3:[]S3{}}
 }
-func(c Config) ForBackup(includeCredentials bool) Config {
- if includeCredentials{return c}
- c.Database.Postgres=Postgres{Port:5432,SSLMode:"require"}
+func(c Config) ForBackup(includeDBCredentials,includeS3Credentials bool) Config {
+ if !includeDBCredentials{c.Database.Postgres=Postgres{Port:5432,SSLMode:"require"}}
  c.S3=append([]S3{},c.S3...)
- for i:=range c.S3{c.S3[i].AccessKey="";c.S3[i].SecretKey=""}
+ if !includeS3Credentials{for i:=range c.S3{c.S3[i].AccessKey="";c.S3[i].SecretKey=""}}
  return c
 }
 func(c Config) Redacted() Config {
