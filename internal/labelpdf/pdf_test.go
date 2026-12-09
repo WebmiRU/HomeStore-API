@@ -2,13 +2,15 @@ package labelpdf
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 )
 
 func TestPDFRender(t *testing.T) {
-	data, err := Render([]Label{{"018f0000-0000-7000-8000-000000000001", "Гайка М8"}}, Defaults())
+	fonts := os.DirFS("../../resources/fonts")
+	data, err := Render(fonts, []Label{{"018f0000-0000-7000-8000-000000000001", "Гайка М8"}}, Defaults())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +27,7 @@ func TestPDFRender(t *testing.T) {
 	for i := range labels {
 		labels[i] = Label{"0123456789abcdef0123456789abcdef", ""}
 	}
-	data, err = Render(labels, o)
+	data, err = Render(fonts, labels, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,16 +35,29 @@ func TestPDFRender(t *testing.T) {
 		t.Fatal("expected 2 pages")
 	}
 	o.CellWidth = 0
-	if _, err = Render(labels, o); err == nil {
+	if _, err = Render(fonts, labels, o); err == nil {
 		t.Fatal("invalid layout accepted")
 	}
 	o = Defaults()
 	o.Font = "not-a-font"
-	if _, err = Render([]Label{{"code-0001", "text"}}, o); err == nil {
+	if _, err = Render(fonts, []Label{{"code-0001", "text"}}, o); err == nil {
 		t.Fatal("invalid font accepted")
 	}
 	o = Defaults()
-	if _, err = Render([]Label{{"code-0001", strings.Repeat("W", 500)}}, o); err == nil {
+	if _, err = Render(fonts, []Label{{"code-0001", strings.Repeat("W", 500)}}, o); err == nil {
 		t.Fatal("overflowing label accepted")
+	}
+}
+
+func TestMissingExternalFonts(t *testing.T) {
+	labels := []Label{{"code-0001", "Text"}}
+	if _, err := Render(nil, labels, Defaults()); !errors.Is(err, ErrFontsUnavailable) {
+		t.Fatalf("expected missing-font error, got %v", err)
+	}
+	if _, err := Render(nil, labels, Mini()); err != nil {
+		t.Fatalf("barcode-only PDF must work without fonts: %v", err)
+	}
+	if _, err := Render(os.DirFS(t.TempDir()), labels, Defaults()); err == nil {
+		t.Fatal("missing font file accepted")
 	}
 }

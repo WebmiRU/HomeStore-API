@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -44,7 +45,11 @@ func localActor(r *http.Request) int64 {
 	return id
 }
 
-func New(repo store.Repository) http.Handler {
+func New(repo store.Repository, fontResources ...fs.FS) http.Handler {
+	var fonts fs.FS
+	if len(fontResources) > 0 {
+		fonts = fontResources[0]
+	}
 	mux := http.NewServeMux()
 	limiter := &loginLimiter{windows: make(map[string]loginWindow)}
 	for _, route := range Routes() {
@@ -99,7 +104,7 @@ func New(repo store.Repository) http.Handler {
 		case "GET /label-preset", "GET /label-preset/{model}", "POST /label-preset", "PUT /label-preset/{model}", "DELETE /label-preset/{model}":
 			h = labelPresetHandler(repo)
 		case "POST /label/generate", "GET /label-list/{labelList}/generate", "GET /code/orphans/preview":
-			h = labelPDFHandler(repo, route.Path)
+			h = labelPDFHandler(repo, route.Path, fonts)
 		case "GET /code/search":
 			h = codeSearchHandler(repo)
 		case "GET /code":

@@ -9,6 +9,8 @@ $exe=Join-Path $root 'HomeStore.exe'
 $server=$null
 try {
     Copy-Item $source $exe
+    New-Item -ItemType Directory -Path (Join-Path $root "data") | Out-Null
+    Copy-Item (Join-Path (Split-Path $source) "data/fonts") (Join-Path $root "data/fonts") -Recurse
     $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
     $listener.Start()
     $port=$listener.LocalEndpoint.Port

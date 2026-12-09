@@ -187,7 +187,25 @@ func run(ctx context.Context, ready func(string), desktop bool, configPath strin
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("cannot open frontend: %w", err)
 	}
-	handler := systemadmin.New(cfg, db, blobs, api.New(db))
+	// Fonts are installation resources, independent of the database/config path.
+	fontDir := filepath.Join(filepath.Dir(installation), "data", "fonts")
+	fontRoot, fontErr := os.OpenRoot(fontDir)
+	if errors.Is(fontErr, os.ErrNotExist) && !releaseBuild {
+		// GoLand and direct builds in a source checkout can use the original assets.
+		if _, statErr := os.Stat(filepath.Join(filepath.Dir(installation), "go.mod")); statErr == nil {
+			fontDir = filepath.Join(filepath.Dir(installation), "resources", "fonts")
+			fontRoot, fontErr = os.OpenRoot(fontDir)
+		}
+	}
+	var fontAssets fs.FS
+	if fontErr == nil {
+		defer fontRoot.Close()
+		fontAssets = fontRoot.FS()
+		slog.Info("PDF font resources available", "path", fontDir)
+	} else {
+		slog.Warn("PDF font resources unavailable; text labels disabled", "path", fontDir)
+	}
+	handler := systemadmin.New(cfg, db, blobs, api.New(db, fontAssets))
 	srv := &http.Server{Addr: c.Listen, Handler: webui.Handler(handler, assets), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	if webui.Ready(assets) {
 		slog.Info("Frontend available", "path", frontend, "success", true)

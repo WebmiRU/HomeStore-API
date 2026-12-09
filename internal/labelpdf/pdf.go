@@ -4,11 +4,11 @@ package labelpdf
 import (
 	"bytes"
 	"compress/zlib"
-	"embed"
 	"errors"
 	"fmt"
 	"image/color"
 	"io"
+	"io/fs"
 	"math"
 	"strings"
 	"unicode/utf8"
@@ -18,8 +18,8 @@ import (
 	"golang.org/x/image/font/sfnt"
 )
 
-//go:embed fonts/*
-var fonts embed.FS
+// ErrFontsUnavailable means the installation has no external font resources.
+var ErrFontsUnavailable = errors.New("PDF fonts unavailable; install the data/fonts directory")
 
 type Label struct{ Code, Title string }
 type Options struct {
@@ -150,24 +150,38 @@ func fontKey(key string) string {
 	}
 	return key
 }
-func loadFont(key string) ([]byte, *sfnt.Font, error) {
+func loadFont(fonts fs.FS, key string) ([]byte, *sfnt.Font, error) {
 	key = fontKey(key)
-	// Only flat, embedded filenames are ever accepted.
+	// Only flat resource names are accepted. Never read arbitrary user paths.
 	if strings.ContainsAny(key, "/\\.") {
 		return nil, nil, errors.New("invalid font key")
 	}
-	data, err := fonts.ReadFile("fonts/" + key + ".z")
-	if err != nil {
-		return nil, nil, fmt.Errorf("font %q is not supported by Go PDF renderer", key)
+	if fonts == nil {
+		return nil, nil, ErrFontsUnavailable
 	}
-	z, err := zlib.NewReader(bytes.NewReader(data))
+	file, err := fonts.Open(key + ".z")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, fmt.Errorf("font %q is not installed", key)
+		}
+		return nil, nil, ErrFontsUnavailable
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 16<<20 {
+		return nil, nil, errors.New("invalid font resource")
+	}
+	z, err := zlib.NewReader(io.LimitReader(file, 16<<20))
 	if err != nil {
 		return nil, nil, err
 	}
 	defer z.Close()
-	raw, err := io.ReadAll(io.LimitReader(z, 32<<20))
+	raw, err := io.ReadAll(io.LimitReader(z, (32<<20)+1))
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(raw) > 32<<20 {
+		return nil, nil, errors.New("font resource is too large")
 	}
 	f, err := sfnt.Parse(raw)
 	return raw, f, err
@@ -247,7 +261,7 @@ func drawText(pdf *fpdf.Fpdf, o Options, x, y, w, h float64, title string) error
 		}
 	}
 }
-func Render(labels []Label, o Options) ([]byte, error) {
+func Render(fonts fs.FS, labels []Label, o Options) ([]byte, error) {
 	if len(labels) == 0 || len(labels) > 10000 {
 		return nil, errors.New("label count must be between 1 and 10000")
 	}
@@ -273,7 +287,7 @@ func Render(labels []Label, o Options) ([]byte, error) {
 		}
 	}
 	if needText {
-		raw, f, err := loadFont(o.Font)
+		raw, f, err := loadFont(fonts, o.Font)
 		if err != nil {
 			return nil, err
 		}

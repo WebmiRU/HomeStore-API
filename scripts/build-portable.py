@@ -10,6 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROOT = ROOT / "frontend"
+FONT_ROOT = ROOT / "resources" / "fonts"
 
 
 def run(args, cwd, env=None):
@@ -17,7 +18,7 @@ def run(args, cwd, env=None):
 
 
 def install_dev_assets(public, dest):
-    """Stage a complete SPA before replacing only its generated directory."""
+    """Stage an installation resource directory before replacing only that directory."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".webui-stage-", dir=dest.parent) as tmp:
         tmp = Path(tmp)
@@ -106,6 +107,7 @@ def build_installer(makensis, output, binary, public, icon, temporary):
     payload.mkdir()
     shutil.copy2(binary, payload / "HomeStore.exe")
     shutil.copytree(public, payload / "data" / "frontend")
+    shutil.copytree(FONT_ROOT, payload / "data" / "fonts")
     installer = temporary / "HomeStore-Setup.exe"
     prefix = "/D" if os.name == "nt" else "-D"
     run(
@@ -115,6 +117,7 @@ def build_installer(makensis, output, binary, public, icon, temporary):
             "UTF8",
             prefix + "PAYLOAD_EXE=" + str(payload / "HomeStore.exe"),
             prefix + "PAYLOAD_FRONTEND=" + str(payload / "data" / "frontend" / "*"),
+            prefix + "PAYLOAD_FONTS=" + str(payload / "data" / "fonts" / "*"),
             prefix + "OUTPUT=" + str(installer),
             prefix + "APPICON=" + str(icon),
             str(ROOT / "installer" / "windows" / "HomeStore.nsi"),
@@ -154,6 +157,8 @@ def main():
     )
     parser.add_argument("--icon", type=Path, help="Override the default Windows ICO")
     opts = parser.parse_args()
+    if not (FONT_ROOT / "robotocondensedb.z").is_file():
+        raise SystemExit("Missing PDF font resources in resources/fonts")
     makensis = (
         find_makensis()
         if opts.os == "windows" and not opts.frontend_only and not opts.portable_only
@@ -187,6 +192,7 @@ def main():
         if opts.frontend_only:
             dest = ROOT / "data" / "frontend"
             install_dev_assets(public, dest)
+            install_dev_assets(FONT_ROOT, ROOT / "data" / "fonts")
             print(f"Frontend ready: {dest}")
             print("Rebuild/restart HomeStore in GoLand or with go run.")
             return
@@ -224,6 +230,7 @@ def main():
         # Publish only generated assets and the executable. Never replace
         # config.json, SQLite, image storage or backups in the build directory.
         install_dev_assets(public, output / "data" / "frontend")
+        install_dev_assets(FONT_ROOT, output / "data" / "fonts")
         # Replace the executable atomically on the output filesystem.
         with tempfile.TemporaryDirectory(prefix=".binary-stage-", dir=output) as stage:
             staged = Path(stage) / target.name
@@ -238,7 +245,9 @@ def main():
     with target.open("rb") as stream:
         print(f"Executable SHA-256: {hashlib.file_digest(stream, 'sha256').hexdigest()}")
     print(f"Static frontend: {output / 'data' / 'frontend'}")
-    print("Copy the executable and data/frontend together. PDF fonts remain embedded.")
+    print(f"PDF fonts: {output / 'data' / 'fonts'}")
+    print(f"Executable size: {target.stat().st_size:,} bytes")
+    print("Copy the executable, data/frontend and data/fonts together.")
 
 
 if __name__ == "__main__":

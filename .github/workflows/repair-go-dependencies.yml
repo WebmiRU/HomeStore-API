@@ -33,6 +33,7 @@ jobs:
   verify:
     needs: resolve
     strategy:
+      fail-fast: false
       matrix:
         runner: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.runner }}
@@ -56,11 +57,13 @@ jobs:
         run: |
           if [ -s dependency-patch/go-dependencies.patch ]; then git apply dependency-patch/go-dependencies.patch; fi
           go mod verify
-      - name: Run tests including embedded fonts, PDFs and image processing
+      - name: Run tests including external fonts, PDFs and image processing
         run: go test ./... -count=1
       - name: Audit production call paths
+        shell: bash
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags=nodynamic,release,desktop -show verbose ./cmd/homestore
       - name: Audit all project packages
+        shell: bash
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags=nodynamic -show verbose ./...
   publish:
     needs: verify

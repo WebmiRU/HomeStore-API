@@ -5,6 +5,7 @@ import (
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/labelpdf"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func (f *printFake) RecordLabelPrint(_ context.Context, _ int64, n int, _, _ str
 }
 func TestPDFEndpoints(t *testing.T) {
 	f := &printFake{}
-	h := New(f)
+	h := New(f, os.DirFS("../../resources/fonts"))
 	for _, x := range []struct{ method, path, body string }{{"POST", "/label/generate", "{\"labels\":[{\"code\":\"test-code\",\"title\":\"Гайка\"}]}"}, {"GET", "/label-list/1/generate", ""}, {"GET", "/code/orphans/preview", ""}} {
 		r := httptest.NewRequest(x.method, x.path, strings.NewReader(x.body))
 		r.Header.Set("Authorization", "Bearer valid")

@@ -16,7 +16,7 @@ SQLite and PostgreSQL must provide the same core functionality. Differences in a
 
 ## Implemented API and remaining release work
 
-All 138 reference route signatures now have Go handlers. This is implementation coverage, not proof of full functional equivalence. The last confirmed CI covered 135 routes, including purge. The new label PDFs use vector DataMatrix, embedded TrueType fonts and adaptive text; independent scanner and PDF checks are added to CI.
+All 138 reference route signatures now have Go handlers. This is implementation coverage, not proof of full functional equivalence. The last confirmed CI covered 135 routes, including purge. The new label PDFs use vector DataMatrix, external TrueType font resources and adaptive text; independent scanner and PDF checks are added to CI.
 
 - SQLite and PostgreSQL use common business logic; advanced search may differ.
 - Images use local or configured S3 content-addressed storage. Existing objects are not automatically migrated.
@@ -71,7 +71,7 @@ CI workflow `go-backend.yml` runs tests with both drivers, compiles Windows/Linu
 
 2026-12-09: CI now also initializes and seeds a separate SQLite database, compares it against Laravel/PG, and checks revoked token/audit counts. Auth rollback tested on SQLite. Go-only login throttling is in-process; multi-instance shared throttling, complete validation parity, avatar file serving and PostgreSQL migration ownership are still pending. Image URLs now use the same-origin Go file gateway.
 
-## Experimental one-file build
+## Portable build
 
 Requires Go, Python 3, Git and Node/npm on the **build machine only**. From repository root:
 
@@ -80,7 +80,7 @@ python scripts/build-portable.py --os windows
 python scripts/build-portable.py --os linux
 ```
 
-Optional --frontend PATH copies another local checkout; otherwise it builds the bundled frontend/ directory. Builds in a temporary directory, forces SPA mode and same-origin API, places generated Nuxt assets in data/frontend and compiles without CGO. Output: `build/windows/HomeStore.exe` or `build/linux/homestore` (macOS: `build/darwin/homestore`). Non-default architectures are placed in a subdirectory, e.g. `build/linux/arm64/homestore`. Copy the executable and its adjacent `data/frontend/` directory together. PDF fonts remain embedded. The build never copies the working config or database. GitHub Actions also builds these experimental artifacts and runs a native Windows/Linux smoke test. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
+Optional --frontend PATH copies another local checkout; otherwise it builds the bundled frontend/ directory. Builds in a temporary directory, forces SPA mode and same-origin API, places generated Nuxt assets in data/frontend and compiles without CGO. Output: `build/windows/HomeStore.exe` or `build/linux/homestore` (macOS: `build/darwin/homestore`). Non-default architectures are placed in a subdirectory, e.g. `build/linux/arm64/homestore`. Copy the executable and its adjacent `data/frontend/` and `data/fonts/` directories together. Fonts and their licenses are shipped as external compressed resources from `resources/fonts/`, not embedded in the binary. Missing fonts disable text labels but barcode-only PDFs still work. The development build may use source fonts in a checkout; release builds always read the adjacent `data/fonts/`, independent of the selected config file. Both directories are managed program resources replaced on update; other user data is preserved. The build never copies the working config or database. GitHub Actions also builds these experimental artifacts and runs a native Windows/Linux smoke test. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
 
 ## Initial local test account
 
@@ -94,7 +94,7 @@ The Go server listens on `127.0.0.1:8081` by default. Change `listen` in config.
 
 ## Run the full web application from GoLand
 
-Prepare the bundled frontend from the repository root: `python scripts/build-frontend.py`. Node.js/npm and Git are required for preparation only. Generated assets are placed in the Git-ignored `data/frontend` directory; no Go rebuild is needed for frontend changes. Stop and rerun the `cmd/homestore` GoLand configuration; the server log should say `Frontend available`. Open http://127.0.0.1:8081/. Repeat frontend preparation when the frontend changes. For an independent portable release, continue using `python scripts/build-portable.py --os windows`. The SQLite database is not changed by either build.
+Prepare the bundled frontend from the repository root: `python scripts/build-frontend.py`. Node.js/npm and Git are required for preparation only. Generated assets and PDF fonts are placed in the Git-ignored `data/frontend` and `data/fonts` directories; no Go rebuild is needed for frontend changes. Stop and rerun the `cmd/homestore` GoLand configuration; the server log should say `Frontend available`. Open http://127.0.0.1:8081/. Repeat frontend preparation when the frontend changes. For an independent portable release, continue using `python scripts/build-portable.py --os windows`. The SQLite database is not changed by either build.
 
 ## Application configuration and backups
 
@@ -114,4 +114,4 @@ The release EXE starts in the Windows notification area and opens the default br
 
 ### Windows installer
 
-Install NSIS 3.x on the build machine (Windows: standard NSIS installation or makensis on PATH; Debian/Ubuntu: `sudo apt install nsis`). `python scripts/build-portable.py --os windows` automatically builds `build/windows/HomeStore.exe`, `data/frontend/`, and `HomeStore-Setup.exe`. `--portable-only` skips installer creation. `--icon PATH` overrides the default multi-size scanner artwork. The installer uses a per-user LocalAppData directory, desktop launcher and ordinary Startup shortcut selected by default. It registers uninstall information in HKCU, stops only its own server on upgrade/uninstall, preserves configuration and data, and does not install a service. The desktop launcher runs the EXE rather than a fixed URL, so it starts the server when necessary and respects the configured IP/port. Existing old versions without -quit may need to be manually stopped and their old executable replaced before running the new installer. Unsigned EXE/installer may trigger Windows SmartScreen.
+Install NSIS 3.x on the build machine (Windows: standard NSIS installation or makensis on PATH; Debian/Ubuntu: `sudo apt install nsis`). `python scripts/build-portable.py --os windows` automatically builds `build/windows/HomeStore.exe`, `data/frontend/`, `data/fonts/`, and `HomeStore-Setup.exe`. `--portable-only` skips installer creation. `--icon PATH` overrides the default multi-size scanner artwork. The installer uses a per-user LocalAppData directory, desktop launcher and ordinary Startup shortcut selected by default. It registers uninstall information in HKCU, stops only its own server on upgrade/uninstall, preserves configuration and data, and does not install a service. The desktop launcher runs the EXE rather than a fixed URL, so it starts the server when necessary and respects the configured IP/port. Existing old versions without -quit may need to be manually stopped and their old executable replaced before running the new installer. Unsigned EXE/installer may trigger Windows SmartScreen.

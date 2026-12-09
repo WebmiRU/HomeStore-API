@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,7 +18,7 @@ import (
 
 var printFilename = regexp.MustCompile("[^a-zA-Z0-9а-яА-Я_-]")
 
-func labelPDFHandler(repo store.Repository, route string) http.HandlerFunc {
+func labelPDFHandler(repo store.Repository, route string, fonts fs.FS) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s, ok := repo.(store.PrintRepository)
 		if !ok {
@@ -133,7 +134,11 @@ func labelPDFHandler(repo store.Repository, route string) http.HandlerFunc {
 			}
 			name = "labels-" + printFilename.ReplaceAllString(job.Title, "_") + ".pdf"
 		}
-		pdf, err := labelpdf.Render(job.Labels, opts)
+		pdf, err := labelpdf.Render(fonts, job.Labels, opts)
+		if errors.Is(err, labelpdf.ErrFontsUnavailable) {
+			jsonResponse(w, 503, map[string]string{"error": err.Error()})
+			return
+		}
 		if err != nil {
 			invalid(err)
 			return

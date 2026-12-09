@@ -34,6 +34,9 @@ def main():
         frontend = binary.parent / "data" / "frontend"
         assert (frontend / "index.html").is_file(), "missing packaged frontend"
         shutil.copytree(frontend, root / "data" / "frontend")
+        fonts = binary.parent / "data" / "fonts"
+        assert (fonts / "robotocondensedb.z").is_file(), "missing packaged PDF fonts"
+        shutil.copytree(fonts, root / "data" / "fonts")
         binary = copied
         subprocess.run([str(binary), "-init-sqlite"], cwd=root, check=True, timeout=30)
         initial = json.loads((root / "config.json").read_text(encoding="utf-8"))

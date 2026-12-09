@@ -35,6 +35,7 @@ function Install-Test {
     if ($p.ExitCode -ne 0) { throw "Installer exit code $($p.ExitCode)" }
     if (-not (Test-Path (Join-Path $root 'HomeStore.exe'))) { throw 'Installed EXE missing' }
     if (-not (Test-Path (Join-Path $root 'data/frontend/index.html'))) { throw 'Installed SPA missing' }
+    if (-not (Test-Path (Join-Path $root 'data/fonts/robotocondensedb.z'))) { throw 'Installed PDF fonts missing' }
     if (-not (Test-Path $desktop) -or -not (Test-Path $startup)) { throw 'Default shortcuts missing' }
     $shell = New-Object -ComObject WScript.Shell
     if ($shell.CreateShortcut($startup).Arguments -ne '-background') { throw 'Startup is not silent' }
@@ -57,6 +58,7 @@ try {
     $p = Start-Process -FilePath $un -ArgumentList @('/S', ('_?=' + $root)) -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Uninstaller exit code $($p.ExitCode)" }
     if (Test-Path (Join-Path $root 'HomeStore.exe')) { throw 'Executable not removed' }
+    if (Test-Path (Join-Path $root 'data/fonts')) { throw 'Packaged fonts not removed' }
     if ((Test-Path $desktop) -or (Test-Path $startup)) { throw 'Shortcuts not removed' }
     if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'Uninstall lost user data' }
     Write-Host 'NSIS install/upgrade/uninstall smoke passed'

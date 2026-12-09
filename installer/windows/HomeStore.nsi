@@ -8,6 +8,9 @@ Unicode true
 !ifndef PAYLOAD_FRONTEND
   !error "PAYLOAD_FRONTEND must point to the generated frontend file mask"
 !endif
+!ifndef PAYLOAD_FONTS
+  !error "PAYLOAD_FONTS must point to the packaged font file mask"
+!endif
 !ifndef OUTPUT
   !error "OUTPUT must be the installer executable"
 !endif
@@ -82,6 +85,9 @@ Section "$(Core)" SEC_CORE
   RMDir /r "$INSTDIR\data\frontend"
   SetOutPath "$INSTDIR\data\frontend"
   File /r "${PAYLOAD_FRONTEND}"
+  RMDir /r "$INSTDIR\data\fonts"
+  SetOutPath "$INSTDIR\data\fonts"
+  File /r "${PAYLOAD_FONTS}"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\HomeStore" "InstallDir" "$INSTDIR"
@@ -126,6 +132,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\HomeStore.lnk"
   Delete "$INSTDIR\HomeStore.exe"
   RMDir /r "$INSTDIR\data\frontend"
+  RMDir /r "$INSTDIR\data\fonts"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR\data"
   RMDir "$INSTDIR"
