@@ -2,7 +2,7 @@
 
 HomeStore.exe detects whether Windows SCM started it and automatically uses
 its service host. No wrapper, Windows-specific UI, or service installer is
-included yet. Interactive launch is unchanged.
+included yet. Interactive launch is unchanged. The compiled static frontend must be installed at data/frontend beside HomeStore.exe.
 
 Run these commands in an elevated PowerShell from the final installation
 directory (not a temporary build folder). Use a dedicated writable directory

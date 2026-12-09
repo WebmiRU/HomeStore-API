@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a self-contained executable or prepare embedded assets for IDE runs."""
+"""Build a portable application directory with external static frontend."""
 import argparse
 import os
 from pathlib import Path
@@ -16,14 +16,12 @@ def run(args, cwd, env=None):
 
 
 def install_dev_assets(public, dest):
-    """Stage a complete SPA before replacing the ignored local dist directory."""
+    """Stage a complete SPA before replacing only its generated directory."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".webui-stage-", dir=dest.parent) as tmp:
         tmp = Path(tmp)
         stage, backup = tmp / "new", tmp / "old"
         shutil.copytree(public, stage)
-        marker = dest / "BUILD_REQUIRED.txt"
-        if marker.is_file():
-            shutil.copy2(marker, stage / marker.name)
         if dest.exists():
             dest.rename(backup)
         try:
@@ -48,7 +46,7 @@ def main():
     parser.add_argument(
         "--frontend-only",
         action="store_true",
-        help="Generate local internal/webui/dist assets for GoLand/go run; do not build a binary",
+        help="Generate local data/frontend assets for GoLand/go run; do not build a binary",
     )
     parser.add_argument(
         "--os",
@@ -84,7 +82,7 @@ def main():
         if not (public / "index.html").is_file() or not (public / "_nuxt").is_dir():
             raise SystemExit("Nuxt did not generate a complete static SPA")
         if opts.frontend_only:
-            dest = ROOT / "internal" / "webui" / "dist"
+            dest = ROOT / "data" / "frontend"
             install_dev_assets(public, dest)
             print(f"Frontend ready: {dest}")
             print("Rebuild/restart HomeStore in GoLand or with go run.")
@@ -95,9 +93,7 @@ def main():
             shutil.copy2(ROOT / filename, backend / filename)
         for directory in ("cmd", "internal"):
             shutil.copytree(ROOT / directory, backend / directory)
-        dest = backend / "internal" / "webui" / "dist"
-        shutil.rmtree(dest)
-        shutil.copytree(public, dest)
+        compiled = tmp / target.name
         env = dict(os.environ, CGO_ENABLED="0", GOOS=opts.os, GOARCH=opts.arch)
         run(["go", "mod", "tidy"], backend, env)
         run(
@@ -108,14 +104,19 @@ def main():
                 "-trimpath",
                 "-ldflags=-s -w",
                 "-o",
-                str(target),
+                str(compiled),
                 "./cmd/homestore",
             ],
             backend,
             env,
         )
+        # Publish only generated assets and the executable. Never replace
+        # config.json, SQLite, image storage or backups in the build directory.
+        install_dev_assets(public, output / "data" / "frontend")
+        shutil.copy2(compiled, target)
     print(f"Built {target}")
-    print("Static frontend and PDF fonts are embedded; no external frontend directory required.")
+    print(f"Static frontend: {output / 'data' / 'frontend'}")
+    print("Copy the executable and data/frontend together. PDF fonts remain embedded.")
 
 
 if __name__ == "__main__":

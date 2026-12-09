@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the actual embedded binary on its native OS, in an isolated folder."""
+"""Exercise the portable binary and static SPA on their native OS."""
 import argparse
 import json
 import os
@@ -28,9 +28,12 @@ def main():
         binary.chmod(0o755)
     with tempfile.TemporaryDirectory(prefix="homestore-smoke-") as directory:
         root = Path(directory)
-        # A standalone executable must create its adjacent config and DB.
+        # Copy only distribution files; runtime configuration/data must be generated.
         copied = root / binary.name
         shutil.copy2(binary, copied)
+        frontend = binary.parent / "data" / "frontend"
+        assert (frontend / "index.html").is_file(), "missing packaged frontend"
+        shutil.copytree(frontend, root / "data" / "frontend")
         binary = copied
         subprocess.run([str(binary), "-init-sqlite"], cwd=root, check=True, timeout=30)
         initial = json.loads((root / "config.json").read_text(encoding="utf-8"))
@@ -119,6 +122,7 @@ def main():
                 assert asset, "compiled frontend asset missing"
                 body, _ = request(asset.group(1).decode())
                 assert body, "compiled frontend asset empty"
+                assert html == (root / "data/frontend/index.html").read_bytes()
                 deep, headers = request("/item/123")
                 assert deep and "text/html" in headers.get("Content-Type", "")
                 result, _ = request(

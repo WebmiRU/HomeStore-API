@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -150,12 +151,27 @@ func run(ctx context.Context, ready func(), service bool, configPath string, ini
 	if cfg.Get().AdminUserID == 0 {
 		slog.Warn("No initial account; run with -bootstrap-user -name NAME -email EMAIL before signing in")
 	}
+	// Frontend is an installation resource, not part of the selected database.
+	// Resolve beside the executable (or in the project root for GoLand).
+	installation, err := defaultConfigPath()
+	if err != nil {
+		return fmt.Errorf("cannot locate frontend: %w", err)
+	}
+	frontend := filepath.Join(filepath.Dir(installation), "data", "frontend")
+	var assets fs.FS
+	root, err := os.OpenRoot(frontend)
+	if err == nil {
+		defer root.Close()
+		assets = root.FS()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot open frontend: %w", err)
+	}
 	handler := systemadmin.New(cfg, db, blobs, api.New(db))
-	srv := &http.Server{Addr: c.Listen, Handler: webui.Handler(handler, webui.Assets()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
-	if webui.Ready() {
-		slog.Info("Embedded frontend available: true", "success", true)
+	srv := &http.Server{Addr: c.Listen, Handler: webui.Handler(handler, assets), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	if webui.Ready(assets) {
+		slog.Info("Frontend available", "path", frontend, "success", true)
 	} else {
-		slog.Warn("Embedded frontend available: false")
+		slog.Warn("Frontend unavailable; API-only mode", "path", frontend)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil

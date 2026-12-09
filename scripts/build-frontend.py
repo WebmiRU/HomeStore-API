@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the bundled static Nuxt frontend for the next GoLand/Go build."""
+"""Generate data/frontend for a local development run; no Go rebuild needed."""
 import subprocess
 import sys
 from pathlib import Path

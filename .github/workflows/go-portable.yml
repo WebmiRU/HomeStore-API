@@ -30,12 +30,14 @@ jobs:
           node-version: '24'
       - name: Test build output paths
         run: python3 scripts/test-build-portable.py
-      - name: Embed frontend and compile
+      - name: Build executable and external frontend
         run: python3 scripts/build-portable.py --os ${{ matrix.os }}
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-homestore-${{ matrix.os }}
-          path: build/${{ matrix.os }}/*
+          path: |
+            build/${{ matrix.os }}/*
+            !build/${{ matrix.os }}/data/database.sqlite
           if-no-files-found: error
 
   smoke:
@@ -59,5 +61,5 @@ jobs:
         with:
           name: experimental-homestore-${{ matrix.os }}
           path: portable
-      - name: Native smoke test (isolated SQLite, embedded SPA)
+      - name: Native smoke test (isolated SQLite, external SPA)
         run: python scripts/smoke-portable.py portable/${{ matrix.binary }}

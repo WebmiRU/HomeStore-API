@@ -80,7 +80,7 @@ python scripts/build-portable.py --os windows
 python scripts/build-portable.py --os linux
 ```
 
-Optional --frontend PATH copies another local checkout; otherwise it builds the bundled frontend/ directory. Builds in a temporary directory, forces SPA mode and same-origin API, embeds Nuxt assets with go:embed and compiles without CGO. Output: `build/windows/HomeStore.exe` or `build/linux/homestore` (macOS: `build/darwin/homestore`). Non-default architectures are placed in a subdirectory, e.g. `build/linux/arm64/homestore`. Only the executable is needed; the static frontend and PDF fonts are embedded. The build never copies the working config or database. GitHub Actions also builds these experimental artifacts and runs a native Windows/Linux smoke test. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
+Optional --frontend PATH copies another local checkout; otherwise it builds the bundled frontend/ directory. Builds in a temporary directory, forces SPA mode and same-origin API, places generated Nuxt assets in data/frontend and compiles without CGO. Output: `build/windows/HomeStore.exe` or `build/linux/homestore` (macOS: `build/darwin/homestore`). Non-default architectures are placed in a subdirectory, e.g. `build/linux/arm64/homestore`. Copy the executable and its adjacent `data/frontend/` directory together. PDF fonts remain embedded. The build never copies the working config or database. GitHub Actions also builds these experimental artifacts and runs a native Windows/Linux smoke test. API-only builds still work without frontend assets. This is an experimental artifact until release coverage and real offline smoke tests pass. Runtime DB and user files remain separate. PostgreSQL requires its own server.
 
 ## Initial local test account
 
@@ -94,7 +94,7 @@ The Go server listens on `127.0.0.1:8081` by default. Change `listen` in config.
 
 ## Run the full web application from GoLand
 
-Prepare the bundled frontend from the repository root: `python scripts/build-frontend.py`. Node.js/npm and Git are required for preparation only. Generated assets are placed in the Git-ignored `internal/webui/dist` directory and embedded on the next Go build. Stop and rerun the `cmd/homestore` GoLand configuration; the server log should say `Embedded frontend available: true`. Open http://127.0.0.1:8081/. Repeat frontend preparation when the frontend changes. For an independent release binary, continue using `python scripts/build-portable.py --os windows`. The SQLite database is not changed by either build.
+Prepare the bundled frontend from the repository root: `python scripts/build-frontend.py`. Node.js/npm and Git are required for preparation only. Generated assets are placed in the Git-ignored `data/frontend` directory; no Go rebuild is needed for frontend changes. Stop and rerun the `cmd/homestore` GoLand configuration; the server log should say `Frontend available`. Open http://127.0.0.1:8081/. Repeat frontend preparation when the frontend changes. For an independent portable release, continue using `python scripts/build-portable.py --os windows`. The SQLite database is not changed by either build.
 
 ## Application configuration and backups
 

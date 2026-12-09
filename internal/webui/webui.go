@@ -1,8 +1,7 @@
-// Package webui serves the compiled SPA from the executable, without Node.js.
+// Package webui serves a compiled static SPA from a restricted filesystem.
 package webui
 
 import (
-	"embed"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -10,28 +9,19 @@ import (
 	"strings"
 )
 
-//go:embed all:dist
-var embedded embed.FS
-
-func Assets() fs.FS {
-	sub, err := fs.Sub(embedded, "dist")
-	if err != nil {
-		panic(err)
+func Ready(assets fs.FS) bool {
+	if assets == nil {
+		return false
 	}
-	return sub
-}
-
-func Ready() bool {
-	info, err := fs.Stat(Assets(), "index.html")
+	info, err := fs.Stat(assets, "index.html")
 	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
 // Handler preserves the original root API paths in API-only builds. When
-// a SPA is embedded, /api/* is its API namespace. /image and /files are
+// a SPA is installed, /api/* is its API namespace. /image and /files are
 // reserved for backend resources and must not silently serve index.html.
 func Handler(api http.Handler, assets fs.FS) http.Handler {
-	_, err := fs.Stat(assets, "index.html")
-	ready := err == nil
+	ready := Ready(assets)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if p == "/api" || strings.HasPrefix(p, "/api/") {
@@ -59,7 +49,7 @@ func Handler(api http.Handler, assets fs.FS) http.Handler {
 			http.ServeFileFS(w, r, assets, name)
 			return
 		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			http.Error(w, "Unable to read embedded asset", 500)
+			http.Error(w, "Unable to read frontend asset", 500)
 			return
 		}
 		if path.Ext(name) != "" || strings.HasPrefix(name, "_nuxt/") {
