@@ -1,0 +1,88 @@
+name: Repair frontend dependency advisories
+on:
+  workflow_dispatch:
+  push:
+    branches: [go-backend]
+    paths:
+      - .github/workflows/repair-frontend-dependencies.yml
+      - scripts/repair-frontend-dependencies.py
+permissions:
+  contents: read
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/go-backend'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - run: python3 scripts/repair-frontend-dependencies.py
+      - name: Save dependency-only patch
+        run: |
+          git diff --check
+          git diff -- frontend/package.json frontend/package-lock.json > /tmp/dependencies.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-patch
+          path: /tmp/dependencies.patch
+  verify:
+    needs: resolve
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-patch
+          path: dependency-patch
+      - name: Apply proposed dependency update
+        shell: bash
+        run: |
+          if [ -s dependency-patch/dependencies.patch ]; then git apply dependency-patch/dependencies.patch; fi
+      - name: Verify clean install, audit and static frontend
+        working-directory: frontend
+        shell: bash
+        run: |
+          npm ci
+          npm audit --audit-level=low
+          npm run generate
+          test -s .output/public/index.html
+          test -d .output/public/_nuxt
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-patch
+          path: /tmp/dependency-patch
+      - name: Publish verified dependency-only changes
+        run: |
+          if [ ! -s /tmp/dependency-patch/dependencies.patch ]; then exit 0; fi
+          git apply --index /tmp/dependency-patch/dependencies.patch
+          git diff --cached --check
+          python3 - <<'PY'
+          import subprocess
+          paths = subprocess.check_output(["git", "diff", "--cached", "--name-only", "-z"]).decode().split(chr(0))
+          if set(filter(None, paths)) - {"frontend/package.json", "frontend/package-lock.json"}:
+              raise SystemExit("Unexpected paths")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update audited frontend dependencies"
+          git push origin HEAD:refs/heads/go-backend
