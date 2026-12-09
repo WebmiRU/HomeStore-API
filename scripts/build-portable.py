@@ -55,7 +55,7 @@ def main():
         shutil.copytree(source, frontend, ignore=shutil.ignore_patterns(".git","node_modules",".nuxt",".output"))
         # A nonempty relative API origin produces same-origin /image URLs.
         # The Go gateway strips the /api prefix for frontend requests.
-        env = dict(os.environ, NUXT_PUBLIC_API_BASE_URL="/", NUXT_TELEMETRY_DISABLED="1")
+        env = dict(os.environ, NUXT_TELEMETRY_DISABLED="1")
         run([npm,"ci"],frontend,env)
         run([npm,"run","generate"],frontend,env)
         public = frontend / ".output" / "public"

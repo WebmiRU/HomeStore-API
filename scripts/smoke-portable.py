@@ -6,6 +6,11 @@ import os
 from pathlib import Path
 import re
 import socket
+import shutil
+import sqlite3
+import io
+import zipfile
+import urllib.error
 import subprocess
 import tempfile
 import time
@@ -21,22 +26,34 @@ def main():
         binary.chmod(0o755)
     with tempfile.TemporaryDirectory(prefix="homestore-smoke-") as directory:
         root = Path(directory)
+        # A standalone executable must create its adjacent config and DB.
+        copied = root / binary.name
+        shutil.copy2(binary, copied)
+        binary = copied
+        subprocess.run([str(binary), "-init-sqlite"], cwd=root, check=True, timeout=30)
+        initial = json.loads((root / "config.json").read_text(encoding="utf-8"))
+        assert initial["database"]["sqlite_path"] == "data/database.sqlite"
+        assert initial["listen"] == "127.0.0.1:8081"
+        assert (root / "data/database.sqlite").is_file()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         config = root / "config.json"
         config.write_text(json.dumps({"listen": f"127.0.0.1:{port}", "database": {"driver": "sqlite", "sqlite_path": "smoke.sqlite"}, "console_colors": False}), encoding="utf-8")
         subprocess.run([str(binary), "-config", str(config), "-bootstrap-user", "-name", "Smoke User", "-email", "smoke@example.test"], input="smoke-password\n", text=True, cwd=root, check=True, timeout=30)
+        with sqlite3.connect(root / "smoke.sqlite") as db:
+            db.execute("INSERT INTO \"user\"(id,name,email) VALUES(999,'Second User','second@example.test')")
+            db.execute("INSERT INTO user_token(user_id,token) VALUES(999,'fixture-second-token')")
         origin = f"http://127.0.0.1:{port}"
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        def request(path, data=None, token=None):
+        def request(path, data=None, token=None, method=None, timeout=30):
             headers = {"Accept":"application/json"} if path.startswith("/api/") else {}
             if data is not None:
                 headers["Content-Type"] = "application/json"
             if token:
                 headers["Authorization"] = "Bearer " + token
-            req = urllib.request.Request(origin + path, data=json.dumps(data).encode() if data is not None else None, headers=headers)
-            with opener.open(req, timeout=5) as response:
+            req = urllib.request.Request(origin + path, data=json.dumps(data).encode() if data is not None else None, headers=headers, method=method)
+            with opener.open(req, timeout=timeout) as response:
                 return response.read(), response.headers
         log = root / "server.log"
         with log.open("wb") as stream:
@@ -80,7 +97,53 @@ def main():
                     assert headers.get("X-Content-Type-Options") == "nosniff"
                 pdf, headers = request("/api/label/generate", {"labels":[{"code":"018f0000-0000-7000-8000-000000000001","title":"Гайка М8"}]}, token=token)
                 assert pdf.startswith(b"%PDF-") and b"%%EOF" in pdf and headers.get("Content-Type") == "application/pdf"
-                print("Native binary smoke test passed")
+                access, _ = request("/api/system/access", token=token)
+                assert json.loads(access)["allowed"] is True
+                access, _ = request("/api/system/access", token="fixture-second-token")
+                assert json.loads(access)["allowed"] is False
+                for denied_token, expected in ((None, 401), ("fixture-second-token", 403)):
+                    try:
+                        request("/api/system/settings", token=denied_token)
+                    except urllib.error.HTTPError as error:
+                        assert error.code == expected, error.code
+                    else:
+                        raise AssertionError("system settings accessible to unauthorized user")
+                data, _ = request("/api/system/settings", token=token)
+                settings = json.loads(data)["config"]
+                assert settings["listen"] == f"127.0.0.1:{port}"
+                assert settings["backup"]["include_config"] is True
+                assert settings["backup"]["include_db_credentials"] is False
+                assert settings["backup"]["include_s3_credentials"] is False
+                settings["backup"]["path"] = "backups-test"
+                data, _ = request("/api/system/settings", settings, token, method="PUT")
+                assert json.loads(data)["restart_required"] is False
+                assert json.loads(config.read_text(encoding="utf-8"))["backup"]["path"] == "backups-test"
+                data, _ = request("/api/system/backups", {"include_images": True, "include_config": True}, token=token)
+                name = json.loads(data)["name"]
+                data, _ = request("/api/system/backups", token=token)
+                assert any(row["name"] == name for row in json.loads(data))
+                archive, _ = request("/api/system/backups/" + name, token=token)
+                with zipfile.ZipFile(io.BytesIO(archive)) as z:
+                    manifest = json.loads(z.read("manifest.json"))
+                    assert manifest["format"] == "homestore-backup-v1"
+                    assert manifest["image_count"] == 1
+                    assert z.read("images/src/" + image["sha256"] + ".svg") == svg
+                    assert "config.json" in z.namelist()
+                req = urllib.request.Request(origin + "/api/system/backups/restore?confirm=replace&restore_config=true", data=archive, headers={"Authorization":"Bearer "+token, "Content-Type":"application/zip"}, method="POST")
+                with opener.open(req, timeout=30) as response:
+                    assert json.load(response)["data_restored"]
+                try:
+                    request("/api/system/access", token=token)
+                except urllib.error.HTTPError as error:
+                    assert error.code == 401
+                else:
+                    raise AssertionError("session survived restore")
+                result, _ = request("/api/login", {"email":"smoke@example.test","password":"smoke-password"})
+                token = json.loads(result)["token"]
+                data, _ = request("/api/system/access", token=token)
+                assert json.loads(data)["allowed"] is True
+                assert request(image["url"])[0] == svg
+                print("Native binary smoke test passed (config, permissions, ZIP backup/restore)")
             finally:
                 proc.terminate()
                 try:

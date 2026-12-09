@@ -137,6 +137,8 @@ jobs:
           test "$(psql -h 127.0.0.1 -U homestore -d homestore_go -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
           test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
           test "$(psql -h 127.0.0.1 -U homestore -d homestore_laravel_sqlite -Atc 'SELECT count(*) FROM audit_log WHERE action::text LIKE $$auth.%$$')" = 2
+          # Restore only the isolated Go fixture AFTER all parity assertions.
+          python3 scripts/test-postgres-backup.py http://127.0.0.1:18081
       - name: Server logs on failure
         if: failure()
         run: |

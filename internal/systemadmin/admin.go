@@ -83,7 +83,7 @@ func(a *Admin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 func imageProfile(c appconfig.Config)appconfig.S3{for _,s:=range c.S3{if s.ID==c.Images.S3ID{return s}};return appconfig.S3{}}
 func(a *Admin) dataPending(c appconfig.Config)bool{return c.Database!=a.active.Database||c.Images!=a.active.Images||(c.Images.Type=="s3"&&imageProfile(c)!=imageProfile(a.active))}
 func(a *Admin) settings(w http.ResponseWriter){
- c:=a.config.Get();reply(w,200,map[string]any{"config":c.Redacted(),"restart_required":a.dataPending(c)||c.Listen!=a.active.Listen,"active_driver":a.active.Database.Driver})
+ c:=a.config.Get();reply(w,200,map[string]any{"config":c.Redacted(),"restart_required":a.dataPending(c)||c.Listen!=a.active.Listen||c.ConsoleColors!=a.active.ConsoleColors,"active_driver":a.active.Database.Driver})
 }
 func(a *Admin) saveSettings(w http.ResponseWriter,r *http.Request,old appconfig.Config){
  var c appconfig.Config;if e:=decode(w,r,&c);e!=nil{fail(w,400,"Invalid configuration JSON");return}
@@ -191,5 +191,5 @@ func(a *Admin) restore(w http.ResponseWriter,r *http.Request,c appconfig.Config)
  if e=backup.Restore(r.Context(),a.db.SQL,string(a.db.Dialect()),a.blobs,ar);e!=nil{fail(w,422,"Restore failed; database rolled back: "+safeBackupError(e));return}
  configSaved:=true;if !reflect.DeepEqual(desired,c){if e=a.config.Save(desired);e!=nil{configSaved=false;slog.Error("Data restored but configuration could not be saved")}}
  slog.Info("Backup restored","success",true)
- reply(w,200,map[string]any{"data_restored":true,"config_restored":restoreConfig&&configSaved,"config_saved":configSaved,"reauthenticate":true,"restart_required":desired.Listen!=a.active.Listen})
+ reply(w,200,map[string]any{"data_restored":true,"config_restored":restoreConfig&&configSaved,"config_saved":configSaved,"reauthenticate":true,"restart_required":desired.Listen!=a.active.Listen||desired.ConsoleColors!=a.active.ConsoleColors})
 }

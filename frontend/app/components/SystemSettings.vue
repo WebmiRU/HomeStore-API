@@ -8,6 +8,7 @@
      <h4>{{ t('system.server') }}</h4>
      <label class="field"><span>{{ t('system.port') }}</span><input v-model.number="port" type="number" min="1" max="65535" step="1" required /></label>
      <p class="hint">{{ t('system.listen') }}: {{ config.listen }}</p>
+     <label><input v-model="config.console_colors" type="checkbox" /> {{ t('system.console_colors') }}</label>
     </template>
     <template v-else-if="section === 'database'">
      <h4>{{ t('system.database') }}</h4><p class="hint">{{ t('system.active_driver') }}: {{ activeDriver }}</p>

@@ -14,6 +14,7 @@ export const en: Record<TranslationKey, string> = {
     "s3": "S3 storage",
     "images": "Image storage",
     "port": "Web server port",
+    "console_colors": "Colored console output",
     "listen": "Listen address",
     "driver": "Database type",
     "sqlite_path": "SQLite file path",
