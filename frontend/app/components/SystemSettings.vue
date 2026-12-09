@@ -1,0 +1,98 @@
+<template>
+ <section class="system-card">
+  <p v-if="loading">{{ t('system.loading') }}</p>
+  <p v-if="error" class="error" role="alert">{{ error }}</p>
+  <form v-if="config" @submit.prevent="save">
+   <fieldset :disabled="busy" class="fields">
+    <template v-if="section === 'server'">
+     <h4>{{ t('system.server') }}</h4>
+     <label class="field"><span>{{ t('system.port') }}</span><input v-model.number="port" type="number" min="1" max="65535" step="1" required /></label>
+     <p class="hint">{{ t('system.listen') }}: {{ config.listen }}</p>
+    </template>
+    <template v-else-if="section === 'database'">
+     <h4>{{ t('system.database') }}</h4><p class="hint">{{ t('system.active_driver') }}: {{ activeDriver }}</p>
+     <label class="field"><span>{{ t('system.driver') }}</span><select v-model="config.database.driver"><option value="sqlite">SQLite</option><option value="postgres">PostgreSQL</option></select></label>
+     <template v-if="config.database.driver === 'sqlite'">
+      <label class="field"><span>{{ t('system.sqlite_path') }}</span><input v-model="config.database.sqlite_path" required /></label><p class="hint">{{ t('system.sqlite_hint') }}</p>
+     </template>
+     <div v-else class="grid">
+      <label class="field"><span>{{ t('system.pg_host') }}</span><input v-model="config.database.postgres.host" required /></label>
+      <label class="field"><span>{{ t('system.pg_port') }}</span><input v-model.number="config.database.postgres.port" type="number" min="1" max="65535" required /></label>
+      <label class="field"><span>{{ t('system.pg_database') }}</span><input v-model="config.database.postgres.database" required /></label>
+      <label class="field"><span>{{ t('system.pg_user') }}</span><input v-model="config.database.postgres.user" required /></label>
+      <label class="field"><span>{{ t('system.pg_password') }}</span><input v-model="config.database.postgres.password" type="password" autocomplete="new-password" :placeholder="t('system.secret_hint')" /></label>
+      <label class="field"><span>{{ t('system.ssl_mode') }}</span><select v-model="config.database.postgres.ssl_mode"><option v-for="mode in sslModes" :key="mode">{{ mode }}</option></select></label>
+     </div>
+     <p class="hint">{{ t('system.db_hint') }}</p>
+    </template>
+    <template v-else-if="section === 's3'">
+     <h4>{{ t('system.s3') }}</h4>
+     <div v-for="(profile, i) in config.s3" :key="profile.id" class="profile">
+      <div class="head"><strong>{{ profile.name || 'S3' }}</strong><button type="button" class="btn-plain" @click="config.s3.splice(i, 1)">{{ t('system.remove') }}</button></div>
+      <div class="grid">
+       <label class="field"><span>{{ t('system.name') }}</span><input v-model="profile.name" required /></label>
+       <label class="field"><span>{{ t('system.endpoint') }}</span><input v-model="profile.endpoint" type="url" required /></label>
+       <label class="field"><span>{{ t('system.region') }}</span><input v-model="profile.region" required /></label>
+       <label class="field"><span>{{ t('system.bucket') }}</span><input v-model="profile.bucket" required /></label>
+       <label class="field"><span>{{ t('system.access_key') }}</span><input v-model="profile.access_key" type="password" autocomplete="new-password" :placeholder="t('system.secret_hint')" /></label>
+       <label class="field"><span>{{ t('system.secret_key') }}</span><input v-model="profile.secret_key" type="password" autocomplete="new-password" :placeholder="t('system.secret_hint')" /></label>
+      </div>
+      <label><input v-model="profile.path_style" type="checkbox" /> {{ t('system.path_style') }}</label>
+     </div>
+     <button type="button" class="btn-plain" @click="addS3">{{ t('system.add_s3') }}</button>
+    </template>
+    <template v-else-if="section === 'images'">
+     <h4>{{ t('system.images') }}</h4><StorageLocationFields :location="config.images" :profiles="config.s3" /><p class="hint">{{ t('system.image_hint') }}</p>
+    </template>
+    <template v-else-if="section === 'backup'">
+     <h4>{{ t('system.configured_destination') }}</h4><StorageLocationFields :location="config.backup" :profiles="config.s3" />
+     <h4>{{ t('system.backup_defaults') }}</h4><BackupOptionsFields :options="config.backup" :disabled="busy" /><NuxtLink to="/backups">{{ t('nav.backups') }}</NuxtLink>
+    </template>
+    <p v-if="section !== 'backup'" class="hint">{{ t('system.restart') }}</p>
+    <p v-if="restartRequired" class="notice">{{ t('system.restart_required') }}</p><p v-else-if="saved" class="notice">{{ t('system.saved') }}</p>
+    <button type="submit" class="btn-confirm save">{{ busy ? t('system.busy') : t('system.save') }}</button>
+   </fieldset>
+  </form>
+ </section>
+</template>
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { systemJSON, jsonBody, type SettingsResponse, type SystemConfig } from '~/utils/systemApi'
+defineProps<{ section: string }>()
+const { t } = useI18n()
+const config = ref<SystemConfig | null>(null)
+const busy = ref(false), loading = ref(true), saved = ref(false), restartRequired = ref(false)
+const error = ref(''), activeDriver = ref('')
+const sslModes = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']
+const port = computed({
+ get: () => Number(config.value?.listen.split(':').at(-1) || 8081),
+ set: (value: number) => { if (config.value) config.value.listen = config.value.listen.slice(0, config.value.listen.lastIndexOf(':') + 1) + String(value) },
+})
+function apply(response: SettingsResponse) { config.value = response.config; restartRequired.value = response.restart_required; activeDriver.value = response.active_driver }
+function addS3() {
+ if (!config.value) return
+ const id = globalThis.crypto?.randomUUID?.() ?? ('s3-' + Date.now() + '-' + Math.random().toString(36).slice(2))
+ config.value.s3.push({ id, name:'', endpoint:'https://', region:'us-east-1', bucket:'', access_key:'', secret_key:'', path_style:true })
+}
+async function load() {
+ try { apply(await systemJSON<SettingsResponse>('settings')) } catch(e) { error.value = e instanceof Error ? e.message : t('system.denied') } finally { loading.value = false }
+}
+async function save() {
+ if (!config.value) return
+ busy.value = true; error.value = ''; saved.value = false
+ try { apply(await systemJSON<SettingsResponse>('settings',jsonBody('PUT',config.value))); saved.value = true } catch(e) { error.value = e instanceof Error ? e.message : t('system.error') } finally { busy.value = false }
+}
+onMounted(load)
+</script>
+<style scoped>
+.system-card,.profile { border:1px solid var(--border); background:var(--bg-sunken); border-radius:6px; padding:18px; }
+.fields { border:0; padding:0; margin:0; display:flex; flex-direction:column; gap:16px; min-width:0; }
+h4 { font-size:16px; margin:0; color:var(--text-secondary); }
+.field,.profile { display:grid; gap:8px; min-width:0; }
+.field span,.hint { color:var(--text-muted); font-size:14px; }
+.hint { margin:0; }
+input:not([type=checkbox]),select { color:var(--text); background:var(--bg-elevated); border:1px solid var(--border-strong); border-radius:4px; padding:8px; font:inherit; min-width:0; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; }
+.head { display:flex; justify-content:space-between; align-items:center; }
+.save { align-self:flex-start; } .error { color:var(--danger); } .notice { color:var(--success); }
+</style>

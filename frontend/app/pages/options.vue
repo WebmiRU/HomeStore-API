@@ -2,7 +2,7 @@
   <div class="options-page">
     <div class="page-header">
       <h3 class="page-title">{{ t('options_page.title') }}</h3>
-      <div class="page-header-actions">
+      <div v-if="!systemTab" class="page-header-actions">
         <button type="button" class="btn-plain" :disabled="saving" @click="fillDefaults">
           {{ t('options_page.restore') }}
         </button>
@@ -14,7 +14,7 @@
 
     <TabBar :tabs="tabs" class="options-tabs" />
 
-    <p class="options-hint">
+    <p v-if="!systemTab" class="options-hint">
       {{ t('options_page.hint') }}
     </p>
 
@@ -23,7 +23,8 @@
       и в одной куче список меню отодвигал всё остальное за пределы экрана.
       Ключ вкладки живёт в адресе — на вкладку можно вернуться кнопкой «назад».
     -->
-    <section v-if="activeTab === 'menu'" class="options-card">
+    <SystemSettings v-if="systemTab" :section="activeTab" />
+    <section v-else-if="activeTab === 'menu'" class="options-card">
       <h4 class="options-card__title">{{ t('options_page.menu_title') }}</h4>
       <p class="options-card__hint">
         {{ t('options_page.menu_hint') }}
@@ -233,6 +234,8 @@ const route = useRoute()
 const { $notify } = useNuxtApp()
 const { options, load, save } = useOptions()
 const { t, locale, setLocale } = useI18n()
+const { allowed: systemAllowed, refresh: refreshSystemAccess } = useSystemAccess()
+const systemSections = ['server', 'database', 's3', 'images', 'backup']
 
 // computed, а не обычный массив: язык приезжает из настроек после монтирования,
 // и собранный при setup список вкладок остался бы на старом языке.
@@ -241,12 +244,21 @@ const tabs = computed(() => [
   { key: 'mode', label: t('options_page.tab_mode') },
   { key: 'interface', label: t('options_page.tab_interface') },
   { key: 'language', label: t('options_page.tab_language') },
+  ...(systemAllowed.value ? [
+    { key: 'server', label: t('system.server') },
+    { key: 'database', label: t('system.database') },
+    { key: 's3', label: t('system.s3') },
+    { key: 'images', label: t('system.images') },
+    { key: 'backup', label: t('nav.backups') },
+  ] : []),
 ])
 
 const activeTab = computed(() => {
   const q = route.query.tab
   return typeof q === 'string' && tabs.value.some((tab) => tab.key === q) ? q : tabs.value[0]!.key
 })
+
+const systemTab = computed(() => systemSections.includes(activeTab.value))
 
 const languages: { value: Locale; labelKey: TranslationKey }[] = [
   { value: 'ru', labelKey: 'options_page.language_ru' },
@@ -292,7 +304,7 @@ const saving = ref(false)
  * такой же пункт меню, её можно и спрятать, и переставить. Отдельный список
  * «только ссылок» тут означал бы, что группами нельзя управлять вовсе.
  */
-const topKeys = computed(() => navTree.map((entry) => entry.key))
+const topKeys = computed(() => navTree.filter(entry => entry.key !== 'backups' || systemAllowed.value).map((entry) => entry.key))
 
 const shown = computed(() => new Set(navKeys().filter((key) => !hidden.value.has(key))))
 
@@ -475,12 +487,14 @@ async function saveAll(): Promise<void> {
 }
 
 onMounted(async () => {
+  await refreshSystemAccess()
   await load()
   fillFromOptions()
 })
 
 // Настройки могли прийти после первого отрисовки — тогда форму надо заполнить.
 watch(options, fillFromOptions)
+watch(systemAllowed, fillFromOptions)
 </script>
 
 <style scoped>

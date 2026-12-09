@@ -126,6 +126,8 @@ const { $api, $notify } = useNuxtApp()
 const router = useRouter()
 const route = useRoute()
 const { currentUserId, setCurrentUserId } = useCurrentUser()
+const { refresh: refreshSystemAccess } = useSystemAccess()
+watch(currentUserId, () => { void refreshSystemAccess() })
 const { profile, load: loadProfile, clear: clearProfile } = useUserProfile()
 const { visibleTree, load: loadOptions, reset: resetOptions } = useOptions()
 // Тема и акцент живут в useState, поэтому шапка читает их и обновляет сама:
@@ -275,6 +277,7 @@ async function logout() {
 }
 
 onMounted(() => {
+  void refreshSystemAccess()
   loadProfile()
   loadOptions()
   document.addEventListener('pointerdown', onDocumentPointerDown)

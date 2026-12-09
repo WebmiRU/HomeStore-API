@@ -90,6 +90,7 @@ export const navTree: NavEntry[] = [
       { key: 'orphan_codes', labelKey: 'nav.orphan_codes', to: '/orphan-codes' },
     ],
   },
+  { key: 'backups', labelKey: 'nav.backups', to: '/backups' },
   {
     key: 'options',
     labelKey: 'nav.options',

@@ -30,6 +30,7 @@ export function useOptions() {
   const options = computed<OptionResponse>(() => state.value ?? defaultOptions())
   const loaded = computed(() => state.value !== null)
 
+  const systemAllowed = useState<boolean>('system-admin-allowed', () => false)
   const hidden = computed(() => new Set(options.value.menu_hidden))
 
   async function load(): Promise<void> {
@@ -75,7 +76,7 @@ export function useOptions() {
    */
   const visibleTree = computed<NavEntry[]>(() => {
     const order = options.value.menu_order
-    const visible = navTree.filter((entry) => !isHidden(entry.key))
+    const visible = navTree.filter((entry) => !isHidden(entry.key) && (entry.key !== "backups" || systemAllowed.value))
     const shown = (keys: string[]) => sortNavKeys(keys.filter((key) => !isHidden(key)), order)
 
     // Верхний уровень сортируется целиком, вместе с группами. Раньше в карту
