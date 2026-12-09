@@ -31,6 +31,11 @@ func Routes() []Route {
 }
 
 type ownerKey struct{}
+type localActorKey struct{}
+
+// WithLocalActor is called only by the validated local-only server middleware.
+func WithLocalActor(r *http.Request,id int64)*http.Request{return r.WithContext(context.WithValue(r.Context(),localActorKey{},id))}
+func localActor(r *http.Request)int64{id,_:=r.Context().Value(localActorKey{}).(int64);return id}
 
 func New(repo store.Repository) http.Handler {
 	mux:=http.NewServeMux()
@@ -130,6 +135,7 @@ func New(repo store.Repository) http.Handler {
 
 func authenticated(repo store.Repository,next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter,r *http.Request){
+		if id:=localActor(r);id>0{next(w,r.WithContext(context.WithValue(r.Context(),ownerKey{},id)));return}
 		header:=r.Header.Get("Authorization")
 		token,ok:=strings.CutPrefix(header,"Bearer ")
 		token=strings.TrimSpace(token)

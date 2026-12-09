@@ -9,6 +9,12 @@ import type { TranslationKey } from './ru'
  */
 export const en: Record<TranslationKey, string> = {
   system: {
+    "mode": "Mode",
+    "single_user_mode": "Single-user mode",
+    "single_user_hint": "No login is required. All operations run as the local user. Access is limited to this computer.",
+    "multi_user_hint": "Each user signs in with their own account. Data and permissions are preserved.",
+    "set_password_hint": "Before switching, set a password and optionally change your email in your profile:",
+    "mode_restart": "The mode takes effect after restarting HomeStore.",
     "server": "Web server",
     "database": "Database",
     "s3": "S3 storage",

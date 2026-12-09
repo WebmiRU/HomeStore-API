@@ -80,6 +80,7 @@ func main(){
  }
  db.SetBlobs(blobs)
  if e=systemadmin.Initialize(context.Background(),cfg,db);e!=nil{fatal("cannot initialize system administrator")}
+ if c.SingleUserMode{slog.Info("Single-user mode active","user_id",cfg.Get().AdminUserID,"success",true)}
  if cfg.Get().AdminUserID==0{slog.Warn("No initial account; run with -bootstrap-user -name NAME -email EMAIL before signing in")}
  handler:=systemadmin.New(cfg,db,blobs,api.New(db))
  srv:=&http.Server{Addr:c.Listen,Handler:webui.Handler(handler,webui.Assets()),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}

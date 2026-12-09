@@ -4,7 +4,14 @@
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <form v-if="config" @submit.prevent="save">
    <fieldset :disabled="busy" class="fields">
-    <template v-if="section === 'server'">
+    <template v-if="section === 'mode'">
+     <h4>{{ t('system.mode') }}</h4>
+     <label><input v-model="config.single_user_mode" type="checkbox" /> {{ t('system.single_user_mode') }}</label>
+     <p class="hint">{{ t(config.single_user_mode ? 'system.single_user_hint' : 'system.multi_user_hint') }}</p>
+     <p v-if="!config.single_user_mode && activeSingleUser" class="hint">{{ t('system.set_password_hint') }} <NuxtLink :to="'/users/' + currentUserId">{{ t('common.profile') }}</NuxtLink></p>
+     <p class="hint">{{ t('system.mode_restart') }}</p>
+    </template>
+    <template v-else-if="section === 'server'">
      <h4>{{ t('system.server') }}</h4>
      <label class="field"><span>{{ t('system.port') }}</span><input v-model.number="port" type="number" min="1" max="65535" step="1" required /></label>
      <p class="hint">{{ t('system.listen') }}: {{ config.listen }}</p>
@@ -61,6 +68,8 @@ import { computed, onMounted, ref } from 'vue'
 import { systemJSON, jsonBody, type SettingsResponse, type SystemConfig } from '~/utils/systemApi'
 defineProps<{ section: string }>()
 const { t } = useI18n()
+const { currentUserId } = useCurrentUser()
+const activeSingleUser = ref(false)
 const config = ref<SystemConfig | null>(null)
 const busy = ref(false), loading = ref(true), saved = ref(false), restartRequired = ref(false)
 const error = ref(''), activeDriver = ref('')
@@ -69,7 +78,7 @@ const port = computed({
  get: () => Number(config.value?.listen.split(':').at(-1) || 8081),
  set: (value: number) => { if (config.value) config.value.listen = config.value.listen.slice(0, config.value.listen.lastIndexOf(':') + 1) + String(value) },
 })
-function apply(response: SettingsResponse) { config.value = response.config; restartRequired.value = response.restart_required; activeDriver.value = response.active_driver }
+function apply(response: SettingsResponse) { config.value = response.config; restartRequired.value = response.restart_required; activeDriver.value = response.active_driver; activeSingleUser.value = response.active_single_user_mode }
 function addS3() {
  if (!config.value) return
  const id = globalThis.crypto?.randomUUID?.() ?? ('s3-' + Date.now() + '-' + Math.random().toString(36).slice(2))

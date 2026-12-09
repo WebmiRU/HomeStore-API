@@ -106,7 +106,7 @@ jobs:
         run: |
           (cd "$GITHUB_WORKSPACE/.laravel-reference" && exec php artisan serve --host=127.0.0.1 --port=18080) >/tmp/laravel.log 2>&1 &
           old_pid=$!
-          printf '%s\n' '{"listen":"127.0.0.1:18081","console_colors":false,"database":{"driver":"postgres","postgres":{"host":"127.0.0.1","port":5432,"database":"homestore_go","user":"homestore","password":"fixture","ssl_mode":"disable"}}}' >/tmp/homestore-pg-config.json
+          printf '%s\n' '{"listen":"127.0.0.1:18081","console_colors":false,"single_user_mode":false,"database":{"driver":"postgres","postgres":{"host":"127.0.0.1","port":5432,"database":"homestore_go","user":"homestore","password":"fixture","ssl_mode":"disable"}}}' >/tmp/homestore-pg-config.json
           /tmp/homestore -config /tmp/homestore-pg-config.json >/tmp/go.log 2>&1 &
           new_pid=$!
           trap 'kill "$old_pid" "$new_pid" 2>/dev/null || true' EXIT
@@ -115,7 +115,7 @@ jobs:
           done
 
           go test ./internal/api -run '^TestLiveParity$' -v -count=1
-          printf '%s\n' '{"listen":"127.0.0.1:18082","console_colors":false,"database":{"driver":"sqlite","sqlite_path":"/tmp/homestore-parity.sqlite"}}' >/tmp/homestore-sqlite-config.json
+          printf '%s\n' '{"listen":"127.0.0.1:18082","console_colors":false,"single_user_mode":false,"database":{"driver":"sqlite","sqlite_path":"/tmp/homestore-parity.sqlite"}}' >/tmp/homestore-sqlite-config.json
           /tmp/homestore -config /tmp/homestore-sqlite-config.json -init-sqlite
           python3 -c 'import sqlite3; c=sqlite3.connect("/tmp/homestore-parity.sqlite"); c.execute("PRAGMA foreign_keys=ON"); c.executescript(open("testdata/parity-sqlite.sql").read()); c.close()'
           /tmp/homestore -config /tmp/homestore-sqlite-config.json >/tmp/go-sqlite.log 2>&1 &

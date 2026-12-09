@@ -25,7 +25,7 @@
       </form>
 
       <button
-        v-if="currentUserId !== null"
+        v-if="currentUserId !== null && !singleUserMode"
         type="button"
         class="header-logout"
         :disabled="loggingOut"
@@ -126,6 +126,7 @@ const { $api, $notify } = useNuxtApp()
 const router = useRouter()
 const route = useRoute()
 const { currentUserId, setCurrentUserId } = useCurrentUser()
+const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const { refresh: refreshSystemAccess } = useSystemAccess()
 watch(currentUserId, () => { void refreshSystemAccess() })
 const { profile, load: loadProfile, clear: clearProfile } = useUserProfile()

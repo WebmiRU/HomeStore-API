@@ -11,6 +11,7 @@ import(
  "log/slog"
  "net"
  "net/http"
+ "github.com/WebmiRU/HomeStore-API/go-backend/internal/api"
  "os"
  "path/filepath"
  "reflect"
@@ -39,9 +40,15 @@ type Admin struct{
 }
 func Initialize(ctx context.Context,f *appconfig.File,db *sqlstore.DB)error{
  c:=f.Get()
- if c.AdminUserID!=0{return nil}
+ if c.AdminUserID!=0{
+  if _,e:=db.User(ctx,c.AdminUserID);e!=nil{return errors.New("configured administrator does not exist in this database; set admin_user_id to the intended active account")}
+  return nil
+ }
  e:=db.SQL.QueryRowContext(ctx,"SELECT id FROM \"user\" WHERE deleted_at IS NULL ORDER BY id LIMIT 1").Scan(&c.AdminUserID)
- if errors.Is(e,sql.ErrNoRows){return nil}
+ if errors.Is(e,sql.ErrNoRows){
+  if !c.SingleUserMode{return nil}
+  c.AdminUserID,e=db.SeedLocalUser(ctx)
+ }
  if e!=nil{return e}
  return f.Save(c)
 }
@@ -55,17 +62,41 @@ func decode(w http.ResponseWriter,r *http.Request,v any)error{
  if e:=d.Decode(v);e!=nil{return e};var extra any;if e:=d.Decode(&extra);e!=io.EOF{return errors.New("invalid request")};return nil
 }
 func(a *Admin) ServeHTTP(w http.ResponseWriter,r *http.Request){
- if !strings.HasPrefix(r.URL.Path,"/system/"){a.mu.RLock();defer a.mu.RUnlock();a.next.ServeHTTP(w,r);return}
+ if a.active.SingleUserMode{
+  if !localRequest(r){fail(w,403,"Single-user mode is available only on this computer");return}
+ }
+ if !strings.HasPrefix(r.URL.Path,"/system/"){
+  a.mu.RLock();defer a.mu.RUnlock()
+  if a.active.SingleUserMode{
+   if a.active.AdminUserID<=0{fail(w,503,"Local account unavailable");return}
+   w.Header().Set("Cache-Control","no-store")
+   switch{
+   case r.URL.Path=="/login"&&r.Method=="POST":fail(w,409,"Single-user mode does not require login");return
+   case r.URL.Path=="/logout"&&r.Method=="POST":w.WriteHeader(204);return
+   }
+   r=api.WithLocalActor(r,a.active.AdminUserID)
+  }
+  a.next.ServeHTTP(w,r);return
+ }
  // Restore, backup, configuration writes and regular API requests cannot overlap.
  a.mu.Lock();defer a.mu.Unlock()
  w.Header().Set("Cache-Control","no-store")
  host,_,_:=net.SplitHostPort(r.RemoteAddr)
  if r.TLS==nil&&!net.ParseIP(host).IsLoopback(){fail(w,403,"System administration requires localhost or HTTPS");return}
- token,ok:=strings.CutPrefix(r.Header.Get("Authorization"),"Bearer ")
- if !ok||strings.TrimSpace(token)==""{fail(w,401,"Authentication required");return}
- actor,e:=a.db.Authenticate(r.Context(),token,host,r.UserAgent())
- if e!=nil{if errors.Is(e,store.ErrUnauthorized){fail(w,401,"Authentication required")}else{fail(w,500,"Authentication failed")};return}
- c:=a.config.Get();allowed:=actor>0&&actor==c.AdminUserID
+ if r.URL.Path=="/system/session"&&r.Method=="GET"{
+  if !a.active.SingleUserMode{reply(w,200,map[string]any{"single_user_mode":false});return}
+  u,e:=a.db.User(r.Context(),a.active.AdminUserID);if e!=nil{fail(w,503,"Local account unavailable");return}
+  reply(w,200,map[string]any{"single_user_mode":true,"user":u});return
+ }
+ actor:=a.active.AdminUserID
+ if !a.active.SingleUserMode{
+  token,ok:=strings.CutPrefix(r.Header.Get("Authorization"),"Bearer ")
+  if !ok||strings.TrimSpace(token)==""{fail(w,401,"Authentication required");return}
+  var e error
+  actor,e=a.db.Authenticate(r.Context(),token,host,r.UserAgent())
+  if e!=nil{if errors.Is(e,store.ErrUnauthorized){fail(w,401,"Authentication required")}else{fail(w,500,"Authentication failed")};return}
+ }
+ c:=a.config.Get();allowed:=actor>0&&actor==a.active.AdminUserID
  if r.URL.Path=="/system/access"&&r.Method=="GET"{reply(w,200,map[string]bool{"allowed":allowed});return}
  if !allowed{fail(w,403,"Administrator access required");return}
  // Large archives need longer deadlines than normal inventory requests.
@@ -83,12 +114,21 @@ func(a *Admin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 func imageProfile(c appconfig.Config)appconfig.S3{for _,s:=range c.S3{if s.ID==c.Images.S3ID{return s}};return appconfig.S3{}}
 func(a *Admin) dataPending(c appconfig.Config)bool{return c.Database!=a.active.Database||c.Images!=a.active.Images||(c.Images.Type=="s3"&&imageProfile(c)!=imageProfile(a.active))}
 func(a *Admin) settings(w http.ResponseWriter){
- c:=a.config.Get();reply(w,200,map[string]any{"config":c.Redacted(),"restart_required":a.dataPending(c)||c.Listen!=a.active.Listen||c.ConsoleColors!=a.active.ConsoleColors,"active_driver":a.active.Database.Driver})
+ c:=a.config.Get();reply(w,200,map[string]any{"config":c.Redacted(),"restart_required":a.dataPending(c)||c.Listen!=a.active.Listen||c.ConsoleColors!=a.active.ConsoleColors||c.SingleUserMode!=a.active.SingleUserMode,"active_driver":a.active.Database.Driver,"active_single_user_mode":a.active.SingleUserMode})
 }
 func(a *Admin) saveSettings(w http.ResponseWriter,r *http.Request,old appconfig.Config){
  var c appconfig.Config;if e:=decode(w,r,&c);e!=nil{fail(w,400,"Invalid configuration JSON");return}
  c.AdminUserID=old.AdminUserID;c.MergeSecrets(old)
+ if !sameDatabase(c.Database,a.active.Database){c.AdminUserID=0}else{c.AdminUserID=a.active.AdminUserID}
  if e:=c.Validate();e!=nil{fail(w,422,e.Error());return}
+ if c.SingleUserMode!=a.active.SingleUserMode{
+  if !sameDatabase(c.Database,a.active.Database){fail(w,422,"Change the operating mode and database separately");return}
+  if !c.SingleUserMode{
+   ready,e:=a.db.UserHasPassword(r.Context(),a.active.AdminUserID)
+   if e!=nil{fail(w,500,"Cannot check administrator credentials");return}
+   if !ready{fail(w,422,"Set a password in your user profile before enabling multi-user mode");return}
+  }
+ }
  for _,s:=range c.S3{if _,e:=s3store.New(s);e!=nil{fail(w,422,"Invalid S3 settings");return}}
  if c.Database.Driver=="postgres"&&c.Database!=a.active.Database{
   dsn,e:=c.DSN(a.config.Base());if e!=nil{fail(w,422,"Invalid PostgreSQL connection");return}
@@ -161,17 +201,17 @@ func safeBackupError(e error)string{
  s:=e.Error();for _,prefix:=range []string{"original image missing","image checksum mismatch","invalid original image","image storage unavailable","backup table exceeds","archive size limit","backup and destination schemas","backup columns differ","restored database has","restore failed at table"}{if strings.HasPrefix(s,prefix){return s}}
  return fmt.Sprintf("operation failed (%T)",e)
 }
-func restoredAdmin(ar *backup.Archive,want int64)(int64,error){
- t:=ar.Data["user"];id,deleted:=-1,-1
- for i,n:=range t.Columns{if n=="id"{id=i};if n=="deleted_at"{deleted=i}}
+func restoredAdmin(ar *backup.Archive,want int64,requirePassword bool)(int64,error){
+ t:=ar.Data["user"];id,deleted,password:=-1,-1,-1
+ for i,n:=range t.Columns{if n=="id"{id=i};if n=="deleted_at"{deleted=i};if n=="password"{password=i}}
  if id<0||deleted<0{return 0,errors.New("invalid user table")}
  var first int64
- for _,row:=range t.Rows{if row[id]==nil||row[deleted]!=nil{continue};n,e:=strconv.ParseInt(*row[id],10,64);if e!=nil||n<=0{continue};if n==want{return n,nil};if first==0||n<first{first=n}}
- if first==0{return 0,errors.New("backup contains no active user")};return first,nil
+ for _,row:=range t.Rows{if row[id]==nil||row[deleted]!=nil{continue};if requirePassword&&(password<0||row[password]==nil||!sqlstore.ValidPasswordHash(*row[password])){continue};n,e:=strconv.ParseInt(*row[id],10,64);if e!=nil||n<=0{continue};if n==want{return n,nil};if first==0||n<first{first=n}}
+ if first==0{return 0,errors.New("backup contains no eligible active user for the current operating mode")};return first,nil
 }
 func(a *Admin) restore(w http.ResponseWriter,r *http.Request,c appconfig.Config){
  if r.URL.Query().Get("confirm")!="replace"{fail(w,400,"Explicit replacement confirmation required");return}
- if a.dataPending(c){fail(w,409,"Restart HomeStore before restoring into changed database/image storage");return}
+ if a.dataPending(c)||c.SingleUserMode!=a.active.SingleUserMode{fail(w,409,"Restart HomeStore before restoring into changed database/image storage or mode");return}
  // Accept a single ZIP as the HTTP request body, never unpack arbitrary paths.
  f,e:=os.CreateTemp("",".homestore-restore-*.zip");if e!=nil{fail(w,500,"Cannot stage restore");return};defer os.Remove(f.Name());defer f.Close()
  n,e:=io.Copy(f,http.MaxBytesReader(w,r.Body,backup.MaxArchive));if e!=nil{fail(w,400,"Cannot read archive or size exceeds limit");return}
@@ -182,14 +222,17 @@ func(a *Admin) restore(w http.ResponseWriter,r *http.Request,c appconfig.Config)
   // Restore settings while keeping the active restore target, not a path or
   // database on the original machine. Never silently redirect restored data.
   desired.Database=c.Database;desired.Images=c.Images
+  // Authentication is a local security policy, not inherited from archives.
+  desired.SingleUserMode=c.SingleUserMode
   desired.MergeSecrets(c)
   if c.Images.Type=="s3"{found:=false;for i,s:=range desired.S3{if s.ID==c.Images.S3ID{desired.S3[i]=imageProfile(c);found=true;break}};if !found{desired.S3=append(desired.S3,imageProfile(c))}}
   if e=desired.Validate();e!=nil{fail(w,422,"Archived configuration requires missing credentials; restore data only or configure the S3 stores first");return}
  }
- desired.AdminUserID,e=restoredAdmin(ar,desired.AdminUserID);if e!=nil{fail(w,422,e.Error());return}
+ desired.AdminUserID,e=restoredAdmin(ar,desired.AdminUserID,!a.active.SingleUserMode);if e!=nil{fail(w,422,e.Error());return}
  if !reflect.DeepEqual(desired,c){if e=desired.Validate();e!=nil{fail(w,422,"Invalid restored settings");return}}
  if e=backup.Restore(r.Context(),a.db.SQL,string(a.db.Dialect()),a.blobs,ar);e!=nil{fail(w,422,"Restore failed; database rolled back: "+safeBackupError(e));return}
  configSaved:=true;if !reflect.DeepEqual(desired,c){if e=a.config.Save(desired);e!=nil{configSaved=false;slog.Error("Data restored but configuration could not be saved")}}
+ a.active.AdminUserID=desired.AdminUserID
  slog.Info("Backup restored","success",true)
- reply(w,200,map[string]any{"data_restored":true,"config_restored":restoreConfig&&configSaved,"config_saved":configSaved,"reauthenticate":true,"restart_required":desired.Listen!=a.active.Listen||desired.ConsoleColors!=a.active.ConsoleColors})
+ reply(w,200,map[string]any{"data_restored":true,"config_restored":restoreConfig&&configSaved,"config_saved":configSaved,"reauthenticate":!a.active.SingleUserMode,"restart_required":desired.Listen!=a.active.Listen||desired.ConsoleColors!=a.active.ConsoleColors})
 }

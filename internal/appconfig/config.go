@@ -52,6 +52,7 @@ type Backup struct {
 }
 type Config struct {
  Version int `json:"version"`
+ SingleUserMode bool `json:"single_user_mode"`
  ConsoleColors bool `json:"console_colors"`
  Listen string `json:"listen"`
  Database Database `json:"database"`
@@ -61,7 +62,7 @@ type Config struct {
  AdminUserID int64 `json:"admin_user_id"`
 }
 func Default() Config {
- return Config{Version:1,ConsoleColors:true,Listen:"127.0.0.1:8081",Database:Database{Driver:"sqlite",SQLitePath:"data/database.sqlite",Postgres:Postgres{Port:5432,SSLMode:"require"}},Images:Location{Type:"local",Path:"data/files"},Backup:Backup{Location:Location{Type:"local",Path:"data/backups"},IncludeConfig:true,IncludeImages:true,IncludeDBCredentials:false,IncludeS3Credentials:false},S3:[]S3{}}
+ return Config{Version:1,SingleUserMode:true,ConsoleColors:true,Listen:"127.0.0.1:8081",Database:Database{Driver:"sqlite",SQLitePath:"data/database.sqlite",Postgres:Postgres{Port:5432,SSLMode:"require"}},Images:Location{Type:"local",Path:"data/files"},Backup:Backup{Location:Location{Type:"local",Path:"data/backups"},IncludeConfig:true,IncludeImages:true,IncludeDBCredentials:false,IncludeS3Credentials:false},S3:[]S3{}}
 }
 func(c Config) ForBackup(includeDBCredentials,includeS3Credentials bool) Config {
  if !includeDBCredentials{c.Database.Postgres=Postgres{Port:5432,SSLMode:"require"}}
@@ -78,6 +79,10 @@ func(c Config) Redacted() Config {
 func(c Config) Validate()error{
  if c.Version!=1{return errors.New("unsupported config version")}
  if _,p,e:=net.SplitHostPort(c.Listen);e!=nil{return errors.New("invalid listen address")}else if n,e:=strconv.Atoi(p);e!=nil||n<1||n>65535{return errors.New("invalid listen port")}
+ if c.SingleUserMode{
+  host,_,_:=net.SplitHostPort(c.Listen)
+  if !net.ParseIP(host).IsLoopback(){return errors.New("single-user mode requires a loopback listen address (127.0.0.1 or ::1)")}
+ }
  if c.AdminUserID<0{return errors.New("invalid administrator")}
  if c.Database.Driver=="sqlite"{if strings.TrimSpace(c.Database.SQLitePath)==""{return errors.New("SQLite path required")}}else if c.Database.Driver=="postgres"{p:=c.Database.Postgres;if p.Host==""||p.Port<1||p.Port>65535||p.Database==""||p.User==""{return errors.New("PostgreSQL connection fields required")};switch p.SSLMode{case "disable","allow","prefer","require","verify-ca","verify-full":default:return errors.New("invalid PostgreSQL SSL mode")}}else{return errors.New("invalid database driver")}
  ids:=map[string]bool{}

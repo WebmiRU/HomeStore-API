@@ -1,10 +1,31 @@
-export default defineNuxtRouteMiddleware((to) => {
-  if (import.meta.server) return
-
-  if (to.path === '/login') return
-
-  const token = window.localStorage.getItem('home-store-token')
-  if (!token) {
-    return navigateTo(`/login?redirect=${encodeURIComponent(to.fullPath)}`)
+export default defineNuxtRouteMiddleware(async (to) => {
+ if (import.meta.server) return
+ const single = useState<boolean>('single-user-mode', () => false)
+ const id = useState<number | null>('current-user-id', () => null)
+ const allowed = useState<boolean>('system-admin-allowed', () => false)
+ const token = localStorage.getItem('home-store-token')
+ try {
+  const response = await fetch('/api/system/session', { cache: 'no-store' })
+  if (!response.ok) throw new Error('Session status unavailable')
+  const session = await response.json() as { single_user_mode: boolean; user?: { id: number } }
+  if (session.single_user_mode && session.user) {
+   single.value = true
+   localStorage.removeItem('home-store-token')
+   localStorage.setItem('home-store-user-id', String(session.user.id))
+   id.value = session.user.id
+   allowed.value = true
+   if (to.path === '/login') return navigateTo('/', { replace: true })
+   return
   }
+ } catch {
+  // Never infer that authentication is disabled on a failed request.
+ }
+ if (single.value) {
+  localStorage.removeItem('home-store-user-id')
+  id.value = null
+  allowed.value = false
+ }
+ single.value = false
+ if (to.path === '/login') return
+ if (!token) return navigateTo('/login?redirect=' + encodeURIComponent(to.fullPath))
 })

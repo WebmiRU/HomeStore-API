@@ -35,12 +35,13 @@ def main():
         initial = json.loads((root / "config.json").read_text(encoding="utf-8"))
         assert initial["database"]["sqlite_path"] == "data/database.sqlite"
         assert initial["listen"] == "127.0.0.1:8081"
+        assert initial["single_user_mode"] is True
         assert (root / "data/database.sqlite").is_file()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         config = root / "config.json"
-        config.write_text(json.dumps({"listen": f"127.0.0.1:{port}", "database": {"driver": "sqlite", "sqlite_path": "smoke.sqlite"}, "console_colors": False}), encoding="utf-8")
+        config.write_text(json.dumps({"listen": f"127.0.0.1:{port}", "database": {"driver": "sqlite", "sqlite_path": "smoke.sqlite"}, "console_colors": False, "single_user_mode": False}), encoding="utf-8")
         subprocess.run([str(binary), "-config", str(config), "-bootstrap-user", "-name", "Smoke User", "-email", "smoke@example.test"], input="smoke-password\n", text=True, cwd=root, check=True, timeout=30)
         with closing(sqlite3.connect(root / "smoke.sqlite")) as db, db:
             db.execute("INSERT INTO \"user\"(id,name,email) VALUES(999,'Second User','second@example.test')")

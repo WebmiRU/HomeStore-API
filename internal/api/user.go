@@ -35,7 +35,7 @@ func userHandler(repo store.Repository,all bool)http.HandlerFunc{
 		// Legacy permits changing another account including its password.
 		// Fail closed until an explicit account-administration role exists.
 		if id!=0&&id!=actor{fail(store.ErrForbidden);return}
-		if r.Method=="DELETE"{if err:=s.DeleteUser(r.Context(),actor,id,clientIP(r),r.UserAgent());err!=nil{fail(err);return};w.WriteHeader(204);return}
+		if r.Method=="DELETE"{if localActor(r)>0{fail(store.ErrForbidden);return};if err:=s.DeleteUser(r.Context(),actor,id,clientIP(r),r.UserAgent());err!=nil{fail(err);return};w.WriteHeader(204);return}
 		if id!=0{if _,err:=s.User(r.Context(),id);err!=nil{fail(err);return}}
 		r.Body=http.MaxBytesReader(w,r.Body,1<<20)
 		var body map[string]any

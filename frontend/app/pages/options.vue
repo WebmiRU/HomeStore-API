@@ -235,7 +235,7 @@ const { $notify } = useNuxtApp()
 const { options, load, save } = useOptions()
 const { t, locale, setLocale } = useI18n()
 const { allowed: systemAllowed, refresh: refreshSystemAccess } = useSystemAccess()
-const systemSections = ['server', 'database', 's3', 'images', 'backup']
+const systemSections = ['mode', 'server', 'database', 's3', 'images', 'backup']
 
 // computed, а не обычный массив: язык приезжает из настроек после монтирования,
 // и собранный при setup список вкладок остался бы на старом языке.
@@ -245,6 +245,7 @@ const tabs = computed(() => [
   { key: 'interface', label: t('options_page.tab_interface') },
   { key: 'language', label: t('options_page.tab_language') },
   ...(systemAllowed.value ? [
+    { key: 'mode', label: t('system.mode') },
     { key: 'server', label: t('system.server') },
     { key: 'database', label: t('system.database') },
     { key: 's3', label: t('system.s3') },
