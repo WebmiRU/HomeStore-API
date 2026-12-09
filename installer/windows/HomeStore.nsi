@@ -1,0 +1,132 @@
+Unicode true
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+
+!ifndef PAYLOAD
+  !error "PAYLOAD must point to a clean portable release"
+!endif
+!ifndef OUTPUT
+  !error "OUTPUT must be the installer executable"
+!endif
+!ifndef APPICON
+  !error "APPICON must point to HomeStore.ico"
+!endif
+
+Name "HomeStore"
+OutFile "${OUTPUT}"
+InstallDir "$LOCALAPPDATA\HomeStore"
+InstallDirRegKey HKCU "Software\HomeStore" "InstallDir"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+ShowInstDetails show
+ShowUninstDetails show
+
+!define MUI_ICON "${APPICON}"
+!define MUI_UNICON "${APPICON}"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN "$INSTDIR\HomeStore.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Запустить HomeStore"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "Russian"
+!insertmacro MUI_LANGUAGE "English"
+
+LangString Core ${LANG_RUSSIAN} "HomeStore (обязательно)"
+LangString Core ${LANG_ENGLISH} "HomeStore (required)"
+LangString Desktop ${LANG_RUSSIAN} "Создать ярлык на рабочем столе"
+LangString Desktop ${LANG_ENGLISH} "Create desktop shortcut"
+LangString Startup ${LANG_RUSSIAN} "Автозапуск программы"
+LangString Startup ${LANG_ENGLISH} "Start HomeStore with Windows"
+LangString StopError ${LANG_RUSSIAN} "Не удалось остановить HomeStore. Завершите программу через трей и повторите установку."
+LangString StopError ${LANG_ENGLISH} "Could not stop HomeStore. Exit from the tray and retry."
+LangString DataKept ${LANG_RUSSIAN} "Настройки, базы данных, изображения и резервные копии сохранены."
+LangString DataKept ${LANG_ENGLISH} "Configuration, databases, images and backups have been kept."
+
+Function .onInit
+  SetShellVarContext current
+FunctionEnd
+
+Function un.onInit
+  SetShellVarContext current
+FunctionEnd
+
+Section "$(Core)" SEC_CORE
+  SectionIn RO
+  SetShellVarContext current
+  SetOutPath "$INSTDIR"
+  ; Stop only the app in this installation, not all processes named HomeStore.
+  IfFileExists "$INSTDIR\HomeStore.exe" 0 install_files
+  ClearErrors
+  ExecWait '"$INSTDIR\HomeStore.exe" -quit' $0
+  IfErrors stop_failed
+  StrCmp $0 0 0 stop_failed
+  Sleep 750
+  Goto install_files
+  stop_failed:
+    MessageBox MB_ICONSTOP "$(StopError)" /SD IDOK
+    SetErrorLevel 1
+    Abort
+  install_files:
+  ; Only generated program files; never recursively delete data/.
+  SetOverwrite on
+  File /oname=HomeStore.exe "${PAYLOAD}/HomeStore.exe"
+  RMDir /r "$INSTDIR\data\frontend"
+  SetOutPath "$INSTDIR\data\frontend"
+  File /r "${PAYLOAD}/data/frontend/*"
+  SetOutPath "$INSTDIR"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "Software\HomeStore" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "DisplayName" "HomeStore"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "DisplayIcon" "$INSTDIR\HomeStore.exe,0"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "NoRepair" 1
+  ; Clear old optional shortcuts so unchecking them on an upgrade takes effect.
+  Delete "$DESKTOP\HomeStore.lnk"
+  Delete "$SMSTARTUP\HomeStore.lnk"
+  CreateShortCut "$SMPROGRAMS\HomeStore.lnk" "$INSTDIR\HomeStore.exe" "" "$INSTDIR\HomeStore.exe" 0
+SectionEnd
+
+; Sections are selected by default unless marked /o.
+Section "$(Desktop)" SEC_DESKTOP
+  SetOutPath "$INSTDIR"
+  CreateShortCut "$DESKTOP\HomeStore.lnk" "$INSTDIR\HomeStore.exe" "" "$INSTDIR\HomeStore.exe" 0
+SectionEnd
+
+Section "$(Startup)" SEC_STARTUP
+  SetOutPath "$INSTDIR"
+  CreateShortCut "$SMSTARTUP\HomeStore.lnk" "$INSTDIR\HomeStore.exe" "-background" "$INSTDIR\HomeStore.exe" 0
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext current
+  IfFileExists "$INSTDIR\HomeStore.exe" 0 remove_files
+  ClearErrors
+  ExecWait '"$INSTDIR\HomeStore.exe" -quit' $0
+  IfErrors un_stop_failed
+  StrCmp $0 0 0 un_stop_failed
+  Sleep 750
+  Goto remove_files
+  un_stop_failed:
+    MessageBox MB_ICONSTOP "$(StopError)" /SD IDOK
+    SetErrorLevel 1
+    Abort
+  remove_files:
+  Delete "$DESKTOP\HomeStore.lnk"
+  Delete "$SMSTARTUP\HomeStore.lnk"
+  Delete "$SMPROGRAMS\HomeStore.lnk"
+  Delete "$INSTDIR\HomeStore.exe"
+  RMDir /r "$INSTDIR\data\frontend"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR\data"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore"
+  DeleteRegKey HKCU "Software\HomeStore"
+  DetailPrint "$(DataKept)"
+SectionEnd

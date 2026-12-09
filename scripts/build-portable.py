@@ -38,6 +38,76 @@ def release_directory(output, target_os, arch):
     return directory if arch == "amd64" else directory / arch
 
 
+def find_makensis():
+    found = shutil.which("makensis.exe" if os.name == "nt" else "makensis")
+    if found:
+        return found
+    if os.name == "nt":
+        for key in ("ProgramFiles(x86)", "ProgramFiles"):
+            directory = os.environ.get(key)
+            if directory:
+                candidate = Path(directory) / "NSIS" / "makensis.exe"
+                if candidate.is_file():
+                    return str(candidate)
+    raise SystemExit(
+        "NSIS (makensis) is required for a Windows installer build. "
+        "Install NSIS 3.x, or use --portable-only."
+    )
+
+
+def windows_resources(backend, temporary, arch, override):
+    source_dir = ROOT / "installer" / "windows"
+    icon = temporary / "HomeStore.ico"
+    custom = override or source_dir / "HomeStore.ico"
+    if custom.is_file():
+        shutil.copy2(custom, icon)
+    elif override is not None:
+        raise SystemExit(f"Icon not found: {override}")
+    else:
+        run(
+            ["go", "run", "./scripts/windowsicon", str(source_dir / "HomeStore.jpg"), str(icon)],
+            ROOT,
+        )
+    run(
+        [
+            "go", "run", "github.com/tc-hib/go-winres@v0.3.3", "simply",
+            "--arch", arch, "--out", "rsrc", "--icon", str(icon),
+            "--manifest", "gui", "--product-name", "HomeStore",
+            "--file-description", "HomeStore", "--original-filename", "HomeStore.exe",
+        ],
+        backend / "cmd" / "homestore",
+    )
+    return icon
+
+
+def build_installer(makensis, output, binary, public, icon, temporary):
+    # Stage only distribution files. Never read or package an existing
+    # installation's config, SQLite, uploaded images or backups.
+    payload = temporary / "payload"
+    payload.mkdir()
+    shutil.copy2(binary, payload / "HomeStore.exe")
+    shutil.copytree(public, payload / "data" / "frontend")
+    installer = temporary / "HomeStore-Setup.exe"
+    prefix = "/D" if os.name == "nt" else "-D"
+    run(
+        [
+            makensis,
+            prefix + "PAYLOAD=" + str(payload),
+            prefix + "OUTPUT=" + str(installer),
+            prefix + "APPICON=" + str(icon),
+            str(ROOT / "installer" / "windows" / "HomeStore.nsi"),
+        ],
+        ROOT,
+    )
+    if not installer.is_file():
+        raise SystemExit("NSIS did not generate the installer")
+    with tempfile.TemporaryDirectory(prefix=".setup-stage-", dir=output) as stage:
+        staged = Path(stage) / installer.name
+        shutil.copy2(installer, staged)
+        os.replace(staged, output / installer.name)
+    print(f"Installer: {output / installer.name}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -55,7 +125,10 @@ def main():
     )
     parser.add_argument("--arch", choices=["amd64", "arm64"], default="amd64")
     parser.add_argument("--output", type=Path, default=ROOT / "build")
+    parser.add_argument("--portable-only", action="store_true", help="Skip NSIS for a Windows build")
+    parser.add_argument("--icon", type=Path, help="Override the default Windows ICO")
     opts = parser.parse_args()
+    makensis = find_makensis() if opts.os == "windows" and not opts.frontend_only and not opts.portable_only else None
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if not npm:
         raise SystemExit("Node.js/npm required on build machine only")
@@ -94,15 +167,21 @@ def main():
         for directory in ("cmd", "internal"):
             shutil.copytree(ROOT / directory, backend / directory)
         compiled = tmp / target.name
+        tags = "nodynamic"
+        ldflags = "-s -w"
+        if opts.os == "windows":
+            icon = windows_resources(backend, tmp, opts.arch, opts.icon.resolve() if opts.icon else None)
+            tags += ",desktop"
+            ldflags += " -H=windowsgui"
         env = dict(os.environ, CGO_ENABLED="0", GOOS=opts.os, GOARCH=opts.arch)
         run(["go", "mod", "tidy"], backend, env)
         run(
             [
                 "go",
                 "build",
-                "-tags=nodynamic",
+                "-tags=" + tags,
                 "-trimpath",
-                "-ldflags=-s -w",
+                "-ldflags=" + ldflags,
                 "-o",
                 str(compiled),
                 "./cmd/homestore",
@@ -118,6 +197,8 @@ def main():
             staged = Path(stage) / target.name
             shutil.copy2(compiled, staged)
             os.replace(staged, target)
+        if makensis:
+            build_installer(makensis, output, compiled, public, icon, tmp)
     print(f"Built {target}")
     print(f"Static frontend: {output / 'data' / 'frontend'}")
     print("Copy the executable and data/frontend together. PDF fonts remain embedded.")

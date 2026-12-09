@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/consolelog"
 	"golang.org/x/sys/windows"
 )
 
@@ -39,11 +40,6 @@ type instance struct {
 var kernel = windows.NewLazySystemDLL("kernel32.dll")
 var createMutex = kernel.NewProc("CreateMutexW")
 
-func ptrString(s string) uintptr {
-	p, err := windows.UTF16PtrFromString(s)
-	if err != nil { panic(err) }
-	return uintptr(unsafe.Pointer(p))
-}
 
 func objectName(config string) (string, error) {
 	absolute, err := filepath.Abs(config)
@@ -147,8 +143,10 @@ func runWindowsConsole(i *instance, run serverRunner) error {
 	defer cancel()
 	ready := make(chan string, 1)
 	stopped := make(chan struct{})
-	defer close(stopped)
+	workerDone := make(chan struct{})
+	defer func() { close(stopped); <-workerDone }()
 	go func() {
+		defer close(workerDone)
 		tick := time.NewTicker(250*time.Millisecond)
 		defer tick.Stop()
 		var address string
@@ -188,4 +186,5 @@ func attachDiagnosticConsole() {
 			*item.target = os.NewFile(uintptr(h), "console")
 		}
 	}
+	consolelog.Setup(true)
 }

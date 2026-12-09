@@ -8,6 +8,7 @@ on:
       - 'cmd/**'
       - 'internal/**'
       - 'scripts/**'
+      - 'installer/**'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/go-portable.yml'
@@ -28,6 +29,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Install NSIS for Windows installer
+        if: matrix.os == 'windows'
+        run: sudo apt-get update && sudo apt-get install -y nsis
       - name: Test build output paths
         run: python3 scripts/test-build-portable.py
       - name: Build executable and external frontend
@@ -37,6 +41,7 @@ jobs:
           name: experimental-homestore-${{ matrix.os }}
           path: |
             build/${{ matrix.os }}/HomeStore.exe
+            build/${{ matrix.os }}/HomeStore-Setup.exe
             build/${{ matrix.os }}/homestore
             build/${{ matrix.os }}/data/frontend/**
           if-no-files-found: error
@@ -64,3 +69,11 @@ jobs:
           path: portable
       - name: Native smoke test (isolated SQLite, external SPA)
         run: python scripts/smoke-portable.py portable/${{ matrix.binary }}
+      - name: Native Windows single instance and stop
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: ./scripts/smoke-windows-desktop.ps1 -Binary portable/HomeStore.exe
+      - name: Native Windows installer lifecycle
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: ./scripts/smoke-windows-installer.ps1 -Installer portable/HomeStore-Setup.exe

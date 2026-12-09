@@ -162,3 +162,5 @@ Fixed /categories missing photos: tree projection had dropped images; list now p
 Added real Windows SCM smoke check in CI: registers isolated temporary service, exercises two start/stop cycles with HTTP and frontend checks, verifies graceful shutdown logs, then deletes service and temporary data. Artifact upload restricted to generated binary and frontend only. Latest CI pending.
 
 Superseding previous Windows service plan: removed SCM hosting and native service smoke. Windows desktop mode, single-instance activation, background startup and tray log window replace it. Linux remains a conventional server executable. Installer will use ordinary per-user Startup shortcut only; no service registration.
+
+NSIS installer integrated into Windows portable build, automatic unless --portable-only. Uses default multi-size icon generated from approved JPEG (256 source); optional lossless ICO override. Per-user install, desktop launcher and Startup options default checked, no SCM. Installer CI compiles automatically; native install smoke pending. Data/config excluded from packaging and preserved on update/uninstall.

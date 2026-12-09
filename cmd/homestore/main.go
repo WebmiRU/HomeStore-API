@@ -200,7 +200,7 @@ func run(ctx context.Context, ready func(string), desktop bool, configPath strin
 	slog.Info("HomeStore HTTP server starting", "address", c.Listen)
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
-	ready(browserURL(listener.Addr().String()))
+	ready(browserURL(c.Listen))
 	select {
 	case err = <-done:
 		if !errors.Is(err, http.ErrServerClosed) {
