@@ -48,7 +48,7 @@ func New(repo store.Repository) http.Handler {
  h=imageHandler(repo,route.Path)
  case "GET /search":
  h=searchHandler(repo)
- case "GET /trash/counts", "GET /trash/{section}", "POST /trash/{section}/restore":
+ case "GET /trash/counts", "GET /trash/{section}", "POST /trash/{section}/restore", "POST /trash/{section}/purge":
  h=trashHandler(repo,route.Path)
  case "GET /audit-log", "GET /audit-log/stats", "GET /audit-log/partial-summary", "GET /audit-log/balance":
  h=auditHandler(repo,route.Path)

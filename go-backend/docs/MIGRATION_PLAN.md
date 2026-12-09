@@ -74,3 +74,5 @@ Exact code search and label schema v13 added; next full label preset/list CRUD a
 Label preset CRUD and SQLite v14 seed catalog completed in code. Next list CRUD/blank labels, then actual PDF renderer; font metadata does not imply rendering support. Validate print geometry and full layout parity before release.
 
 Non-PDF label-list routes implemented. Next label PDF pipeline (actual DataMatrix and Cyrillic font embedding), image upload/storage and search/report/trash. Code label-list integrity still requires migration/acceptance.
+
+Purge route implemented (135/138): owner-only trashed records, atomic batch, no user purge, actual warehouse SET NULL semantics, preserve printed codes on label-list purge, block foreign-owned cascades and deletion of configured consumable property until explicitly detached. SQLite test covers cross-owner cascades, active/foreign records, warehouse/store/item survival and label code preservation. Full PG FK integration and new CI pending; latest 134-route CI 48194436784 / 48194436998 passed.

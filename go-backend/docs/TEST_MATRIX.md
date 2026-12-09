@@ -89,3 +89,5 @@ Label presets: SQLite seeded system layout 187, protected update/delete, custom 
 Label lists: SQLite attach idempotence, foreign owner rejection, detach, blank 187 UUIDv7 bare codes and search linkage, soft-delete preserves codes; live list read, CRUD attach/detach and blank count. Nested resource parity and PDF pending. CI pending.
 
 Image foundation: static SVG safe sample and active/external/DTD/CSS/trailing-root rejection; original byte equality, PNG source → actual AVIF/WebP/JPEG and crop/no-upscale dimensions, local root path/traversal. CI pending, not full upload parity.
+
+Purge route implemented (135/138): owner-only trashed records, atomic batch, no user purge, actual warehouse SET NULL semantics, preserve printed codes on label-list purge, block foreign-owned cascades and deletion of configured consumable property until explicitly detached. SQLite test covers cross-owner cascades, active/foreign records, warehouse/store/item survival and label code preservation. Full PG FK integration and new CI pending; latest 134-route CI 48194436784 / 48194436998 passed.

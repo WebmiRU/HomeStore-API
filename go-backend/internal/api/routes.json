@@ -195,7 +195,7 @@
     "method": "POST",
     "path": "/trash/{section}/purge",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
