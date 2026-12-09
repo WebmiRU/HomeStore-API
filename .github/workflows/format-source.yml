@@ -69,7 +69,7 @@ jobs:
           paths = subprocess.check_output(["git", "diff", "--cached", "--name-only", "-z"]).decode().split(chr(0))
           for p in filter(None, paths):
               allowed = (
-                  (p.startswith(("cmd/", "internal/")) and p.endswith(".go"))
+                  (p.startswith(("cmd/", "internal/", "scripts/windowsicon/")) and p.endswith(".go"))
                   or (p.startswith("scripts/") and p.endswith(".py"))
                   or (p.startswith("frontend/") and p.endswith((".vue", ".ts", ".js", ".mjs", ".css", ".scss", ".json")) and not p.startswith("frontend/public/") and not p.endswith("package-lock.json"))
               )
