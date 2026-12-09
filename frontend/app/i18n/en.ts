@@ -62,7 +62,8 @@ export const en: Record<TranslationKey, string> = {
     include_db_credentials: 'Include database connection settings',
     include_s3_credentials: 'Include S3 credentials',
     secrets_warning: 'Keep backups containing data and secrets secure.',
-    restart: 'Database, network address, port and image storage changes require restarting HomeStore.',
+    restart:
+      'Database, network address, port and image storage changes require restarting HomeStore.',
     restart_required: 'Settings saved. Restart HomeStore.',
     image_hint:
       'Transfer existing originals when changing storage. Old files are not deleted automatically.',

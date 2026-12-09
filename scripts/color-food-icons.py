@@ -23,25 +23,53 @@ PALETTES = [
     ("Сухие завтраки", "#e6b467", "#fff0cd", "#d9a95d", "#8eb36b", "#bb8954"),
     ("Сухие закуски", "#e9a85b", "#fff1cc", "#e8b65f", "#d49a4e", "#b97849"),
 ]
-BODY = ("M28 34V132", "M13 57Q13 35", "M33 14H127", "M62 15H98",
-        "M41 25V38", "M33 44L54", "M49 32Q39", "M28 37V132", "M25 30L106")
+BODY = (
+    "M28 34V132",
+    "M13 57Q13 35",
+    "M33 14H127",
+    "M62 15H98",
+    "M41 25V38",
+    "M33 44L54",
+    "M49 32Q39",
+    "M28 37V132",
+    "M25 30L106",
+)
 OUTLINE = "#293d4b"
 
 
 def palette(path):
     parts = path.relative_to(ROOT).parts
-    body, label, food, accent, lid = next(
-        p[1:] for p in PALETTES if parts[0].startswith(p[0])
-    )
+    body, label, food, accent, lid = next(p[1:] for p in PALETTES if parts[0].startswith(p[0]))
     name = "/".join(parts).lower()
     for words, colors in (
-        (("рыбн", "сардин", "тунец", "шпрот", "скумбр"), ("#59bfd0", "#e7f2ef", "#83a9bf", "#b4d7db", "#c5d3d9")),
-        (("томат", "кетчуп", "паприка", "красный острый"), ("#e46f53", "#fff1d2", "#d94e39", "#77a55c", "#6ba66a")),
-        (("олив", "зелень", "травы", "базилик", "укроп", "петруш", "орегано"), ("#9db875", "#f0f3db", "#72964d", "#b2cb78", "#678b54")),
-        (("кофе", "какао", "шоколад", "корица"), ("#b58a67", "#f4e3cd", "#926446", "#c69a72", "#825940")),
-        (("ягод", "варенье", "джем", "чернослив"), ("#d893ac", "#f9e4ed", "#b95e82", "#e5a0ad", "#a16b91")),
-        (("мёд", "горчиц", "куркум", "карри"), ("#e9b34d", "#fff2cb", "#e3a334", "#d48835", "#a5804b")),
-        (("вода питьевая", "газированная"), ("#9dd6e8", "#eff9fc", "#c7eaf4", "#75bad6", "#5798bb")),
+        (
+            ("рыбн", "сардин", "тунец", "шпрот", "скумбр"),
+            ("#59bfd0", "#e7f2ef", "#83a9bf", "#b4d7db", "#c5d3d9"),
+        ),
+        (
+            ("томат", "кетчуп", "паприка", "красный острый"),
+            ("#e46f53", "#fff1d2", "#d94e39", "#77a55c", "#6ba66a"),
+        ),
+        (
+            ("олив", "зелень", "травы", "базилик", "укроп", "петруш", "орегано"),
+            ("#9db875", "#f0f3db", "#72964d", "#b2cb78", "#678b54"),
+        ),
+        (
+            ("кофе", "какао", "шоколад", "корица"),
+            ("#b58a67", "#f4e3cd", "#926446", "#c69a72", "#825940"),
+        ),
+        (
+            ("ягод", "варенье", "джем", "чернослив"),
+            ("#d893ac", "#f9e4ed", "#b95e82", "#e5a0ad", "#a16b91"),
+        ),
+        (
+            ("мёд", "горчиц", "куркум", "карри"),
+            ("#e9b34d", "#fff2cb", "#e3a334", "#d48835", "#a5804b"),
+        ),
+        (
+            ("вода питьевая", "газированная"),
+            ("#9dd6e8", "#eff9fc", "#c7eaf4", "#75bad6", "#5798bb"),
+        ),
     ):
         if any(word in name for word in words):
             body, label, food, accent, lid = colors
@@ -75,9 +103,14 @@ def colorize(original, path):
             color = "#b4d7db"
         elif d.startswith("M50 27C17 8"):
             color = "#e16b53"
-        elif tag.startswith("<rect") and any(x in tag for x in ('y="9"', 'y="12"', 'y="17"', 'y="25"')):
+        elif tag.startswith("<rect") and any(
+            x in tag for x in ('y="9"', 'y="12"', 'y="17"', 'y="25"')
+        ):
             color = lid
-        elif tag.startswith("<ellipse") and any(x in tag for x in ('cy="34" rx="52"', 'cy="34" rx="46"', 'cy="33" rx="12"', 'cy="44" rx="12"')):
+        elif tag.startswith("<ellipse") and any(
+            x in tag
+            for x in ('cy="34" rx="52"', 'cy="34" rx="46"', 'cy="33" rx="12"', 'cy="44" rx="12"')
+        ):
             color = "#c5d3d9"
         elif tag.startswith("<ellipse") and ('rx="5" ry="2"' in tag or 'rx="6" ry="2.7"' in tag):
             color = "#829aa7"
@@ -97,8 +130,10 @@ def colorize(original, path):
 
 def geometry(svg):
     tree = ET.fromstring(svg)
-    return [(e.tag, {k: v for k, v in e.attrib.items() if k not in ("fill", "stroke")}, e.text)
-            for e in tree.iter()]
+    return [
+        (e.tag, {k: v for k, v in e.attrib.items() if k not in ("fill", "stroke")}, e.text)
+        for e in tree.iter()
+    ]
 
 
 def main():

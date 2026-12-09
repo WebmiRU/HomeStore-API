@@ -22,9 +22,9 @@ import (
 
 var (
 	desktopDefault bool
-	consoleMode bool
+	consoleMode    bool
 	backgroundMode bool
-	quitMode bool
+	quitMode       bool
 )
 
 func registerPlatformFlags() {
@@ -40,12 +40,15 @@ type instance struct {
 var kernel = windows.NewLazySystemDLL("kernel32.dll")
 var createMutex = kernel.NewProc("CreateMutexW")
 
-
 func objectName(config string) (string, error) {
 	absolute, err := filepath.Abs(config)
-	if err != nil { return "", err }
+	if err != nil {
+		return "", err
+	}
 	dir := filepath.Dir(absolute)
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil { dir = resolved }
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
 	hash := sha256.Sum256([]byte(strings.ToLower(dir)))
 	return fmt.Sprintf("Local\\HomeStore-%x", hash[:16]), nil
 }
@@ -54,59 +57,90 @@ func objectName(config string) (string, error) {
 // Object names are per installation and per interactive Windows session.
 func acquireInstance(config string) (*instance, bool, error) {
 	name, err := objectName(config)
-	if err != nil { return nil, false, err }
+	if err != nil {
+		return nil, false, err
+	}
 	n, _ := windows.UTF16PtrFromString(name + "-mutex")
 	h, _, e := createMutex.Call(0, 0, uintptr(unsafe.Pointer(n)))
 	runtime.KeepAlive(n)
-	if h == 0 { return nil, false, e }
+	if h == 0 {
+		return nil, false, e
+	}
 	i := &instance{mutex: windows.Handle(h)}
 	already := errors.Is(e, windows.ERROR_ALREADY_EXISTS)
-	if already { return i, true, nil }
-	if quitMode { return i, false, nil }
-	for _, item := range []struct{ suffix string; handle *windows.Handle; manual uint32 }{
+	if already {
+		return i, true, nil
+	}
+	if quitMode {
+		return i, false, nil
+	}
+	for _, item := range []struct {
+		suffix string
+		handle *windows.Handle
+		manual uint32
+	}{
 		{"-activate", &i.activate, 0},
 		{"-quit", &i.quit, 1},
 		{"-finished", &i.finished, 1},
 	} {
 		n, _ := windows.UTF16PtrFromString(name + item.suffix)
 		*item.handle, err = windows.CreateEvent(nil, item.manual, 0, n)
-		if err != nil { i.close(); return nil, false, err }
+		if err != nil {
+			i.close()
+			return nil, false, err
+		}
 	}
 	return i, false, nil
 }
 
 func (i *instance) close() {
 	for _, h := range []windows.Handle{i.activate, i.quit, i.finished, i.mutex} {
-		if h != 0 { _ = windows.CloseHandle(h) }
+		if h != 0 {
+			_ = windows.CloseHandle(h)
+		}
 	}
 }
 
 func signalExisting(config, suffix string, wait bool) error {
 	name, err := objectName(config)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	open := func(suffix string, access uint32) (windows.Handle, error) {
 		n, _ := windows.UTF16PtrFromString(name + suffix)
-		deadline := time.Now().Add(5*time.Second)
+		deadline := time.Now().Add(5 * time.Second)
 		for {
 			h, err := windows.OpenEvent(access, false, n)
-			if err == nil || time.Now().After(deadline) { return h, err }
-			time.Sleep(50*time.Millisecond)
+			if err == nil || time.Now().After(deadline) {
+				return h, err
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
 	}
 	var finished windows.Handle
 	if wait {
 		finished, err = open("-finished", 0x00100000) // SYNCHRONIZE
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		defer windows.CloseHandle(finished)
 	}
 	h, err := open(suffix, 0x0002) // EVENT_MODIFY_STATE
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer windows.CloseHandle(h)
-	if err := windows.SetEvent(h); err != nil { return err }
+	if err := windows.SetEvent(h); err != nil {
+		return err
+	}
 	if wait {
 		result, err := windows.WaitForSingleObject(finished, 45000)
-		if err != nil { return err }
-		if result != windows.WAIT_OBJECT_0 { return errors.New("HomeStore did not finish shutting down") }
+		if err != nil {
+			return err
+		}
+		if result != windows.WAIT_OBJECT_0 {
+			return errors.New("HomeStore did not finish shutting down")
+		}
 	}
 	return nil
 }
@@ -122,14 +156,22 @@ func runPlatform(config string, commandOnly bool, run serverRunner) error {
 		return runConsole(run)
 	}
 	i, already, err := acquireInstance(config)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer i.close()
 	if already {
-		if quitMode { return signalExisting(config, "-quit", true) }
-		if backgroundMode { return nil }
+		if quitMode {
+			return signalExisting(config, "-quit", true)
+		}
+		if backgroundMode {
+			return nil
+		}
 		return signalExisting(config, "-activate", false)
 	}
-	if quitMode { return nil }
+	if quitMode {
+		return nil
+	}
 	defer windows.SetEvent(i.finished)
 	if consoleMode || (!desktopDefault && !backgroundMode) {
 		attachDiagnosticConsole()
@@ -147,19 +189,28 @@ func runWindowsConsole(i *instance, run serverRunner) error {
 	defer func() { close(stopped); <-workerDone }()
 	go func() {
 		defer close(workerDone)
-		tick := time.NewTicker(250*time.Millisecond)
+		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
 		var address string
 		pending := false
 		for {
 			select {
-			case <-stopped: return
-			case url := <-ready: address = url
+			case <-stopped:
+				return
+			case url := <-ready:
+				address = url
 			case <-tick.C:
-				if eventSet(i.quit) { cancel(); return }
-				if eventSet(i.activate) { pending = true }
+				if eventSet(i.quit) {
+					cancel()
+					return
+				}
+				if eventSet(i.activate) {
+					pending = true
+				}
 				if pending && address != "" {
-					if err := shellOpen(address); err != nil { slog.Warn("Cannot open browser", "error", err.Error()) }
+					if err := shellOpen(address); err != nil {
+						slog.Warn("Cannot open browser", "error", err.Error())
+					}
 					pending = false
 				}
 			}
@@ -172,11 +223,18 @@ func attachDiagnosticConsole() {
 	// GUI-subsystem releases do not create an extra terminal. Attach only
 	// when stdout is absent; redirected handles used by CI stay untouched.
 	if os.Stdout != nil {
-		if _, err := os.Stdout.Stat(); err == nil { return }
+		if _, err := os.Stdout.Stat(); err == nil {
+			return
+		}
 	}
 	r, _, _ := kernel.NewProc("AttachConsole").Call(uintptr(uint32(0xffffffff)))
-	if r == 0 { return }
-	for _, item := range []struct{ id uint32; target **os.File }{
+	if r == 0 {
+		return
+	}
+	for _, item := range []struct {
+		id     uint32
+		target **os.File
+	}{
 		{windows.STD_OUTPUT_HANDLE, &os.Stdout},
 		{windows.STD_ERROR_HANDLE, &os.Stderr},
 		{windows.STD_INPUT_HANDLE, &os.Stdin},

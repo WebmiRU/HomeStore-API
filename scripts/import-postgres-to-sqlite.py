@@ -366,7 +366,9 @@ def initialize(path, binary):
     if binary:
         cmd = [str(binary.resolve())]
     else:
-        target_os = "windows" if os.name == "nt" else "darwin" if sys.platform == "darwin" else "linux"
+        target_os = (
+            "windows" if os.name == "nt" else "darwin" if sys.platform == "darwin" else "linux"
+        )
         binary_name = "HomeStore.exe" if os.name == "nt" else "homestore"
         default = ROOT / "build" / target_os / binary_name
         if shutil.which("go"):
@@ -396,7 +398,9 @@ def main():
     parser.add_argument("--dump", type=Path, default=DEFAULT_DUMP)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument(
-        "--binary", type=Path, help="HomeStore binary; otherwise use the platform build directory or go run"
+        "--binary",
+        type=Path,
+        help="HomeStore binary; otherwise use the platform build directory or go run",
     )
     parser.add_argument("--pg-restore", help="Path to compatible pg_restore")
     parser.add_argument(
