@@ -164,3 +164,5 @@ Added real Windows SCM smoke check in CI: registers isolated temporary service, 
 Superseding previous Windows service plan: removed SCM hosting and native service smoke. Windows desktop mode, single-instance activation, background startup and tray log window replace it. Linux remains a conventional server executable. Installer will use ordinary per-user Startup shortcut only; no service registration.
 
 NSIS installer integrated into Windows portable build, automatic unless --portable-only. Uses default multi-size icon generated from approved JPEG (256 source); optional lossless ICO override. Per-user install, desktop launcher and Startup options default checked, no SCM. Installer CI compiles automatically; native install smoke pending. Data/config excluded from packaging and preserved on update/uninstall.
+
+Handle Explorer not ready at logon: show an accessible log window temporarily and retry notification icon registration, then hide it once the tray exists. Added conditional interactive desktop lifecycle smoke when Explorer exists in the runner session. Previous native console and cross-platform server CI passed; new installer CI pending.

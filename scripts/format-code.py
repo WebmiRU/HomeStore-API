@@ -39,7 +39,7 @@ def main():
         run([sys.executable, "-m", "pip", "install", f"black=={BLACK}"])
     raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
     tracked = [p for p in raw.decode("utf-8").split("\0") if p]
-    go_files = [p for p in tracked if p.endswith(".go") and p.startswith(("cmd/", "internal/"))]
+    go_files = [p for p in tracked if p.endswith(".go") and p.startswith(("cmd/", "internal/", "scripts/windowsicon/"))]
     python_files = [p for p in tracked if p.startswith("scripts/") and p.endswith(".py")]
     prettier_files = [
         p

@@ -30,6 +30,22 @@ try {
     if($server.ExitCode -ne 0){throw "Server exit code $($server.ExitCode)"}
     Get-Content (Join-Path $root 'server.log')
     Write-Host 'Windows single-instance and graceful stop passed'
+    $session = (Get-Process -Id $PID).SessionId
+    if (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session) {
+        $server=Start-Process -FilePath $exe -ArgumentList '-background' -PassThru
+        $health=$null
+        for($i=0;$i -lt 50;$i++) {
+            try {$health=Invoke-RestMethod "http://127.0.0.1:$port/api/health" -TimeoutSec 2;break} catch {Start-Sleep -Milliseconds 200}
+            if($server.HasExited){throw "Tray server exited: $($server.ExitCode)"}
+        }
+        if($health.status -ne 'ok'){throw 'Tray server not ready'}
+        $stop=Start-Process -FilePath $exe -ArgumentList '-quit' -Wait -PassThru
+        if($stop.ExitCode -ne 0 -or -not $server.WaitForExit(10000)){throw 'Tray graceful shutdown failed'}
+        if($server.ExitCode -ne 0){throw "Tray process exit code $($server.ExitCode)"}
+        Write-Host 'Native interactive tray startup and shutdown passed'
+    } else {
+        Write-Host 'No Explorer in this CI session; graphical tray smoke skipped'
+    }
 } finally {
     if($server -and -not $server.HasExited){Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue}
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

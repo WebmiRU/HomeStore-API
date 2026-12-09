@@ -144,7 +144,7 @@ type desktopWindow struct {
 	address, directory string
 	openWhenReady bool
 	result error
-	finished, added bool
+	finished, added, fallbackWindow bool
 }
 
 func runDesktop(config string, i *instance, run serverRunner, openBrowser bool) (err error) {
@@ -225,7 +225,12 @@ func (d *desktopWindow) create() error {
 	d.notification = notifyIcon{Window: d.hwnd, ID: 1, Flags: 7, Callback: wmTray, Icon: d.small}
 	d.notification.Size = uint32(unsafe.Sizeof(d.notification))
 	copy(d.notification.Tip[:], windows.StringToUTF16("HomeStore"))
-	if !d.addIcon() { d.cleanup(); return errors.New("Windows notification area unavailable") }
+	if !d.addIcon() {
+		// Explorer may not have created its notification area during logon.
+		// Keep an accessible log window until the icon can be registered.
+		d.fallbackWindow = true
+		procShowWindow.Call(d.hwnd, swRestore)
+	}
 	timer, _, e := user32.NewProc("SetTimer").Call(d.hwnd, 1, 250, 0)
 	if timer == 0 { d.cleanup(); return fmt.Errorf("create tray timer: %w", e) }
 	return nil
@@ -275,7 +280,15 @@ func (d *desktopWindow) open() {
 	if err := shellOpen(d.address); err != nil { slog.Warn("Cannot open browser", "error", err.Error()) }
 }
 
+func (d *desktopWindow) recoverIcon() {
+	if !d.added && d.addIcon() && d.fallbackWindow {
+		d.fallbackWindow = false
+		procShowWindow.Call(d.hwnd, swHide)
+	}
+}
+
 func (d *desktopWindow) update() {
+	d.recoverIcon()
 	select {
 	case url := <-d.ready:
 		d.address = url
@@ -332,15 +345,16 @@ func (d *desktopWindow) menu() {
 
 func (d *desktopWindow) windowProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	if d.taskbarCreated != 0 && uint32(msg) == d.taskbarCreated {
-		d.addIcon()
+		d.added = false
+		d.recoverIcon()
 		return 0
 	}
 	switch msg {
 	case wmSize:
-		if wparam == 1 { procShowWindow.Call(hwnd, swHide) } else { d.resize() }
+		if wparam == 1 && d.added { procShowWindow.Call(hwnd, swHide) } else { d.resize() }
 		return 0
 	case wmClose:
-		procShowWindow.Call(hwnd, swHide)
+		if d.added { procShowWindow.Call(hwnd, swHide) } else { d.cancel() }
 		return 0
 	case wmTimer:
 		d.update()
