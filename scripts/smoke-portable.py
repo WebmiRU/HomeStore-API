@@ -8,6 +8,7 @@ import re
 import socket
 import shutil
 import sqlite3
+from contextlib import closing
 import io
 import zipfile
 import urllib.error
@@ -41,7 +42,7 @@ def main():
         config = root / "config.json"
         config.write_text(json.dumps({"listen": f"127.0.0.1:{port}", "database": {"driver": "sqlite", "sqlite_path": "smoke.sqlite"}, "console_colors": False}), encoding="utf-8")
         subprocess.run([str(binary), "-config", str(config), "-bootstrap-user", "-name", "Smoke User", "-email", "smoke@example.test"], input="smoke-password\n", text=True, cwd=root, check=True, timeout=30)
-        with sqlite3.connect(root / "smoke.sqlite") as db:
+        with closing(sqlite3.connect(root / "smoke.sqlite")) as db, db:
             db.execute("INSERT INTO \"user\"(id,name,email) VALUES(999,'Second User','second@example.test')")
             db.execute("INSERT INTO user_token(user_id,token) VALUES(999,'fixture-second-token')")
         origin = f"http://127.0.0.1:{port}"
