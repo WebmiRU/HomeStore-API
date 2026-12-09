@@ -67,24 +67,28 @@ func TestIndependentBackupCredentials(t *testing.T) {
 	}
 }
 
-func TestSingleModeDefaultsAndListen(t *testing.T) {
+func TestListenIndependentOfUserMode(t *testing.T) {
 	c := Default()
-	if !c.SingleUserMode {
-		t.Fatal("single user mode must be default")
+	if !c.SingleUserMode || !c.LoopbackOnly() {
+		t.Fatal("single-user loopback defaults required")
 	}
-	for _, addr := range []string{"0.0.0.0:8081", "192.168.1.1:8081", "[::]:8081"} {
-		c.Listen = addr
-		if c.Validate() == nil {
-			t.Fatal("nonlocal single user listen accepted", addr)
+	for _, single := range []bool{true, false} {
+		c.SingleUserMode = single
+		for _, addr := range []string{"0.0.0.0:8081", "192.168.1.1:8081", "[::]:8081", "[fd00::1]:8081", "127.0.0.1:8081", "[::1]:8081", "localhost:8081", "203.0.113.1:8081"} {
+			c.Listen = addr
+			if err := c.Validate(); err != nil {
+				t.Fatalf("%s: %v", addr, err)
+			}
+		}
+		for _, addr := range []string{"example.com:8081", "192.168.1.1:0", "127.0.0.1:65536", "bad", ":8081"} {
+			c.Listen = addr
+			if c.Validate() == nil {
+				t.Fatalf("invalid listen address accepted: %s", addr)
+			}
 		}
 	}
-	c.Listen = "[::1]:8081"
-	if e := c.Validate(); e != nil {
-		t.Fatal(e)
-	}
-	c.SingleUserMode = false
 	c.Listen = "0.0.0.0:8081"
-	if e := c.Validate(); e != nil {
-		t.Fatal(e)
+	if c.LoopbackOnly() {
+		t.Fatal("wildcard listener is not loopback-only")
 	}
 }

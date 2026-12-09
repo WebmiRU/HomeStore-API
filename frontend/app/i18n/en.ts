@@ -13,7 +13,7 @@ export const en: Record<TranslationKey, string> = {
     mode: 'Mode',
     single_user_mode: 'Single-user mode',
     single_user_hint:
-      'No login is required. All operations run as the local user. Access is limited to this computer.',
+      'No login is required. All operations run as the local user. Network access is determined by the web server IP address.',
     multi_user_hint:
       'Each user signs in with their own account. Data and permissions are preserved.',
     set_password_hint:
@@ -26,6 +26,11 @@ export const en: Record<TranslationKey, string> = {
     port: 'Web server port',
     console_colors: 'Colored console output',
     listen: 'Listen address',
+    listen_ip: 'Web server IP address',
+    network_warning:
+      'In single-user mode anyone who can reach the server has full access without a password. Use a trusted network and do not expose the port to the internet.',
+    listen_ip_hint:
+      '127.0.0.1 — this computer only; 0.0.0.0 — all network interfaces; or a specific IP address of the computer. IPv6 is supported.',
     driver: 'Database type',
     sqlite_path: 'SQLite file path',
     sqlite_hint:
@@ -57,7 +62,7 @@ export const en: Record<TranslationKey, string> = {
     include_db_credentials: 'Include database connection settings',
     include_s3_credentials: 'Include S3 credentials',
     secrets_warning: 'Keep backups containing data and secrets secure.',
-    restart: 'Database, port and image storage changes require restarting HomeStore.',
+    restart: 'Database, network address, port and image storage changes require restarting HomeStore.',
     restart_required: 'Settings saved. Restart HomeStore.',
     image_hint:
       'Transfer existing originals when changing storage. Old files are not deleted automatically.',

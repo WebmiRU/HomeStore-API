@@ -163,3 +163,42 @@ func TestExistingOwnerPreserved(t *testing.T) {
 		t.Fatal(n, e)
 	}
 }
+
+func TestNetworkListenerInSingleUserMode(t *testing.T) {
+	f, db := testInstance(t)
+	if err := Initialize(context.Background(), f, db); err != nil {
+		t.Fatal(err)
+	}
+	h := New(f, db, nil, api.New(db))
+	c := f.Get()
+	c.Listen = "0.0.0.0:8081"
+	body, _ := json.Marshal(c)
+	w := call(t, h, "PUT", "/system/settings", string(body), "", 200)
+	if !strings.Contains(w.Body.String(), `"restart_required":true`) {
+		t.Fatal(w.Body.String())
+	}
+	request := func(h http.Handler, path, peer, host, origin, site, forwarded string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://"+host+path, nil)
+		r.RemoteAddr = peer
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Sec-Fetch-Site", site)
+		r.Header.Set("X-Forwarded-For", forwarded)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s from %s host %s: %d != %d: %s", path, peer, host, w.Code, want, w.Body.String())
+		}
+	}
+	request(h, "/system/session", "192.168.1.20:1234", "192.168.1.10:8081", "", "", "", 403)
+	h = New(f, db, nil, api.New(db))
+	for _, path := range []string{"/system/session", "/system/settings", "/system/access", "/unit/all"} {
+		request(h, path, "192.168.1.20:1234", "192.168.1.10:8081", "http://192.168.1.10:8081", "same-origin", "", 200)
+	}
+	request(h, "/system/session", "[fd00::2]:1234", "[fd00::1]:8081", "", "", "", 200)
+	request(h, "/system/session", "203.0.113.2:1234", "192.168.1.10:8081", "", "", "", 200)
+	request(h, "/unit/all", "192.168.1.20:1234", "evil.example:8081", "", "", "", 403)
+	request(h, "/unit/all", "192.168.1.20:1234", "192.168.1.10:8081", "http://evil.example", "", "", 403)
+	request(h, "/unit/all", "192.168.1.20:1234", "192.168.1.10:8081", "", "cross-site", "", 403)
+	request(h, "/unit/all", "192.168.1.20:1234", "192.168.1.10:8081", "", "", "8.8.8.8", 403)
+}

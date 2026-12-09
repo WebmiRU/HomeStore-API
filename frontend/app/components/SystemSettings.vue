@@ -21,11 +21,20 @@
         </template>
         <template v-else-if="section === 'server'">
           <h4>{{ t('system.server') }}</h4>
+          <label class="field">
+            <span>{{ t('system.listen_ip') }}</span>
+            <input v-model.trim="listenIP" placeholder="127.0.0.1" required />
+          </label>
+          <p class="hint">{{ t('system.listen_ip_hint') }}</p>
           <label class="field"
             ><span>{{ t('system.port') }}</span
             ><input v-model.number="port" type="number" min="1" max="65535" step="1" required
           /></label>
           <p class="hint">{{ t('system.listen') }}: {{ config.listen }}</p>
+          <p
+            v-if="config.single_user_mode && !['127.0.0.1', '::1', 'localhost'].includes(listenIP)"
+            class="error"
+          >{{ t('system.network_warning') }}</p>
           <label
             ><input v-model="config.console_colors" type="checkbox" />
             {{ t('system.console_colors') }}</label
@@ -179,6 +188,18 @@ const busy = ref(false),
 const error = ref(''),
   activeDriver = ref('')
 const sslModes = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']
+const listenIP = computed({
+  get: () => {
+    const address = config.value?.listen || '127.0.0.1:8081'
+    return address.slice(0, address.lastIndexOf(':')).replace(/^\[|\]$/g, '')
+  },
+  set: (value: string) => {
+    if (!config.value) return
+    const host = value.trim().replace(/^\[|\]$/g, '')
+    const currentPort = config.value.listen.slice(config.value.listen.lastIndexOf(':') + 1)
+    config.value.listen = (host.includes(':') ? '[' + host + ']' : host) + ':' + currentPort
+  },
+})
 const port = computed({
   get: () => Number(config.value?.listen.split(':').at(-1) || 8081),
   set: (value: number) => {

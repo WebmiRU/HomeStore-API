@@ -136,6 +136,9 @@ func main() {
 	}
 	if c.SingleUserMode {
 		slog.Info("Single-user mode active", "user_id", cfg.Get().AdminUserID, "success", true)
+		if !c.LoopbackOnly() {
+			slog.Warn("Network listener in single-user mode; all reachable clients have full passwordless access")
+		}
 	}
 	if cfg.Get().AdminUserID == 0 {
 		slog.Warn("No initial account; run with -bootstrap-user -name NAME -email EMAIL before signing in")

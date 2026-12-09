@@ -86,8 +86,8 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 }
 func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a.active.SingleUserMode {
-		if !localRequest(r) {
-			fail(w, 403, "Single-user mode is available only on this computer")
+		if !localRequest(r, a.active.LoopbackOnly()) {
+			fail(w, 403, "Request not permitted by the listener or same-origin policy")
 			return
 		}
 	}
@@ -118,10 +118,6 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer a.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if r.TLS == nil && !net.ParseIP(host).IsLoopback() {
-		fail(w, 403, "System administration requires localhost or HTTPS")
-		return
-	}
 	if r.URL.Path == "/system/session" && r.Method == "GET" {
 		if !a.active.SingleUserMode {
 			reply(w, 200, map[string]any{"single_user_mode": false})
@@ -133,6 +129,11 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 200, map[string]any{"single_user_mode": true, "user": u})
+		return
+	}
+	// Passwordless LAN access has already passed the listener and origin guard.
+	if !a.active.SingleUserMode && r.TLS == nil && !thisComputer(host) {
+		fail(w, 403, "System administration requires the server computer or HTTPS")
 		return
 	}
 	actor := a.active.AdminUserID
@@ -546,6 +547,12 @@ func (a *Admin) restore(w http.ResponseWriter, r *http.Request, c appconfig.Conf
 		desired.Images = c.Images
 		// Authentication is a local security policy, not inherited from archives.
 		desired.SingleUserMode = c.SingleUserMode
+		// Never change the network exposure of an existing installation from an archive.
+		if host, _, err := net.SplitHostPort(c.Listen); err == nil {
+			if _, port, err := net.SplitHostPort(desired.Listen); err == nil {
+				desired.Listen = net.JoinHostPort(host, port)
+			}
+		}
 		desired.MergeSecrets(c)
 		if c.Images.Type == "s3" {
 			found := false

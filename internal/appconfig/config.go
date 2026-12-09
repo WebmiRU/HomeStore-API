@@ -87,20 +87,26 @@ func (c Config) Redacted() Config {
 	}
 	return c
 }
+// LoopbackOnly reports whether the configured listener is local-only.
+func (c Config) LoopbackOnly() bool {
+	host, _, err := net.SplitHostPort(c.Listen)
+	return err != nil || strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}
+
 func (c Config) Validate() error {
 	if c.Version != 1 {
 		return errors.New("unsupported config version")
 	}
-	if _, p, e := net.SplitHostPort(c.Listen); e != nil {
+	host, port, err := net.SplitHostPort(c.Listen)
+	if err != nil {
 		return errors.New("invalid listen address")
-	} else if n, e := strconv.Atoi(p); e != nil || n < 1 || n > 65535 {
+	}
+	if n, e := strconv.Atoi(port); e != nil || n < 1 || n > 65535 {
 		return errors.New("invalid listen port")
 	}
-	if c.SingleUserMode {
-		host, _, _ := net.SplitHostPort(c.Listen)
-		if !net.ParseIP(host).IsLoopback() {
-			return errors.New("single-user mode requires a loopback listen address (127.0.0.1 or ::1)")
-		}
+	ip := net.ParseIP(host)
+	if ip == nil && !strings.EqualFold(host, "localhost") {
+		return errors.New("listen address must be an IPv4 or IPv6 address")
 	}
 	if c.AdminUserID < 0 {
 		return errors.New("invalid administrator")

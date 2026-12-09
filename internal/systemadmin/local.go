@@ -1,18 +1,20 @@
 package systemadmin
 
 import (
-	"github.com/WebmiRU/HomeStore-API/go-backend/internal/appconfig"
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/appconfig"
 )
 
-// In passwordless mode never accept requests through a reverse proxy or a
-// non-loopback Host (DNS rebinding). Cross-origin browser requests cannot act
-// as the implicit administrator.
-func localRequest(r *http.Request) bool {
+// The configured listener determines network exposure, independently of
+// authentication mode. Retain origin and literal-Host checks to protect
+// passwordless instances against cross-origin requests and DNS rebinding.
+func localRequest(r *http.Request, loopbackOnly bool) bool {
 	peer, _, e := net.SplitHostPort(r.RemoteAddr)
-	if e != nil || !net.ParseIP(peer).IsLoopback() {
+	ip := net.ParseIP(peer)
+	if e != nil || ip == nil || (loopbackOnly && !ip.IsLoopback()) {
 		return false
 	}
 	host := r.Host
@@ -20,7 +22,8 @@ func localRequest(r *http.Request) bool {
 		host = h
 	}
 	host = strings.Trim(host, "[]")
-	if !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+	hostIP := net.ParseIP(host)
+	if !strings.EqualFold(host, "localhost") && (hostIP == nil || (loopbackOnly && !hostIP.IsLoopback())) {
 		return false
 	}
 	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP"} {
@@ -40,6 +43,28 @@ func localRequest(r *http.Request) bool {
 	}
 	return true
 }
+// A browser on the server itself can connect using a bound LAN address
+// rather than loopback. Keep authenticated remote administration HTTPS-only.
+func thisComputer(peer string) bool {
+	ip := net.ParseIP(peer)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		if network, ok := addr.(*net.IPNet); ok && network.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 func sameDatabase(a, b appconfig.Database) bool {
 	if a.Driver != b.Driver {
 		return false
