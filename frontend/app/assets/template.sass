@@ -1,0 +1,1163 @@
+.home
+  padding-top: 8px
+
+.mode-buttons
+  display: flex
+  gap: 20px
+  width: 100%
+
+.mode-btn
+  display: flex
+  flex-direction: column
+  align-items: center
+  justify-content: center
+  gap: 6px
+  flex: 1
+  padding: 12px 20px
+  border-radius: 10px
+  border: 1px solid var(--border)
+  background: var(--bg-elevated)
+  color: var(--text-secondary)
+  cursor: pointer
+  text-decoration: none
+  font-family: inherit
+  transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease
+
+.mode-btn:hover
+  transform: translateY(-2px)
+  background: var(--bg-elevated)
+
+.mode-icon
+  width: 28px
+  height: 28px
+
+.mode-label
+  font-size: 16px
+  letter-spacing: 0.5px
+
+.mode-btn--search
+  border-color: var(--info-bg)
+
+.mode-btn--search .mode-icon
+  color: var(--info)
+
+.mode-btn--search:hover
+  border-color: var(--info)
+
+// Пополнение — зелёное, как и при активном состоянии: рамка акцентного цвета
+// читалась как выделенная кнопка, а выделена здесь ровно активная.
+.mode-btn--replenish
+  border-color: var(--success-bg)
+
+.mode-btn--replenish .mode-icon
+  color: var(--success)
+
+.mode-btn--replenish:hover
+  border-color: var(--success)
+
+.mode-btn--writeoff
+  border-color: var(--warn-bg)
+
+.mode-btn--writeoff .mode-icon
+  color: var(--warn)
+
+.mode-btn--writeoff:hover
+  border-color: var(--warn)
+
+.mode-btn--active
+  transform: translateY(-2px)
+
+.mode-btn--search.mode-btn--active
+  background: var(--info-bg)
+  border-color: var(--info)
+  color: var(--info-ink)
+  box-shadow: 0 0 0 1px var(--info), 0 0 24px color-mix(in srgb, var(--info) 30%, transparent)
+
+.mode-btn--replenish.mode-btn--active
+  background: var(--success-bg)
+  border-color: var(--success)
+  color: var(--success-ink)
+  box-shadow: 0 0 0 1px var(--success), 0 0 24px color-mix(in srgb, var(--success) 30%, transparent)
+
+.mode-btn--writeoff.mode-btn--active
+  background: var(--warn-bg)
+  border-color: var(--warn)
+  color: var(--warn-ink)
+  box-shadow: 0 0 0 1px var(--warn), 0 0 24px color-mix(in srgb, var(--warn) 30%, transparent)
+
+// Найденный по коду предмет или хранилище. Обёртка нужна только ради отступа
+// от кнопок режимов: сама карточка — общая (ItemCard), как и везде.
+.found
+  margin-top: 20px
+
+.ambiguous-list
+  margin-top: 20px
+  display: flex
+  flex-direction: column
+  gap: 10px
+
+.ambiguous-list__title
+  font-size: 15px
+  color: var(--text)
+
+.not-found
+  margin-top: 20px
+  padding: 20px 18px
+  background: var(--danger-bg)
+  border: 1px solid var(--danger)
+  border-radius: 10px
+
+.not-found__text
+  font-size: 20px
+  font-weight: 700
+  color: var(--danger-ink)
+
+.not-found__ask
+  margin-top: 10px
+  font-size: 16px
+  color: var(--text)
+
+.not-found__link
+  color: var(--warn-ink)
+  text-decoration: underline
+  margin: 0 4px
+
+.not-found__link:hover
+  color: var(--warn-hover)
+
+.not-found__code
+  margin-top: 10px
+  font-size: 13px
+  color: var(--note-muted)
+  word-break: break-all
+
+// Безымянная этикетка: код в базе есть, но ни к чему не привязан.
+// Не ошибка, поэтому и оформление не красное — сиреневое, чтобы не
+// путать с «код не найден».
+.blank-label
+  margin-top: 20px
+  padding: 20px 18px
+  background: var(--note-bg)
+  border: 1px solid var(--note)
+  border-radius: 10px
+
+.blank-label__text
+  font-size: 20px
+  font-weight: 700
+  color: var(--note-ink)
+
+.blank-label__set
+  margin-top: 6px
+  font-size: 13px
+  color: var(--note-muted)
+
+.blank-label__ask
+  margin-top: 10px
+  font-size: 16px
+  color: var(--text)
+
+.blank-label__link
+  color: var(--note-link)
+  text-decoration: underline
+  margin: 0 4px
+
+.blank-label__link:hover
+  color: var(--note-link-hover)
+
+.blank-label__code
+  margin-top: 10px
+  font-size: 13px
+  color: var(--note-code)
+  word-break: break-all
+
+.scan-list
+  margin-top: 20px
+  display: flex
+  flex-direction: column
+  gap: 12px
+
+.scan-list__title
+  font-size: 16px
+  font-weight: 700
+  color: var(--text)
+
+.scan-row__action
+  flex-shrink: 0
+  display: flex
+  align-items: center
+  justify-content: center
+  min-width: 72px
+
+.scan-row__count
+  width: 72px
+  padding: 8px 10px
+  font-size: 16px
+  text-align: center
+  background: var(--bg)
+  border: 1px solid var(--border-strong)
+  border-radius: 6px
+  color: var(--text)
+
+.scan-row__whole
+  font-size: 15px
+  color: var(--text-secondary)
+  white-space: nowrap
+
+/*
+ * Поля расхода по свойствам — в блок, а не в одну строку: у мешка их два, и
+ * рядом в одну строку они не поместились бы, а по вертикали не разъехались
+ * бы с названиями предметов в той же строке списка.
+ *
+ * Блок, а не отдельные поля в ряд, и по причине, важнее внешнего вида: у
+ * расходуемого предмета полей столько, сколько у него расходуемых свойств, и
+ * их число заранее неизвестно. Фиксированная ширина строки рассчитана на одно
+ * поле количества, а с двумя полями она бы выпирала за край карточки.
+ */
+.scan-row__parts
+  display: flex
+  flex-direction: column
+  gap: 4px
+  min-width: 150px
+
+.scan-row__part
+  display: flex
+  align-items: center
+  gap: 6px
+  font-size: 13px
+  color: var(--text-secondary)
+
+.scan-row__part-title
+  max-width: 110px
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+.scan-row__part-input
+  width: 72px
+  padding: 4px 6px
+  font-size: 14px
+  text-align: center
+  background: var(--bg)
+  border: 1px solid var(--border-strong)
+  border-radius: 6px
+  color: var(--text)
+
+/*
+ * Метка «свойство заблокировано» — приглушённая и без рамки: это пометка, а не
+ * кнопка, и она стоит рядом с полем, которое сейчас нельзя увеличить.
+ */
+.scan-row__part-blocked
+  font-size: 12px
+  color: var(--text-dim)
+  cursor: help
+
+/*
+ * Пустой контейнер подсказок в футере строки скана. display: contents убирает его
+ * из раскладки целиком, но узел в DOM остаётся: без него содержимое слота может
+ * оказаться пустым, и карточка подставит свой запасной вариант футера.
+ */
+.scan-row__foot
+  display: contents
+
+.scan-row__part-stock
+  display: flex
+  flex-direction: column
+  font-size: 12px
+  line-height: 1.3
+  color: var(--text-dim)
+  white-space: nowrap
+
+/*
+ * «Можно списать» — заметнее второго числа. Это то, ради чего человек смотрит
+ * на подпись, и оно же попадает в поле; общий остаток справочный и приглушён.
+ */
+.scan-row__part-total
+  color: var(--text-secondary)
+
+.scan-row__part-unit
+  opacity: 0.8
+
+/*
+ * Израсходовано по свойствам — в футере готовой строки. Своим блоком и с
+ * переносом по строкам, потому что свойств может быть несколько, и в одну
+ * строку они не поместятся, а строчка высотой с карточку съела бы её целиком.
+ */
+.scan-row__spent
+  display: block
+
+/*
+ * Остаток по каждому свойству — в футере карточки одной строкой на свойство:
+ * сколько всего и в скобках сколько в текущей штуке. Без разбивки на строки
+ * футер вырос бы тем выше, чем больше свойств у предмета, и отжимал бы
+ * карточку снизу.
+ */
+.scan-row__left + .scan-row__left
+  margin-left: 10px
+
+.scan-row__remove
+  flex-shrink: 0
+  display: flex
+  align-items: center
+  justify-content: center
+  width: 36px
+  height: 36px
+  padding: 0
+  background: var(--danger-bg)
+  border: 1px solid var(--danger)
+  border-radius: 8px
+  color: var(--danger-ink)
+  cursor: pointer
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease
+
+.scan-row__remove:hover
+  background: var(--danger-bg)
+  border-color: var(--warn)
+  color: var(--warn-hover)
+
+.scan-row__remove svg
+  width: 18px
+  height: 18px
+
+.scan-row--done
+  opacity: 1
+
+.scan-row--done--replenish
+  background: color-mix(in srgb, var(--success) 8%, transparent)
+  border-color: color-mix(in srgb, var(--success) 35%, transparent)
+
+.scan-row--done--writeoff
+  background: color-mix(in srgb, var(--warn) 8%, transparent)
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent)
+
+.scan-row__done
+  display: inline-block
+  vertical-align: middle
+  margin-right: 8px
+  padding: 2px 8px
+  font-size: 12px
+  font-weight: 700
+  white-space: nowrap
+  border-radius: 6px
+
+.scan-row__done--replenish
+  background: color-mix(in srgb, var(--success) 14%, transparent)
+  border: 1px solid color-mix(in srgb, var(--success) 45%, transparent)
+  color: var(--success-hover)
+
+.scan-row__done--writeoff
+  background: color-mix(in srgb, var(--warn) 14%, transparent)
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent)
+  color: var(--warn-hover)
+
+.scan-row--invalid
+  background: color-mix(in srgb, var(--danger) 8%, transparent)
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent)
+
+.scan-row__hint
+  margin-top: 4px
+  font-size: 12px
+  color: var(--text-muted)
+
+.scan-row__hint--error
+  color: var(--danger-ink)
+
+.scan-row__residue
+  color: var(--text)
+
+// Комментарий к операции — на всю пачку кодов, поэтому стоит отдельной строкой
+// над кнопками, а не внутри их ряда: иначе поле отжимало бы у «Пополнить»
+// место, ради которого список и сканировали.
+.scan-comment
+  margin-top: 16px
+  display: flex
+  flex-direction: column
+  gap: 6px
+
+.scan-comment__label
+  font-size: 13px
+  color: var(--text-muted)
+  display: flex
+  align-items: baseline
+  gap: 8px
+
+.scan-comment__hint
+  font-size: 12px
+  color: var(--text-dim)
+
+.scan-comment__input
+  width: 100%
+  box-sizing: border-box
+  padding: 12px 14px
+  font-size: 16px
+  font-family: inherit
+  color: var(--text)
+  background: var(--bg)
+  border: 1px solid var(--border)
+  border-radius: 10px
+  transition: border-color 0.15s ease
+
+.scan-comment__input::placeholder
+  color: var(--text-dim)
+
+.scan-comment__input:hover:not(:disabled)
+  border-color: var(--border-strong)
+
+.scan-comment__input:focus
+  outline: none
+  border-color: var(--border-strong)
+
+.scan-comment__input:disabled
+  opacity: 0.55
+  cursor: default
+
+.scan-controls
+  margin-top: 12px
+  display: flex
+  align-items: stretch
+  gap: 12px
+
+.scan-submit
+  flex: 1
+  padding: 14px 20px
+  font-size: 18px
+  font-weight: 700
+  letter-spacing: 0.5px
+  font-family: inherit
+  border-radius: 10px
+  border: 1px solid transparent
+  cursor: pointer
+  transition: filter 0.15s ease, transform 0.15s ease
+
+.scan-submit:disabled
+  opacity: 0.55
+  cursor: default
+
+.scan-submit:disabled:hover
+  filter: none
+  transform: none
+
+.scan-submit:hover
+  filter: brightness(1.12)
+  transform: translateY(-1px)
+
+.scan-submit--replenish
+  background: var(--success-bg)
+  color: var(--success-ink)
+  border-color: var(--success)
+
+.scan-submit--writeoff
+  background: var(--warn-bg)
+  color: var(--warn-ink)
+  border-color: var(--warn)
+
+.scan-reset
+  flex-shrink: 0
+  padding: 14px 20px
+  font-size: 16px
+  font-weight: 600
+  font-family: inherit
+  color: var(--text-secondary)
+  background: var(--bg)
+  border: 1px solid var(--border)
+  border-radius: 10px
+  cursor: pointer
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease
+
+.scan-reset:hover:not(:disabled)
+  background: var(--bg-elevated)
+  border-color: var(--border-strong)
+  color: var(--text)
+
+.scan-reset:disabled
+  opacity: 0.55
+  cursor: default
+
+@media (max-width: 768px)
+  .mode-buttons
+    gap: 10px
+
+  .mode-btn
+    padding: 10px 8px
+
+  .mode-label
+    font-size: 14px
+
+  .found
+    margin-top: 14px
+
+  // Карточка на узком экране: тот же grid, но плотнее. Обёртка и заголовок —
+  // по именам карточки, а не по прежним .scan-row/.found-card: правила на них
+  // молча перестали действовать, когда карточка стала общей.
+  .item-card
+    gap: 10px
+    padding: 10px
+
+  .item-card__title
+    font-size: 15px
+
+  .item-card__where
+    padding-top: 8px
+
+  .scan-row__action
+    min-width: 0
+
+  .scan-row__count
+    width: 64px
+
+  .scan-row__parts
+    min-width: 128px
+
+  .scan-row__part-title
+    max-width: 80px
+
+.owner-name
+  font-weight: 600
+
+.owner--me
+  color: var(--success)
+
+.owner--other
+  color: var(--warn)
+
+// ── Группа «поле + кнопки» ───────────────────────────────────────────────────
+// Лежат здесь, а не в компоненте, потому что группа нужна нескольким: у каждого
+// набора кодов предмета своя копия одной и той же группы, и строки значений
+// свойств — тоже. scoped-стили компонента до соседнего не достают, и при
+// продублированных правилах копии разъезжаются: сначала это и случилось —
+// группа осталась в одном компоненте, а пользоваться ею стали двое.
+
+// InputGroup по образцу Bootstrap 5.3: поле, единица измерения и кнопки стоят
+// в один ряд, скруглены только внешние углы, управление — справа от поля.
+
+// У самой группы рамки нет, как и в Bootstrap: её несёт поле, а кнопки обводятся
+// собственным цветом. Общая серая рамка вокруг всей группы облекала каждую
+// кнопку серым контуром, и зелёная заливка внутри него читалась как картинка в
+// рамочке.
+
+.input-group
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+
+.input-group__control
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 15px;
+  font-family: inherit;
+  color: var(--text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px 0 0 4px;
+  outline: none;
+  box-sizing: border-box;
+
+.input-group__control:disabled
+  color: var(--text-dim);
+
+.input-group:focus-within .input-group__control
+  border-color: var(--border-strong);
+
+// Правый край скруглён только у последнего сегмента.
+.input-group > :last-child
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+
+
+// Единица измерения — приложенная подпись, а не кнопка: нейтральный цвет, чтобы
+// не спорить с действиями. Левую границу отдаёт поле, иначе между сегментами
+// выходит двойная линия.
+
+// Единица измерения — приложенная подпись, но не часть поля: у неё своя
+// заливка и своя рамка, иначе она сливается с полем в одно пятно и правой границы
+// не видно вовсе.
+//
+// Ширина одинаковая у всех блоков на странице: без этого «мл» и «г» в одном
+// списке свойств давали разные размеры, и колонка единиц выглядела перекошенной.
+// Чистый CSS не умеет «ширина самого широкого», поэтому берётся минимальная
+// ширина в два знака — столько занимает самая длинная единица («мл», «кг»,
+// «шт»), а «г» и «мм» просто занимают столько же. Текст по центру.
+.input-group-text
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  // Минимальной ширины нет: колонку и так задаёт самая длинная надпись, а
+  // min-width превращал «мл» в ячейку шириной с кнопку, сколько отступы
+  // вокруг текста ни убавляй.
+  min-width: 0;
+  // Отступы по 10px: столько же, сколько у соседних блоков формы, и
+  // столько же, сколько нужно, чтобы короткая единица читалась как
+  // подпись, а не как обрезок. Раздутость блока приходила не от них,
+  // а от min-width в два знака, которого здесь больше нет.
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-strong);
+  border-left: none;
+  white-space: nowrap;
+
+
+// Кнопки плоские, ровно как «Сохранить»: сплошная заливка, рамка светлее неё
+// и никакого градиента — он и читался как «украшенная» рамка вокруг кнопки.
+// Зелёный — у всех кнопок «добавить», красный — у «убрать».
+
+.input-group__btn
+  flex-shrink: 0;
+  padding: 0 14px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--accent-ink);
+  background: var(--accent-bg);
+  border: 1px solid var(--accent);
+  // Своя левая рамка у всех кнопок группы. Раньше её убирали, чтобы не
+  // задваивать линию на стыке с полем, но получалось, что левая грань кнопки
+  // не обведена вовсе и на скруглении не читалась: кнопка выглядела срезанной.
+  // Задваивания не происходит — рамка кнопки и грань поля лежат на разных
+  // сторонах: кнопка начинается сразу за полем.
+  border-left: 1px solid var(--accent);
+  border-radius: 0;
+  cursor: pointer;
+
+.input-group__btn:hover:not(:disabled)
+  background: var(--accent);
+
+.input-group__btn:disabled
+  opacity: 0.5;
+  cursor: default;
+
+.input-group__btn--icon
+  min-width: 38px;
+  padding: 0 10px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+
+
+// «+» есть только в последней строке свойства, поэтому в верхних строках «×»
+// растянут ровно на две кнопки — столько же, сколько «×» и «+» занимают
+// вместе. Так ширина поля одинакова во всех строках, и это получается
+// по построению, а не подгонкой скрытых кнопок-пустышек.
+
+.input-group__btn--wide
+  min-width: 76px;
+
+
+// Сиреневый — чтобы «+» не сливался с зелёным «Добавить» и читался как
+// отдельное действие. Своё правило, а не переопределение базового: иначе цвет
+// зависел бы от порядка строк в таблице стилей.
+
+// Своя левая рамка у «+» и «−». Раньше её не было вовсе (border-left: none в
+// базовом правиле — чтобы не задваивать линию у поля), и кнопки примыкали к
+// нему вплотную: без разделителя группа выглядела разрезанной, а «−» вдобавок
+// выглядел продолжением поля, а не отдельным действием.
+.input-group__btn--add
+  color: var(--note-ink);
+  background: var(--note-bg);
+  border-color: var(--note);
+  border-left: 1px solid var(--note);
+
+.input-group__btn--add:hover:not(:disabled)
+  background: var(--note);
+
+
+// «-» убирает значение, «+» добавляет. Разводить их двумя холодными оттенками
+// не зачем: сине-чёрный и сиреневый рядом сливались в одно серое пятно, а
+// добавлять третий оттенок — значит получить в строке зелёное «Сохранить»,
+// сиреневый «+», красный «×» и ещё один цвет. Рябь.
+
+// Бирюза приглушённая. Тёмная насыщенная стояла рядом с сиреневым «+» в одной
+// гамме, а осветлённая до циана — наоборот, перетягивала на себя взгляд. Здесь
+// тот же тёмный тон, но разбавленный к фону и с неярким знаком: кнопка
+// выглядит полупрозрачной и отступает, оставляя «+» главным действием.
+
+// По образцу остальных кнопок приложения: тёмная заливка, рамка её
+// собственного цвета на пару тонов светлее, светлый знак — контраст 5.6.
+// Заливка поэтому не чернильная: в черноте рамке негде поместиться, и мы
+// возвращались к этому уже дважды.
+
+// Рамка — собственный цвет кнопки, а не цвет заливки. С рамкой в тон
+// заливке кнопка выглядела как поле без границы: на тёмной теме «−» просто не
+// было видно, и строка свойства обрывалась на «×» без слева. Именно это и
+// обещает абзац выше — рамка на пару тонов светлее заливки, — правило просто
+// разошлось с ним.
+
+.input-group__btn--minus
+  color: var(--info-ink);
+  background: var(--info-bg);
+  // Рамка приглушена на четверть от основного тона: насыщенный синий рядом с
+  // заливкой и знаком цеплял сильнее, чем сам «−», и строка читалась как
+  // черте с рамкой. Границу должно быть видно, но она не должна спорить с
+  // содержимым кнопки.
+  border-color: color-mix(in srgb, var(--info) 75%, var(--bg-elevated));
+  border-left: 1px solid color-mix(in srgb, var(--info) 75%, var(--bg-elevated));
+
+.input-group__btn--minus:hover:not(:disabled)
+  background: var(--info-hover);
+  color: var(--bg);
+
+
+// Перед «-» у поля своя правая граница, а у кнопки — своя левая. Раньше правая
+// граница поля делалась прозрачной, и на стыке оставалась одна линия: задумка
+// была в том, чтобы не получить две. Но грань у «-» того же тёмного цвета, что
+// и фон, — линия не читалась, и поле выглядело без правой стороны: в покое
+// оно было обведено с трёх сторон, а в зелёном фокусе с четырёх.
+//
+// Грань остаётся и у поля, и у «−»: между ними видно, что это разные
+// элементы, а не одно поле. В фокусе подсветка обводит поле целиком — так и
+// видно, куда целиться сканером.
+
+.input-group__btn--primary
+  padding: 0 20px;
+
+// ── Колонка с картинкой в индексных таблицах ─────────────────────────────────
+// Общая, потому что колонка нужна уже двум спискам, а правила страниц живут в их
+// scoped-блоках и до таблиц друг друга не достают.
+//
+// width: 1px — таблица схлопывает колонку до содержимого. Без него браузер
+// делит ширину поровну между всеми колонками, и картинки разъезжаются по
+// ячейкам вчетверо шире, чем нужно.
+.img-col
+  width: 1px
+  white-space: nowrap;
+
+// ── Карточка предмета ───────────────────────────────────────────────────────
+// Вёрстка и правила перенесены из строки сканирования без изменений: тот же
+// grid из трёх колонок (фото, сведения, счётчик) и та же цепочка хранения во
+// всю ширину под ними. Переехали сюда .scan-row__info, __title, __print,
+// __code, __collision, __stock, __meta, __where, __owner.
+//
+// Карточка одна на три экрана: строка сканирования, модалка выбора при
+// неоднозначном коде и выдача поиска. Отличаются они содержимым слотов, а не
+// самой карточкой. Пока у каждого экрана была своя вёрстка, они разъезжались:
+// выбрал предмет в одном месте, сверился в другом — а выглядели они по-разному.
+
+.item-card
+  display: grid
+  grid-template-columns: auto minmax(0, 1fr) auto
+  align-items: center
+  gap: 12px 14px
+  padding: 12px 14px
+  background: var(--bg)
+  border: 1px solid var(--border)
+  border-radius: 10px
+  color: inherit
+
+.item-card__info
+  min-width: 0
+
+.item-card__title
+  font-size: 16px
+
+// Название-ссылка в строке операции. Подчёркивание постоянное: человек
+// должен видеть, что это ссылка, не наводя мышь на каждую строку.
+.item-card__title--link
+  color: var(--link)
+  text-decoration: underline
+  text-underline-offset: 3px
+
+.item-card__title--link:hover
+  color: var(--link-hover)
+  text-decoration-thickness: 2px
+  color: var(--text)
+  word-break: break-word
+
+.item-card__print
+  margin-top: 4px
+  font-size: 13px
+  color: var(--text-muted)
+
+.item-card__code
+  margin-top: 6px
+  font-size: 12px
+  color: var(--text-muted)
+  word-break: break-all
+
+// Метка «код у N предметов». Жёлтый, а не красный: коллизия — не ошибка, а
+// «код не разбирает, по какому предмету пришёл». Красным в списке помечаются
+// только непроходимые операции.
+.item-card__collision
+  display: inline-block
+  margin-left: 6px
+  padding: 1px 6px
+  border: 1px solid var(--warn-bg)
+  border-radius: 3px
+  background: var(--warn-bg)
+  color: var(--warn)
+  font-size: 11px
+  line-height: 1.5
+  vertical-align: middle
+  cursor: help
+
+// Правая колонка карточки — то, чем предмет берут на этом экране. В строке
+// сканирования здесь счётчик и удаление, в выдаче поиска кнопка «Открыть», в
+// окне выбора плашка «Предыдущий выбор».
+//
+// Высота 78px — как у счётчика с удалением. Без неё кнопка и плашка, будь они
+// вдвое ниже, висели бы по центру карточки, а счётчик стоял по верху: карточки
+// выглядели бы одинаковыми, а действия в них — стоящими в разных местах.
+.item-card__side
+  display: flex
+  flex-direction: column
+  align-items: flex-end
+  gap: 6px
+  min-height: 78px
+
+// Нижняя строка карточки: сколько предмета лежит. На всех трёх экранах она
+// одна и та же, поэтому и отступ задан здесь, а не в каждом содержимом.
+.item-card__foot
+  margin-top: 4px
+
+.item-card__stock
+  font-size: 13px
+  color: var(--text-secondary)
+
+.item-card__hint
+  font-size: 12px
+  color: var(--text-muted)
+
+// Плашка типа под действием: предмет это или хранилище. По коду не видно,
+// что нашлось, а в выдаче поиска это пополам случается.
+//
+// Скругление круглое, в отличие от метки о коллизии: то — предупреждение, а
+// это — подпись, и в одном списке их нельзя путать.
+// Рамка — своего цвета, а не акцентная: метка зелёная, и сиреневая рамка
+// спорила с ней, выглядя отдельным предупреждением. Зелёная рамка на зелёной
+// плашке читается так же, как у выбранного режима «Пополнить».
+.item-card__kind
+  padding: 2px 8px
+  font-size: 11px
+  line-height: 1.4
+  white-space: nowrap
+  border: 1px solid var(--success)
+  border-radius: 999px
+  background: var(--success-bg)
+  color: var(--success-ink)
+
+.item-card__kind--store
+  border-color: var(--info-bg)
+  background: var(--info-bg)
+  color: var(--info)
+
+.item-card__meta
+  margin-top: 4px
+  font-size: 12px
+  color: var(--text-dim)
+
+// Цепочка хранения — во всю ширину под карточкой, с чертой: так она читается
+// как «где это лежит», а не как ещё одно поле рядом с названием.
+.item-card__where
+  grid-column: 1 / -1
+  display: flex
+  flex-wrap: wrap
+  align-items: baseline
+  gap: 4px 10px
+  padding-top: 10px
+  border-top: 1px dashed var(--border)
+
+.item-card__owner
+  flex-shrink: 0
+  font-size: 13px
+
+.item-card__none
+  font-size: 12px
+  color: var(--text-faint)
+
+// Кнопка «Открыть» в выдаче поиска. Отдельное действие, а не ссылка на всю
+// карточку: в списке из нескольких предметов клик мимо кнопки приводит к
+// тому, что открылся не тот.
+//
+// Ссылка, а не <button>: открывает страницу предмета, и по ней должно
+// работать среднее нажатие и «открыть в новой вкладке». Видно при этом кнопкой
+// — на месте количества, ради этого места и сделано.
+.item-card__open
+  display: inline-flex
+  align-items: center
+  padding: 4px 12px
+  font: inherit
+  font-size: 13px
+  color: var(--info-ink)
+  text-decoration: none
+  background: var(--info-bg)
+  border: 1px solid var(--info-bg)
+  border-radius: 6px
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease
+
+.item-card__open:hover
+  background: var(--info-bg)
+  border-color: var(--info)
+  color: var(--info-ink)
+
+// ── Список предметов для выбора (коллизия кодов) ─────────────────────────────
+// Выбирать приходится между предметами, которые выглядят одинаково
+// («Манометр 1» и «Манометр 2»), и отличаются они чаще местом и картинкой, чем
+// названием, поэтому в окне важны все поля карточки.
+//
+// Строка выбора — целиком кнопка: наводить курсор по мелким словам неудобно,
+// на адаптиве палец вообще не попадёт.
+
+.pick-list
+  margin: 0 0 14px
+  padding: 0
+  list-style: none
+  max-height: 52vh
+  overflow-y: auto
+
+// Всё, что требует <button> вместо блока: во всю ширину, свой шрифт, курсор.
+.pick-card
+  width: 100%
+  box-sizing: border-box
+  margin-bottom: 8px
+  font: inherit
+  text-align: left
+  cursor: pointer
+
+.pick-card:hover
+  border-color: var(--info)
+
+// Подсветка варианта, который уже выбирали в этой сессии: подтвердить его —
+// одно нажатие, и это же показывает, что выбор прошлого раза ещё в силе.
+//
+// Только цвет рамки и пунктир: отметку ищут боковым зрением, пока рука уже
+// идёт к карточке, а рамка потолще или полоса сбоку забирали на это больше
+// внимания, чем сам предмет. Пунктиром она отличается и от соседних
+// вариантов того же списка, где выбирать ещё предстоит.
+.pick-card--chosen
+  border-style: dashed
+  border-color: var(--info)
+
+// Плашка «Предыдущий выбор» в модалке выбора: этот предмет для этого кода уже
+// выбирали, подтвердить его можно одним нажатием. Стоит на месте счётчика —
+// в правой колонке, — поэтому карточки в окне не разъезжаются.
+//
+// Плашка, а не текст: отметку нужно заметить боковым зрением, пока рука уже
+// идёт к карточке, — именно в этом она и помогает.
+.item-card__prev
+  display: inline-block
+  padding: 3px 10px
+  font-size: 12px
+  white-space: nowrap
+  background: var(--info-bg)
+  border: 1px solid var(--info-bg)
+  border-radius: 999px
+  color: var(--info-ink)
+  cursor: help
+
+// ── Модальные окна ──────────────────────────────────────────────────────────
+// Правила перенесены из страницы возврата операций: окно возврата и окно выбора
+// предмета при сканировании — одна и та же рамка, и вторая копия разъехалась
+// бы с первой при любой правке. Скругления и отступы — из Bootstrap 5.3, как и
+// InputGroup рядом.
+
+.modal-backdrop
+  position: fixed
+  inset: 0
+  background: var(--scrim)
+  display: flex
+  align-items: center
+  justify-content: center
+  padding: 20px
+  z-index: 100
+
+.modal
+  width: 100%
+  max-width: 560px
+  max-height: 90vh
+  overflow-y: auto
+  background: var(--bg)
+  border: 1px solid var(--border)
+  border-radius: 12px
+  padding: 18px 20px
+
+// Окно по ширине контента, а не по ширине формы. Базовые 560px — для окон с
+// полями ввода (возврат операции). Окну выбора предмета ширина важна: в нём
+// карточки.
+//
+// 1160px, а не 1200: столько контента отдаёт страница (`.page` в app.vue) —
+// 1200 минус отступы по 20px.
+//
+// box-sizing обязателен: у .modal его нет, и без него max-width ограничил бы
+// только содержимое, а сверху добавились бы отступы и рамка — окно вышло бы
+// шире контента на 40 с лишним пикселей. Базовое .modal не трогаем: у него своя
+// ширина, и менять её здесь незачем.
+.modal--wide
+  max-width: 1160px
+  box-sizing: border-box
+
+.modal__head
+  display: flex
+  align-items: center
+  justify-content: space-between
+  margin-bottom: 10px
+
+.modal__title
+  font-size: 16px
+  font-weight: 600
+  color: var(--text)
+
+.modal__close
+  background: none
+  border: none
+  font-size: 22px
+  line-height: 1
+  color: var(--text-muted)
+  cursor: pointer
+  padding: 0 4px
+
+.modal__close:hover
+  color: var(--text)
+
+.modal__lead
+  font-size: 13px
+  color: var(--text-muted)
+  margin: 0 0 14px
+
+.modal__rows
+  width: 100%
+  border-collapse: collapse
+  margin-bottom: 14px
+
+.modal__row td
+  padding: 6px 8px 6px 0
+  border-top: 1px solid var(--border)
+  font-size: 14px
+  color: var(--text-secondary)
+
+.modal__row-check
+  width: 28px
+
+.modal__row-qty
+  width: 130px
+  text-align: right
+
+.modal__row-label
+  display: block
+  font-size: 11px
+  color: var(--text-dim)
+  margin-bottom: 3px
+
+.modal__row-input
+  width: 70px
+  padding: 5px 8px
+  font-size: 14px
+  font-family: inherit
+  color: var(--text)
+  background: var(--bg-elevated)
+  border: 1px solid var(--border-strong)
+  border-radius: 4px
+  text-align: right
+
+.modal__row-input:disabled
+  opacity: 0.4
+
+.modal__field
+  display: flex
+  flex-direction: column
+  gap: 5px
+  margin-bottom: 12px
+
+.modal__label
+  font-size: 12px
+  color: var(--text-muted)
+
+.modal__input
+  width: 100%
+  box-sizing: border-box
+  padding: 9px 12px
+  font-size: 14px
+  font-family: inherit
+  color: var(--text)
+  background: var(--bg-elevated)
+  border: 1px solid var(--border-strong)
+  border-radius: 4px
+  outline: none
+
+.modal__error
+  margin: 0 0 12px
+  padding: 8px 10px
+  font-size: 13px
+  color: var(--danger)
+  background: var(--danger-bg)
+  border-radius: 4px
+
+.modal__actions
+  display: flex
+  justify-content: flex-end
+  gap: 10px
+
+// Код в шапке окна: он и есть причина, почему окно открылось, и читать его
+// нужно вдумчиво — потому жирным и с подчёркиванием, а не серым текстом строки.
+.modal__code
+  font-family: monospace
+  font-weight: 700
+  color: var(--text)
+  text-decoration: underline
+  text-underline-offset: 3px
+  word-break: break-all
+
+// ── Кнопки модалок ──────────────────────────────────────────────────────────
+
+.btn-plain
+  padding: 8px 16px
+  font-size: 14px
+  font-family: inherit
+  color: var(--text-secondary)
+  background: var(--bg-elevated)
+  border: 1px solid var(--border)
+  border-radius: 6px
+  cursor: pointer
+
+.btn-plain:hover:not(:disabled)
+  background: var(--bg-hover)
+
+.btn-confirm
+  padding: 8px 18px
+  font-size: 14px
+  font-weight: 600
+  font-family: inherit
+  color: var(--info-ink)
+  background: var(--info-bg)
+  border: 1px solid var(--info-bg)
+  border-radius: 6px
+  cursor: pointer
+
+.btn-confirm:hover:not(:disabled)
+  background: var(--info-bg)
+
+.btn-confirm:disabled,
+.btn-plain:disabled
+  opacity: 0.5
+  cursor: default
+
+/*
+ * Мигание поля, где уже лежит только что отсканированный код.
+ *
+ * Жёлтая рамка — та же, что у поля с несохранённой правкой: человек уже
+ * знает, что жёлтый в этих полях значит «здесь что-то не так». Мигает само
+ * поле, а не строка: рамка в группе живёт на поле ввода, и анимация на строке
+ * осталась бы незаметной.
+ *
+ * Шесть быстрых миганий по 350мс — те же около двух секунд: глаз замечает
+ * мигание и по втрое более частое, а человек, работающий со сканером,
+ * смотрит на поле короткими взглядами и ждать три секунды ему незачем.
+ *
+ * Текст при этом не дёргается: ввод не сбивается, если человек продолжает
+ * печатать.
+ */
+@keyframes codes-editor-duplicate-blink
+  0%, 100%
+    border-color: var(--border-strong)
+  50%
+    border-color: var(--warn)
+
+.codes-editor__row--duplicate .input-group__control
+  animation: codes-editor-duplicate-blink 0.35s ease-in-out 6
+
+// Уважение к настройке «меньше движения»: мигание заменяется ровной рамкой.
+@media (prefers-reduced-motion: reduce)
+  .codes-editor__row--duplicate .input-group__control
+    animation: none
+    border-color: var(--warn)
+

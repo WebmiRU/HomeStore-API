@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FRONTEND_REF = "d700cac2ee9dcfbc1c130277a75a5eebdcfdd4bc"
+FRONTEND_ROOT = ROOT / "frontend"
 
 def run(args, cwd, env=None):
     subprocess.run(args, cwd=cwd, env=env, check=True)
@@ -51,17 +51,8 @@ def main():
         tmp = Path(tmp)
         frontend = tmp / "www"
         backend = tmp / "api"
-        if opts.frontend:
-            shutil.copytree(opts.frontend.resolve(), frontend, ignore=shutil.ignore_patterns(".git","node_modules",".nuxt",".output"))
-        else:
-            run(["git","clone","--no-checkout","https://github.com/WebmiRU/HomeStore-WWW.git",str(frontend)],tmp)
-            run(["git","checkout","--detach",FRONTEND_REF],frontend)
-        config = frontend / "nuxt.config.ts"
-        original = config.read_text(encoding="utf-8")
-        marker = "export default defineNuxtConfig({"
-        if original.count(marker) != 1:
-            raise SystemExit("Nuxt config changed; review portable build integration")
-        config.write_text(original.replace(marker,marker+"\n  ssr: false,\n"),encoding="utf-8")
+        source = (opts.frontend or FRONTEND_ROOT).resolve()
+        shutil.copytree(source, frontend, ignore=shutil.ignore_patterns(".git","node_modules",".nuxt",".output"))
         # A nonempty relative API origin produces same-origin /image URLs.
         # The Go gateway strips the /api prefix for frontend requests.
         env = dict(os.environ, NUXT_PUBLIC_API_BASE_URL="/", NUXT_TELEMETRY_DISABLED="1")
