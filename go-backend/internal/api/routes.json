@@ -177,19 +177,19 @@
     "method": "GET",
     "path": "/trash/counts",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/trash/{section}",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",
     "path": "/trash/{section}/restore",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "POST",

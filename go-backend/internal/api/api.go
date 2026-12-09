@@ -48,6 +48,8 @@ func New(repo store.Repository) http.Handler {
  h=imageHandler(repo,route.Path)
  case "GET /search":
  h=searchHandler(repo)
+ case "GET /trash/counts", "GET /trash/{section}", "POST /trash/{section}/restore":
+ h=trashHandler(repo,route.Path)
  case "GET /health":
 			h=func(w http.ResponseWriter,r *http.Request){jsonResponse(w,200,map[string]string{"status":"ok","version":"1.0.0"})}
 		case "POST /login":

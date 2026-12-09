@@ -73,7 +73,10 @@ func paginateUnits[T any](w http.ResponseWriter,r *http.Request,data []T,page,to
 	paginate(w,r,data,page,total,15)
 }
 func paginate[T any](w http.ResponseWriter,r *http.Request,data []T,page,total,perPage int64){
-	last:=max(int64(1),(total+perPage-1)/perPage)
+	paginateExtra(w,r,data,page,total,perPage,nil)
+}
+func paginateExtra[T any](w http.ResponseWriter,r *http.Request,data []T,page,total,perPage int64,extra map[string]any){
+ last:=max(int64(1),(total+perPage-1)/perPage)
 	scheme:="http";if r.TLS!=nil{scheme="https"}
 	base:=scheme+"://"+r.Host+r.URL.Path
 	url:=func(n int64)string{return base+"?page="+strconv.FormatInt(n,10)}
@@ -89,5 +92,6 @@ func paginate[T any](w http.ResponseWriter,r *http.Request,data []T,page,total,p
 		indices:=map[int64]bool{1:true,2:true,last-1:true,last:true};for i:=max(int64(1),page-3);i<=min(last,page+3);i++{indices[i]=true};ordered:=make([]int64,0,len(indices));for i:=range indices{if i>=1&&i<=last{ordered=append(ordered,i)}};slices.Sort(ordered);for _,i:=range ordered{if previous!=0&&i>previous+1{links=append(links,link(nil,"...",false))};links=append(links,link(url(i),strconv.FormatInt(i,10),i==page));previous=i}
 	}
 	links=append(links,link(next,"Next &raquo;",false))
-	jsonResponse(w,200,map[string]any{"data":data,"links":map[string]any{"first":url(1),"last":url(last),"prev":prev,"next":next},"meta":map[string]any{"current_page":page,"from":from,"last_page":last,"links":links,"path":base,"per_page":perPage,"to":to,"total":total}})
+	result:=map[string]any{"data":data,"links":map[string]any{"first":url(1),"last":url(last),"prev":prev,"next":next},"meta":map[string]any{"current_page":page,"from":from,"last_page":last,"links":links,"path":base,"per_page":perPage,"to":to,"total":total}}
+ for k,v:=range extra{result[k]=v};jsonResponse(w,200,result)
 }
