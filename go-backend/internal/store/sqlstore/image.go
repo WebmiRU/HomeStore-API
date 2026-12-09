@@ -129,3 +129,29 @@ func(d *DB) ReadImage(ctx context.Context,key,hash,original string)([]byte,strin
  data,mime,err:=media.Render(data,t);if err!=nil{return nil,"",err}
  if err=d.blobs.Put(ctx,"images/thumbnails/"+key+"/"+hash,data,mime);err!=nil{return nil,"",err};return data,mime,nil
 }
+
+func(d *DB) SaveVendorLogo(ctx context.Context,actor,id int64,name string,data []byte,ip,agent string)(store.Vendor,error){
+ tx,err:=d.SQL.BeginTx(ctx,nil);if err!=nil{return store.Vendor{},err};defer tx.Rollback()
+ if err=d.lockStoreTree(ctx,tx);err!=nil{return store.Vendor{},err}
+ old,err:=d.vendor(ctx,tx,actor,id,true);if err!=nil{return old,err}
+ var next *int64
+ if data!=nil{if len(data)>5<<20{return old,media.ErrImageSize};img,err:=d.persistImage(ctx,tx,name,data);if err!=nil{return old,err};next=&img.ID}
+ if old.LogoID==nil&&next==nil||old.LogoID!=nil&&next!=nil&&*old.LogoID==*next{return old,tx.Commit()}
+ p:=d.Placeholder
+ if _,err=tx.ExecContext(ctx,"UPDATE vendor SET logo_id="+p(1)+",updated_at=CURRENT_TIMESTAMP WHERE id="+p(2),next,id);err!=nil{return old,err}
+ if err=d.entityAudit(ctx,tx,"vendor","updated",actor,&actor,id,ip,agent,map[string]any{"changes":map[string]any{"logo_id":[]any{old.LogoID,next}}});err!=nil{return old,err}
+ out,err:=d.vendor(ctx,tx,actor,id,false);if err!=nil{return out,err};return out,tx.Commit()
+}
+func(d *DB) SaveUserAvatar(ctx context.Context,actor,id int64,name string,data []byte,ip,agent string)(store.User,error){
+ if actor!=id{return store.User{},store.ErrForbidden}
+ if len(data)>5<<20{return store.User{},media.ErrImageSize}
+ tx,err:=d.SQL.BeginTx(ctx,nil);if err!=nil{return store.User{},err};defer tx.Rollback()
+ if err=d.lockStoreTree(ctx,tx);err!=nil{return store.User{},err}
+ old,avatar,err:=d.user(ctx,tx,id,true);if err!=nil{return old,err}
+ img,err:=d.persistImage(ctx,tx,name,data);if err!=nil{return old,err}
+ if avatar!=nil&&*avatar==img.ID{return old,tx.Commit()}
+ p:=d.Placeholder
+ if _,err=tx.ExecContext(ctx,"UPDATE \"user\" SET avatar_id="+p(1)+",updated_at=CURRENT_TIMESTAMP WHERE id="+p(2),img.ID,id);err!=nil{return old,err}
+ if err=d.userAudit(ctx,tx,"updated",actor,id,ip,agent,map[string]any{"changes":map[string]any{"avatar_id":[]any{avatar,img.ID}}});err!=nil{return old,err}
+ out,_,err:=d.user(ctx,tx,id,false);if err!=nil{return out,err};return out,tx.Commit()
+}

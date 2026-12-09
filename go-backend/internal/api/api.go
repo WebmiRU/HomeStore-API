@@ -38,7 +38,11 @@ func New(repo store.Repository) http.Handler {
 	for _,route:=range Routes(){
 		var h http.HandlerFunc
 		switch route.Method+" "+route.Path {
-		case "GET /image/{thumb}/{hash}":
+		case "POST /user/{model}/avatar":
+ h=profileImageHandler(repo,true)
+ case "POST /vendor/{model}/logo", "DELETE /vendor/{model}/logo":
+ h=profileImageHandler(repo,false)
+ case "GET /image/{thumb}/{hash}":
  h=imageReadHandler(repo,false)
  case "POST /image", "POST /image/item/{model}", "POST /image/store/{model}", "POST /image/warehouse/{model}", "POST /image/category/{model}", "PATCH /image/item/{model}/image/{image}/alt", "PATCH /image/store/{model}/image/{image}/alt", "PATCH /image/warehouse/{model}/image/{image}/alt", "PATCH /image/category/{model}/image/{image}/alt", "POST /image/item/{model}/image/reorder", "POST /image/store/{model}/image/reorder", "POST /image/warehouse/{model}/image/reorder", "POST /image/category/{model}/image/reorder", "DELETE /image/item/{model}/image/{image}", "DELETE /image/store/{model}/image/{image}", "DELETE /image/warehouse/{model}/image/{image}", "DELETE /image/category/{model}/image/{image}":
  h=imageHandler(repo,route.Path)

@@ -67,6 +67,17 @@ def main():
                 for path in ("/api/unit/all", "/api/warehouse/all", "/api/category/all", "/api/vendor/all"):
                     data, _ = request(path, token=token)
                     assert json.loads(data)["data"] == [], path
+                svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>'
+                boundary = "HomeStoreSmokeBoundary"
+                upload = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="red.svg"\r\nContent-Type: image/svg+xml\r\n\r\n'.encode() + svg + f'\r\n--{boundary}--\r\n'.encode())
+                req = urllib.request.Request(origin + "/api/image", data=upload, headers={"Authorization":"Bearer "+token, "Content-Type":"multipart/form-data; boundary="+boundary, "Accept":"application/json"})
+                with opener.open(req, timeout=15) as response:
+                    assert response.status == 201
+                    image = json.load(response)["data"]
+                for path in (image["url"], "/api/image/48x48_cover/" + image["sha256"]):
+                    body, headers = request(path)
+                    assert body == svg and headers.get("Content-Type") == "image/svg+xml", path
+                    assert headers.get("X-Content-Type-Options") == "nosniff"
                 print("Native binary smoke test passed")
             finally:
                 proc.terminate()

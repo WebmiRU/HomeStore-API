@@ -165,13 +165,13 @@
     "method": "POST",
     "path": "/vendor/{model}/logo",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "DELETE",
     "path": "/vendor/{model}/logo",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
@@ -771,7 +771,7 @@
     "method": "POST",
     "path": "/user/{model}/avatar",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "PUT",

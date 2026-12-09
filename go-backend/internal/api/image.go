@@ -67,3 +67,16 @@ func imageReadHandler(repo store.Repository,original bool)http.HandlerFunc{
   http.ServeContent(w,r,"",time.Time{},bytes.NewReader(b))
  }
 }
+
+func profileImageHandler(repo store.Repository,avatar bool)http.HandlerFunc{
+ return func(w http.ResponseWriter,r *http.Request){
+  s,ok:=repo.(store.ImageRepository);if !ok{internalError(w,errors.New("image repository unavailable"));return}
+  actor:=r.Context().Value(ownerKey{}).(int64);id,valid:=inputID(r,"model");if !valid||id<=0{imageError(w,store.ErrNotFound);return}
+  if avatar&&id!=actor{imageError(w,store.ErrForbidden);return}
+  var name string;var data []byte
+  if r.Method!="DELETE"{name,data,ok=uploadBytes(w,r);if !ok{return};if len(data)>5<<20{dictionaryValidation(w,"file","Размер файла не должен превышать 5 МБ");return}}
+  if avatar{x,err:=s.SaveUserAvatar(r.Context(),actor,id,name,data,clientIP(r),r.UserAgent());if err!=nil{imageError(w,err);return};jsonResponse(w,200,map[string]any{"data":x});return}
+  x,err:=s.SaveVendorLogo(r.Context(),actor,id,name,data,clientIP(r),r.UserAgent());if err!=nil{imageError(w,err);return}
+  if r.Method=="DELETE"{w.WriteHeader(204);return};jsonResponse(w,200,map[string]any{"data":x})
+ }
+}
