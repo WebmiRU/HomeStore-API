@@ -63,25 +63,25 @@
     "method": "GET",
     "path": "/audit-log",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/audit-log/stats",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/audit-log/balance",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
     "path": "/audit-log/partial-summary",
     "auth": true,
-    "implemented": false
+    "implemented": true
   },
   {
     "method": "GET",
