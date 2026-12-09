@@ -1,0 +1,91 @@
+name: Extract and validate full PostgreSQL reference schema
+on:
+  workflow_dispatch:
+  push:
+    branches: [go-backend]
+    paths:
+      - '.github/workflows/go-postgres-schema.yml'
+      - 'go-backend/scripts/export-postgres-schema.py'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: homestore
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: homestore_reference
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U homestore -d homestore_reference"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      APP_DEBUG: 'false'
+      APP_LOCALE: ru
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: homestore_reference
+      DB_USERNAME: homestore
+      DB_PASSWORD: fixture
+      AWS_ACCESS_KEY_ID: fixture
+      AWS_SECRET_ACCESS_KEY: fixture
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_BUCKET: fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: '591cf04ef98add424de5de6218d27267239c2093'
+          path: .laravel-reference
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring,bcmath,gd,pdo_pgsql,zip,dom,fileinfo
+          tools: composer:v2
+          coverage: none
+      - name: Install reference dependencies
+        working-directory: .laravel-reference
+        run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Install original Hunspell dictionary
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          SHARE="$(docker exec "$PG_CONTAINER" pg_config --sharedir)"
+          docker cp .kube/postgresql/ru_RU.aff "$PG_CONTAINER:$SHARE/tsearch_data/ru_ru.affix"
+          docker cp .kube/postgresql/ru_RU.dic "$PG_CONTAINER:$SHARE/tsearch_data/ru_ru.dict"
+          docker exec -i "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U homestore -d homestore_reference <<'SQL'
+          CREATE TEXT SEARCH DICTIONARY russian_hunspell (TEMPLATE = ispell, dictfile = ru_ru, afffile = ru_ru, stopwords = russian);
+          CREATE TEXT SEARCH CONFIGURATION russian_hunspell (COPY = russian);
+          ALTER TEXT SEARCH CONFIGURATION russian_hunspell ALTER MAPPING FOR hword, hword_part, word WITH russian_hunspell, russian_stem;
+          SQL
+      - name: Run every frozen Laravel migration on empty database
+        working-directory: .laravel-reference
+        run: php artisan migrate --force
+      - name: Extract application schema and reproducible system data
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          mkdir -p /tmp/homestore-schema
+          docker exec "$PG_CONTAINER" pg_dump -U homestore -d homestore_reference --schema-only --no-owner --no-acl --no-comments --exclude-table=public.migrations --exclude-table=public.users --exclude-table=public.password_reset_tokens --exclude-table=public.sessions --exclude-table=public.cache --exclude-table=public.cache_locks --exclude-table=public.jobs --exclude-table=public.job_batches --exclude-table=public.failed_jobs >/tmp/homestore-schema/raw.sql
+          python3 go-backend/scripts/export-postgres-schema.py /tmp/homestore-schema/raw.sql /tmp/homestore-schema/schema.sql
+          docker exec "$PG_CONTAINER" createdb -U homestore homestore_replay
+          docker exec -i "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U homestore -d homestore_replay </tmp/homestore-schema/schema.sql
+          echo BEGIN_SCHEMA_EXPORT
+          cat /tmp/homestore-schema/schema.sql
+          echo END_SCHEMA_EXPORT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homestore-postgres-schema
+          path: /tmp/homestore-schema/schema.sql
