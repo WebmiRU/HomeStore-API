@@ -13,6 +13,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+ "path/filepath"
+ "log/slog"
+ "github.com/WebmiRU/HomeStore-API/go-backend/internal/appconfig"
+ "github.com/WebmiRU/HomeStore-API/go-backend/internal/consolelog"
 	"syscall"
 	"time"
 
@@ -24,6 +28,8 @@ import (
 )
 
 func main(){
+ consolelog.Setup()
+ configPath:=flag.String("config","","path to config.json (default: project root or beside executable)")
 	addr:=flag.String("listen","127.0.0.1:8081","HTTP listen address (LAN requires explicit configuration)")
 	driver:=flag.String("db","sqlite","sqlite or postgres")
 	initSQLite:=flag.Bool("init-sqlite",false,"initialize experimental SQLite schema then exit")
@@ -32,10 +38,22 @@ func main(){
 	email:=flag.String("email","","initial user email")
 	files:=flag.String("files","data/files","local image storage directory")
  flag.Parse()
-	// No default file: the migration branch must not silently open or mutate
-	// production databases. Pass an isolated fixture database explicitly.
-	dsn:=os.Getenv("HOMESTORE_DSN")
-	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+ explicit:=map[string]bool{};flag.Visit(func(f *flag.Flag){explicit[f.Name]=true})
+ dsn:=os.Getenv("HOMESTORE_DSN")
+ // Import/CI use explicit DSNs and must not create or alter the user's config.
+ var cfg *appconfig.File
+ if dsn==""||explicit["config"]{
+  if *configPath==""{
+   if _,err:=os.Stat("go.mod");err==nil{*configPath="config.json"}else{exe,err:=os.Executable();if err!=nil{log.Fatal("cannot locate executable")};*configPath=filepath.Join(filepath.Dir(exe),"config.json")}
+  }
+  var err error;cfg,err=appconfig.Open(*configPath);if err!=nil{log.Fatal("cannot load configuration: ",err)}
+  c:=cfg.Get()
+  if !explicit["listen"]{*addr=c.Listen};if !explicit["db"]{*driver=c.Database.Driver}
+  if !explicit["files"]{*files=appconfig.Resolve(cfg.Base(),c.Images.Path)}
+  if dsn==""{if *driver!=c.Database.Driver{log.Fatal("driver override requires HOMESTORE_DSN")};dsn,err=c.DSN(cfg.Base());if err!=nil{log.Fatal("cannot prepare database path")}}
+  if c.Images.Type!="local"&&!explicit["files"]{log.Fatal("S3 runtime adapter is not yet enabled")}
+ }
+ ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
 	db,err:=sqlstore.Open(ctx,store.Dialect(*driver),dsn)
 	cancel()
 	if err!=nil{log.Fatal("database connection failed; check driver and HOMESTORE_DSN")}
@@ -52,13 +70,14 @@ func main(){
 		u,err:=db.BootstrapUser(context.Background(),store.UserPatch{Name:&n,Email:&e,Password:&password});if err!=nil{log.Fatal(err)}
 		log.Printf("Initial user created: %d",u.ID);return
 	}
-	if *initSQLite{if err:=db.MigrateSQLite(context.Background());err!=nil{log.Fatal(err)};return}
+	if *driver=="sqlite" && (*initSQLite||cfg!=nil){if err:=db.MigrateSQLite(context.Background());err!=nil{log.Fatal("SQLite migration failed: ",err)};slog.Info("SQLite schema ready","success",true)}
+ if *initSQLite{return}
 	blobs,err:=media.OpenLocal(*files);if err!=nil{log.Fatal("cannot open image storage: ",err)};defer blobs.Close();db.SetBlobs(blobs)
  srv:=&http.Server{Addr:*addr,Handler:webui.Handler(api.New(db),webui.Assets()),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
 	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
 	defer stop()
 	go func(){<-ctx.Done();shutdown,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();_ = srv.Shutdown(shutdown)}()
-	log.Printf("Embedded frontend available: %t",webui.Ready())
-	log.Printf("EXPERIMENTAL Go API listening at %s; do not use production data",*addr)
+	if webui.Ready(){slog.Info("Embedded frontend available: true","success",true)}else{slog.Warn("Embedded frontend available: false")}
+	slog.Info("HomeStore HTTP server starting","address",*addr)
 	if err:=srv.ListenAndServe();err!=nil&&!errors.Is(err,http.ErrServerClosed){log.Fatal(err)}
 }

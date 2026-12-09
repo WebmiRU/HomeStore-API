@@ -124,3 +124,5 @@ Added local PostgreSQL archive → SQLite import and Windows test startup script
 2026-12-09: default Go HTTP port and Windows startup script changed to 8081 at the user's request (Docker occupies 8080). Explicit CI/test ports remain unchanged.
 
 2026-12-09: user confirmed API health on port 8081, but IDE build lacked embedded SPA. Added `--frontend-only` mode to portable builder to generate ignored local embed assets without compiling an executable; existing portable build behavior retained. Local frontend generation and IDE restart still need verification.
+
+Frontend source vendored into frontend/ from pinned HomeStore-WWW commit, static same-origin Nuxt build. Added config.json defaults and auto SQLite initialization for config-based launches; legacy explicit DSN stays isolated for import and CI. Host configuration has backup include_config=true and include_credentials=false. Configuration and console logger untested in CI; S3 and web administration not yet wired.
