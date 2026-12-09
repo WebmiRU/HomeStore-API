@@ -56,12 +56,13 @@ func(d *DB) warehouse(ctx context.Context,q queryer,actor,id int64,lock,visible 
 	return scanWarehouse(q.QueryRowContext(ctx,stmt,args...))
 }
 func imageURL(path string)string{
+	if path==""{return ""}
 	base:=strings.TrimRight(os.Getenv("HOMESTORE_FILE_BASE_URL"),"/");if base==""{base="/files"}
 	return base+"/"+strings.TrimLeft(path,"/")
 }
 func(d *DB) imagesFor(ctx context.Context,q rowQuerier,entity string,id int64)([]store.Image,error){
 	if !slices.Contains([]string{"warehouse","store","item","category"},entity){return nil,errors.New("invalid image entity")}
-	stmt:="SELECT i.id,i.path,i.sha256,i.original_name,i.mime,i.width,i.height,i.size,p.alt,p.weight,i.created_at FROM image i JOIN image_m2m_"+entity+" p ON p.image_id=i.id WHERE p."+entity+"_id="+d.Placeholder(1)+" ORDER BY p.weight,p.id"
+	stmt:="SELECT i.id,COALESCE(i.path,''),COALESCE(i.sha256,''),i.original_name,i.mime,i.width,i.height,i.size,p.alt,p.weight,i.created_at FROM image i JOIN image_m2m_"+entity+" p ON p.image_id=i.id WHERE p."+entity+"_id="+d.Placeholder(1)+" ORDER BY p.weight,p.id"
 	rows,err:=q.QueryContext(ctx,stmt,id);if err!=nil{return nil,err};defer rows.Close()
 	out:=[]store.Image{}
 	for rows.Next(){

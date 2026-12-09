@@ -46,7 +46,7 @@ func(d *DB) imageAudit(ctx context.Context,tx *sql.Tx,actor int64,owner *int64,e
 }
 func(d *DB) imageByHash(ctx context.Context,q queryer,hash string)(store.Image,string,error){
  var x store.Image;var path string;var original,mime sql.NullString;var width,height,size sql.NullInt64;var created sql.NullTime
- err:=q.QueryRowContext(ctx,"SELECT id,path,sha256,original_name,mime,width,height,size,created_at FROM image WHERE sha256="+d.Placeholder(1),hash).Scan(&x.ID,&path,&x.SHA256,&original,&mime,&width,&height,&size,&created)
+ err:=q.QueryRowContext(ctx,"SELECT id,COALESCE(path,''),sha256,original_name,mime,width,height,size,created_at FROM image WHERE sha256="+d.Placeholder(1),hash).Scan(&x.ID,&path,&x.SHA256,&original,&mime,&width,&height,&size,&created)
  if errors.Is(err,sql.ErrNoRows){return x,"",store.ErrNotFound};if err!=nil{return x,"",err}
  x.URL=imageURL(path);x.OriginalName=stringPtr(original);x.MIME=stringPtr(mime);x.Width=intPtr(width);x.Height=intPtr(height);x.Size=intPtr(size);x.CreatedAt=timePtr(created)
  if width.Valid&&height.Valid&&mime.String!="image/svg+xml"{x.Thumbs=map[string]int64{"cover":min(width.Int64,height.Int64),"contain":max(width.Int64,height.Int64)}}
@@ -60,6 +60,10 @@ func(d *DB) persistImage(ctx context.Context,tx *sql.Tx,name string,data []byte)
  stmt:="INSERT INTO image(path,sha256,mime,width,height,original_name,size,created_at,updated_at) VALUES ("+p(1)+","+p(2)+","+p(3)+","+p(4)+","+p(5)+","+p(6)+","+p(7)+",CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(sha256) DO NOTHING"
  if _,err=tx.ExecContext(ctx,stmt,meta.Path,meta.Hash,meta.MIME,meta.Width,meta.Height,media.OriginalFilename(name),meta.Size);err!=nil{return x,err}
  x,path,err:=d.imageByHash(ctx,tx,meta.Hash);if err!=nil{return x,err}
+ if path==""||x.MIME==nil||*x.MIME==""{
+  if _,err=tx.ExecContext(ctx,"UPDATE image SET path="+p(1)+",mime="+p(2)+",width="+p(3)+",height="+p(4)+",size="+p(5)+",original_name=COALESCE(original_name,"+p(6)+"),updated_at=CURRENT_TIMESTAMP WHERE id="+p(7),meta.Path,meta.MIME,meta.Width,meta.Height,meta.Size,media.OriginalFilename(name),x.ID);err!=nil{return x,err}
+  x,path,err=d.imageByHash(ctx,tx,meta.Hash);if err!=nil{return x,err}
+ }
  // A DB row is committed only after its content-addressed file exists.
  // A failed DB commit may leave an unreferenced blob, never a broken reference.
  if err=d.blobs.Put(ctx,path,data,meta.MIME);err!=nil{return x,err};return x,nil
@@ -104,7 +108,7 @@ func(d *DB) DetachImage(ctx context.Context,actor int64,entity string,id,image i
  tx,err:=d.SQL.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback();if err=d.lockStoreTree(ctx,tx);err!=nil{return err}
  owner,title,err:=d.imageTarget(ctx,tx,actor,entity,id);if err!=nil{return err}
  var hash string;p:=d.Placeholder
- err=tx.QueryRowContext(ctx,"SELECT sha256 FROM image WHERE id="+p(1),image).Scan(&hash);if errors.Is(err,sql.ErrNoRows){return store.ErrNotFound};if err!=nil{return err}
+ err=tx.QueryRowContext(ctx,"SELECT COALESCE(sha256,'') FROM image WHERE id="+p(1),image).Scan(&hash);if errors.Is(err,sql.ErrNoRows){return store.ErrNotFound};if err!=nil{return err}
  res,err:=tx.ExecContext(ctx,"DELETE FROM image_m2m_"+entity+" WHERE "+entity+"_id="+p(1)+" AND image_id="+p(2),id,image);if err!=nil{return err}
  n,err:=res.RowsAffected();if err!=nil{return err};if n>0{if err=d.imageAudit(ctx,tx,actor,owner,entity,id,"image.detached",ip,agent,map[string]any{"image_id":image,"sha256":hash,"title":title});err!=nil{return err}}
  return tx.Commit()
@@ -113,7 +117,7 @@ func(d *DB) ReadImage(ctx context.Context,key,hash,original string)([]byte,strin
  if d.blobs==nil{return nil,"",errors.New("image storage unavailable")}
  if len(hash)!=64||strings.Trim(hash,"0123456789abcdef")!=""{return nil,"",store.ErrNotFound}
  x,path,err:=d.imageByHash(ctx,d.SQL,hash);if err!=nil{return nil,"",err}
- if x.MIME==nil{return nil,"",store.ErrNotFound}
+ if path==""||x.MIME==nil||*x.MIME==""{return nil,"",store.ErrNotFound}
  var t media.Thumbnail
  if key!=""{
   err=d.SQL.QueryRowContext(ctx,"SELECT width,height,crop,format FROM thumbnail WHERE key="+d.Placeholder(1),key).Scan(&t.Width,&t.Height,&t.Crop,&t.Format)

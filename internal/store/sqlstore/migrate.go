@@ -3,6 +3,8 @@ package sqlstore
 import (
 	"context"
 	"errors"
+	"database/sql/driver"
+	"fmt"
 
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 )
@@ -16,7 +18,7 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
 	var version int
 	err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version)
 	if err!=nil{return err}
-	if version>15{return errors.New("database schema is newer than this binary")}
+	if version>16{return errors.New("database schema is newer than this binary")}
 	if version==0{
 		for _,q:=range migration1{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
 		if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (1)");err!=nil{return err}
@@ -177,7 +179,42 @@ func (d *DB) MigrateSQLite(ctx context.Context)error{
   for _,q:=range []string{"CREATE TABLE thumbnail(id INTEGER PRIMARY KEY AUTOINCREMENT,key TEXT NOT NULL UNIQUE,width INTEGER NOT NULL,height INTEGER NOT NULL,crop TEXT NOT NULL,format TEXT NOT NULL,created_at TIMESTAMP,updated_at TIMESTAMP)","INSERT INTO thumbnail(key,width,height,crop,format) VALUES ('22x22_cover',22,22,'cover','avif'),('28x28_cover',28,28,'cover','avif'),('33x33_cover',33,33,'cover','avif'),('38x38_cover',38,38,'cover','avif'),('42x42_cover',42,42,'cover','avif'),('44x44_cover',44,44,'cover','avif'),('48x48_cover',48,48,'cover','avif'),('56x56_cover',56,56,'cover','avif'),('57x57_cover',57,57,'cover','avif'),('70x70_cover',70,70,'cover','avif'),('76x76_cover',76,76,'cover','avif'),('84x84_cover',84,84,'cover','avif'),('96x96_cover',96,96,'cover','avif'),('105x105_cover',105,105,'cover','avif'),('112x112_cover',112,112,'cover','avif'),('120x120_cover',120,120,'cover','avif'),('126x126_cover',126,126,'cover','avif'),('140x140_cover',140,140,'cover','avif'),('168x168_cover',168,168,'cover','avif'),('180x180_cover',180,180,'cover','avif'),('200x200_cover',200,200,'cover','avif'),('240x240_cover',240,240,'cover','avif'),('300x300_cover',300,300,'cover','avif'),('400x400_cover',400,400,'cover','avif'),('38x38_contain',38,38,'contain','avif'),('57x57_contain',57,57,'contain','avif'),('76x76_contain',76,76,'contain','avif'),('80x80_contain',80,80,'contain','avif'),('120x120_contain',120,120,'contain','avif'),('160x160_contain',160,160,'contain','avif'),('180x180_contain',180,180,'contain','avif'),('240x240_contain',240,240,'contain','avif'),('800x800_contain',800,800,'contain','avif'),('1200x1200_contain',1200,1200,'contain','avif'),('1600x1600_contain',1600,1600,'contain','avif')"}{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
   if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations (version) VALUES (15)");err!=nil{return err}
  }
-	return tx.Commit()
+	if err=tx.Commit();err!=nil{return err}
+	if version==16{return nil}
+	return d.migrateNullableImage(ctx)
+}
+
+// Rebuild the parent table with foreign keys disabled on a pinned connection.
+// SQLite cannot drop a referenced parent with FK enforcement on without
+// triggering cascades. Validate every foreign key before committing.
+func(d *DB) migrateNullableImage(ctx context.Context)(err error){
+ conn,err:=d.SQL.Conn(ctx);if err!=nil{return err};defer conn.Close()
+ if _,err=conn.ExecContext(ctx,"PRAGMA foreign_keys=OFF");err!=nil{return err}
+ defer func(){
+  if _,e:=conn.ExecContext(context.Background(),"PRAGMA foreign_keys=ON");e!=nil{
+   _=conn.Raw(func(any)error{return driver.ErrBadConn})
+   if err==nil{err=e}
+  }
+ }()
+ tx,err:=conn.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ var version int
+ if err=tx.QueryRowContext(ctx,"SELECT COALESCE(MAX(version),0) FROM homestore_go_migrations").Scan(&version);err!=nil{return err}
+ if version==16{return tx.Commit()}
+ if version!=15{return fmt.Errorf("unexpected SQLite version %d before image migration",version)}
+ for _,q:=range []string{
+  "CREATE TABLE image_new(id INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT,sha256 TEXT UNIQUE,mime TEXT,width INTEGER,height INTEGER,original_name TEXT,size INTEGER,created_at TIMESTAMP,updated_at TIMESTAMP)",
+  "INSERT INTO image_new(id,path,sha256,mime,width,height,original_name,size,created_at,updated_at) SELECT id,path,sha256,mime,width,height,original_name,size,created_at,updated_at FROM image",
+  "UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='image'),0)) WHERE name='image_new'",
+  "INSERT INTO sqlite_sequence(name,seq) SELECT 'image_new',seq FROM sqlite_sequence WHERE name='image' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='image_new')",
+  "DROP TABLE image",
+  "ALTER TABLE image_new RENAME TO image",
+ }{if _,err=tx.ExecContext(ctx,q);err!=nil{return err}}
+ rows,err:=tx.QueryContext(ctx,"PRAGMA foreign_key_check");if err!=nil{return err}
+ bad:=rows.Next();err=rows.Err();closeErr:=rows.Close()
+ if err!=nil{return err};if closeErr!=nil{return closeErr}
+ if bad{return errors.New("image migration would leave broken foreign keys")}
+ if _,err=tx.ExecContext(ctx,"INSERT INTO homestore_go_migrations(version) VALUES(16)");err!=nil{return err}
+ return tx.Commit()
 }
 var migration1=[]string{
 	"CREATE TABLE image (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, sha256 TEXT NOT NULL UNIQUE, mime TEXT NOT NULL, width INTEGER, height INTEGER, original_name TEXT, size INTEGER, created_at TIMESTAMP, updated_at TIMESTAMP)",

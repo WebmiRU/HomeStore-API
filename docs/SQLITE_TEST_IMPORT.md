@@ -5,7 +5,7 @@
     git pull
     python scripts/import-postgres-to-sqlite.py
 
-Результат — data/test.sqlite. Скрипт использует архив reference/migration/homestore_20261209_002536.dump, установленный pg_restore (в PATH или Program Files), либо Docker Desktop и образ postgres:18 как запасной вариант. Контейнер запускает только утилиту pg_restore, не сервер БД. Для создания схемы используется build/HomeStore.exe или go run; можно явно передать --binary. При повторном импорте укажите новый --output, существующие файлы не перезаписываются.
+Результат — data/test.sqlite. Скрипт использует архив reference/migration/homestore_20261209_002536.dump, установленный pg_restore (в PATH или Program Files), либо Docker Desktop и образ postgres:18 как запасной вариант. Контейнер запускает только утилиту pg_restore, не сервер БД. Для создания схемы при наличии Go используется актуальный исходный код (go run); иначе build/HomeStore.exe. Можно явно передать --binary. После git pull пересоберите старый EXE перед запуском. SQLite v16 сохраняет NULL в метаданных старых изображений, как Laravel; импорт не удаляет такие записи. При повторном импорте укажите новый --output, существующие файлы не перезаписываются.
 
 Для запуска с интерфейсом:
 

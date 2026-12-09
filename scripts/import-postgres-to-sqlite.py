@@ -164,8 +164,12 @@ def import_copy(db, stream):
         if len(parts) != len(source):
             raise ImportFailure(f"{table}, row {n}: unexpected COPY field count")
         try:
-            values = [convert(decode_field(parts[i]), columns[table][c])
-                      for i, c in zip(indexes, target)]
+            values = []
+            for i, c in zip(indexes, target):
+                try:
+                    values.append(convert(decode_field(parts[i]), columns[table][c]))
+                except (ValueError, OverflowError, UnicodeError):
+                    raise ImportFailure(f"{table}, row {n}, column {c}: invalid {columns[table][c]} value") from None
             if table == "user_token":
                 # Preserve token IDs/history but never reuse live bearer secrets.
                 if "token" not in target or "revoked_at" not in target:
@@ -175,7 +179,20 @@ def import_copy(db, stream):
                 if values[idx] is None:
                     values[idx] = revoked
             db.execute(stmt, values)
-        except (ValueError, OverflowError, UnicodeError, sqlite3.Error):
+        except sqlite3.Error as exc:
+            # Never include raw values or SQL. Only report the error class and
+            # validated column names for standard SQLite constraint messages.
+            code = getattr(exc, "sqlite_errorname", type(exc).__name__)
+            detail = ""
+            for prefix in ("NOT NULL constraint failed: ", "UNIQUE constraint failed: "):
+                if str(exc).startswith(prefix):
+                    fields = str(exc)[len(prefix):].split(", ")
+                    valid = {f"{table}.{c}" for c in columns[table]}
+                    if fields and all(field in valid for field in fields):
+                        detail = " (" + ", ".join(fields) + ")"
+                    break
+            raise ImportFailure(f"{table}, row {n}: {code}{detail}") from None
+        except (ValueError, OverflowError, UnicodeError):
             raise ImportFailure(f"{table}, row {n}: value or schema constraint mismatch") from None
     if current is not None:
         raise ImportFailure("Truncated COPY block")
@@ -251,10 +268,10 @@ def initialize(path, binary):
         cmd = [str(binary.resolve())]
     else:
         default = ROOT / "build" / ("HomeStore.exe" if os.name == "nt" else "homestore")
-        if default.is_file():
-            cmd = [str(default)]
-        elif shutil.which("go"):
+        if shutil.which("go"):
             cmd = ["go", "run", "-tags=nodynamic", "./cmd/homestore"]
+        elif default.is_file():
+            cmd = [str(default)]
         else:
             raise ImportFailure("Build HomeStore first or supply --binary PATH")
     env = dict(os.environ, CGO_ENABLED="0",

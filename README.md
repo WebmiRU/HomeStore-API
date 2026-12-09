@@ -20,7 +20,7 @@ All 138 reference route signatures now have Go handlers. This is implementation 
 
 - SQLite and PostgreSQL use common business logic; advanced search may differ.
 - Images use local content-addressed storage. S3 adapter and safe import of existing S3 files still pending.
-- SQLite v15; PostgreSQL still expects the original database schema. A Go-owned PostgreSQL migration, data transfer, backup/restore and full real-schema tests remain.
+- SQLite v16; PostgreSQL still expects the original database schema. A Go-owned PostgreSQL migration, data transfer, backup/restore and full real-schema tests remain.
 - Documented differences include unrepresentable multi-property stock combinations, stricter ownership/cascade checks, and Unicode font substitutions.
 - Native Windows/Linux build includes web UI and fonts; no PHP/Node/Docker required at runtime.
 

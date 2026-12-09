@@ -18,6 +18,7 @@ CREATE TABLE store(id INTEGER PRIMARY KEY AUTOINCREMENT, warehouse_root_id INTEG
 CREATE TABLE label_list(id INTEGER PRIMARY KEY AUTOINCREMENT);
 CREATE TABLE code(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, item_id INTEGER REFERENCES item(id), label_list_id INTEGER);
 CREATE TABLE user_token(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES "user"(id), token TEXT, revoked_at TIMESTAMP);
+CREATE TABLE image(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, sha256 TEXT UNIQUE, mime TEXT);
 CREATE TABLE font(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
 INSERT INTO font VALUES(1,'seed');
 """
@@ -82,6 +83,19 @@ class ImportTest(unittest.TestCase):
         imp.import_copy(self.db, io.StringIO(COPY.replace("3\t9\tt", "3\t999\tt")))
         with self.assertRaises(imp.ImportFailure):
             imp.check_database(self.db)
+
+    def test_legacy_nullable_images(self):
+        extra = "COPY public.image (id, path, sha256, mime) FROM stdin;\n1\t\\N\t\\N\t\\N\n2\t\\N\t\\N\t\\N\n\\.\n"
+        counts = imp.import_copy(self.db, io.StringIO(COPY + extra))
+        self.assertEqual(counts["image"], 2)
+        self.assertEqual(self.db.execute("SELECT id,path,sha256,mime FROM image ORDER BY id").fetchall(),
+                         [(1, None, None, None), (2, None, None, None)])
+
+    def test_safe_constraint_diagnostic(self):
+        self.db.execute("CREATE TABLE example(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL)")
+        extra = "COPY public.example (id, title) FROM stdin;\n1\t\\N\n\\.\n"
+        with self.assertRaisesRegex(imp.ImportFailure, r"example, row 1: .*NOTNULL.*example\.title"):
+            imp.import_copy(self.db, io.StringIO(COPY + extra))
 
     def test_escape(self):
         self.assertEqual(imp.decode_field(r"\303\251"), "é")

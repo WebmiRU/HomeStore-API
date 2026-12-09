@@ -31,3 +31,23 @@ func TestImageLifecycleSQLite(t *testing.T){
  v,err=d.SaveVendorLogo(ctx,1,v.ID,"",nil,"","");if err!=nil||v.LogoID!=nil{t.Fatal(v,err)}
  var count int;if err=d.SQL.QueryRowContext(ctx,"SELECT count(*) FROM image").Scan(&count);err!=nil||count!=1{t.Fatal(count,err)}
 }
+
+func TestLegacyNullableImageSQLite(t *testing.T){
+ ctx:=context.Background();d,err:=Open(ctx,store.SQLite,"file::memory:?_pragma=foreign_keys(1)");if err!=nil{t.Fatal(err)};defer d.Close()
+ if err=d.MigrateSQLite(ctx);err!=nil{t.Fatal(err)}
+ // Exercise a repeated migration with a referenced existing row and sequence.
+ if _,err=d.SQL.ExecContext(ctx,"INSERT INTO image(id,path,sha256,mime) VALUES(5,'legacy/path','legacy-hash','image/png'),(30,'removed/path','removed-hash','image/png')");err!=nil{t.Fatal(err)}
+ if _,err=d.SQL.ExecContext(ctx,"DELETE FROM image WHERE id=30");err!=nil{t.Fatal(err)}
+ if _,err=d.SQL.ExecContext(ctx,"INSERT INTO \"user\"(id,name,email,avatar_id) VALUES(1,'A','a@a.test',5)");err!=nil{t.Fatal(err)}
+ if _,err=d.SQL.ExecContext(ctx,"DELETE FROM homestore_go_migrations WHERE version=16");err!=nil{t.Fatal(err)}
+ if err=d.MigrateSQLite(ctx);err!=nil{t.Fatal(err)}
+ var avatar int64;if err=d.SQL.QueryRowContext(ctx,"SELECT avatar_id FROM \"user\" WHERE id=1").Scan(&avatar);err!=nil||avatar!=5{t.Fatal(avatar,err)}
+ if _,err=d.SQL.ExecContext(ctx,"INSERT INTO image DEFAULT VALUES");err!=nil{t.Fatal(err)}
+ if _,err=d.SQL.ExecContext(ctx,"INSERT INTO image DEFAULT VALUES");err!=nil{t.Fatal(err)}
+ var id int64;if err=d.SQL.QueryRowContext(ctx,"SELECT max(id) FROM image").Scan(&id);err!=nil||id!=32{t.Fatal(id,err)}
+ title:="Home";owner:=int64(1);w,err:=d.SaveWarehouse(ctx,1,0,store.WarehousePatch{Title:&title,UserID:&owner},"","");if err!=nil{t.Fatal(err)}
+ if _,err=d.SQL.ExecContext(ctx,"INSERT INTO image_m2m_warehouse(image_id,warehouse_id) VALUES(?,?)",id,w.ID);err!=nil{t.Fatal(err)}
+ view,err:=d.Warehouse(ctx,1,w.ID);if err!=nil||len(view.Images)!=1||view.Images[0].ID!=id||view.Images[0].URL!=""{t.Fatal(view,err)}
+ if err=d.DetachImage(ctx,1,"warehouse",w.ID,id,"","");err!=nil{t.Fatal(err)}
+ var fk int;if err=d.SQL.QueryRowContext(ctx,"PRAGMA foreign_keys").Scan(&fk);err!=nil||fk!=1{t.Fatal(fk,err)}
+}
