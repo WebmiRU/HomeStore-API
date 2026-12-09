@@ -256,6 +256,12 @@ async function save() {
 onMounted(load)
 </script>
 <style scoped>
+label:has(> input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .system-card,
 .profile {
   border: 1px solid var(--border);

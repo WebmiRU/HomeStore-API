@@ -1,0 +1,80 @@
+/* Shared native checkbox styling. Keep browser input/label semantics:
+ * keyboard interaction, focus, checked/disabled/indeterminate and form state.
+ * Only the appearance changes; radio buttons are intentionally untouched.
+ */
+:root {
+  --checkbox-color: #19b65e;
+  --checkbox-border: #8a9297;
+  --checkbox-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.3 8.2l3.1 3.1 6.3-6.7' fill='none' stroke='%2319b65e' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --checkbox-mixed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' stroke='%2319b65e' stroke-width='2.1' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+[data-theme='light'] {
+  --checkbox-color: #16803d;
+  --checkbox-border: #737c84;
+  --checkbox-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.3 8.2l3.1 3.1 6.3-6.7' fill='none' stroke='%2316803d' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --checkbox-mixed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' stroke='%2316803d' stroke-width='2.1' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+input[type='checkbox'] {
+  appearance: none;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  vertical-align: -0.15em;
+  border: 2px solid var(--checkbox-border);
+  border-radius: 4px;
+  background-color: transparent;
+  background-image: none;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+  cursor: pointer;
+}
+
+input[type='checkbox']:checked,
+input[type='checkbox']:indeterminate {
+  border-color: var(--checkbox-color);
+  background-color: transparent;
+}
+
+input[type='checkbox']:checked {
+  background-image: var(--checkbox-check);
+}
+
+input[type='checkbox']:indeterminate {
+  background-image: var(--checkbox-mixed);
+}
+
+input[type='checkbox']:hover:not(:disabled) {
+  border-color: var(--checkbox-color);
+}
+
+input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--checkbox-color);
+  outline-offset: 3px;
+}
+
+input[type='checkbox']:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Respect Windows high-contrast and other forced-color environments. */
+@media (forced-colors: active) {
+  input[type='checkbox'],
+  input[type='checkbox']:checked,
+  input[type='checkbox']:indeterminate {
+    appearance: auto;
+    border: 0;
+    background: none;
+    accent-color: auto;
+  }
+
+  input[type='checkbox']:focus-visible {
+    outline-color: Highlight;
+  }
+}

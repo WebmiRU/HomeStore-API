@@ -207,6 +207,12 @@ async function restore() {
 onMounted(load)
 </script>
 <style scoped>
+label:has(> input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .backups-page {
   max-width: 900px;
   display: grid;
