@@ -23,6 +23,7 @@ import (
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/api"
  "github.com/WebmiRU/HomeStore-API/go-backend/internal/media"
  "github.com/WebmiRU/HomeStore-API/go-backend/internal/s3store"
+ "github.com/WebmiRU/HomeStore-API/go-backend/internal/systemadmin"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/webui"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store/sqlstore"
@@ -45,7 +46,9 @@ func main(){
  var cfg *appconfig.File
  if dsn==""||explicit["config"]{
   if *configPath==""{
-   if _,err:=os.Stat("go.mod");err==nil{*configPath="config.json"}else{exe,err:=os.Executable();if err!=nil{log.Fatal("cannot locate executable")};*configPath=filepath.Join(filepath.Dir(exe),"config.json")}
+   exe,err:=os.Executable();if err!=nil{log.Fatal("cannot locate executable")}
+   binary:=strings.ToLower(filepath.Base(exe))
+   if _,err:=os.Stat("go.mod");err==nil&&binary!="homestore.exe"&&binary!="homestore"{*configPath="config.json"}else{*configPath=filepath.Join(filepath.Dir(exe),"config.json")}
   }
   var err error;cfg,err=appconfig.Open(*configPath);if err!=nil{log.Fatal("cannot load configuration: ",err)}
   c:=cfg.Get()
@@ -68,16 +71,22 @@ func main(){
 		if utf8.RuneCountInString(password)<6||len(password)>72{log.Fatal("password must be at least 6 characters and at most 72 bytes")}
 		if err:=db.MigrateSQLite(context.Background());err!=nil{log.Fatal(err)}
 		u,err:=db.BootstrapUser(context.Background(),store.UserPatch{Name:&n,Email:&e,Password:&password});if err!=nil{log.Fatal(err)}
-		slog.Info("Initial user created","id",u.ID,"success",true);return
+		if cfg!=nil&&os.Getenv("HOMESTORE_DSN")==""{c:=cfg.Get();c.AdminUserID=u.ID;if err=cfg.Save(c);err!=nil{log.Fatal("user created but administrator configuration could not be saved")}}
+  slog.Info("Initial user created","id",u.ID,"success",true);return
 	}
 	if *driver=="sqlite" && (*initSQLite||cfg!=nil){if err:=db.MigrateSQLite(context.Background());err!=nil{log.Fatal("SQLite migration failed: ",err)};slog.Info("SQLite schema ready","success",true)}
- if *initSQLite{return}
+ if *initSQLite{if *driver!="sqlite"{log.Fatal("-init-sqlite requires SQLite")};return}
 	var blobs media.Blobs
  if cfg!=nil&&cfg.Get().Images.Type=="s3"&&!explicit["files"]{
   c:=cfg.Get();client,e:=s3store.FromConfig(c,c.Images.S3ID);if e!=nil{log.Fatal("invalid image S3 configuration")};blobs=media.S3Blobs{Client:client}
  }else{local,e:=media.OpenLocal(*files);if e!=nil{log.Fatal("cannot open image storage: ",e)};defer local.Close();blobs=local}
  db.SetBlobs(blobs)
- srv:=&http.Server{Addr:*addr,Handler:webui.Handler(api.New(db),webui.Assets()),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
+ handler:=api.New(db)
+ if cfg!=nil&&os.Getenv("HOMESTORE_DSN")==""&&!explicit["files"]&&!explicit["listen"]{
+  if err:=systemadmin.Initialize(context.Background(),cfg,db);err!=nil{log.Fatal("cannot initialize system administrator")}
+  handler=systemadmin.New(cfg,db,blobs,handler)
+ }
+ srv:=&http.Server{Addr:*addr,Handler:webui.Handler(handler,webui.Assets()),ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:1<<20}
 	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
 	defer stop()
 	go func(){<-ctx.Done();shutdown,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();_ = srv.Shutdown(shutdown)}()

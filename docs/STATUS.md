@@ -132,3 +132,5 @@ Backup credential policy split into independent include_db_credentials and inclu
 S3 object adapter (SigV4 GET/PUT, path-style or virtual-host, bounded image reads, no redirects) wired to configured image backend. Mock HTTP round-trip test added; real S3 not verified. Backup API and UI follow.
 
 Catalog navigation now pushes browser history rather than replacing it, resets results on route changes, ignores stale requests; category detail pages keyed by route path. Added scripts/build-frontend.py convenience entrypoint. UI browser tests not yet run.
+
+System admin HTTP routes implemented: config read/write with secret redaction, explicit administrator ID (initially oldest active user), localhost/HTTPS only, local and S3 backup list/create/download, ZIP upload restore and optional config restore with current database/image destination preserved. Normal API calls are excluded during backup/restore. Changing database/storage/listen settings requires restart; image objects must be copied to the new storage separately. New routes outside Laravel contract. CI and UI verification pending.
