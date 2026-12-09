@@ -130,3 +130,5 @@ Frontend source vendored into frontend/ from pinned HomeStore-WWW commit, static
 Backup credential policy split into independent include_db_credentials and include_s3_credentials flags, both default false; config inclusion defaults true. ForBackup takes two switches. Archived config with redacted secrets requires local credentials to be re-entered or preserved during restore.
 
 S3 object adapter (SigV4 GET/PUT, path-style or virtual-host, bounded image reads, no redirects) wired to configured image backend. Mock HTTP round-trip test added; real S3 not verified. Backup API and UI follow.
+
+Catalog navigation now pushes browser history rather than replacing it, resets results on route changes, ignores stale requests; category detail pages keyed by route path. Added scripts/build-frontend.py convenience entrypoint. UI browser tests not yet run.

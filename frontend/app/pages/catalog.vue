@@ -145,15 +145,23 @@ const children = computed(() =>
   categories.value.filter((c) => c.parent_id === selectedId.value).sort((a, b) => a.id - b.id),
 )
 
+let itemRequest = 0
 async function loadItems() {
-  if (selectedId.value === null) {
+  const request = ++itemRequest
+  const category = selectedId.value
+  if (category === null) {
     items.value = []
+    lastPage.value = 1
     return
   }
-
-  const result = await $api.item.list(page.value, selectedId.value)
-  items.value = result.data
-  lastPage.value = result.meta?.last_page ?? 1
+  try {
+    const result = await $api.item.list(page.value, category)
+    if (request !== itemRequest) return
+    items.value = result.data
+    lastPage.value = result.meta?.last_page ?? 1
+  } catch (err) {
+    if (request === itemRequest) error.value = formatApiError(err, t('catalog.load_failed'))
+  }
 }
 
 /**
@@ -181,10 +189,9 @@ async function load() {
 }
 
 function select(id: number) {
-  selectedId.value = id
-  page.value = 1
-  void router.replace({ query: { category_id: String(id) } })
-  void loadItems()
+  if (selectedId.value === id) return
+  // Each category is a separate browser history entry.
+  void router.push({ query: { ...route.query, category_id: String(id) } })
 }
 
 /*
@@ -198,7 +205,10 @@ watch(
     const id = Number(value)
     selectedId.value = Number.isFinite(id) && id > 0 ? id : null
     page.value = 1
-    if (!loading.value && selectedId.value !== null) void loadItems()
+    items.value = []
+    lastPage.value = 1
+    error.value = null
+    if (!loading.value) void loadItems()
   },
 )
 

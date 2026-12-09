@@ -127,6 +127,7 @@ import type { PropertyResponse } from '~/repository/modules/property'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+definePageMeta({ key: route => route.path })
 const route = useRoute()
 
 const id = route.params.id as string
