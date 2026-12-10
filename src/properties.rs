@@ -1,5 +1,5 @@
 use super::{ApiError, parse_json};
-use rusqlite::{params,Connection};
+use rusqlite::{params,Connection,OptionalExtension};
 use serde_json::{json,Value};
 
 pub(crate) fn label(kind:&str)->&str{
@@ -16,7 +16,7 @@ fn numeric(raw:&str)->Option<f64>{
     if parts.next().is_some(){return None}
     s.parse::<f64>().ok().filter(|v|v.is_finite())
 }
-fn typed(kind:&str,raw:&str)->Option<String>{
+pub(crate) fn typed(kind:&str,raw:&str)->Option<String>{
     match kind{
         "string"=>{let v=raw.replace('\u{a0}'," ");let t=v.trim_matches(' ');if t.is_empty(){None}else{Some(t.into())}},
         "int"=>{let s=normalized(raw);let digits=s.strip_prefix(['+','-']).unwrap_or(&s);if digits.is_empty()||digits.len()>18||!digits.bytes().all(|b|b.is_ascii_digit()){return None}s.parse::<i64>().ok().map(|n|n.to_string())},
@@ -66,4 +66,44 @@ pub(crate) fn partial(c:&Connection,owner:i64,id:i64,quantity:i64)->Result<Vec<V
             "unit_short":short,"unit_full":long,"norm":norm,"remaining":remaining,"total":total,"available":total}));
     }
     Ok(out)
+}
+
+pub(crate) fn replace(c:&Connection,o:i64,id:i64,input:&Value)->Result<(),ApiError>{
+    let bad=|s:&str|ApiError::Validation("properties".into(),s.into());
+    let rows=input.as_array().ok_or_else(||bad("Invalid properties array"))?;
+    if rows.len()>1000{return Err(bad("Too many properties"))}
+    let mut values=Vec::new();
+    let mut seen=std::collections::HashSet::new();
+    let mut order=std::collections::HashMap::<i64,i64>::new();
+    for row in rows{
+        let pid=row["property_id"].as_i64().filter(|n|*n>0).ok_or_else(||bad("Invalid property id"))?;
+        let (kind,dict):(String,Option<i64>)=c.query_row("SELECT type,dictionary_id FROM property WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![pid,o],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||bad("Property not found"))?;
+        let vals=row["values"].as_array().ok_or_else(||bad("Invalid property values"))?;
+        if vals.len()>1000{return Err(bad("Too many values"))}
+        for v in vals{
+            if v.is_null(){continue}
+            let (raw,did,key)=if kind=="dictionary"{
+                if v["dictionary_value_id"].is_null(){continue}
+                let did=v["dictionary_value_id"].as_i64().ok_or_else(||bad("Invalid dictionary value"))?;
+                let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM dictionary_value v JOIN dictionary d ON d.id=v.dictionary_id WHERE v.id=?1 AND d.id=?2 AND d.user_id=?3 AND d.deleted_at IS NULL AND v.deleted_at IS NULL)",params![did,dict,o],|r|r.get(0))?;
+                if !valid{return Err(bad("Dictionary value belongs to another dictionary"))}
+                (None,Some(did),format!("d{did}"))
+            }else{
+                if v["value"].is_null(){continue}
+                let raw=v["value"].as_str().ok_or_else(||bad("Invalid property value"))?;
+                if raw.trim().is_empty(){continue}
+                if raw.chars().count()>1000{return Err(bad("Value too long"))}
+                let key=typed(&kind,raw).ok_or_else(||bad("Invalid typed value"))?;
+                (Some(raw.to_owned()),None,format!("v{key}"))
+            };
+            if !seen.insert((pid,key)){continue}
+            let n=order.entry(pid).or_default();
+            values.push((pid,raw,did,*n));*n+=1;
+        }
+    }
+    c.execute("DELETE FROM item_property WHERE item_id=?1",[id])?;
+    for (pid,raw,did,sort) in values{
+        c.execute("INSERT INTO item_property(item_id,property_id,value,dictionary_value_id,sort,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![id,pid,raw,did,sort])?;
+    }
+    Ok(())
 }

@@ -5,7 +5,7 @@ use rusqlite::{params,Connection,OptionalExtension,TransactionBehavior,types::Va
 use serde_json::{json,Value};
 
 fn table(kind:&str)->Result<&'static str,ApiError>{
-    match kind{"vendor"=>Ok("vendor"),"unit"=>Ok("unit"),"property-group"=>Ok("property_group"),_=>Err(ApiError::NotImplemented)}
+    match kind{"category"=>Ok("category"),"dictionary"=>Ok("dictionary"),"warehouse"=>Ok("warehouse"),"vendor"=>Ok("vendor"),"unit"=>Ok("unit"),"property-group"=>Ok("property_group"),_=>Err(ApiError::NotImplemented)}
 }
 fn validation(field:&str,msg:&str)->ApiError{ApiError::Validation(field.into(),msg.into())}
 fn fields(t:&str)->&'static [(&'static str,usize,bool)]{
@@ -13,7 +13,7 @@ fn fields(t:&str)->&'static [(&'static str,usize,bool)]{
 }
 fn snapshot(c:&Connection,t:&str,o:i64,id:i64)->ApiResult{
     let cols=fields(t).iter().map(|(key,_,_)|format!(",'{key}',{key}")).collect::<String>();
-    let extra=if t=="vendor"{",'logo_id',logo_id"}else{""};
+    let extra=match t{"vendor"=>",'logo_id',logo_id","category"=>",'parent_id',parent_id",_=>""};
     let sql=format!("SELECT json_object('id',id,'user_id',user_id,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',CAST(deleted_at AS TEXT){cols}{extra}) FROM {t} WHERE user_id=?1 AND id=?2");
     c.query_row(&sql,params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
 }
@@ -32,10 +32,25 @@ fn save(c:&Connection,o:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Api
         };
         values.push(val);
     }
+    let parent=if t=="category" {
+        let v=map.get("parent_id").or_else(||before.get("parent_id")).unwrap_or(&Value::Null);
+        let p=crate::item_write::number(v,"parent_id",1)?;
+        crate::item_write::reference(c,o,"category",p)?;
+        if let (Some(id),Some(p))=(id,p){
+            let cycle:bool=c.query_row("WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT x.parent_id FROM category x JOIN tree t ON t.id=x.id WHERE x.user_id=?2 AND x.parent_id IS NOT NULL) SELECT EXISTS(SELECT 1 FROM tree WHERE id=?3)",params![p,o,id],|r|r.get(0))?;
+            if cycle{return Err(validation("parent_id","Нельзя создать цикл категорий"))}
+        }
+        Some(p)
+    }else{None};
+    if map.get("images").is_some_and(|v|!v.is_null()&&!v.as_array().is_some_and(|a|a.is_empty())){return Err(ApiError::NotImplemented)}
+    if t=="dictionary" && map.contains_key("values"){return Err(ApiError::NotImplemented)}
     let key=fields(t)[0].0;
-    let duplicate:bool=c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {t} WHERE user_id=?1 AND {key}=?2 AND id<>?3 AND deleted_at IS NULL)"),params![o,&values[0],id.unwrap_or(0)],|r|r.get(0))?;
+    let duplicate:bool=if let Some(p)=parent{
+        c.query_row("SELECT EXISTS(SELECT 1 FROM category WHERE user_id=?1 AND title=?2 AND id<>?3 AND deleted_at IS NULL AND parent_id IS ?4)",params![o,&values[0],id.unwrap_or(0),p],|r|r.get(0))?
+    }else{c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {t} WHERE user_id=?1 AND {key}=?2 AND id<>?3 AND deleted_at IS NULL)"),params![o,&values[0],id.unwrap_or(0)],|r|r.get(0))?};
     if duplicate{return Err(validation(key,"Такое название уже существует"))}
-    let names=fields(t).iter().map(|(k,_,_)|*k).collect::<Vec<_>>();
+    let mut names=fields(t).iter().map(|(k,_,_)|*k).collect::<Vec<_>>();
+    if let Some(p)=parent{names.push("parent_id");values.push(p.map(SqlValue::Integer).unwrap_or(SqlValue::Null));}
     let n=values.len();
     let new_id=if let Some(id)=id{
         let assign=names.iter().enumerate().map(|(i,k)|format!("{k}=?{}",i+1)).collect::<Vec<_>>().join(",");
@@ -49,15 +64,34 @@ fn save(c:&Connection,o:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Api
     };
     let after=snapshot(c,t,o,new_id)?;
     let action=if id.is_some(){"updated"}else{"created"};
-    let data=if id.is_some(){json!({"before":before,"after":after})}else{json!({"snapshot":after})};
+    let data=if id.is_some(){json!({"changes":changes(&before,&after)})}else{json!({"snapshot":after})};
     audit(c,t,o,new_id,action,data,agent)?;
     let result=catalog::records(c,o,kind)?.into_iter().find(|x|x["id"].as_i64()==Some(new_id)).ok_or(ApiError::Internal)?;
     Ok(json!({"data":result}))
+}
+pub(crate) fn changes(before:&Value,after:&Value)->Value{
+    let mut out=serde_json::Map::new();
+    if let Some(fields)=after.as_object(){for(k,v)in fields{if before[k]!=*v{out.insert(k.clone(),json!([before[k],v]));}}}
+    Value::Object(out)
 }
 fn delete(c:&Connection,o:i64,kind:&str,id:i64,agent:&str)->ApiResult{
     let t=table(kind)?;
     let before=snapshot(c,t,o,id)?;
     if !before["deleted_at"].is_null(){return Err(ApiError::Missing)}
+    if t=="category"{
+        let mut s=c.prepare("WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT x.id FROM category x JOIN tree t ON x.parent_id=t.id WHERE x.user_id=?2 AND x.deleted_at IS NULL) SELECT id FROM tree")?;
+        let ids=s.query_map(params![id,o],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for child in ids.into_iter().rev(){
+            let snapshot=snapshot(c,t,o,child)?;
+            c.execute("UPDATE category SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2",params![child,o])?;
+            audit(c,t,o,child,"deleted",json!({"snapshot":snapshot}),agent)?;
+        }
+        return Ok(Value::Null)
+    }
+    if t=="warehouse"{
+        let occupied:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM store WHERE (warehouse_id=?1 OR warehouse_root_id=?1) AND deleted_at IS NULL)",[id],|r|r.get(0))?;
+        if occupied{return Err(validation("warehouse","Сначала переместите хранилища"))}
+    }
     if c.execute(&format!("UPDATE {t} SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL"),params![id,o])?!=1{return Err(ApiError::Missing)}
     let after=snapshot(c,t,o,id)?;
     audit(c,t,o,id,"deleted",json!({"snapshot":after}),agent)?;

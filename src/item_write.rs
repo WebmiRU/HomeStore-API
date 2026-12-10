@@ -8,7 +8,7 @@ fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 fn simple(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
     let p=payload(c,o,"item",id)?;
     if p["partial_writeoff"]==true||p["release_code_on_writeoff"]==true{return Ok(false)}
-    let advanced:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM item_property WHERE item_id=?1) OR EXISTS(SELECT 1 FROM item_partial_property WHERE item_id=?1) OR EXISTS(SELECT 1 FROM item_partial_remaining WHERE item_id=?1)",[id],|r|r.get(0))?;
+    let advanced:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM item_partial_property WHERE item_id=?1) OR EXISTS(SELECT 1 FROM item_partial_remaining WHERE item_id=?1)",[id],|r|r.get(0))?;
     Ok(!advanced)
 }
 pub(crate) fn capability(c:&Connection,o:i64,r:&mut Value,writable:bool)->Result<(),ApiError>{
@@ -23,12 +23,12 @@ fn text(v:&Value,key:&str,required:bool)->Result<Option<String>,ApiError>{
     if s.chars().count()>500 || required&&s.is_empty(){return Err(invalid(key,"Invalid title"))}
     Ok(if s.is_empty(){None}else{Some(s.into())})
 }
-fn number(v:&Value,key:&str,min:i64)->Result<Option<i64>,ApiError>{
+pub(crate) fn number(v:&Value,key:&str,min:i64)->Result<Option<i64>,ApiError>{
     if v.is_null()||v.as_str()==Some(""){return Ok(None)}
     let n=v.as_i64().or_else(||v.as_str().and_then(|s|s.parse().ok())).filter(|n|*n>=min).ok_or_else(||invalid(key,"Invalid integer"))?;
     Ok(Some(n))
 }
-fn reference(c:&Connection,o:i64,t:&str,id:Option<i64>)->Result<(),ApiError>{
+pub(crate) fn reference(c:&Connection,o:i64,t:&str,id:Option<i64>)->Result<(),ApiError>{
     if let Some(id)=id{
         let exists:bool=c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {t} WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL)"),params![id,o],|r|r.get(0))?;
         if !exists{return Err(invalid(&format!("{t}_id"),"Invalid reference"))}
@@ -93,7 +93,7 @@ fn conflicts(c:&Connection,o:i64,id:i64)->ApiResult{
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
-    for k in ["properties","partial_properties","images"]{
+    for k in ["partial_properties","images"]{
         if let Some(v)=map.get(k){if !v.is_null()&&!v.as_array().is_some_and(|a|a.is_empty()){return Err(invalid(k,"Этот раздел пока не поддерживает запись в Rust"))}}
     }
     for k in ["release_code_on_writeoff","partial_writeoff"]{
@@ -124,9 +124,10 @@ fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     if let Some(v)=map.get("codes"){codes(c,o,item_id,v)?}
     else if let Some(v)=map.get("code"){codes(c,o,item_id,&json!([v]))?}
     else if id.is_none(){codes(c,o,item_id,&Value::Null)?}
+    if let Some(v)=map.get("properties"){if !v.is_null(){crate::properties::replace(c,o,item_id,v)?;}}
     let after=payload(c,o,"item",item_id)?;
     let action=if id.is_some(){"updated"}else{"created"};
-    let data=if id.is_some(){json!({"before":before,"after":after})}else{json!({"snapshot":after})};
+    let data=if id.is_some(){let mut changes=writes::changes(&before,&after);if map.contains_key("properties"){changes["properties_changed"]=json!(true)}if map.contains_key("codes")||map.contains_key("code"){changes["codes_changed"]=json!(true)}json!({"changes":changes})}else{json!({"snapshot":after})};
     writes::audit(c,"item",o,item_id,action,data,agent)?;
     if id.is_some(){movement(c,o,item_id,&title,before["quantity"].as_i64().unwrap_or(1),quantity.unwrap_or(1),"Изменение количества")?}
     else if let Some(n)=quantity{movement(c,o,item_id,&title,0,n,"Заведение карточки")?}
@@ -167,6 +168,8 @@ mod tests{
         save(&tx,1,Some(id),json!({"quantity":1}),"test").unwrap();
         let movements:i64=tx.query_row("SELECT count(*) FROM stock_operation_item WHERE item_id=?1",[id],|r|r.get(0)).unwrap();
         assert_eq!(movements,2);
+        save(&tx,1,Some(id),json!({"properties":[{"property_id":1,"values":[{"value":"10,5"},{"value":"10.5"}]}]}),"test").unwrap();
+        assert_eq!(crate::properties::item_properties(&tx,1,id).unwrap().len(),1);
         delete(&tx,1,id,"test").unwrap();
         assert!(matches!(crate::lookup(&tx,1,"blank000"),Err(ApiError::Missing)));
         tx.commit().unwrap();
