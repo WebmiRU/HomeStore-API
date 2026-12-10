@@ -1,5 +1,5 @@
 //! Read-only API for the original Nuxt client. Every query is owner-scoped.
-use super::{App, ApiError, ApiResult, parse_json, media, properties};
+use super::{App, ApiError, ApiResult, parse_json, media, properties, auth};
 use axum::{extract::{Path, Query, State}, routing::get, Json, Router};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -15,17 +15,18 @@ fn many(c: &Connection, sql: &str, owner: i64) -> Result<Vec<Value>, ApiError> {
     let rows=s.query_map([owner], |r| r.get::<_,String>(0))?;
     rows.map(|r| parse_json(r?)).collect()
 }
-fn user(c: &Connection, owner: i64) -> ApiResult {
+pub(crate) fn user(c: &Connection, owner: i64) -> ApiResult {
     one(c, r#"SELECT json_object('id',id,'name',name,'email',email,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'avatar_url',NULL,'avatar_sha',NULL) FROM "user" WHERE id=?1 AND id=?2 AND deleted_at IS NULL"#,owner,owner)?.ok_or(ApiError::Missing)
 }
 async fn session(State(a):State<App>) -> Result<Json<Value>,ApiError> {
+    if a.owner==0 {return Ok(Json(json!({"single_user_mode":false,"read_only":true})))}
     a.read(|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":true}))).await
 }
 async fn access() -> Json<Value> { Json(json!({"allowed":false})) }
-async fn profile(State(a):State<App>,Path(id):Path<i64>) -> Result<Json<Value>,ApiError> {
+async fn profile(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>) -> Result<Json<Value>,ApiError> {
     a.read(move |c,o| if id==o {Ok(json!({"data":user(c,o)?}))} else {Err(ApiError::Missing)}).await
 }
-async fn options(State(a):State<App>) -> Result<Json<Value>,ApiError> {
+async fn options(auth::Scoped(a):auth::Scoped) -> Result<Json<Value>,ApiError> {
     a.read(|c,o| {
         let v = c.query_row("SELECT json_object('menu_order',json(menu_order),'menu_hidden',json(menu_hidden),'locale',locale,'link_click',link_click,'theme',theme,'accent',accent) FROM option WHERE user_id=?1",[o],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?;
         let mut v=v.unwrap_or_else(||json!({"menu_order":[],"menu_hidden":[],"locale":"ru","link_click":"navigate","theme":"system","accent":"blue"}));
@@ -106,7 +107,7 @@ pub(crate) fn pagination(out:Vec<Value>,page:u32,limit:u32,total:i64)->Value{
     let to=from.map(|f| f+out.len() as i64-1);
     json!({"data":out,"meta":{"current_page":page,"per_page":limit,"total":total,"last_page":last,"from":from,"to":to}})
 }
-fn records(c:&Connection,o:i64,kind:&str)->Result<Vec<Value>,ApiError>{
+pub(crate) fn records(c:&Connection,o:i64,kind:&str)->Result<Vec<Value>,ApiError>{
     if kind=="store"{return stores(c,o)}
     let sql=match kind{"category"=>CATEGORIES,"vendor"=>VENDORS,"warehouse"=>WAREHOUSES,"unit"=>UNITS,"property-group"=>GROUPS,"dictionary"=>DICTS,"property"=>PROPERTIES,_=>return Err(ApiError::NotImplemented)};
     let mut list=many(c,sql,o)?;
@@ -119,10 +120,10 @@ fn records(c:&Connection,o:i64,kind:&str)->Result<Vec<Value>,ApiError>{
 }
 #[derive(Deserialize)]
 struct Pages{page:Option<u32>,per_page:Option<u32>}
-async fn all(State(a):State<App>,Path(kind):Path<String>)->Result<Json<Value>,ApiError>{
+async fn all(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|Ok(json!({"data":records(c,o,&kind)?}))).await
 }
-async fn list(State(a):State<App>,Path(kind):Path<String>,Query(q):Query<Pages>)->Result<Json<Value>,ApiError>{
+async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Query<Pages>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|{
         let rows=records(c,o,&kind)?;
         let page=q.page.unwrap_or(1).max(1);let limit=q.per_page.unwrap_or(15).clamp(1,100);
@@ -131,13 +132,13 @@ async fn list(State(a):State<App>,Path(kind):Path<String>,Query(q):Query<Pages>)
         Ok(pagination(out,page,limit,total))
     }).await
 }
-async fn detail(State(a):State<App>,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>,ApiError>{
+async fn detail(auth::Scoped(a):auth::Scoped,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|{
         let v=records(c,o,&kind)?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
         Ok(json!({"data":v}))
     }).await
 }
-async fn category_properties(State(a):State<App>,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
+async fn category_properties(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|{
         payload_category(c,o,id)?;
         let mut stmt=c.prepare("WITH RECURSIVE tree(id) AS (SELECT id FROM category WHERE id=?2 AND user_id=?1 AND deleted_at IS NULL UNION SELECT x.id FROM category x JOIN tree t ON x.parent_id=t.id WHERE x.user_id=?1 AND x.deleted_at IS NULL) SELECT DISTINCT ip.property_id FROM item_property ip JOIN item i ON i.id=ip.item_id JOIN tree t ON i.category_id=t.id WHERE i.user_id=?1 AND i.deleted_at IS NULL")?;
@@ -149,7 +150,7 @@ async fn category_properties(State(a):State<App>,Path(id):Path<i64>)->Result<Jso
 fn payload_category(c:&Connection,o:i64,id:i64)->ApiResult{
     related(c,o,"category",Some(id))?.filter(|v|v["deleted"]==false).ok_or(ApiError::Missing)
 }
-async fn values(State(a):State<App>,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
+async fn values(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|{
         let d=records(c,o,"dictionary")?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
         Ok(json!({"data":d["values"]}))

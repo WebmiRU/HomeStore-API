@@ -1,6 +1,6 @@
 //! Original local media only, no writes or on-demand thumbnail generation.
-use super::{App,ApiError,parse_json};
-use axum::{extract::{Path,State},http::{header,StatusCode},response::{IntoResponse,Response}};
+use super::{ApiError,parse_json,auth};
+use axum::{extract::Path,http::{header,StatusCode},response::{IntoResponse,Response}};
 use rusqlite::{params,Connection,OptionalExtension};
 use serde_json::Value;
 
@@ -18,7 +18,7 @@ fn valid_filename(s:&str)->bool{
 fn image_mime(s:&str)->bool{
     matches!(s,"image/jpeg"|"image/png"|"image/gif"|"image/webp"|"image/avif"|"image/svg+xml"|"image/bmp"|"image/x-icon"|"image/vnd.microsoft.icon")
 }
-pub(crate) async fn original(State(a):State<App>,Path(filename):Path<String>)->Response{
+pub(crate) async fn original(auth::Scoped(a):auth::Scoped,Path(filename):Path<String>)->Response{
     if !valid_filename(&filename){return StatusCode::NOT_FOUND.into_response()}
     let Some(root)=a.image_root.clone()else{return StatusCode::NOT_FOUND.into_response()};
     let key=format!("images/src/{filename}");

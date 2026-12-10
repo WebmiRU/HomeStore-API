@@ -2,6 +2,7 @@ mod catalog;
 mod web;
 mod media;
 mod properties;
+mod auth;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -35,6 +36,9 @@ struct Args {
     port: u16,
     #[arg(long)]
     frontend: Option<PathBuf>,
+    /// Allow login/logout to persist tokens and audit events on a test database.
+    #[arg(long)]
+    write: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -76,11 +80,17 @@ struct App {
     port: u16,
     frontend: Option<PathBuf>,
     image_root: Option<PathBuf>,
+    writable: bool,
+    login_limit: Arc<Mutex<auth::LoginLimit>>,
 }
 
 #[derive(Debug)]
 enum ApiError {
     Bad(&'static str),
+    Unauthorized,
+    Forbidden,
+    Validation(String, String),
+    RateLimited,
     Missing,
     NotImplemented,
     Internal,
@@ -88,13 +98,20 @@ enum ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if let Self::Validation(field,message)=&self {
+            return (StatusCode::UNPROCESSABLE_ENTITY,Json(json!({"message":message,"errors":{(field):[message]}}))).into_response();
+        }
         let (status, error) = match self {
+            Self::Validation(_,_) => unreachable!(),
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "Необходима авторизация"),
+            Self::Forbidden => (StatusCode::FORBIDDEN, "Forbidden"),
+            Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "Too Many Attempts."),
             Self::Bad(s) => (StatusCode::BAD_REQUEST, s),
             Self::Missing => (StatusCode::NOT_FOUND, "Not found"),
             Self::NotImplemented => (StatusCode::NOT_IMPLEMENTED, "Rust endpoint not yet migrated"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "Server Error"),
         };
-        (status, Json(json!({"error": error}))).into_response()
+        (status, Json(json!({"error": error,"message":error}))).into_response()
     }
 }
 
@@ -117,6 +134,7 @@ impl App {
         tokio::task::spawn_blocking(move || {
             let conn = db.lock().map_err(|_| ApiError::Internal)?;
             let tx = conn.unchecked_transaction()?;
+            auth::active(&tx,owner)?;
             let result = f(&tx, owner)?;
             tx.commit()?;
             Ok(Json(result))
@@ -126,10 +144,11 @@ impl App {
     }
 }
 
-fn open_db(path: &FsPath) -> rusqlite::Result<Connection> {
-    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+fn open_db(path: &FsPath, writable: bool) -> rusqlite::Result<Connection> {
+    let c = Connection::open_with_flags(path, if writable {OpenFlags::SQLITE_OPEN_READ_WRITE} else {OpenFlags::SQLITE_OPEN_READ_ONLY})?;
     c.busy_timeout(Duration::from_secs(3))?;
-    c.execute_batch("PRAGMA query_only=ON;")?;
+    c.execute_batch("PRAGMA foreign_keys=ON;")?;
+    if !writable {c.execute_batch("PRAGMA query_only=ON;")?;}
     Ok(c)
 }
 
@@ -317,16 +336,16 @@ fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
     Ok(json!({"data":out}))
 }
 
-async fn code_api(State(app): State<App>, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
+async fn code_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| lookup(c, owner, &q.q)).await
 }
-async fn detail_api(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+async fn detail_api(auth::Scoped(app): auth::Scoped, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| item_detail(c, owner, id)).await
 }
-async fn list_api(State(app): State<App>, Query(q): Query<Page>) -> Result<Json<Value>, ApiError> {
+async fn list_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Page>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| items(c, owner, q.page.unwrap_or(1).max(1), q.per_page.unwrap_or(10).clamp(1,100), (q.category_id,q.vendor_id,q.store_id))).await
 }
-async fn search_api(State(app): State<App>, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
+async fn search_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| search(c, owner, &q.q)).await
 }
 async fn health() -> Json<Value> {
@@ -360,6 +379,7 @@ fn router(app: App) -> Router {
         .route("/item/{id}", get(detail_api))
         .route("/search", get(search_api))
         .merge(catalog::routes())
+        .merge(auth::routes())
         .fallback(web::not_implemented)
         .method_not_allowed_fallback(web::not_implemented);
     let mut root = Router::new().route("/scanner", get(|| async { Html(include_str!("scanner.html")) }))
@@ -386,29 +406,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound && args.db.is_some() && args.owner.is_some() => Config::default(),
         Err(e) => return Err(e.into()),
     };
-    let owner = args.owner.or_else(|| config.single_user_mode.then_some(config.admin_user_id))
-        .filter(|id| *id > 0).ok_or_else(|| bad_input("Specify --owner USER_ID, or use an existing single-user config with admin_user_id"))?;
+    let owner = if let Some(id)=args.owner {
+        if id<=0 {return Err(bad_input("Invalid owner").into())}
+        id
+    } else if config.single_user_mode {
+        if config.admin_user_id<=0 {return Err(bad_input("Set admin_user_id or --owner").into())}
+        config.admin_user_id
+    } else {0};
     let path = match args.db {
         Some(p) => p,
         None if config.database.driver == "sqlite" => args.config.parent().unwrap_or(FsPath::new(".")).join(config.database.sqlite_path),
         None => return Err(bad_input("SQLite only; specify --db with a SQLite copy").into()),
     };
-    let db = open_db(&path)?;
+    let db = open_db(&path, args.write)?;
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)", [owner], |r| r.get(0))?;
-    if !exists { return Err(bad_input("Owner does not exist in this database").into()); }
+    if owner>0 && !exists { return Err(bad_input("Owner does not exist in this database").into()); }
     // Fail early on an incompatible schema rather than silently creating tables.
     db.prepare(&format!("{ITEM} LIMIT 0"))?;
     db.prepare("SELECT code,item_id,store_id,label_list_id FROM code LIMIT 0")?;
     if args.port == 0 { return Err(bad_input("Port must be nonzero").into()); }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await?;
-    println!("HomeStore Rust: http://127.0.0.1:{} (SQLite read-only, owner {})", args.port, owner);
+    println!("HomeStore Rust: http://127.0.0.1:{} (SQLite {}, {})", args.port, if args.write {"experimental writes"}else{"read-only"},if owner>0{"local single-user"}else{"password login"});
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
     else { println!("Nuxt not built; using built-in scanner"); }
     let image_root = if config.images.kind=="local" {
         args.config.parent().unwrap_or(FsPath::new(".")).join(config.images.path).canonicalize().ok()
     } else { None };
-    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root };
+    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root, writable:args.write, login_limit:Default::default() };
     axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
@@ -416,7 +441,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture() -> Connection {
+    pub(crate) fn fixture() -> Connection {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(r#"
         CREATE TABLE item(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,title_print TEXT,store_id INTEGER,category_id INTEGER,vendor_id INTEGER,quantity INTEGER,release_code_on_writeoff INTEGER DEFAULT 0,partial_writeoff INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT,deleted_at TEXT);
@@ -424,8 +449,10 @@ mod tests {
         CREATE TABLE category(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,parent_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
         CREATE TABLE vendor(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,description TEXT,logo_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
         CREATE TABLE warehouse(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
-        CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
-        INSERT INTO "user"(id,name,email) VALUES(1,'Test','test@example.test');
+        CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,password TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        INSERT INTO "user"(id,name,email,password) VALUES(1,'Test','test@example.test','$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2'),(2,'Other','other@example.test',NULL);
+        CREATE TABLE user_token(id INTEGER PRIMARY KEY,user_id INTEGER,name TEXT,token TEXT UNIQUE,expires_at TEXT,revoked_at TEXT,created_at TEXT,updated_at TEXT);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY,actor_id INTEGER,owner_id INTEGER,target_user_id INTEGER,unit_id INTEGER,vendor_id INTEGER,property_group_id INTEGER,action TEXT,payload TEXT,client_ip TEXT,user_agent TEXT,created_at TEXT);
         CREATE TABLE code(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,item_id INTEGER,store_id INTEGER,label_list_id INTEGER,sort INTEGER DEFAULT 0);
         CREATE TABLE image(id INTEGER PRIMARY KEY,path TEXT,sha256 TEXT,mime TEXT,width INTEGER,height INTEGER,original_name TEXT,size INTEGER,created_at TEXT);
         CREATE TABLE image_m2m_item(id INTEGER PRIMARY KEY,image_id INTEGER,item_id INTEGER,alt TEXT,weight INTEGER);
@@ -494,7 +521,7 @@ mod tests {
     async fn http_contract_and_readonly() {
         use tower::ServiceExt;
         use axum::{body::{Body,to_bytes},http::Request};
-        let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:None,image_root:None});
+        let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:None,image_root:None,writable:false,login_limit:Default::default()});
         for (method,path,status) in [
             ("GET","/api/code/search?q=0123456789012",200),
             ("GET","/api/system/session",200),
