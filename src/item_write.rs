@@ -17,7 +17,7 @@ pub(crate) fn capability(c:&Connection,o:i64,r:&mut Value,writable:bool)->Result
     }
     Ok(())
 }
-fn text(v:&Value,key:&str,required:bool)->Result<Option<String>,ApiError>{
+pub(crate) fn text(v:&Value,key:&str,required:bool)->Result<Option<String>,ApiError>{
     if v.is_null()&&!required{return Ok(None)}
     let s=v.as_str().ok_or_else(||invalid(key,"Expected a string"))?.trim();
     if s.chars().count()>500 || required&&s.is_empty(){return Err(invalid(key,"Invalid title"))}
@@ -35,7 +35,7 @@ pub(crate) fn reference(c:&Connection,o:i64,t:&str,id:Option<i64>)->Result<(),Ap
     }
     Ok(())
 }
-fn fresh_code()->Result<String,ApiError>{
+pub(crate) fn fresh_code()->Result<String,ApiError>{
     let mut b=[0u8;16];getrandom::getrandom(&mut b).map_err(|_|ApiError::Internal)?;
     let ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|ApiError::Internal)?.as_millis() as u64;
     b[..6].copy_from_slice(&ms.to_be_bytes()[2..]);b[6]=(b[6]&15)|0x70;b[8]=(b[8]&63)|0x80;

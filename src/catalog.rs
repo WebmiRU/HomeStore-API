@@ -47,6 +47,9 @@ const GROUPS: &str = "SELECT json_object('id',id,'user_id',user_id,'title',title
 const DICTS: &str = "SELECT json_object('id',d.id,'user_id',d.user_id,'title',d.title,'created_at',CAST(d.created_at AS TEXT),'updated_at',CAST(d.updated_at AS TEXT),'values_count',(SELECT count(*) FROM dictionary_value v WHERE v.dictionary_id=d.id AND v.deleted_at IS NULL),'values',json((SELECT json_group_array(json_object('id',v.id,'dictionary_id',v.dictionary_id,'title',v.title,'created_at',CAST(v.created_at AS TEXT),'updated_at',CAST(v.updated_at AS TEXT))) FROM dictionary_value v WHERE v.dictionary_id=d.id AND v.deleted_at IS NULL))) FROM dictionary d WHERE d.user_id=?1 AND d.deleted_at IS NULL ORDER BY d.id";
 const PROPERTIES: &str = "SELECT json_object('id',p.id,'user_id',p.user_id,'title',p.title,'type',p.type,'type_label',p.type,'group_id',p.group_id,'unit_id',p.unit_id,'dictionary_id',p.dictionary_id,'created_at',CAST(p.created_at AS TEXT),'updated_at',CAST(p.updated_at AS TEXT),'unit',(SELECT json_object('id',u.id,'title_short',u.title_short,'title_full',u.title_full) FROM unit u WHERE u.id=p.unit_id AND u.user_id=p.user_id AND u.deleted_at IS NULL),'group',(SELECT json_object('id',g.id,'title',g.title) FROM property_group g WHERE g.id=p.group_id AND g.user_id=p.user_id AND g.deleted_at IS NULL),'dictionary',(SELECT json_object('id',d.id,'title',d.title) FROM dictionary d WHERE d.id=p.dictionary_id AND d.user_id=p.user_id AND d.deleted_at IS NULL),'values_count',(SELECT count(*) FROM item_property ip JOIN item i ON i.id=ip.item_id WHERE ip.property_id=p.id AND i.user_id=p.user_id AND i.deleted_at IS NULL)) FROM property p WHERE p.user_id=?1 AND p.deleted_at IS NULL ORDER BY p.id";
 
+pub(crate) fn entity_rights(v:&mut Value,kind:&str,writable:bool){
+    if writable && matches!(kind,"store"|"warehouse"){v["rights"]=json!(["view","create","edit","delete"]);v["can_create"]=json!(true);v["can_edit"]=json!(true);v["can_delete"]=json!(true);}
+}
 fn readonly(v:&mut Value) {
     v["rights"]=json!(["view"]);v["is_owner"]=json!(true);
     v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);
@@ -122,11 +125,13 @@ pub(crate) fn records(c:&Connection,o:i64,kind:&str)->Result<Vec<Value>,ApiError
 #[derive(Deserialize)]
 struct Pages{page:Option<u32>,per_page:Option<u32>}
 async fn all(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>)->Result<Json<Value>,ApiError>{
-    a.read(move|c,o|Ok(json!({"data":records(c,o,&kind)?}))).await
+    let writable=a.writable;
+    a.read(move|c,o|{let mut rows=records(c,o,&kind)?;for row in &mut rows{entity_rights(row,&kind,writable);}Ok(json!({"data":rows}))}).await
 }
 async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Query<Pages>)->Result<Json<Value>,ApiError>{
+    let writable=a.writable;
     a.read(move|c,o|{
-        let rows=records(c,o,&kind)?;
+        let mut rows=records(c,o,&kind)?;for row in &mut rows{entity_rights(row,&kind,writable);}
         let page=q.page.unwrap_or(1).max(1);let limit=q.per_page.unwrap_or(15).clamp(1,100);
         let total=rows.len() as i64;
         let out=rows.into_iter().skip(((u64::from(page)-1)*u64::from(limit)) as usize).take(limit as usize).collect();
@@ -134,9 +139,10 @@ async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Quer
     }).await
 }
 async fn detail(auth::Scoped(a):auth::Scoped,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>,ApiError>{
+    let writable=a.writable;
     a.read(move|c,o|{
-        let v=records(c,o,&kind)?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
-        Ok(json!({"data":v}))
+        let mut v=records(c,o,&kind)?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+        entity_rights(&mut v,&kind,writable);Ok(json!({"data":v}))
     }).await
 }
 async fn category_properties(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
@@ -162,6 +168,7 @@ pub(crate) fn routes()->Router<App>{
         .route("/system/session",get(session)).route("/system/access",get(access))
         .route("/user/{id}",get(profile)).route("/option",get(options))
         .route("/category/{id}/properties",get(category_properties))
-        .route("/dictionary/{id}/values",get(values))
+        .route("/dictionary/{id}/values",get(values).post(crate::entities::create_value))
+        .route("/dictionary/{id}/values/{value}",axum::routing::put(crate::entities::update_value).delete(crate::entities::remove_value))
         .route("/{kind}/all",get(all)).route("/{kind}/{id}",get(detail).put(writes::update).delete(writes::remove)).route("/{kind}",get(list).post(writes::create))
 }
