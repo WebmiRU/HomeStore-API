@@ -1,0 +1,17 @@
+name: Rust prototype
+on:
+  push:
+    branches: [rust-backend]
+    paths: ['rust/**', '.github/workflows/rust-prototype.yml']
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --manifest-path rust/Cargo.toml
+      - run: cargo +stable build --release --manifest-path rust/Cargo.toml

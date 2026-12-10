@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeStore — Rust</title>
+<style>
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#202936;margin:0}main{max-width:760px;margin:48px auto;padding:24px}h1{font-size:28px}small{color:#607080}form,article{background:white;border:1px solid #dce1e8;border-radius:12px;padding:20px;margin-top:18px}label{display:block;font-weight:600;margin-bottom:8px}input,button{font:inherit;padding:12px;border:1px solid #aeb8c6;border-radius:8px}input{width:100%;margin-bottom:10px}button{background:#2457a5;color:white;cursor:pointer}button.secondary{background:white;color:#2457a5}h2{font-size:20px;margin:0 0 10px}p{line-height:1.5}#status{margin-top:20px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}a{color:#2457a5}
+</style></head>
+<body><main><small>HomeStore · экспериментальный Rust API · только чтение</small><h1>Поиск предметов</h1>
+<form id="scan"><label for="code">Штрихкод или QR-код</label><input id="code" autofocus autocomplete="off" placeholder="Отсканируйте код или введите вручную"><button>Найти по коду</button> <button type="button" class="secondary" id="byName">По названию</button></form>
+<p><small>USB-сканер в режиме клавиатуры: код + Enter. Данные не изменяются.</small></p><div id="status" role="status"></div><section id="results"></section></main>
+<script>
+const input=document.querySelector('#code'), status=document.querySelector('#status'), results=document.querySelector('#results');
+let generation=0;
+function line(parent,label,value){if(value==null||value==='')return;const p=document.createElement('p');p.textContent=label+': '+value;parent.append(p)}
+function card(hit){const x=hit.payload||hit;const a=document.createElement('article');const h=document.createElement('h2');h.textContent=x.title||'Без названия';a.append(h);line(a,'ID',x.id);line(a,'Количество',x.quantity);line(a,'Место',x.store_title||x.store_id);line(a,'Категория',x.category_title||x.category_id);line(a,'Код',hit.code);const details=document.createElement('details');const sum=document.createElement('summary');sum.textContent='Ответ API';const pre=document.createElement('pre');pre.textContent=JSON.stringify(hit,null,2);details.append(sum,pre);a.append(details);results.append(a)}
+async function find(name=false){const q=input.value.trim();if(!q)return;const id=++generation;results.replaceChildren();status.textContent='Поиск…';const started=performance.now();try{const response=await fetch('/api/'+(name?'search':'code/search')+'?q='+encodeURIComponent(q));const body=await response.json();if(id!==generation)return;const ms=Math.round(performance.now()-started);if(response.status===404){status.textContent='Не найдено · '+ms+' мс';return}if(!response.ok)throw Error(body.error||response.status);if(body.blank){status.textContent='Свободный код, не привязан к предмету';return}const hits=body.ambiguous?body.matches:(Array.isArray(body.data)?body.data:[body.data]);status.textContent=(body.ambiguous?'Несколько предметов с этим кодом: ':'Найдено: ')+hits.length+' · '+ms+' мс';hits.forEach(card)}catch(e){if(id===generation)status.textContent='Ошибка: '+e.message}finally{if(id===generation){input.focus();input.select()}}}
+document.querySelector('#scan').addEventListener('submit',e=>{e.preventDefault();find()});document.querySelector('#byName').addEventListener('click',()=>find(true));
+</script></body></html>

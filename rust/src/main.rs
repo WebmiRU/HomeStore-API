@@ -1,0 +1,412 @@
+use axum::{
+    extract::{Path, Query, Request, State},
+    http::{header, StatusCode},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use clap::Parser;
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    fs, io,
+    path::{Path as FsPath, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+#[derive(Parser)]
+#[command(about = "HomeStore Rust read-only scanner prototype")]
+struct Args {
+    #[arg(long, default_value = "config.json")]
+    config: PathBuf,
+    #[arg(long)]
+    db: Option<PathBuf>,
+    #[arg(long)]
+    owner: Option<i64>,
+    #[arg(long, default_value_t = 8082)]
+    port: u16,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Config {
+    single_user_mode: bool,
+    admin_user_id: i64,
+    database: Database,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct Database {
+    driver: String,
+    sqlite_path: PathBuf,
+}
+
+impl Default for Database {
+    fn default() -> Self {
+        Self {
+            driver: "sqlite".into(),
+            sqlite_path: "data/database.sqlite".into(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct App {
+    db: Arc<Mutex<Connection>>,
+    owner: i64,
+    port: u16,
+}
+
+#[derive(Debug)]
+enum ApiError {
+    Bad(&'static str),
+    Missing,
+    Internal,
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, error) = match self {
+            Self::Bad(s) => (StatusCode::BAD_REQUEST, s),
+            Self::Missing => (StatusCode::NOT_FOUND, "Not found"),
+            Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "Server Error"),
+        };
+        (status, Json(json!({"error": error}))).into_response()
+    }
+}
+
+impl From<rusqlite::Error> for ApiError {
+    fn from(e: rusqlite::Error) -> Self {
+        eprintln!("SQLite request failed: {e}");
+        Self::Internal
+    }
+}
+
+type ApiResult = Result<Value, ApiError>;
+
+impl App {
+    async fn read<F>(&self, f: F) -> Result<Json<Value>, ApiError>
+    where
+        F: FnOnce(&Connection, i64) -> ApiResult + Send + 'static,
+    {
+        let db = self.db.clone();
+        let owner = self.owner;
+        tokio::task::spawn_blocking(move || {
+            let conn = db.lock().map_err(|_| ApiError::Internal)?;
+            f(&conn, owner).map(Json)
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+    }
+}
+
+fn open_db(path: &FsPath) -> rusqlite::Result<Connection> {
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    c.busy_timeout(Duration::from_secs(3))?;
+    c.execute_batch("PRAGMA query_only=ON;")?;
+    Ok(c)
+}
+
+// SQL identifiers are fixed by the implementation; all input values are bound.
+const ITEM: &str = r#"SELECT json_object(
+ 'id',i.id,'user_id',i.user_id,'title',i.title,'title_print',i.title_print,
+ 'store_id',i.store_id,'category_id',i.category_id,'vendor_id',i.vendor_id,
+ 'quantity',i.quantity,'release_code_on_writeoff',json(CASE WHEN i.release_code_on_writeoff THEN 'true' ELSE 'false' END),
+ 'partial_writeoff',json(CASE WHEN i.partial_writeoff THEN 'true' ELSE 'false' END),
+ 'created_at',CAST(i.created_at AS TEXT),'updated_at',CAST(i.updated_at AS TEXT),
+ 'deleted_at',NULL,'store_title',s.title,'category_title',cat.title,'vendor_title',v.title
+ ) FROM item i
+ LEFT JOIN store s ON s.id=i.store_id AND s.user_id=i.user_id AND s.deleted_at IS NULL
+ LEFT JOIN category cat ON cat.id=i.category_id AND cat.user_id=i.user_id AND cat.deleted_at IS NULL
+ LEFT JOIN vendor v ON v.id=i.vendor_id AND v.user_id=i.user_id AND v.deleted_at IS NULL
+ WHERE i.user_id=?1 AND i.deleted_at IS NULL"#;
+
+const STORE: &str = r#"SELECT json_object(
+ 'id',id,'user_id',user_id,'title',title,'title_print',title_print,
+ 'parent_id',parent_id,'warehouse_id',warehouse_id,'warehouse_root_id',warehouse_root_id,
+ 'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',NULL
+ ) FROM store WHERE user_id=?1 AND deleted_at IS NULL AND id=?2"#;
+
+fn parse_json(raw: String) -> Result<Value, ApiError> {
+    serde_json::from_str(&raw).map_err(|_| ApiError::Internal)
+}
+
+fn payload(c: &Connection, owner: i64, kind: &str, id: i64) -> ApiResult {
+    let sql = if kind == "item" {
+        format!("{ITEM} AND i.id=?2")
+    } else {
+        STORE.to_string()
+    };
+    let raw: String = c
+        .query_row(&sql, params![owner, id], |r| r.get(0))
+        .optional()?
+        .ok_or(ApiError::Missing)?;
+    parse_json(raw)
+}
+
+fn candidates(code: &str) -> (String, String, String) {
+    let original = code.trim().to_owned();
+    let bare = original.replace('-', "");
+    let shape = original.len() == 32
+        || (original.len() == 36
+            && [8, 13, 18, 23].iter().all(|&i| original.as_bytes()[i] == b'-'));
+    if shape && bare.len() == 32 && bare.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let lower = bare.to_ascii_lowercase();
+        let dashed = format!(
+            "{}-{}-{}-{}-{}",
+            &lower[..8], &lower[8..12], &lower[12..16], &lower[16..20], &lower[20..]
+        );
+        (original, lower, dashed)
+    } else {
+        (original.clone(), original.clone(), original)
+    }
+}
+
+fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
+    let code = code.trim();
+    if !(8..=256).contains(&code.len()) {
+        return Err(ApiError::Bad("Invalid code length"));
+    }
+    let (a, b, d) = candidates(code);
+    let mut stmt = c.prepare_cached(
+        r#"SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id
+        FROM code c
+        LEFT JOIN item i ON i.id=c.item_id
+        LEFT JOIN store s ON s.id=c.store_id
+        WHERE c.code IN (?2,?3,?4)
+        AND ((i.user_id=?1 AND i.deleted_at IS NULL)
+          OR (s.user_id=?1 AND s.deleted_at IS NULL)
+          OR (c.item_id IS NULL AND c.store_id IS NULL AND c.user_id=?1))
+        ORDER BY CASE WHEN c.user_id=?1 THEN 0 ELSE 1 END,c.id DESC"#,
+    )?;
+    let rows = stmt.query_map(params![owner, a, b, d], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?,
+            r.get::<_, Option<i64>>(2)?, r.get::<_, Option<i64>>(3)?,
+            r.get::<_, Option<i64>>(4)?))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut matches = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut blank = None;
+    for (matched, user, item, store, label) in rows {
+        if let Some(id) = store {
+            return Ok(json!({"data":{"code":matched,"user_id":user,"type":"store",
+                "payload":payload(c,owner,"store",id)?}}));
+        }
+        if let Some(id) = item {
+            if seen.insert(id) {
+                matches.push(json!({"code":matched,"user_id":user,"type":"item",
+                    "payload":payload(c,owner,"item",id)?}));
+            }
+        } else if blank.is_none() {
+            blank = Some(label);
+        }
+    }
+    match matches.len() {
+        1 => Ok(json!({"data": matches.remove(0)})),
+        n if n > 1 => Ok(json!({"code":code,"ambiguous":true,"matches":matches})),
+        _ => {
+            if let Some(label_id) = blank {
+                let label = if let Some(id) = label_id {
+                    c.query_row("SELECT json_object('id',id,'title',title) FROM label_list WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",
+                        params![id,owner], |r| r.get::<_,String>(0))
+                        .optional()?.map(parse_json).transpose()?
+                } else { None };
+                Ok(json!({"code":code,"blank":true,"label_set":label}))
+            } else {
+                Err(ApiError::Missing)
+            }
+        }
+    }
+}
+
+fn item_detail(c: &Connection, owner: i64, id: i64) -> ApiResult {
+    let item = payload(c, owner, "item", id)?;
+    let mut stmt = c.prepare_cached("SELECT code FROM code WHERE item_id=?1 ORDER BY sort,id")?;
+    let codes = stmt.query_map([id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"data":{"type":"item","payload":item,"code":codes.first(),
+        "codes":codes,"is_owner":true,"rights":["view"],"can_edit":false,"can_delete":false}}))
+}
+
+#[derive(Deserialize)]
+struct Search { q: String }
+
+#[derive(Deserialize)]
+struct Page { page: Option<u32>, per_page: Option<u32> }
+
+fn items(c: &Connection, owner: i64, page: u32, limit: u32) -> ApiResult {
+    let total: i64 = c.query_row("SELECT count(*) FROM item WHERE user_id=?1 AND deleted_at IS NULL", [owner], |r| r.get(0))?;
+    let mut stmt = c.prepare(&format!("{ITEM} ORDER BY i.id DESC LIMIT ?2 OFFSET ?3"))?;
+    let offset = i64::from(page - 1) * i64::from(limit);
+    let rows = stmt.query_map(params![owner,limit,offset], |r| r.get::<_,String>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(json!({"type":"item","payload":parse_json(row?)?,"is_owner":true,"can_edit":false,"can_delete":false}));
+    }
+    Ok(json!({"data":out,"meta":{"current_page":page,"per_page":limit,"total":total,
+        "last_page":((total+i64::from(limit)-1)/i64::from(limit)).max(1)}}))
+}
+
+fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
+    let q = query.trim().to_lowercase();
+    if q.chars().count() > 1000 { return Err(ApiError::Bad("Query too long")); }
+    if q.is_empty() { return Ok(json!({"data":[]})); }
+    let mut stmt = c.prepare(&format!("{ITEM} ORDER BY i.id DESC"))?;
+    let rows = stmt.query_map([owner], |r| r.get::<_,String>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let item = parse_json(row?)?;
+        if item["title"].as_str().unwrap_or("").to_lowercase().contains(&q) {
+            out.push(json!({"type":"item","rank":1,"sim":0,"payload":item}));
+            if out.len() == 100 { break; }
+        }
+    }
+    Ok(json!({"data":out}))
+}
+
+async fn code_api(State(app): State<App>, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
+    app.read(move |c, owner| lookup(c, owner, &q.q)).await
+}
+async fn detail_api(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+    app.read(move |c, owner| item_detail(c, owner, id)).await
+}
+async fn list_api(State(app): State<App>, Query(q): Query<Page>) -> Result<Json<Value>, ApiError> {
+    app.read(move |c, owner| items(c, owner, q.page.unwrap_or(1).max(1), q.per_page.unwrap_or(10).clamp(1,100))).await
+}
+async fn search_api(State(app): State<App>, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
+    app.read(move |c, owner| search(c, owner, &q.q)).await
+}
+async fn store_api(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+    app.read(move |c, owner| Ok(json!({"data":payload(c,owner,"store",id)?}))).await
+}
+async fn health() -> Json<Value> {
+    Json(json!({"status":"ok","version":"0.1.0","backend":"rust","read_only":true}))
+}
+
+// No remote access, CORS or browser cross-origin embedding for this prototype.
+async fn local_only(State(app): State<App>, req: Request, next: Next) -> Response {
+    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if host != format!("127.0.0.1:{}", app.port) && host != format!("localhost:{}", app.port) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if req.headers().contains_key(header::ORIGIN) {
+        let origin = req.headers()[header::ORIGIN].to_str().unwrap_or("");
+        if origin != format!("http://{host}") { return StatusCode::FORBIDDEN.into_response(); }
+    }
+    let mut response = next.run(req).await;
+    response.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response.headers_mut().insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    response
+}
+
+fn router(app: App) -> Router {
+    let api = Router::new()
+        .route("/health", get(health))
+        .route("/code/search", get(code_api))
+        .route("/item", get(list_api))
+        .route("/item/{id}", get(detail_api))
+        .route("/store/{id}", get(store_api))
+        .route("/search", get(search_api));
+    Router::new()
+        .route("/", get(|| async { Html(include_str!("scanner.html")) }))
+        .merge(api.clone())
+        .nest("/api", api)
+        .layer(middleware::from_fn_with_state(app.clone(), local_only))
+        .with_state(app)
+}
+
+fn bad_input(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Args::parse();
+    let config: Config = match fs::read(&args.config) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && args.db.is_some() && args.owner.is_some() => Config::default(),
+        Err(e) => return Err(e.into()),
+    };
+    let owner = args.owner.or_else(|| config.single_user_mode.then_some(config.admin_user_id))
+        .filter(|id| *id > 0).ok_or_else(|| bad_input("Specify --owner USER_ID, or use an existing single-user config with admin_user_id"))?;
+    let path = match args.db {
+        Some(p) => p,
+        None if config.database.driver == "sqlite" => args.config.parent().unwrap_or(FsPath::new(".")).join(config.database.sqlite_path),
+        None => return Err(bad_input("SQLite only; specify --db with a SQLite copy").into()),
+    };
+    let db = open_db(&path)?;
+    let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)", [owner], |r| r.get(0))?;
+    if !exists { return Err(bad_input("Owner does not exist in this database").into()); }
+    // Fail early on an incompatible schema rather than silently creating tables.
+    db.prepare(&format!("{ITEM} LIMIT 0"))?;
+    db.prepare("SELECT code,item_id,store_id,label_list_id FROM code LIMIT 0")?;
+    if args.port == 0 { return Err(bad_input("Port must be nonzero").into()); }
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await?;
+    println!("HomeStore Rust: http://127.0.0.1:{} (SQLite read-only, owner {})", args.port, owner);
+    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port };
+    axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(r#"
+        CREATE TABLE item(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,title_print TEXT,store_id INTEGER,category_id INTEGER,vendor_id INTEGER,quantity INTEGER,release_code_on_writeoff INTEGER DEFAULT 0,partial_writeoff INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE store(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,title_print TEXT,parent_id INTEGER,warehouse_id INTEGER,warehouse_root_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE category(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
+        CREATE TABLE vendor(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
+        CREATE TABLE code(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,item_id INTEGER,store_id INTEGER,label_list_id INTEGER,sort INTEGER DEFAULT 0);
+        CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
+        INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
+        INSERT INTO item(id,user_id,title,store_id,quantity,deleted_at) VALUES
+          (1,1,'Болт М6',1,12,NULL),(2,1,'Гайка',1,5,NULL),
+          (3,2,'Private',NULL,2,NULL),(4,1,'Deleted',NULL,1,'2026-01-01');
+        INSERT INTO code(id,code,user_id,item_id,store_id) VALUES
+          (1,'0123456789012',1,1,NULL),(2,'0123456789012',1,1,NULL),
+          (3,'duplicate',1,1,NULL),(4,'duplicate',1,2,NULL),
+          (5,'private00',2,3,NULL),(6,'deleted00',1,4,NULL),
+          (7,'abcdef12-3456-7890-abcd-ef1234567890',1,1,NULL),
+          (8,'store000',1,NULL,1),(9,'blank000',1,NULL,NULL);
+        "#).unwrap();
+        c
+    }
+    #[test]
+    fn scan_preserves_zeros_and_deduplicates() {
+        let c=fixture();
+        let result=lookup(&c,1," 0123456789012\r\n").unwrap();
+        assert_eq!(result["data"]["payload"]["id"],1);
+        assert_eq!(result["data"]["payload"]["quantity"],12);
+        assert_eq!(result["data"]["payload"]["store_title"],"Полка");
+    }
+    #[test]
+    fn ambiguity_uuid_storage_and_blank() {
+        let c=fixture();
+        assert_eq!(lookup(&c,1,"duplicate").unwrap()["matches"].as_array().unwrap().len(),2);
+        assert_eq!(lookup(&c,1,"ABCDEF1234567890ABCDEF1234567890").unwrap()["data"]["payload"]["id"],1);
+        assert_eq!(lookup(&c,1,"store000").unwrap()["data"]["type"],"store");
+        assert_eq!(lookup(&c,1,"blank000").unwrap()["blank"],true);
+    }
+    #[test]
+    fn missing_deleted_private_and_injection() {
+        let c=fixture();
+        for code in ["private00","deleted00","unknown00","' OR 1=1 --"] {
+            assert!(matches!(lookup(&c,1,code),Err(ApiError::Missing)));
+        }
+        assert!(matches!(lookup(&c,1,"123"),Err(ApiError::Bad(_))));
+        assert!(matches!(item_detail(&c,1,3),Err(ApiError::Missing)));
+    }
+    #[test]
+    fn detail_list_and_cyrillic_search() {
+        let c=fixture();
+        assert_eq!(item_detail(&c,1,1).unwrap()["data"]["codes"].as_array().unwrap().len(),4);
+        assert_eq!(items(&c,1,1,1).unwrap()["meta"]["total"],2);
+        assert_eq!(search(&c,1,"БОЛТ").unwrap()["data"][0]["payload"]["id"],1);
+    }
+}
