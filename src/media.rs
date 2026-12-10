@@ -6,12 +6,12 @@ use serde_json::Value;
 
 pub(crate) fn images(c:&Connection,owner:i64,kind:&str,id:i64)->Result<Vec<Value>,ApiError>{
     if !matches!(kind,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Internal)}
-    let sql=format!("SELECT json_object('id',i.id,'url','/files/'||i.path,'sha256',i.sha256,'mime',i.mime,'width',i.width,'height',i.height,'size',i.size,'original_name',i.original_name,'alt',p.alt,'weight',p.weight,'created_at',CAST(i.created_at AS TEXT),'thumbs',NULL) FROM image i JOIN image_m2m_{kind} p ON p.image_id=i.id JOIN {kind} e ON e.id=p.{kind}_id WHERE e.user_id=?1 AND e.id=?2 AND i.path IS NOT NULL ORDER BY p.weight,p.id");
+    let sql=format!("SELECT json_object('id',i.id,'url','/files/'||i.path,'sha256',i.sha256,'mime',i.mime,'width',i.width,'height',i.height,'size',i.size,'original_name',i.original_name,'alt',p.alt,'weight',p.weight,'created_at',CAST(i.created_at AS TEXT),'thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0 THEN json_object('cover',min(i.width,i.height),'contain',max(i.width,i.height)) ELSE NULL END) FROM image i JOIN image_m2m_{kind} p ON p.image_id=i.id JOIN {kind} e ON e.id=p.{kind}_id WHERE e.user_id=?1 AND e.id=?2 AND i.path IS NOT NULL ORDER BY p.weight,p.id");
     let mut stmt=c.prepare(&sql)?;
     let rows=stmt.query_map(params![owner,id],|r|r.get::<_,String>(0))?;
     rows.map(|r|parse_json(r?)).collect()
 }
-fn valid_filename(s:&str)->bool{
+pub(crate) fn valid_filename(s:&str)->bool{
     let Some((hash,ext))=s.split_once('.')else{return false};
     hash.len()==64&&hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))&&!ext.is_empty()&&ext.len()<=10&&ext.bytes().all(|b|b.is_ascii_alphanumeric())
 }

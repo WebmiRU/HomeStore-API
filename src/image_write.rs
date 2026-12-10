@@ -52,7 +52,7 @@ fn inspect(data:&[u8])->Result<Meta,ApiError>{
     }
     safe_svg(data)?;Ok(Meta{mime:"image/svg+xml",ext:"svg",w:None,h:None})
 }
-fn store_file(root:&FsPath,key:&str,data:&[u8])->Result<(),ApiError>{
+pub(crate) fn store_file(root:&FsPath,key:&str,data:&[u8])->Result<(),ApiError>{
     let path=root.join(key);let parent=path.parent().ok_or(ApiError::Internal)?;
     fs::create_dir_all(parent).map_err(|_|ApiError::Internal)?;
     let parent=parent.canonicalize().map_err(|_|ApiError::Internal)?;

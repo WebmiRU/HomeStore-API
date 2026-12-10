@@ -11,6 +11,7 @@ mod journal;
 mod norms;
 mod contents;
 mod image_write;
+mod thumbnails;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -411,7 +412,8 @@ fn router(app: App) -> Router {
         .fallback(web::not_implemented)
         .method_not_allowed_fallback(web::not_implemented);
     let mut root = Router::new().route("/scanner", get(|| async { Html(include_str!("scanner.html")) }))
-        .route("/files/images/src/{filename}",get(media::original));
+        .route("/files/images/src/{filename}",get(media::original))
+        .route("/files/images/src/thumb/{key}/{hash}",get(thumbnails::get));
     if app.frontend.is_some() {
         root = root.route("/health", get(health)).fallback(web::frontend);
     } else {

@@ -12,6 +12,8 @@ pub(crate) fn fixture() -> Connection {
     CREATE TABLE user_token(id INTEGER PRIMARY KEY,user_id INTEGER,name TEXT,token TEXT UNIQUE,expires_at TEXT,revoked_at TEXT,created_at TEXT,updated_at TEXT);
     CREATE TABLE audit_log(id INTEGER PRIMARY KEY,actor_id INTEGER,owner_id INTEGER,target_user_id INTEGER,unit_id INTEGER,vendor_id INTEGER,property_group_id INTEGER,item_id INTEGER,category_id INTEGER,dictionary_id INTEGER,warehouse_id INTEGER,store_id INTEGER,property_id INTEGER,dictionary_value_id INTEGER,action TEXT,payload TEXT,client_ip TEXT,user_agent TEXT,created_at TEXT);
     CREATE TABLE code(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,item_id INTEGER,store_id INTEGER,label_list_id INTEGER,sort INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
+    CREATE TABLE thumbnail(id INTEGER PRIMARY KEY,key TEXT UNIQUE,width INTEGER,height INTEGER,crop TEXT,format TEXT);
+    INSERT INTO thumbnail(key,width,height,crop,format) VALUES('22x22_cover',22,22,'cover','avif'),('38x38_contain',38,38,'contain','avif');
     CREATE TABLE image(id INTEGER PRIMARY KEY,path TEXT,sha256 TEXT UNIQUE,mime TEXT,width INTEGER,height INTEGER,original_name TEXT,size INTEGER,created_at TEXT,updated_at TEXT);
     CREATE TABLE image_m2m_item(id INTEGER PRIMARY KEY,image_id INTEGER,item_id INTEGER,alt TEXT,weight INTEGER,created_at TEXT,updated_at TEXT);
     CREATE TABLE image_m2m_store(id INTEGER PRIMARY KEY,image_id INTEGER,store_id INTEGER,alt TEXT,weight INTEGER,created_at TEXT,updated_at TEXT);

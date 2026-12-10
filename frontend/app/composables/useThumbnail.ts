@@ -15,6 +15,7 @@
  */
 export function useThumbnail() {
   const config = useRuntimeConfig()
+  const thumbnailPrefix = useState<string>('backend-thumbnail-prefix', () => '/image')
   const thumbnails = useState<boolean>('backend-thumbnails-available', () => true)
 
   function apiOrigin(): string {
@@ -27,7 +28,7 @@ export function useThumbnail() {
 
   function thumbUrl(sha256: string | null | undefined, key: string): string | null {
     if (!sha256) return null
-    return `${apiOrigin()}/image/${key}/${sha256}`
+    return `${apiOrigin()}${thumbnailPrefix.value}/${key}/${sha256}`
   }
 
   // SVG не имеет фиксированного разрешения: используем оригинал при любом
