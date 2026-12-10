@@ -19,7 +19,7 @@
     <hr class="page-divider" />
 
     <div v-if="readOnly" role="status" style="padding: 8px 16px; border-bottom: 1px solid var(--border)">
-      Rust · {{ options.locale === 'en' ? 'Read-only preview' : 'Тестовый режим: только чтение' }}
+      Rust · {{ catalogWrite ? (options.locale === 'en' ? 'Experimental catalog editing; stock operations disabled' : 'Экспериментальное редактирование справочников; операции с остатками отключены') : (options.locale === 'en' ? 'Read-only preview' : 'Тестовый режим: только чтение') }}
     </div>
     <NuxtPage />
   </div>
@@ -35,6 +35,7 @@ const { items, remove: removeNotify } = $notify
 const router = useRouter()
 const { options, load: loadOptions } = useOptions()
 const { t } = useI18n()
+const catalogWrite = useState<boolean>('backend-catalog-write', () => false)
 const readOnly = useState<boolean>('backend-read-only', () => false)
 
 /**

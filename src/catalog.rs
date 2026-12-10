@@ -1,5 +1,5 @@
 //! Read-only API for the original Nuxt client. Every query is owner-scoped.
-use super::{App, ApiError, ApiResult, parse_json, media, properties, auth};
+use super::{App, ApiError, ApiResult, parse_json, media, properties, auth, writes};
 use axum::{extract::{Path, Query, State}, routing::get, Json, Router};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -19,8 +19,9 @@ pub(crate) fn user(c: &Connection, owner: i64) -> ApiResult {
     one(c, r#"SELECT json_object('id',id,'name',name,'email',email,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'avatar_url',NULL,'avatar_sha',NULL) FROM "user" WHERE id=?1 AND id=?2 AND deleted_at IS NULL"#,owner,owner)?.ok_or(ApiError::Missing)
 }
 async fn session(State(a):State<App>) -> Result<Json<Value>,ApiError> {
-    if a.owner==0 {return Ok(Json(json!({"single_user_mode":false,"read_only":true})))}
-    a.read(|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":true}))).await
+    let writable=a.writable;
+    if a.owner==0 {return Ok(Json(json!({"single_user_mode":false,"read_only":true,"catalog_write":writable})))}
+    a.read(move|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":true,"catalog_write":writable}))).await
 }
 async fn access() -> Json<Value> { Json(json!({"allowed":false})) }
 async fn profile(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>) -> Result<Json<Value>,ApiError> {
@@ -162,5 +163,5 @@ pub(crate) fn routes()->Router<App>{
         .route("/user/{id}",get(profile)).route("/option",get(options))
         .route("/category/{id}/properties",get(category_properties))
         .route("/dictionary/{id}/values",get(values))
-        .route("/{kind}/all",get(all)).route("/{kind}/{id}",get(detail)).route("/{kind}",get(list))
+        .route("/{kind}/all",get(all)).route("/{kind}/{id}",get(detail).put(writes::update).delete(writes::remove)).route("/{kind}",get(list).post(writes::create))
 }

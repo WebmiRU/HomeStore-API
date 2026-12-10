@@ -30,6 +30,11 @@ fn token(headers:&HeaderMap,media:bool)->Option<String>{
 fn authenticated(c:&Connection,t:&str)->Result<i64,ApiError>{
     c.query_row("SELECT t.user_id FROM user_token t JOIN \"user\" u ON u.id=t.user_id AND u.deleted_at IS NULL WHERE t.token=?1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>CURRENT_TIMESTAMP)",[t],|r|r.get(0)).optional()?.ok_or(ApiError::Unauthorized)
 }
+pub(crate) fn check_actor(c:&Connection,id:i64,token:Option<&str>)->Result<(),ApiError>{
+    active(c,id)?;
+    if let Some(t)=token{if authenticated(c,t)?!=id{return Err(ApiError::Unauthorized)}}
+    Ok(())
+}
 pub(crate) struct Scoped(pub App);
 impl FromRequestParts<App> for Scoped{
     type Rejection=ApiError;
@@ -37,6 +42,7 @@ impl FromRequestParts<App> for Scoped{
         let mut a=state.clone();
         if a.owner>0{return Ok(Self(a))}
         let t=token(&parts.headers,parts.uri.path().starts_with("/files/images/src/")).ok_or(ApiError::Unauthorized)?;
+        a.request_token=Some(t.clone());
         let db=a.db.clone();
         a.owner=tokio::task::spawn_blocking(move||{
             let c=db.lock().map_err(|_|ApiError::Internal)?;

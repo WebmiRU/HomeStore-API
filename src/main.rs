@@ -3,6 +3,7 @@ mod web;
 mod media;
 mod properties;
 mod auth;
+mod writes;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -81,6 +82,7 @@ struct App {
     frontend: Option<PathBuf>,
     image_root: Option<PathBuf>,
     writable: bool,
+    request_token: Option<String>,
     login_limit: Arc<Mutex<auth::LoginLimit>>,
 }
 
@@ -131,10 +133,11 @@ impl App {
     {
         let db = self.db.clone();
         let owner = self.owner;
+        let token = self.request_token.clone();
         tokio::task::spawn_blocking(move || {
             let conn = db.lock().map_err(|_| ApiError::Internal)?;
             let tx = conn.unchecked_transaction()?;
-            auth::active(&tx,owner)?;
+            auth::check_actor(&tx,owner,token.as_deref())?;
             let result = f(&tx, owner)?;
             tx.commit()?;
             Ok(Json(result))
@@ -378,6 +381,7 @@ fn router(app: App) -> Router {
         .route("/item", get(list_api))
         .route("/item/{id}", get(detail_api))
         .route("/search", get(search_api))
+        .route("/operation", axum::routing::post(web::not_implemented))
         .merge(catalog::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)
@@ -433,7 +437,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let image_root = if config.images.kind=="local" {
         args.config.parent().unwrap_or(FsPath::new(".")).join(config.images.path).canonicalize().ok()
     } else { None };
-    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root, writable:args.write, login_limit:Default::default() };
+    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root, writable:args.write, request_token:None, login_limit:Default::default() };
     axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
@@ -521,7 +525,7 @@ mod tests {
     async fn http_contract_and_readonly() {
         use tower::ServiceExt;
         use axum::{body::{Body,to_bytes},http::Request};
-        let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:None,image_root:None,writable:false,login_limit:Default::default()});
+        let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:None,image_root:None,writable:false,request_token:None,login_limit:Default::default()});
         for (method,path,status) in [
             ("GET","/api/code/search?q=0123456789012",200),
             ("GET","/api/system/session",200),
