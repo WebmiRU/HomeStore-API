@@ -15,7 +15,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
       localStorage.removeItem('home-store-token')
       localStorage.setItem('home-store-user-id', String(session.user.id))
       id.value = session.user.id
-      allowed.value = true
+      allowed.value = !readOnly.value
       if (to.path === '/login') return navigateTo('/', { replace: true })
       return
     }

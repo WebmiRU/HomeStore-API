@@ -11,7 +11,7 @@ pub(crate) fn find_frontend(explicit:Option<PathBuf>)->io::Result<Option<PathBuf
         if !p.join("index.html").is_file(){return Err(io::Error::new(io::ErrorKind::NotFound,"Frontend index.html not found"))}
         return Ok(Some(p.canonicalize()?))
     }
-    let mut paths=vec![PathBuf::from("data/frontend"),PathBuf::from("frontend/.output/public")];
+    let mut paths=vec![PathBuf::from("frontend/.output/public"),PathBuf::from("data/frontend")];
     if let Ok(exe)=std::env::current_exe(){if let Some(p)=exe.parent(){paths.push(p.join("data/frontend"));}}
     for p in paths{if p.join("index.html").is_file(){return Ok(Some(p.canonicalize()?))}}
     Ok(None)

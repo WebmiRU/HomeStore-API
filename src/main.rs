@@ -116,7 +116,10 @@ impl App {
         let owner = self.owner;
         tokio::task::spawn_blocking(move || {
             let conn = db.lock().map_err(|_| ApiError::Internal)?;
-            f(&conn, owner).map(Json)
+            let tx = conn.unchecked_transaction()?;
+            let result = f(&tx, owner)?;
+            tx.commit()?;
+            Ok(Json(result))
         })
         .await
         .map_err(|_| ApiError::Internal)?
@@ -192,7 +195,9 @@ fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
     }
     let (a, b, d) = candidates(code);
     let mut stmt = c.prepare_cached(
-        r#"SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id
+        r#"SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id,
+        CAST((SELECT max(o.created_at) FROM stock_operation_item r JOIN stock_operation o ON o.id=r.operation_id
+          WHERE r.item_id=c.item_id AND o.direction='replenish' AND o.reversed_at IS NULL) AS TEXT)
         FROM code c
         LEFT JOIN item i ON i.id=c.item_id
         LEFT JOIN store s ON s.id=c.store_id
@@ -205,12 +210,12 @@ fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
     let rows = stmt.query_map(params![owner, a, b, d], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?,
             r.get::<_, Option<i64>>(2)?, r.get::<_, Option<i64>>(3)?,
-            r.get::<_, Option<i64>>(4)?))
+            r.get::<_, Option<i64>>(4)?,r.get::<_,Option<String>>(5)?))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut matches = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut blank = None;
-    for (matched, user, item, store, label) in rows {
+    for (matched, user, item, store, label, last_replenished) in rows {
         if let Some(id) = store {
             let mut p=payload(c,owner,"store",id)?;
             p["images"]=json!(media::images(c,owner,"store",id)?);
@@ -221,15 +226,19 @@ fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
                 let mut p=payload(c,owner,"item",id)?;
                 p["images"]=json!(media::images(c,owner,"item",id)?);
                 p["partial"]=json!(properties::partial(c,owner,id,p["quantity"].as_i64().unwrap_or(1))?);
-                matches.push(json!({"code":matched,"user_id":user,"type":"item","payload":p}));
+                matches.push((last_replenished,json!({"code":matched,"user_id":user,"type":"item","payload":p})));
             }
         } else if blank.is_none() {
             blank = Some(label);
         }
     }
     match matches.len() {
-        1 => Ok(json!({"data": matches.remove(0)})),
-        n if n > 1 => Ok(json!({"code":code,"ambiguous":true,"matches":matches})),
+        1 => Ok(json!({"data": matches.remove(0).1})),
+        n if n > 1 => {
+            matches.sort_by(|a,b|b.0.cmp(&a.0));
+            let matches=matches.into_iter().map(|(_,v)|v).collect::<Vec<_>>();
+            Ok(json!({"code":code,"ambiguous":true,"matches":matches}))
+        },
         _ => {
             if let Some(label_id) = blank {
                 let label = if let Some(id) = label_id {
@@ -280,16 +289,30 @@ fn items(c: &Connection, owner: i64, page: u32, limit: u32, filters: (Option<i64
 fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
     let q = query.trim().to_lowercase();
     if q.chars().count() > 1000 { return Err(ApiError::Bad("Query too long")); }
-    if q.is_empty() { return Ok(json!({"data":[]})); }
-    let mut stmt = c.prepare(&format!("{ITEM} ORDER BY i.id DESC"))?;
-    let rows = stmt.query_map([owner], |r| r.get::<_,String>(0))?;
-    let mut out = Vec::new();
-    for row in rows {
-        let item = parse_json(row?)?;
-        if item["title"].as_str().unwrap_or("").to_lowercase().contains(&q) {
-            out.push(json!({"type":"item","rank":1,"sim":0,"payload":item}));
-            if out.len() == 100 { break; }
+    let words=q.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).collect::<Vec<_>>();
+    if words.is_empty() { return Ok(json!({"data":[]})); }
+    let mut hits=Vec::new();
+    for kind in ["item","store"] {
+        let sql=format!("SELECT id,title FROM {kind} WHERE user_id=?1 AND deleted_at IS NULL");
+        let mut stmt=c.prepare(&sql)?;
+        let rows=stmt.query_map([owner],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?;
+        for row in rows {
+            let (id,title)=row?;
+            let title=title.to_lowercase();
+            let count=words.iter().filter(|w|title.contains(**w)).count();
+            if title==q {hits.push((kind,id,1.0,1.0));}
+            else if count>0 {hits.push((kind,id,count as f64/words.len() as f64,0.0));}
         }
+    }
+    hits.sort_by(|a,b|b.2.total_cmp(&a.2).then(b.3.total_cmp(&a.3)).then(a.0.cmp(b.0)).then(a.1.cmp(&b.1)));
+    let mut out=Vec::with_capacity(hits.len());
+    for (kind,id,rank,sim) in hits {
+        let mut p=payload(c,owner,kind,id)?;
+        p["images"]=json!(media::images(c,owner,kind,id)?);
+        p["rights"]=json!(["view"]);p["is_owner"]=json!(true);p["can_edit"]=json!(false);p["can_delete"]=json!(false);
+        let sql=format!("SELECT code FROM code WHERE {kind}_id=?1 ORDER BY sort,id LIMIT 1");
+        p["code"]=json!(c.query_row(&sql,[id],|r|r.get::<_,String>(0)).optional()?);
+        out.push(json!({"type":kind,"rank":rank,"sim":sim,"payload":p}));
     }
     Ok(json!({"data":out}))
 }
@@ -417,6 +440,8 @@ mod tests {
         CREATE TABLE item_property(id INTEGER PRIMARY KEY,item_id INTEGER,property_id INTEGER,value TEXT,dictionary_value_id INTEGER,sort INTEGER DEFAULT 0);
         CREATE TABLE item_partial_property(item_id INTEGER,property_id INTEGER,step REAL,is_full_reason INTEGER,sort INTEGER);
         CREATE TABLE item_partial_remaining(item_id INTEGER,property_id INTEGER,remaining REAL);
+        CREATE TABLE stock_operation(id INTEGER PRIMARY KEY,direction TEXT,created_at TEXT,reversed_at TEXT);
+        CREATE TABLE stock_operation_item(operation_id INTEGER,item_id INTEGER);
         CREATE TABLE option(user_id INTEGER,menu_order TEXT,menu_hidden TEXT,locale TEXT,link_click TEXT,theme TEXT,accent TEXT);
         CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
         INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
@@ -424,6 +449,8 @@ mod tests {
         INSERT INTO item_property(id,item_id,property_id,value) VALUES(1,1,1,'10');
         INSERT INTO item_partial_property VALUES(1,1,1.0,1,0);
         INSERT INTO item_partial_remaining VALUES(1,1,3.0);
+        INSERT INTO stock_operation VALUES(1,'replenish','2026-01-01',NULL);
+        INSERT INTO stock_operation_item VALUES(1,1);
         INSERT INTO item(id,user_id,title,store_id,quantity,deleted_at) VALUES
           (1,1,'Болт М6',1,12,NULL),(2,1,'Гайка',1,5,NULL),
           (3,2,'Private',NULL,2,NULL),(4,1,'Deleted',NULL,1,'2026-01-01');
@@ -449,6 +476,7 @@ mod tests {
     fn ambiguity_uuid_storage_and_blank() {
         let c=fixture();
         assert_eq!(lookup(&c,1,"duplicate").unwrap()["matches"].as_array().unwrap().len(),2);
+        assert_eq!(lookup(&c,1,"duplicate").unwrap()["matches"][0]["payload"]["id"],1);
         assert_eq!(lookup(&c,1,"ABCDEF1234567890ABCDEF1234567890").unwrap()["data"]["payload"]["id"],1);
         assert_eq!(lookup(&c,1,"store000").unwrap()["data"]["type"],"store");
         assert_eq!(lookup(&c,1,"blank000").unwrap()["blank"],true);
@@ -496,5 +524,6 @@ mod tests {
         assert_eq!(item_detail(&c,1,1).unwrap()["data"]["codes"].as_array().unwrap().len(),4);
         assert_eq!(items(&c,1,1,1,(None,None,None)).unwrap()["meta"]["total"],2);
         assert_eq!(search(&c,1,"БОЛТ").unwrap()["data"][0]["payload"]["id"],1);
+        assert_eq!(search(&c,1,"ПОЛКА").unwrap()["data"][0]["type"],"store");
     }
 }
