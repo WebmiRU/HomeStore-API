@@ -388,6 +388,8 @@ fn router(app: App) -> Router {
         .route("/item/{id}", get(detail_api).put(item_write::update).delete(item_write::remove))
         .route("/search", get(search_api))
         .route("/operation", axum::routing::post(operations::apply))
+        .route("/operation/correction", axum::routing::post(operations::correct))
+        .route("/stock-operation/{id}/reverse", axum::routing::post(operations::reverse))
         .merge(catalog::routes())
         .merge(journal::routes())
         .merge(auth::routes())
