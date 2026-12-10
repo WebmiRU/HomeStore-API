@@ -158,7 +158,7 @@ fn apply_body(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
         c.execute("INSERT INTO audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)",params![o,row.id,format!("operation.{direction}"),audit.to_string(),agent])?;
         results.push(row.result(o,writeoff));
     }
-    Ok(json!({"type":body["type"],"comment":comment,"operation":{"id":op,"direction":direction,"comment":comment},"payload":input,"rows":results}))
+    Ok(json!({"type":body["type"],"comment":comment,"operation":crate::journal::detail(c,o,op)?,"payload":input,"rows":results}))
 }
 pub(crate) async fn apply(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>,ApiError>{
     let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|apply_body(c,o,body,&agent)).await?))

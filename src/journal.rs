@@ -1,0 +1,93 @@
+//! Journal endpoints, scoped by row owner, including filters and summaries.
+use super::{App,ApiError,ApiResult,auth::Scoped,catalog,parse_json};
+use axum::{extract::{Path,Query},routing::get,Json,Router};
+use rusqlite::{Connection,OptionalExtension,params,types::Value as Sql};
+use serde::Deserialize;
+use serde_json::{json,Value};
+
+const HEADER:&str=r#"SELECT json_object('id',o.id,'direction',o.direction,'direction_label',CASE o.direction WHEN 'replenish' THEN 'Пополнение' ELSE 'Списание' END,'comment',o.comment,'user_id',o.user_id,'author',CASE WHEN u.id=?1 THEN json_object('id',u.id,'name',u.name) END,'reversed_operation_id',o.reversed_operation_id,'reversed_at',strftime('%Y-%m-%dT%H:%M:%SZ',o.reversed_at),'is_reversal',json(CASE WHEN o.reversed_operation_id IS NULL THEN 'false' ELSE 'true' END),'is_reversed',json(CASE WHEN o.reversed_at IS NULL THEN 'false' ELSE 'true' END),'created_at',strftime('%Y-%m-%dT%H:%M:%SZ',o.created_at)) FROM stock_operation o LEFT JOIN "user" u ON u.id=o.user_id AND u.deleted_at IS NULL WHERE "#;
+const OWN:&str="EXISTS(SELECT 1 FROM stock_operation_item r WHERE r.operation_id=o.id AND r.owner_id=?1)";
+pub(crate) fn detail(c:&Connection,o:i64,id:i64)->ApiResult{
+    let sql=format!("{HEADER}{OWN} AND o.id=?2");
+    let mut v=c.query_row(&sql,params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)?;
+    hydrate(c,o,&mut v)?;Ok(v)
+}
+fn hydrate(c:&Connection,o:i64,v:&mut Value)->Result<(),ApiError>{
+    let id=v["id"].as_i64().ok_or(ApiError::Internal)?;
+    let mut stmt=c.prepare(r#"SELECT json_object('id',r.id,'item_id',r.item_id,'item_title',r.item_title,'source_row_id',r.source_row_id,'quantity',r.quantity,'reversed_quantity',r.reversed_quantity,'remaining',CASE WHEN r.amount IS NULL THEN max(0,r.quantity-r.reversed_quantity) ELSE max(0,r.amount-r.reversed_amount) END,'before',r.before,'after',r.after,'is_returned',json(CASE WHEN r.reversed_quantity>0 OR r.reversed_amount>0 THEN 'true' ELSE 'false' END),'is_partial',json(CASE WHEN r.amount IS NULL THEN 'false' ELSE 'true' END),'property_id',r.property_id,'property_title',r.property_title,'amount',r.amount,'property_before',r.property_before,'property_after',r.property_after,'reversed_amount',r.reversed_amount,'released_code_id',r.released_code_id,'released_code',c.code) FROM stock_operation_item r LEFT JOIN code c ON c.id=r.released_code_id AND c.user_id=?1 WHERE r.owner_id=?1 AND r.operation_id=?2 ORDER BY r.id"#)?;
+    let rows=stmt.query_map(params![o,id],|r|r.get::<_,String>(0))?;
+    v["rows"]=json!(rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?);
+    Ok(())
+}
+#[derive(Default,Deserialize)]
+struct Filters{
+    page:Option<u32>,per_page:Option<u32>,direction:Option<String>,comment:Option<String>,item_id:Option<i64>,
+    period:Option<String>,date_from:Option<String>,date_to:Option<String>,only_reversals:Option<String>,only_reversed:Option<String>,only_active:Option<String>,
+}
+fn truth(v:Option<&str>)->bool{matches!(v,Some("true"|"1"|"yes"|"on"))}
+fn condition(f:&Filters,o:i64)->(String,Vec<Sql>){
+    let mut sql=OWN.to_owned();let mut args=vec![Sql::Integer(o)];
+    let mut push=|prefix:&str,v:Sql,suffix:&str|{args.push(v);sql.push_str(&format!(" AND {prefix}?{}{suffix}",args.len()));};
+    if let Some(d)=f.direction.as_deref().filter(|s|!s.is_empty()){push("o.direction=",Sql::Text(d.into()),"");}
+    if let Some(s)=f.comment.as_deref().map(str::trim).filter(|s|!s.is_empty()){push("o.comment LIKE ",Sql::Text(format!("%{s}%")),"");}
+    if let Some(id)=f.item_id{push("EXISTS(SELECT 1 FROM stock_operation_item x WHERE x.operation_id=o.id AND x.owner_id=?1 AND x.item_id=",Sql::Integer(id),")");}
+    if f.period.as_deref()==Some("custom"){
+        if let Some(d)=f.date_from.as_ref(){push("date(o.created_at)>=date(",Sql::Text(d.clone()),")");}
+        if let Some(d)=f.date_to.as_ref(){push("date(o.created_at)<=date(",Sql::Text(d.clone()),")");}
+    }
+    match f.period.as_deref(){
+        Some("today")=>sql.push_str(" AND date(o.created_at)=date('now')"),
+        Some("week")=>sql.push_str(" AND date(o.created_at)>=date('now','weekday 0','-6 days') AND date(o.created_at)<date('now','weekday 0','+1 day')"),
+        Some("month")=>sql.push_str(" AND date(o.created_at,'start of month')=date('now','start of month')"),
+        _=>{}
+    }
+    if truth(f.only_reversals.as_deref()){sql.push_str(" AND o.reversed_operation_id IS NOT NULL")}
+    if truth(f.only_reversed.as_deref()){sql.push_str(" AND o.reversed_at IS NOT NULL")}
+    if truth(f.only_active.as_deref()){sql.push_str(" AND o.reversed_at IS NULL")}
+    (sql,args)
+}
+fn listing(c:&Connection,o:i64,f:Filters)->ApiResult{
+    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(50).clamp(10,200);
+    let (sql,mut args)=condition(&f,o);
+    let count:i64=c.query_row(&format!("SELECT count(*) FROM stock_operation o WHERE {sql}"),rusqlite::params_from_iter(args.iter()),|r|r.get(0))?;
+    let n=args.len();args.push(Sql::Integer(i64::from(limit)));args.push(Sql::Integer(i64::from(page-1)*i64::from(limit)));
+    let mut stmt=c.prepare(&format!("{HEADER}{sql} ORDER BY o.created_at DESC,o.id DESC LIMIT ?{} OFFSET ?{}",n+1,n+2))?;
+    let rows=stmt.query_map(rusqlite::params_from_iter(args.iter()),|r|r.get::<_,String>(0))?;
+    let mut out=rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
+    for v in &mut out{hydrate(c,o,v)?}
+    Ok(catalog::pagination(out,page,limit,count))
+}
+fn summarize(c:&Connection,o:i64,f:Filters)->ApiResult{
+    let(sql,args)=condition(&f,o);
+    let mut out=json!({});
+    for direction in ["writeoff","replenish"]{
+        let mut bound=args.clone();bound.push(Sql::Text(direction.into()));
+        let q=format!("SELECT count(DISTINCT o.id),COALESCE(sum(r.quantity),0) FROM stock_operation o JOIN stock_operation_item r ON r.operation_id=o.id AND r.owner_id=?1 WHERE {sql} AND o.direction=?{}",bound.len());
+        let (ops,units):(i64,i64)=c.query_row(&q,rusqlite::params_from_iter(bound.iter()),|r|Ok((r.get(0)?,r.get(1)?)))?;
+        out[direction]=json!({"operations":ops,"units":units});
+    }
+    let (reversed,reversals):(i64,i64)=c.query_row(&format!("SELECT count(CASE WHEN o.reversed_at IS NOT NULL THEN 1 END),count(CASE WHEN o.reversed_operation_id IS NOT NULL THEN 1 END) FROM stock_operation o WHERE {sql}"),rusqlite::params_from_iter(args.iter()),|r|Ok((r.get(0)?,r.get(1)?)))?;
+    out["reversed"]=json!(reversed);out["reversals"]=json!(reversals);Ok(out)
+}
+async fn list(Scoped(a):Scoped,Query(f):Query<Filters>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,f)).await}
+async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":detail(c,o,id)?}))).await}
+async fn summary(Scoped(a):Scoped,Query(f):Query<Filters>)->Result<Json<Value>,ApiError>{a.read(move|c,o|summarize(c,o,f)).await}
+async fn item(Scoped(a):Scoped,Path(id):Path<i64>,Query(mut f):Query<Filters>)->Result<Json<Value>,ApiError>{
+    f.item_id=Some(id);a.read(move|c,o|listing(c,o,f)).await
+}
+pub(crate) fn routes()->Router<App>{
+    Router::new().route("/stock-operation",get(list)).route("/stock-operation/summary",get(summary))
+      .route("/stock-operation/{id}",get(get_one)).route("/item/{id}/movements",get(item))
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn history_owner_and_filters(){
+        let c=crate::tests::fixture();
+        assert_eq!(detail(&c,1,1).unwrap()["rows"][0]["quantity"],12);
+        assert!(detail(&c,2,1).is_err());
+        let f=Filters{direction:Some("replenish".into()),..Default::default()};
+        assert_eq!(listing(&c,1,f).unwrap()["meta"]["total"],1);
+        assert_eq!(summarize(&c,1,Filters::default()).unwrap()["replenish"]["units"],12);
+    }
+}

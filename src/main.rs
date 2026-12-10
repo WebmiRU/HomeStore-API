@@ -7,6 +7,7 @@ mod writes;
 mod item_write;
 mod operations;
 mod entities;
+mod journal;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -388,6 +389,7 @@ fn router(app: App) -> Router {
         .route("/search", get(search_api))
         .route("/operation", axum::routing::post(operations::apply))
         .merge(catalog::routes())
+        .merge(journal::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)
         .method_not_allowed_fallback(web::not_implemented);
@@ -476,8 +478,8 @@ mod tests {
         CREATE TABLE item_property(id INTEGER PRIMARY KEY,item_id INTEGER,property_id INTEGER,value TEXT,dictionary_value_id INTEGER,sort INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
         CREATE TABLE item_partial_property(item_id INTEGER,property_id INTEGER,step REAL,is_full_reason INTEGER,sort INTEGER);
         CREATE TABLE item_partial_remaining(item_id INTEGER,property_id INTEGER,remaining REAL,created_at TEXT,updated_at TEXT,UNIQUE(item_id,property_id));
-        CREATE TABLE stock_operation(id INTEGER PRIMARY KEY,user_id INTEGER,direction TEXT,comment TEXT,created_at TEXT,updated_at TEXT,reversed_at TEXT);
-        CREATE TABLE stock_operation_item(id INTEGER PRIMARY KEY,operation_id INTEGER,item_id INTEGER,owner_id INTEGER,item_title TEXT,quantity INTEGER,before INTEGER,after INTEGER,released_code_id INTEGER,property_id INTEGER,property_title TEXT,amount REAL,property_before REAL,property_after REAL,created_at TEXT,updated_at TEXT);
+        CREATE TABLE stock_operation(id INTEGER PRIMARY KEY,user_id INTEGER,direction TEXT,comment TEXT,created_at TEXT,updated_at TEXT,reversed_at TEXT,reversed_operation_id INTEGER);
+        CREATE TABLE stock_operation_item(id INTEGER PRIMARY KEY,operation_id INTEGER,item_id INTEGER,owner_id INTEGER,item_title TEXT,quantity INTEGER,before INTEGER,after INTEGER,released_code_id INTEGER,property_id INTEGER,property_title TEXT,amount REAL,property_before REAL,property_after REAL,created_at TEXT,updated_at TEXT,source_row_id INTEGER,reversed_quantity INTEGER NOT NULL DEFAULT 0,reversed_amount REAL NOT NULL DEFAULT 0);
         CREATE TABLE option(user_id INTEGER,menu_order TEXT,menu_hidden TEXT,locale TEXT,link_click TEXT,theme TEXT,accent TEXT);
         CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
         INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
@@ -486,7 +488,7 @@ mod tests {
         INSERT INTO item_partial_property VALUES(1,1,1.0,1,0);
         INSERT INTO item_partial_remaining(item_id,property_id,remaining) VALUES(1,1,3.0);
         INSERT INTO stock_operation(id,direction,created_at) VALUES(1,'replenish','2026-01-01');
-        INSERT INTO stock_operation_item(operation_id,item_id) VALUES(1,1);
+        INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after) VALUES(1,1,1,'Болт М6',12,0,12);
         INSERT INTO item(id,user_id,title,store_id,quantity,deleted_at) VALUES
           (1,1,'Болт М6',1,12,NULL),(2,1,'Гайка',1,5,NULL),
           (3,2,'Private',NULL,2,NULL),(4,1,'Deleted',NULL,1,'2026-01-01');
