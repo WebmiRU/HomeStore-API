@@ -9,6 +9,7 @@ mod operations;
 mod entities;
 mod journal;
 mod norms;
+mod contents;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -397,6 +398,7 @@ fn router(app: App) -> Router {
         .route("/stock-operation/{id}/reverse", axum::routing::post(operations::reverse))
         .merge(catalog::routes())
         .merge(journal::routes())
+        .merge(contents::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)
         .method_not_allowed_fallback(web::not_implemented);
