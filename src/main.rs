@@ -102,6 +102,7 @@ enum ApiError {
     RateLimited,
     Missing,
     NotImplemented,
+    ReadOnly,
     Internal,
 }
 
@@ -120,6 +121,7 @@ impl IntoResponse for ApiError {
             Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "Too Many Attempts."),
             Self::Bad(s) => (StatusCode::BAD_REQUEST, s),
             Self::Missing => (StatusCode::NOT_FOUND, "Not found"),
+            Self::ReadOnly => (StatusCode::FORBIDDEN, "База открыта только для чтения. Запустите HomeStore с --write на тестовой копии базы."),
             Self::NotImplemented => (StatusCode::NOT_IMPLEMENTED, "Rust endpoint not yet migrated"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "Server Error"),
         };
@@ -350,7 +352,8 @@ fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
 }
 
 async fn code_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| lookup(c, owner, &q.q)).await
+    let writable=app.writable;
+    app.read(move |c, owner| {let mut r=lookup(c,owner,&q.q)?;if writable {if r["data"]["payload"].is_object(){r["data"]["payload"]["rights"]=json!(["view","edit","delete"]);r["data"]["payload"]["can_edit"]=json!(true);r["data"]["payload"]["can_delete"]=json!(true);}if let Some(rows)=r["matches"].as_array_mut(){for v in rows{v["payload"]["rights"]=json!(["view","edit","delete"]);v["payload"]["can_edit"]=json!(true);v["payload"]["can_delete"]=json!(true);}}}Ok(r)}).await
 }
 async fn detail_api(auth::Scoped(app): auth::Scoped, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
     let writable=app.writable;
@@ -361,7 +364,8 @@ async fn list_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Page>) -> Res
     app.read(move |c, owner| {let mut r=items(c, owner, q.page.unwrap_or(1).max(1), q.per_page.unwrap_or(10).clamp(1,100), (q.category_id,q.vendor_id,q.store_id))?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{item_write::capability(c,owner,v,writable)?;}}Ok(r)}).await
 }
 async fn search_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| search(c, owner, &q.q)).await
+    let writable=app.writable;
+    app.read(move |c, owner| {let mut r=search(c,owner,&q.q)?; if writable {if let Some(rows)=r["data"].as_array_mut(){for v in rows {v["payload"]["rights"]=json!(["view","edit","delete"]);v["payload"]["can_edit"]=json!(true);v["payload"]["can_delete"]=json!(true);}}}Ok(r)}).await
 }
 async fn health() -> Json<Value> {
     Json(json!({"status":"ok","version":"0.1.0","backend":"rust","read_only":true}))
@@ -599,6 +603,45 @@ mod tests {
             .header("sec-fetch-mode","navigate").header("sec-fetch-dest","document")
             .header("origin","https://example.com").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(r.status(),StatusCode::FORBIDDEN);
+    }
+    #[tokio::test]
+    async fn http_item_lifecycle_and_readonly_guard() {
+        use tower::ServiceExt;
+        use axum::{body::{Body,to_bytes},http::Request};
+        let db=Arc::new(Mutex::new(fixture()));
+        let mut state=App{db:db.clone(),owner:1,port:8082,frontend:None,image_root:None,writable:false,request_token:None,login_limit:Default::default()};
+        async fn request(app:&Router,method:&str,path:&str,body:Value)->(u16,Value){
+            let response=app.clone().oneshot(Request::builder().method(method).uri(path)
+                .header("host","127.0.0.1:8082").header("content-type","application/json")
+                .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+            let status=response.status().as_u16();
+            let bytes=to_bytes(response.into_body(),1024*1024).await.unwrap();
+            (status,serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        }
+        let input=json!({"title":"Тестовый товар","quantity":3,"codes":["http-test-001"],"properties":[],"partial_properties":[],"images":[]});
+        let (status,v)=request(&router(state.clone()),"POST","/api/item",input.clone()).await;
+        assert_eq!(status,403);assert!(v["message"].as_str().unwrap().contains("--write"));
+        state.writable=true;
+        let app=router(state.clone());
+        let(status,v)=request(&app,"POST","/api/item",input).await;
+        assert_eq!(status,201,"{v}");
+        let id=v["data"]["payload"]["id"].as_i64().unwrap();
+        let path=format!("/api/item/{id}");
+        let(status,v)=request(&app,"GET",&path,Value::Null).await;
+        assert_eq!(status,200);assert_eq!(v["data"]["can_edit"],true);assert_eq!(v["data"]["can_delete"],true);
+        let(status,v)=request(&app,"PUT",&path,json!({"title":"Изменённый товар","quantity":5})).await;
+        assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["quantity"],5);
+        let(status,v)=request(&app,"GET","/api/code/search?q=http-test-001",Value::Null).await;
+        assert_eq!(status,200);assert_eq!(v["data"]["payload"]["title"],"Изменённый товар");
+        state.owner=2;
+        let(status,_)=request(&router(state),"DELETE",&path,Value::Null).await;
+        assert_eq!(status,404);
+        let(status,_)=request(&app,"DELETE",&path,Value::Null).await;
+        assert_eq!(status,204);
+        let(status,_)=request(&app,"GET",&path,Value::Null).await;
+        assert_eq!(status,404);
+        let(status,_)=request(&app,"GET","/api/code/search?q=http-test-001",Value::Null).await;
+        assert_eq!(status,404);
     }
     #[test]
     fn detail_list_and_cyrillic_search() {

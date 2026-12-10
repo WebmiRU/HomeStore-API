@@ -5,15 +5,10 @@ use rusqlite::{params,Connection,OptionalExtension};
 use serde_json::{json,Value};
 use std::collections::{HashSet,BTreeMap};
 fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
-fn simple(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
-    let p=payload(c,o,"item",id)?;
-    if p["partial_writeoff"]==true||p["release_code_on_writeoff"]==true{return Ok(false)}
-    let advanced:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM item_partial_property WHERE item_id=?1) OR EXISTS(SELECT 1 FROM item_partial_remaining WHERE item_id=?1)",[id],|r|r.get(0))?;
-    Ok(!advanced)
-}
 pub(crate) fn capability(c:&Connection,o:i64,r:&mut Value,writable:bool)->Result<(),ApiError>{
     if writable {
-        let deletable=simple(c,o,r["payload"]["id"].as_i64().ok_or(ApiError::Internal)?)?;
+        let _=payload(c,o,"item",r["payload"]["id"].as_i64().ok_or(ApiError::Internal)?)?;
+        let deletable=true;
         r["rights"]=if deletable{json!(["view","edit","delete"])}else{json!(["view","edit"])};r["can_edit"]=json!(true);r["can_delete"]=json!(deletable);
     }
     Ok(())
@@ -150,7 +145,6 @@ fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     Ok(r)
 }
 fn delete(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
-    if !simple(c,o,id)?{return Err(ApiError::NotImplemented)}
     let before=payload(c,o,"item",id)?;
     if c.execute("UPDATE item SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o])?!=1{return Err(ApiError::Missing)}
     writes::audit(c,"item",o,id,"deleted",json!({"snapshot":before}),agent)?;

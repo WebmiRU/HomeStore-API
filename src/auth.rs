@@ -82,7 +82,7 @@ fn issue(c:&mut Connection,creds:Credentials,agent:&str)->Result<Value,ApiError>
 }
 async fn login(State(a):State<App>,headers:HeaderMap,Json(creds):Json<Credentials>)->Result<Response,ApiError>{
     if a.owner>0{return Err(ApiError::Forbidden)}
-    if !a.writable{return Err(ApiError::NotImplemented)}
+    if !a.writable{return Err(ApiError::ReadOnly)}
     if !a.login_limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
     if creds.email.trim().is_empty()||creds.email.len()>255||!creds.email.contains('@'){return Err(ApiError::Validation("email".into(),"Укажите корректный e-mail".into()))}
     if creds.password.is_empty(){return Err(ApiError::Validation("password".into(),"Укажите пароль".into()))}
@@ -94,7 +94,7 @@ async fn login(State(a):State<App>,headers:HeaderMap,Json(creds):Json<Credential
     Ok(([(header::SET_COOKIE,cookie)],Json(result)).into_response())
 }
 async fn logout(Scoped(a):Scoped,headers:HeaderMap)->Result<Response,ApiError>{
-    if !a.writable{return Err(ApiError::NotImplemented)}
+    if !a.writable{return Err(ApiError::ReadOnly)}
     let t=token(&headers,false).ok_or(ApiError::Unauthorized)?;
     let agent=agent(&headers);
     let db=a.db.clone();let id=a.owner;

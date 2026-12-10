@@ -111,7 +111,7 @@ pub(crate) fn audit(c:&Connection,t:&str,o:i64,id:i64,action:&str,mut data:Value
     Ok(())
 }
 pub(crate) async fn run<F>(a:App,f:F)->ApiResult where F:FnOnce(&Connection,i64)->ApiResult+Send+'static{
-    if !a.writable{return Err(ApiError::NotImplemented)}
+    if !a.writable{return Err(ApiError::ReadOnly)}
     let o=a.owner;let db=a.db.clone();let token=a.request_token.clone();
     tokio::task::spawn_blocking(move||{
         let mut c=db.lock().map_err(|_|ApiError::Internal)?;
