@@ -1,3 +1,6 @@
+mod catalog;
+mod web;
+
 use axum::{
     extract::{Path, Query, Request, State},
     http::{header, StatusCode},
@@ -28,6 +31,8 @@ struct Args {
     owner: Option<i64>,
     #[arg(long, default_value_t = 8082)]
     port: u16,
+    #[arg(long)]
+    frontend: Option<PathBuf>,
 }
 
 #[derive(Default, Deserialize)]
@@ -59,6 +64,7 @@ struct App {
     db: Arc<Mutex<Connection>>,
     owner: i64,
     port: u16,
+    frontend: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -228,27 +234,30 @@ fn item_detail(c: &Connection, owner: i64, id: i64) -> ApiResult {
     let mut stmt = c.prepare_cached("SELECT code FROM code WHERE item_id=?1 ORDER BY sort,id")?;
     let codes = stmt.query_map([id], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(json!({"data":{"type":"item","payload":item,"code":codes.first(),
-        "codes":codes,"is_owner":true,"rights":["view"],"can_edit":false,"can_delete":false}}))
+    let mut resource = catalog::item_resource(c, owner, item)?;
+    resource["code"] = json!(codes.first());
+    resource["codes"] = json!(codes);
+    Ok(json!({"data":resource}))
 }
 
 #[derive(Deserialize)]
 struct Search { q: String }
 
 #[derive(Deserialize)]
-struct Page { page: Option<u32>, per_page: Option<u32> }
+struct Page { page: Option<u32>, per_page: Option<u32>, category_id: Option<i64>, vendor_id: Option<i64>, store_id: Option<i64> }
 
-fn items(c: &Connection, owner: i64, page: u32, limit: u32) -> ApiResult {
-    let total: i64 = c.query_row("SELECT count(*) FROM item WHERE user_id=?1 AND deleted_at IS NULL", [owner], |r| r.get(0))?;
-    let mut stmt = c.prepare(&format!("{ITEM} ORDER BY i.id DESC LIMIT ?2 OFFSET ?3"))?;
+fn items(c: &Connection, owner: i64, page: u32, limit: u32, filters: (Option<i64>,Option<i64>,Option<i64>)) -> ApiResult {
+    let (category,vendor,store) = filters;
+    let where_clause = " AND (?2 IS NULL OR i.category_id IN (WITH RECURSIVE tree(id) AS (SELECT id FROM category WHERE id=?2 AND user_id=?1 AND deleted_at IS NULL UNION SELECT c.id FROM category c JOIN tree t ON c.parent_id=t.id WHERE c.user_id=?1 AND c.deleted_at IS NULL) SELECT id FROM tree)) AND (?3 IS NULL OR i.vendor_id=?3) AND (?4 IS NULL OR i.store_id=?4)";
+    let total: i64 = c.query_row(&format!("SELECT count(*) FROM item i WHERE i.user_id=?1 AND i.deleted_at IS NULL{where_clause}"), params![owner,category,vendor,store], |r| r.get(0))?;
+    let mut stmt = c.prepare(&format!("{ITEM}{where_clause} ORDER BY i.id DESC LIMIT ?5 OFFSET ?6"))?;
     let offset = i64::from(page - 1) * i64::from(limit);
-    let rows = stmt.query_map(params![owner,limit,offset], |r| r.get::<_,String>(0))?;
+    let rows = stmt.query_map(params![owner,category,vendor,store,limit,offset], |r| r.get::<_,String>(0))?;
     let mut out = Vec::new();
     for row in rows {
-        out.push(json!({"type":"item","payload":parse_json(row?)?,"is_owner":true,"can_edit":false,"can_delete":false}));
+        out.push(catalog::item_resource(c, owner, parse_json(row?)?)?);
     }
-    Ok(json!({"data":out,"meta":{"current_page":page,"per_page":limit,"total":total,
-        "last_page":((total+i64::from(limit)-1)/i64::from(limit)).max(1)}}))
+    Ok(catalog::pagination(out, page, limit, total))
 }
 
 fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
@@ -275,13 +284,10 @@ async fn detail_api(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<
     app.read(move |c, owner| item_detail(c, owner, id)).await
 }
 async fn list_api(State(app): State<App>, Query(q): Query<Page>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| items(c, owner, q.page.unwrap_or(1).max(1), q.per_page.unwrap_or(10).clamp(1,100))).await
+    app.read(move |c, owner| items(c, owner, q.page.unwrap_or(1).max(1), q.per_page.unwrap_or(10).clamp(1,100), (q.category_id,q.vendor_id,q.store_id))).await
 }
 async fn search_api(State(app): State<App>, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| search(c, owner, &q.q)).await
-}
-async fn store_api(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| Ok(json!({"data":payload(c,owner,"store",id)?}))).await
 }
 async fn health() -> Json<Value> {
     Json(json!({"status":"ok","version":"0.1.0","backend":"rust","read_only":true}))
@@ -292,6 +298,9 @@ async fn local_only(State(app): State<App>, req: Request, next: Next) -> Respons
     let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
     if host != format!("127.0.0.1:{}", app.port) && host != format!("localhost:{}", app.port) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(site) = req.headers().get("sec-fetch-site") {
+        if site != "same-origin" && site != "none" { return StatusCode::FORBIDDEN.into_response(); }
     }
     if req.headers().contains_key(header::ORIGIN) {
         let origin = req.headers()[header::ORIGIN].to_str().unwrap_or("");
@@ -309,12 +318,17 @@ fn router(app: App) -> Router {
         .route("/code/search", get(code_api))
         .route("/item", get(list_api))
         .route("/item/{id}", get(detail_api))
-        .route("/store/{id}", get(store_api))
-        .route("/search", get(search_api));
-    Router::new()
-        .route("/", get(|| async { Html(include_str!("scanner.html")) }))
-        .merge(api.clone())
-        .nest("/api", api)
+        .route("/search", get(search_api))
+        .merge(catalog::routes())
+        .fallback(web::not_implemented)
+        .method_not_allowed_fallback(web::not_implemented);
+    let mut root = Router::new().route("/scanner", get(|| async { Html(include_str!("scanner.html")) }));
+    if app.frontend.is_some() {
+        root = root.route("/health", get(health)).fallback(web::frontend);
+    } else {
+        root = root.route("/", get(|| async { Html(include_str!("scanner.html")) })).merge(api.clone());
+    }
+    root.nest("/api", api)
         .layer(middleware::from_fn_with_state(app.clone(), local_only))
         .with_state(app)
 }
@@ -347,7 +361,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.port == 0 { return Err(bad_input("Port must be nonzero").into()); }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await?;
     println!("HomeStore Rust: http://127.0.0.1:{} (SQLite read-only, owner {})", args.port, owner);
-    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port };
+    let frontend = web::find_frontend(args.frontend)?;
+    if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
+    else { println!("Nuxt not built; using built-in scanner"); }
+    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend };
     axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
@@ -360,8 +377,11 @@ mod tests {
         c.execute_batch(r#"
         CREATE TABLE item(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,title_print TEXT,store_id INTEGER,category_id INTEGER,vendor_id INTEGER,quantity INTEGER,release_code_on_writeoff INTEGER DEFAULT 0,partial_writeoff INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT,deleted_at TEXT);
         CREATE TABLE store(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,title_print TEXT,parent_id INTEGER,warehouse_id INTEGER,warehouse_root_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
-        CREATE TABLE category(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
-        CREATE TABLE vendor(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
+        CREATE TABLE category(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,parent_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE vendor(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,description TEXT,logo_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE warehouse(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        INSERT INTO "user"(id,name,email) VALUES(1,'Test','test@example.test');
         CREATE TABLE code(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,item_id INTEGER,store_id INTEGER,label_list_id INTEGER,sort INTEGER DEFAULT 0);
         CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
         INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
@@ -406,7 +426,7 @@ mod tests {
     fn detail_list_and_cyrillic_search() {
         let c=fixture();
         assert_eq!(item_detail(&c,1,1).unwrap()["data"]["codes"].as_array().unwrap().len(),4);
-        assert_eq!(items(&c,1,1,1).unwrap()["meta"]["total"],2);
+        assert_eq!(items(&c,1,1,1,(None,None,None)).unwrap()["meta"]["total"],2);
         assert_eq!(search(&c,1,"БОЛТ").unwrap()["data"][0]["payload"]["id"],1);
     }
 }

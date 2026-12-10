@@ -1,0 +1,39 @@
+use super::App;
+use axum::{extract::{Request,State},http::{header,Method,StatusCode},response::{IntoResponse,Response},Json};
+use serde_json::json;
+use std::{io,path::{Component,Path,PathBuf}};
+
+pub(crate) async fn not_implemented()->Response{
+    (StatusCode::NOT_IMPLEMENTED,Json(json!({"message":"Rust endpoint not yet migrated (read-only prototype)"}))).into_response()
+}
+pub(crate) fn find_frontend(explicit:Option<PathBuf>)->io::Result<Option<PathBuf>>{
+    if let Some(p)=explicit{
+        if !p.join("index.html").is_file(){return Err(io::Error::new(io::ErrorKind::NotFound,"Frontend index.html not found"))}
+        return Ok(Some(p.canonicalize()?))
+    }
+    let mut paths=vec![PathBuf::from("data/frontend"),PathBuf::from("frontend/.output/public")];
+    if let Ok(exe)=std::env::current_exe(){if let Some(p)=exe.parent(){paths.push(p.join("data/frontend"));}}
+    for p in paths{if p.join("index.html").is_file(){return Ok(Some(p.canonicalize()?))}}
+    Ok(None)
+}
+pub(crate) async fn frontend(State(a):State<App>,req:Request)->Response{
+    if req.method()!=Method::GET && req.method()!=Method::HEAD{return StatusCode::METHOD_NOT_ALLOWED.into_response()}
+    let Some(root)=a.frontend else{return StatusCode::NOT_FOUND.into_response()};
+    let raw=req.uri().path().trim_start_matches('/');
+    if raw.starts_with("api/")||raw=="api"||raw.starts_with("image/")||raw.starts_with("files/"){return not_implemented().await}
+    let rel=Path::new(raw);
+    if rel.components().any(|c|!matches!(c,Component::Normal(_)))||raw.contains('\\')||raw.contains('%'){return StatusCode::NOT_FOUND.into_response()}
+    let candidate=root.join(if raw.is_empty(){"index.html"}else{raw});
+    let path=match tokio::fs::canonicalize(candidate).await{
+        Ok(p) if p.starts_with(&root)&&p.is_file()=>p,
+        _ if rel.extension().is_none()&&!raw.starts_with("_nuxt/")=>root.join("index.html"),
+        _=>return StatusCode::NOT_FOUND.into_response(),
+    };
+    let Ok(path)=tokio::fs::canonicalize(path).await else{return StatusCode::NOT_FOUND.into_response()};
+    if !path.starts_with(&root){return StatusCode::NOT_FOUND.into_response()}
+    let mime=mime_guess::from_path(&path).first_or_octet_stream().to_string();
+    match tokio::fs::read(path).await{
+        Ok(bytes)=>([(header::CONTENT_TYPE,mime),(header::X_CONTENT_TYPE_OPTIONS,"nosniff".into())],if req.method()==Method::HEAD{Vec::new()}else{bytes}).into_response(),
+        Err(_)=>StatusCode::NOT_FOUND.into_response(),
+    }
+}
