@@ -1,5 +1,7 @@
 mod catalog;
 mod web;
+mod media;
+mod properties;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -41,6 +43,7 @@ struct Config {
     single_user_mode: bool,
     admin_user_id: i64,
     database: Database,
+    images: ImageConfig,
 }
 
 #[derive(Deserialize)]
@@ -59,18 +62,27 @@ impl Default for Database {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(default)]
+struct ImageConfig { #[serde(rename="type")] kind: String, path: PathBuf }
+impl Default for ImageConfig {
+    fn default() -> Self { Self { kind:"local".into(),path:"data/files".into() } }
+}
+
 #[derive(Clone)]
 struct App {
     db: Arc<Mutex<Connection>>,
     owner: i64,
     port: u16,
     frontend: Option<PathBuf>,
+    image_root: Option<PathBuf>,
 }
 
 #[derive(Debug)]
 enum ApiError {
     Bad(&'static str),
     Missing,
+    NotImplemented,
     Internal,
 }
 
@@ -79,6 +91,7 @@ impl IntoResponse for ApiError {
         let (status, error) = match self {
             Self::Bad(s) => (StatusCode::BAD_REQUEST, s),
             Self::Missing => (StatusCode::NOT_FOUND, "Not found"),
+            Self::NotImplemented => (StatusCode::NOT_IMPLEMENTED, "Rust endpoint not yet migrated"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "Server Error"),
         };
         (status, Json(json!({"error": error}))).into_response()
@@ -199,13 +212,16 @@ fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
     let mut blank = None;
     for (matched, user, item, store, label) in rows {
         if let Some(id) = store {
-            return Ok(json!({"data":{"code":matched,"user_id":user,"type":"store",
-                "payload":payload(c,owner,"store",id)?}}));
+            let mut p=payload(c,owner,"store",id)?;
+            p["images"]=json!(media::images(c,owner,"store",id)?);
+            return Ok(json!({"data":{"code":matched,"user_id":user,"type":"store","payload":p}}));
         }
         if let Some(id) = item {
             if seen.insert(id) {
-                matches.push(json!({"code":matched,"user_id":user,"type":"item",
-                    "payload":payload(c,owner,"item",id)?}));
+                let mut p=payload(c,owner,"item",id)?;
+                p["images"]=json!(media::images(c,owner,"item",id)?);
+                p["partial"]=json!(properties::partial(c,owner,id,p["quantity"].as_i64().unwrap_or(1))?);
+                matches.push(json!({"code":matched,"user_id":user,"type":"item","payload":p}));
             }
         } else if blank.is_none() {
             blank = Some(label);
@@ -235,6 +251,7 @@ fn item_detail(c: &Connection, owner: i64, id: i64) -> ApiResult {
     let codes = stmt.query_map([id], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut resource = catalog::item_resource(c, owner, item)?;
+    resource["properties"] = json!(properties::item_properties(c, owner, id)?);
     resource["code"] = json!(codes.first());
     resource["codes"] = json!(codes);
     Ok(json!({"data":resource}))
@@ -322,7 +339,8 @@ fn router(app: App) -> Router {
         .merge(catalog::routes())
         .fallback(web::not_implemented)
         .method_not_allowed_fallback(web::not_implemented);
-    let mut root = Router::new().route("/scanner", get(|| async { Html(include_str!("scanner.html")) }));
+    let mut root = Router::new().route("/scanner", get(|| async { Html(include_str!("scanner.html")) }))
+        .route("/files/images/src/{filename}",get(media::original));
     if app.frontend.is_some() {
         root = root.route("/health", get(health)).fallback(web::frontend);
     } else {
@@ -364,7 +382,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
     else { println!("Nuxt not built; using built-in scanner"); }
-    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend };
+    let image_root = if config.images.kind=="local" {
+        args.config.parent().unwrap_or(FsPath::new(".")).join(config.images.path).canonicalize().ok()
+    } else { None };
+    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root };
     axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
@@ -383,8 +404,26 @@ mod tests {
         CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
         INSERT INTO "user"(id,name,email) VALUES(1,'Test','test@example.test');
         CREATE TABLE code(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,item_id INTEGER,store_id INTEGER,label_list_id INTEGER,sort INTEGER DEFAULT 0);
+        CREATE TABLE image(id INTEGER PRIMARY KEY,path TEXT,sha256 TEXT,mime TEXT,width INTEGER,height INTEGER,original_name TEXT,size INTEGER,created_at TEXT);
+        CREATE TABLE image_m2m_item(id INTEGER PRIMARY KEY,image_id INTEGER,item_id INTEGER,alt TEXT,weight INTEGER);
+        CREATE TABLE image_m2m_store(id INTEGER PRIMARY KEY,image_id INTEGER,store_id INTEGER,alt TEXT,weight INTEGER);
+        CREATE TABLE image_m2m_category(id INTEGER PRIMARY KEY,image_id INTEGER,category_id INTEGER,alt TEXT,weight INTEGER);
+        CREATE TABLE image_m2m_warehouse(id INTEGER PRIMARY KEY,image_id INTEGER,warehouse_id INTEGER,alt TEXT,weight INTEGER);
+        CREATE TABLE unit(id INTEGER PRIMARY KEY,user_id INTEGER,title_short TEXT,title_full TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE property_group(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE dictionary(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE dictionary_value(id INTEGER PRIMARY KEY,dictionary_id INTEGER,title TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE property(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,type TEXT,group_id INTEGER,unit_id INTEGER,dictionary_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+        CREATE TABLE item_property(id INTEGER PRIMARY KEY,item_id INTEGER,property_id INTEGER,value TEXT,dictionary_value_id INTEGER,sort INTEGER DEFAULT 0);
+        CREATE TABLE item_partial_property(item_id INTEGER,property_id INTEGER,step REAL,is_full_reason INTEGER,sort INTEGER);
+        CREATE TABLE item_partial_remaining(item_id INTEGER,property_id INTEGER,remaining REAL);
+        CREATE TABLE option(user_id INTEGER,menu_order TEXT,menu_hidden TEXT,locale TEXT,link_click TEXT,theme TEXT,accent TEXT);
         CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
         INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
+        INSERT INTO property(id,user_id,title,type) VALUES(1,1,'Объём','float');
+        INSERT INTO item_property(id,item_id,property_id,value) VALUES(1,1,1,'10');
+        INSERT INTO item_partial_property VALUES(1,1,1.0,1,0);
+        INSERT INTO item_partial_remaining VALUES(1,1,3.0);
         INSERT INTO item(id,user_id,title,store_id,quantity,deleted_at) VALUES
           (1,1,'Болт М6',1,12,NULL),(2,1,'Гайка',1,5,NULL),
           (3,2,'Private',NULL,2,NULL),(4,1,'Deleted',NULL,1,'2026-01-01');
@@ -404,6 +443,7 @@ mod tests {
         assert_eq!(result["data"]["payload"]["id"],1);
         assert_eq!(result["data"]["payload"]["quantity"],12);
         assert_eq!(result["data"]["payload"]["store_title"],"Полка");
+        assert_eq!(result["data"]["payload"]["partial"][0]["total"],113.0);
     }
     #[test]
     fn ambiguity_uuid_storage_and_blank() {
@@ -421,6 +461,34 @@ mod tests {
         }
         assert!(matches!(lookup(&c,1,"123"),Err(ApiError::Bad(_))));
         assert!(matches!(item_detail(&c,1,3),Err(ApiError::Missing)));
+    }
+    #[tokio::test]
+    async fn http_contract_and_readonly() {
+        use tower::ServiceExt;
+        use axum::{body::{Body,to_bytes},http::Request};
+        let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:None,image_root:None});
+        for (method,path,status) in [
+            ("GET","/api/code/search?q=0123456789012",200),
+            ("GET","/api/system/session",200),
+            ("GET","/api/store/all",200),
+            ("GET","/api/item/1",200),
+            ("GET","/api/category/all",200),
+            ("GET","/api/property/all",200),
+            ("GET","/api/unknown",501),
+            ("POST","/api/operation",501),
+            ("PUT","/api/item/1",501),
+            ("GET","/scanner",200),
+        ] {
+            let r=app.clone().oneshot(Request::builder().method(method).uri(path).header("host","127.0.0.1:8082").body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(r.status().as_u16(),status,"{method} {path}");
+            if path=="/api/code/search?q=0123456789012"{
+                let b=to_bytes(r.into_body(),1024*1024).await.unwrap();
+                let v:Value=serde_json::from_slice(&b).unwrap();
+                assert_eq!(v["data"]["payload"]["id"],1);
+            }
+        }
+        let r=app.oneshot(Request::builder().uri("/api/item/1").header("host","evil.example").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(r.status(),StatusCode::FORBIDDEN);
     }
     #[test]
     fn detail_list_and_cyrillic_search() {

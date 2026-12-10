@@ -25,6 +25,7 @@
       <button
         type="button"
         class="mode-btn mode-btn--replenish"
+        :disabled="readOnly"
         :class="{ 'mode-btn--active': hydrated && activeMode === 'replenish' }"
         @click="setMode('replenish')"
       >
@@ -46,6 +47,7 @@
       <button
         type="button"
         class="mode-btn mode-btn--writeoff"
+        :disabled="readOnly"
         :class="{ 'mode-btn--active': hydrated && activeMode === 'writeoff' }"
         @click="setMode('writeoff')"
       >
@@ -464,6 +466,7 @@ const route = useRoute()
 const router = useRouter()
 
 const { mode: savedMode, persist } = useOperationMode()
+const readOnly = useState<boolean>('backend-read-only', () => false)
 const { chainForStore } = useLocationChain()
 
 // Акцент активной кнопки включаем только на клиенте после гидрации:
@@ -626,6 +629,7 @@ const foundLink = computed(() => {
 })
 
 function setMode(mode: Mode) {
+  if (readOnly.value && mode !== 'search') return
   const prev = activeMode.value
   if (prev === mode) return
 

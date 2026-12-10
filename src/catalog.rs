@@ -1,5 +1,5 @@
 //! Read-only API for the original Nuxt client. Every query is owner-scoped.
-use super::{App, ApiError, ApiResult, parse_json, payload};
+use super::{App, ApiError, ApiResult, parse_json, media, properties};
 use axum::{extract::{Path, Query, State}, routing::get, Json, Router};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -77,7 +77,7 @@ fn stores(c:&Connection,o:i64)->Result<Vec<Value>,ApiError>{
         v["warehouse"]=root.and_then(|id|wh.get(&id).cloned()).unwrap_or(Value::Null);
         v["parents"]=json!(parents);
         v["code"]=json!(c.query_row("SELECT code FROM code WHERE store_id=?1 ORDER BY sort,id LIMIT 1",[v["id"].as_i64()],|r|r.get::<_,String>(0)).optional()?);
-        v["images"]=json!([]);readonly(&mut v);out.push(v);
+        v["images"]=json!(media::images(c,o,"store",v["id"].as_i64().ok_or(ApiError::Internal)?)?);readonly(&mut v);out.push(v);
     }
     Ok(out)
 }
@@ -85,12 +85,18 @@ fn stores(c:&Connection,o:i64)->Result<Vec<Value>,ApiError>{
 pub(crate) fn item_resource(c:&Connection,o:i64,item:Value)->ApiResult{
     let id=item["id"].as_i64().ok_or(ApiError::Internal)?;
     let code=c.query_row("SELECT code FROM code WHERE item_id=?1 ORDER BY sort,id LIMIT 1",[id],|r|r.get::<_,String>(0)).optional()?;
-    let raw=many(c,STORES,o)?;
-    let map:HashMap<i64,Value>=raw.into_iter().filter_map(|v|Some((v["id"].as_i64()?,v))).collect();
-    let chain=store_chain(&map,item["store_id"].as_i64());
+    let chain = if let Some(start)=item["store_id"].as_i64() {
+        let mut stmt=c.prepare("WITH RECURSIVE tree(id) AS (SELECT id FROM store WHERE id=?2 AND user_id=?1 UNION SELECT s.parent_id FROM store s JOIN tree t ON t.id=s.id WHERE s.user_id=?1 AND s.parent_id IS NOT NULL) SELECT json_object('id',s.id,'title',s.title,'title_print',s.title_print,'user_id',s.user_id,'parent_id',s.parent_id,'warehouse_id',s.warehouse_id,'warehouse_root_id',s.warehouse_root_id,'created_at',CAST(s.created_at AS TEXT),'updated_at',CAST(s.updated_at AS TEXT),'deleted_at',CAST(s.deleted_at AS TEXT),'deleted',json(CASE WHEN s.deleted_at IS NULL THEN 'false' ELSE 'true' END)) FROM store s JOIN tree t ON t.id=s.id WHERE s.user_id=?1")?;
+        let rows=stmt.query_map(params![o,start],|r|r.get::<_,String>(0))?;
+        let mut map=HashMap::new();
+        for row in rows{let v=parse_json(row?)?;if let Some(id)=v["id"].as_i64(){map.insert(id,v);}}
+        store_chain(&map,Some(start))
+    }else{Vec::new()};
     let cat=related(c,o,"category",item["category_id"].as_i64())?;
     let vendor=related(c,o,"vendor",item["vendor_id"].as_i64())?;
-    let mut result=json!({"type":"item","payload":item,"code":code,"store":if chain.is_empty(){Value::Null}else{json!(chain)},"category":cat,"vendor":vendor});
+    let images=media::images(c,o,"item",id)?;
+    let partial=properties::partial(c,o,id,item["quantity"].as_i64().unwrap_or(1))?;
+    let mut result=json!({"type":"item","payload":item,"code":code,"store":if chain.is_empty(){Value::Null}else{json!(chain)},"category":cat,"vendor":vendor,"images":images,"partial":partial});
     readonly(&mut result);
     Ok(result)
 }
@@ -102,9 +108,13 @@ pub(crate) fn pagination(out:Vec<Value>,page:u32,limit:u32,total:i64)->Value{
 }
 fn records(c:&Connection,o:i64,kind:&str)->Result<Vec<Value>,ApiError>{
     if kind=="store"{return stores(c,o)}
-    let sql=match kind{"category"=>CATEGORIES,"vendor"=>VENDORS,"warehouse"=>WAREHOUSES,"unit"=>UNITS,"property-group"=>GROUPS,"dictionary"=>DICTS,"property"=>PROPERTIES,_=>return Err(ApiError::Missing)};
+    let sql=match kind{"category"=>CATEGORIES,"vendor"=>VENDORS,"warehouse"=>WAREHOUSES,"unit"=>UNITS,"property-group"=>GROUPS,"dictionary"=>DICTS,"property"=>PROPERTIES,_=>return Err(ApiError::NotImplemented)};
     let mut list=many(c,sql,o)?;
-    if kind=="warehouse"{list.retain(|v|v["deleted_at"].is_null());for v in &mut list{readonly(v);v["images"]=json!([])}}
+    if kind=="warehouse"{list.retain(|v|v["deleted_at"].is_null());for v in &mut list{readonly(v);}}
+    if kind=="warehouse" || kind=="category" {
+        for v in &mut list { v["images"]=json!(media::images(c,o,kind,v["id"].as_i64().ok_or(ApiError::Internal)?)?); }
+    }
+    if kind=="property"{for v in &mut list{v["type_label"]=json!(properties::label(v["type"].as_str().unwrap_or("")));}}
     Ok(list)
 }
 #[derive(Deserialize)]

@@ -18,6 +18,9 @@
 
     <hr class="page-divider" />
 
+    <div v-if="readOnly" role="status" style="padding: 8px 16px; border-bottom: 1px solid var(--border)">
+      Rust · {{ options.locale === 'en' ? 'Read-only preview' : 'Тестовый режим: только чтение' }}
+    </div>
     <NuxtPage />
   </div>
 </template>
@@ -32,6 +35,7 @@ const { items, remove: removeNotify } = $notify
 const router = useRouter()
 const { options, load: loadOptions } = useOptions()
 const { t } = useI18n()
+const readOnly = useState<boolean>('backend-read-only', () => false)
 
 /**
  * Оформление — атрибуты на <html>, а не классы на теле: значения выбираются
