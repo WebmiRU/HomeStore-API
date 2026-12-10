@@ -12,8 +12,9 @@ fn simple(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
     Ok(!advanced)
 }
 pub(crate) fn capability(c:&Connection,o:i64,r:&mut Value,writable:bool)->Result<(),ApiError>{
-    if writable && simple(c,o,r["payload"]["id"].as_i64().ok_or(ApiError::Internal)?)?{
-        r["rights"]=json!(["view","edit","delete"]);r["can_edit"]=json!(true);r["can_delete"]=json!(true);
+    if writable {
+        let deletable=simple(c,o,r["payload"]["id"].as_i64().ok_or(ApiError::Internal)?)?;
+        r["rights"]=if deletable{json!(["view","edit","delete"])}else{json!(["view","edit"])};r["can_edit"]=json!(true);r["can_delete"]=json!(deletable);
     }
     Ok(())
 }
@@ -42,7 +43,7 @@ pub(crate) fn fresh_code()->Result<String,ApiError>{
     let s:String=b.iter().map(|x|format!("{x:02x}")).collect();
     Ok(format!("{}-{}-{}-{}-{}",&s[..8],&s[8..12],&s[12..16],&s[16..20],&s[20..]))
 }
-fn codes(c:&Connection,o:i64,id:i64,input:&Value)->Result<(),ApiError>{
+fn codes(c:&Connection,o:i64,id:i64,input:&Value,release:bool)->Result<(),ApiError>{
     let list=if input.is_null(){Vec::new()}else{input.as_array().cloned().ok_or_else(||invalid("codes","Expected an array"))?};
     if list.len()>100{return Err(invalid("codes","Maximum 100 codes"))}
     let mut wanted=Vec::new();let mut seen=HashSet::new();
@@ -53,7 +54,7 @@ fn codes(c:&Connection,o:i64,id:i64,input:&Value)->Result<(),ApiError>{
         if !(8..=256).contains(&s.len()){return Err(invalid("codes","Invalid code length"))}
         if seen.insert(s.to_owned()){wanted.push(s.to_owned())}
     }
-    if wanted.is_empty(){wanted.push(fresh_code()?)}
+    if wanted.is_empty()&&!release{wanted.push(fresh_code()?)}
     let mut stmt=c.prepare("SELECT id,code FROM code WHERE item_id=?1 ORDER BY sort,id")?;
     let old=stmt.query_map([id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut used=HashSet::new();
@@ -93,24 +94,24 @@ fn conflicts(c:&Connection,o:i64,id:i64)->ApiResult{
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
-    for k in ["partial_properties","images"]{
-        if let Some(v)=map.get(k){if !v.is_null()&&!v.as_array().is_some_and(|a|a.is_empty()){return Err(invalid(k,"Этот раздел пока не поддерживает запись в Rust"))}}
-    }
-    for k in ["release_code_on_writeoff","partial_writeoff"]{
-        if map.get(k).is_some_and(|v|v!=&json!(false)&&v!=&json!(0)&&v!=&json!("0")){return Err(invalid(k,"Этот режим пока не поддерживает запись"))}
-    }
-    if map.contains_key("partial_norms")||map.contains_key("partial_actual"){return Err(ApiError::NotImplemented)}
-    let before=if let Some(id)=id{
-        if !simple(c,o,id)?{return Err(ApiError::NotImplemented)}
-        payload(c,o,"item",id)?
-    }else{Value::Null};
+    if map.get("images").is_some_and(|v|!v.is_null()&&!v.as_array().is_some_and(|a|a.is_empty())){return Err(ApiError::NotImplemented)}
+    let before=if let Some(id)=id{payload(c,o,"item",id)?}else{Value::Null};
+    let old=if let Some(id)=id{crate::operations::settings(c,o,id)?}else{Vec::new()};
+    if before["partial_writeoff"]==true&&old.is_empty(){return Err(invalid("partial_properties","Некорректные старые настройки"))}
+    let old_coded=before["release_code_on_writeoff"]==true;
+    let release=if let Some(v)=map.get("release_code_on_writeoff"){
+        match v{Value::Bool(b)=>*b,_ if v==&json!(0)||v==&json!("0")=>false,_ if v==&json!(1)||v==&json!("1")=>true,_=>return Err(invalid("release_code_on_writeoff","Invalid boolean"))}
+    }else{old_coded};
     let field=|k:&str|map.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
     let title=text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
     let print=text(field("title_print"),"title_print",false)?;
     let store=number(field("store_id"),"store_id",1)?;
     let category=number(field("category_id"),"category_id",1)?;
     let vendor=number(field("vendor_id"),"vendor_id",1)?;
-    let quantity=number(field("quantity"),"quantity",0)?;
+    let mut quantity=number(field("quantity"),"quantity",0)?;
+    let old_qty=before["quantity"].as_i64().unwrap_or(1);
+    if !old.is_empty()&&quantity.unwrap_or(1)!=old_qty{return Err(invalid("quantity","Изменяйте частичный остаток складской операцией"))}
+    if old_coded||release{quantity=before["quantity"].as_i64();}
     for (t,k,value) in [("store","store_id",store),("category","category_id",category),("vendor","vendor_id",vendor)]{
         // Existing soft-deleted references are retained if unchanged.
         if id.is_none()||before[k].as_i64()!=value{reference(c,o,t,value)?}
@@ -121,16 +122,28 @@ fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
         c.execute("INSERT INTO item(user_id,title,title_print,store_id,category_id,vendor_id,quantity,release_code_on_writeoff,partial_writeoff,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,0,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,title,print,store,category,vendor,quantity])?;
         c.last_insert_rowid()
     };
-    if let Some(v)=map.get("codes"){codes(c,o,item_id,v)?}
-    else if let Some(v)=map.get("code"){codes(c,o,item_id,&json!([v]))?}
-    else if id.is_none(){codes(c,o,item_id,&Value::Null)?}
+    if let Some(v)=map.get("codes"){codes(c,o,item_id,v,release)?}
+    else if let Some(v)=map.get("code"){codes(c,o,item_id,&json!([v]),release)?}
+    else if id.is_none(){codes(c,o,item_id,&Value::Null,release)?}
     if let Some(v)=map.get("properties"){if !v.is_null(){crate::properties::replace(c,o,item_id,v)?;}}
+    let base=if old.is_empty(){quantity.unwrap_or(1)}else{old_qty};
+    let (next_q,next)=crate::norms::apply(c,o,item_id,base,&old,&body)?;
+    if release&&!next.is_empty(){return Err(invalid("partial_properties","Индивидуальные коды несовместимы с частичным списанием"))}
+    if release{quantity=Some(c.query_row("SELECT count(*) FROM code WHERE item_id=?1",[item_id],|r|r.get::<_,i64>(0))?);}
+    else if !next.is_empty(){quantity=Some(next_q);}
+    c.execute("UPDATE item SET quantity=?1,release_code_on_writeoff=?2,partial_writeoff=?3 WHERE id=?4 AND user_id=?5",params![quantity,release,!next.is_empty(),item_id,o])?;
     let after=payload(c,o,"item",item_id)?;
     let action=if id.is_some(){"updated"}else{"created"};
-    let data=if id.is_some(){let mut changes=writes::changes(&before,&after);if map.contains_key("properties"){changes["properties_changed"]=json!(true)}if map.contains_key("codes")||map.contains_key("code"){changes["codes_changed"]=json!(true)}json!({"changes":changes})}else{json!({"snapshot":after})};
+    let data=if id.is_some(){let mut changes=writes::changes(&before,&after);if map.contains_key("properties"){changes["properties_changed"]=json!(true)}if map.contains_key("partial_properties"){changes["partial_settings_changed"]=json!(true)}if map.contains_key("partial_norms"){changes["partial_norms"]=body["partial_norms"].clone()}if map.contains_key("codes")||map.contains_key("code"){changes["codes_changed"]=json!(true)}json!({"changes":changes})}else{json!({"snapshot":after})};
     writes::audit(c,"item",o,item_id,action,data,agent)?;
-    if id.is_some(){movement(c,o,item_id,&title,before["quantity"].as_i64().unwrap_or(1),quantity.unwrap_or(1),"Изменение количества")?}
-    else if let Some(n)=quantity{movement(c,o,item_id,&title,0,n,"Заведение карточки")?}
+    if old.is_empty()&&next.is_empty(){
+        if id.is_some(){movement(c,o,item_id,&title,old_qty,quantity.unwrap_or(1),"Изменение количества")?}
+        else if let Some(n)=quantity{movement(c,o,item_id,&title,0,n,"Заведение карточки")?}
+    }else if id.is_none()&&!next.is_empty(){
+        crate::operations::norm_journal(c,o,item_id,&title,0,quantity.unwrap_or(1),&old,&next,true,agent)?;
+    }else if !old.is_empty()&&!next.is_empty()&&map.contains_key("partial_norms"){
+        crate::operations::norm_journal(c,o,item_id,&title,old_qty,quantity.unwrap_or(1),&old,&next,false,agent)?;
+    }
     let mut r=item_detail(c,o,item_id)?;
     capability(c,o,&mut r["data"],true)?;
     r["data"]["conflicts"]=conflicts(c,o,item_id)?;
@@ -164,7 +177,7 @@ mod tests{
         assert_eq!(crate::lookup(&tx,1,"blank000").unwrap()["data"]["payload"]["id"],id);
         assert!(matches!(save(&tx,2,Some(id),json!({"title":"bad"}),"test"),Err(ApiError::Missing)));
         assert!(matches!(save(&tx,1,Some(id),json!({"partial_properties":[{}]}),"test"),Err(ApiError::Validation(..))));
-        assert!(matches!(save(&tx,1,Some(1),json!({"title":"unsafe"}),"test"),Err(ApiError::NotImplemented)));
+        assert!(matches!(save(&tx,1,Some(1),json!({"quantity":99}),"test"),Err(ApiError::Validation(..))));
         save(&tx,1,Some(id),json!({"quantity":1}),"test").unwrap();
         let movements:i64=tx.query_row("SELECT count(*) FROM stock_operation_item WHERE item_id=?1",[id],|r|r.get(0)).unwrap();
         assert_eq!(movements,2);
@@ -172,6 +185,20 @@ mod tests{
         assert_eq!(crate::properties::item_properties(&tx,1,id).unwrap().len(),1);
         delete(&tx,1,id,"test").unwrap();
         assert!(matches!(crate::lookup(&tx,1,"blank000"),Err(ApiError::Missing)));
+        tx.commit().unwrap();
+    }
+    #[test]
+    fn new_partial_and_coded_cards(){
+        let mut c=crate::tests::fixture();let tx=c.transaction().unwrap();
+        let r=save(&tx,1,None,json!({"title":"Bottle","quantity":2,"properties":[{"property_id":1,"values":[{"value":"10"}]}],"partial_properties":[{"property_id":1,"step":1}]}),"test").unwrap();
+        assert_eq!(r["data"]["payload"]["partial_writeoff"],true);
+        assert_eq!(r["data"]["partial"][0]["total"],20.0);
+        let id=r["data"]["payload"]["id"].as_i64().unwrap();
+        let r=save(&tx,1,Some(id),json!({"properties":[{"property_id":1,"values":[{"value":"5"}]}],"partial_norms":{"1":"recalculate"}}),"test").unwrap();
+        assert_eq!(r["data"]["payload"]["quantity"],4);
+        assert_eq!(r["data"]["partial"][0]["total"],20.0);
+        let r=save(&tx,1,None,json!({"title":"Coded","codes":["coded0001","coded0002"],"release_code_on_writeoff":true}),"test").unwrap();
+        assert_eq!(r["data"]["payload"]["quantity"],2);
         tx.commit().unwrap();
     }
     #[test]

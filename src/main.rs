@@ -8,6 +8,7 @@ mod item_write;
 mod operations;
 mod entities;
 mod journal;
+mod norms;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -96,6 +97,7 @@ enum ApiError {
     Unauthorized,
     Forbidden,
     Validation(String, String),
+    NormPrompt(Value),
     RateLimited,
     Missing,
     NotImplemented,
@@ -104,11 +106,14 @@ enum ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if let Self::NormPrompt(rows)=&self {
+            return (StatusCode::UNPROCESSABLE_ENTITY,Json(json!({"message":"Выберите способ изменения нормы","errors":{"partial_norms":["Выберите способ изменения нормы"],"partial_norms_rows":rows}}))).into_response();
+        }
         if let Self::Validation(field,message)=&self {
             return (StatusCode::UNPROCESSABLE_ENTITY,Json(json!({"message":message,"errors":{(field):[message]}}))).into_response();
         }
         let (status, error) = match self {
-            Self::Validation(_,_) => unreachable!(),
+            Self::Validation(_,_) | Self::NormPrompt(_) => unreachable!(),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "Необходима авторизация"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "Forbidden"),
             Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "Too Many Attempts."),
@@ -478,7 +483,7 @@ mod tests {
         CREATE TABLE dictionary_value(id INTEGER PRIMARY KEY,dictionary_id INTEGER,title TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
         CREATE TABLE property(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,type TEXT,group_id INTEGER,unit_id INTEGER,dictionary_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
         CREATE TABLE item_property(id INTEGER PRIMARY KEY,item_id INTEGER,property_id INTEGER,value TEXT,dictionary_value_id INTEGER,sort INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
-        CREATE TABLE item_partial_property(item_id INTEGER,property_id INTEGER,step REAL,is_full_reason INTEGER,sort INTEGER);
+        CREATE TABLE item_partial_property(item_id INTEGER,property_id INTEGER,step REAL,is_full_reason INTEGER,sort INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(item_id,property_id));
         CREATE TABLE item_partial_remaining(item_id INTEGER,property_id INTEGER,remaining REAL,created_at TEXT,updated_at TEXT,UNIQUE(item_id,property_id));
         CREATE TABLE stock_operation(id INTEGER PRIMARY KEY,user_id INTEGER,direction TEXT,comment TEXT,created_at TEXT,updated_at TEXT,reversed_at TEXT,reversed_operation_id INTEGER);
         CREATE TABLE stock_operation_item(id INTEGER PRIMARY KEY,operation_id INTEGER,item_id INTEGER,owner_id INTEGER,item_title TEXT,quantity INTEGER,before INTEGER,after INTEGER,released_code_id INTEGER,property_id INTEGER,property_title TEXT,amount REAL,property_before REAL,property_after REAL,created_at TEXT,updated_at TEXT,source_row_id INTEGER,reversed_quantity INTEGER NOT NULL DEFAULT 0,reversed_amount REAL NOT NULL DEFAULT 0);
@@ -487,7 +492,7 @@ mod tests {
         INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
         INSERT INTO property(id,user_id,title,type) VALUES(1,1,'Объём','float');
         INSERT INTO item_property(id,item_id,property_id,value) VALUES(1,1,1,'10');
-        INSERT INTO item_partial_property VALUES(1,1,1.0,1,0);
+        INSERT INTO item_partial_property(item_id,property_id,step,is_full_reason,sort) VALUES(1,1,1.0,1,0);
         INSERT INTO item_partial_remaining(item_id,property_id,remaining) VALUES(1,1,3.0);
         INSERT INTO stock_operation(id,direction,created_at) VALUES(1,'replenish','2026-01-01');
         INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after) VALUES(1,1,1,'Болт М6',12,0,12);

@@ -44,3 +44,6 @@
 *.sqlite-shm
 *.db-wal
 *.db-shm
+
+# Obsolete pre-reorganization Cargo project
+/rust/Cargo.lock

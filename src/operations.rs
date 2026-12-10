@@ -7,7 +7,7 @@ use serde_json::{json,Value};
 use std::collections::{BTreeMap,HashMap};
 fn invalid(s:&str)->ApiError{ApiError::Validation("payload".into(),s.into())}
 fn arithmetic()->ApiError{invalid("Число выходит за допустимые пределы")}
-fn dec(s:&str)->Result<Decimal,ApiError>{
+pub(crate) fn dec(s:&str)->Result<Decimal,ApiError>{
     let s=s.replace([' ','\u{a0}'],"").replace(',',".");
     let digits=s.strip_prefix(['+','-']).unwrap_or(&s);
     let mut parts=digits.split('.');
@@ -15,13 +15,13 @@ fn dec(s:&str)->Result<Decimal,ApiError>{
         parts.next().is_some_and(|p|p.is_empty()||!p.bytes().all(|b|b.is_ascii_digit()))||parts.next().is_some(){return Err(arithmetic())}
     Decimal::from_str_exact(&s).map_err(|_|arithmetic())
 }
-fn decimal(v:&Value)->Result<Decimal,ApiError>{
+pub(crate) fn decimal(v:&Value)->Result<Decimal,ApiError>{
     if let Some(s)=v.as_str(){dec(s)}else if v.is_number(){dec(&v.to_string())}else{Err(arithmetic())}
 }
-fn add(a:Decimal,b:Decimal)->Result<Decimal,ApiError>{a.checked_add(b).ok_or_else(arithmetic)}
-fn sub(a:Decimal,b:Decimal)->Result<Decimal,ApiError>{a.checked_sub(b).ok_or_else(arithmetic)}
-fn mul(a:Decimal,b:i64)->Result<Decimal,ApiError>{a.checked_mul(Decimal::from(b)).ok_or_else(arithmetic)}
-fn real(a:Decimal)->Result<f64,ApiError>{
+pub(crate) fn add(a:Decimal,b:Decimal)->Result<Decimal,ApiError>{a.checked_add(b).ok_or_else(arithmetic)}
+pub(crate) fn sub(a:Decimal,b:Decimal)->Result<Decimal,ApiError>{a.checked_sub(b).ok_or_else(arithmetic)}
+pub(crate) fn mul(a:Decimal,b:i64)->Result<Decimal,ApiError>{a.checked_mul(Decimal::from(b)).ok_or_else(arithmetic)}
+pub(crate) fn real(a:Decimal)->Result<f64,ApiError>{
     let n=a.to_f64().filter(|n|n.is_finite()).ok_or_else(arithmetic)?;
     // SQLite's existing REAL schema cannot store arbitrary precision. Reject a
     // value if persistence would lose any decimal digits, rather than silently drift.
@@ -40,21 +40,24 @@ fn resolve(c:&Connection,o:i64,code:&str,chosen:Option<i64>)->Result<(i64,i64),A
     let (id,cid)=hits.into_iter().next().unwrap();Ok((cid,id))
 }
 #[derive(Clone)]
-struct Setting{pid:i64,title:String,norm:Decimal,remaining:Decimal,full:bool}
-fn settings(c:&Connection,o:i64,id:i64)->Result<Vec<Setting>,ApiError>{
-    let mut s=c.prepare("SELECT sp.property_id,p.title,p.type,sp.is_full_reason,(SELECT ip.value FROM item_property ip WHERE ip.item_id=sp.item_id AND ip.property_id=sp.property_id ORDER BY ip.sort,ip.id LIMIT 1),r.remaining FROM item_partial_property sp LEFT JOIN property p ON p.id=sp.property_id AND p.user_id=?1 AND p.deleted_at IS NULL LEFT JOIN item_partial_remaining r ON r.item_id=sp.item_id AND r.property_id=sp.property_id WHERE sp.item_id=?2 ORDER BY sp.sort,sp.property_id")?;
-    let rows=s.query_map(params![o,id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,bool>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<f64>>(5)?)))?;
+pub(crate) struct Setting{pub pid:i64,pub title:String,pub norm:Decimal,pub remaining:Decimal,pub full:bool}
+pub(crate) fn settings(c:&Connection,o:i64,id:i64)->Result<Vec<Setting>,ApiError>{
+    load_settings(c,o,id,true)
+}
+pub(crate) fn load_settings(c:&Connection,o:i64,id:i64,with_remaining:bool)->Result<Vec<Setting>,ApiError>{
+    let mut s=c.prepare("SELECT sp.property_id,p.title,p.type,sp.is_full_reason,(SELECT ip.value FROM item_property ip WHERE ip.item_id=sp.item_id AND ip.property_id=sp.property_id ORDER BY ip.sort,ip.id LIMIT 1),r.remaining,(SELECT count(*) FROM item_property ip WHERE ip.item_id=sp.item_id AND ip.property_id=sp.property_id) FROM item_partial_property sp LEFT JOIN property p ON p.id=sp.property_id AND p.user_id=?1 AND p.deleted_at IS NULL LEFT JOIN item_partial_remaining r ON r.item_id=sp.item_id AND r.property_id=sp.property_id WHERE sp.item_id=?2 ORDER BY sp.sort,sp.property_id")?;
+    let rows=s.query_map(params![o,id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,bool>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<f64>>(5)?,r.get::<_,i64>(6)?)))?;
     let mut out=Vec::new();
     for row in rows{
-        let(pid,title,kind,full,raw,rem)=row?;
-        if !matches!(kind.as_deref(),Some("int"|"float")){return Err(invalid("Некорректное расходуемое свойство"))}
+        let(pid,title,kind,full,raw,rem,count)=row?;
+        if count!=1||!matches!(kind.as_deref(),Some("int"|"float")){return Err(invalid("Некорректное расходуемое свойство"))}
         let norm=dec(raw.as_deref().ok_or_else(||invalid("Не задана норма"))?)?;
-        let remaining=if let Some(r)=rem{dec(&r.to_string())?}else{norm};
+        let remaining=if let Some(r)=rem.filter(|_|with_remaining){dec(&r.to_string())?}else{norm};
         if norm<=Decimal::ZERO||remaining<Decimal::ZERO||remaining>norm{return Err(invalid("Некорректная норма или остаток"))}
         out.push(Setting{pid,title:title.ok_or_else(||invalid("Свойство не найдено"))?,norm,remaining,full});
     }Ok(out)
 }
-fn total(q:i64,s:&Setting)->Result<Decimal,ApiError>{if q<=0{Ok(Decimal::ZERO)}else{add(mul(s.norm,q-1)?,s.remaining)}}
+pub(crate) fn total(q:i64,s:&Setting)->Result<Decimal,ApiError>{if q<=0{Ok(Decimal::ZERO)}else{add(mul(s.norm,q-1)?,s.remaining)}}
 fn calculate(q:i64,settings:&[Setting],amounts:&HashMap<i64,Decimal>)->Result<(i64,HashMap<i64,Decimal>),ApiError>{
     if q<0||amounts.is_empty(){return Err(invalid("Некорректный остаток или расход"))}
     let mut balances=HashMap::new();
@@ -170,9 +173,22 @@ fn comment(v:&Value)->Result<Option<&str>,ApiError>{
     let s=v.as_str().filter(|s|s.chars().count()<=1000).ok_or_else(||invalid("Invalid comment"))?.trim();
     Ok(if s.is_empty(){None}else{Some(s)})
 }
-fn persist_partial(c:&Connection,o:i64,id:i64,after:i64,remaining:HashMap<i64,Decimal>)->Result<(),ApiError>{
+pub(crate) fn persist_partial(c:&Connection,o:i64,id:i64,after:i64,remaining:HashMap<i64,Decimal>)->Result<(),ApiError>{
     for(pid,r)in remaining{c.execute("INSERT INTO item_partial_remaining(item_id,property_id,remaining,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(item_id,property_id) DO UPDATE SET remaining=excluded.remaining,updated_at=CURRENT_TIMESTAMP",params![id,pid,real(r)?])?;}
     update(c,o,id,after)
+}
+pub(crate) fn norm_journal(c:&Connection,o:i64,id:i64,title:&str,old_q:i64,new_q:i64,old:&[Setting],next:&[Setting],initial:bool,agent:&str)->Result<(),ApiError>{
+    let mut replenish=Vec::new();let mut writeoff=Vec::new();
+    for x in next{
+        let b=if initial{Decimal::ZERO}else if let Some(p)=old.iter().find(|p|p.pid==x.pid){total(old_q,p)?}else{continue};
+        let a=total(new_q,x)?;
+        if a==b{continue}
+        let row=(Row{code:String::new(),id,title:title.into(),before:old_q,after:new_q,quantity:0,released:None,part:Some((x.pid,x.title.clone(),real(sub(a,b)?.abs())?,real(b)?,real(a)?))},None);
+        if a>b{replenish.push(row)}else{writeoff.push(row)}
+    }
+    let comment=if initial{"Заведение карточки"}else{"Изменение нормы"};
+    for (direction,rows) in [("replenish",replenish),("writeoff",writeoff)]{if !rows.is_empty(){record(c,o,direction,Some(comment),None,rows,agent)?;}}
+    Ok(())
 }
 fn direction_weight(rows:&[(Row,Option<i64>)])->Result<&'static str,ApiError>{
     let mut net=Decimal::ZERO;
