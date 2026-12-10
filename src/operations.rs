@@ -1,6 +1,6 @@
 //! Atomic scan operations, including partial stock and coded writeoff.
 use super::{ApiError,ApiResult,auth::{self,Scoped},writes,payload,candidates};
-use axum::{http::HeaderMap,Json};
+use axum::{extract::Path,http::{HeaderMap,StatusCode},Json};
 use rusqlite::{params,Connection};
 use rust_decimal::{Decimal,prelude::ToPrimitive};
 use serde_json::{json,Value};
@@ -149,17 +149,167 @@ fn apply_body(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
             }
         }
     }
-    c.execute("INSERT INTO stock_operation(user_id,direction,comment,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,direction,comment])?;
-    let op=c.last_insert_rowid();let mut results=Vec::new();
-    for row in journal{
-        let (pid,pt,amount,pb,pa)=match &row.part{Some((id,title,a,b,c))=>(Some(*id),Some(title.as_str()),Some(*a),Some(*b),Some(*c)),None=>(None,None,None,None,None)};
-        c.execute("INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,released_code_id,property_id,property_title,amount,property_before,property_after,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![op,row.id,o,row.title,row.quantity,row.before,row.after,row.released,pid,pt,amount,pb,pa])?;
-        let mut audit=row.result(o,writeoff);audit["delta"]=json!(row.after-row.before);audit["operation_id"]=json!(op);audit["comment"]=json!(comment);audit["entity_type"]=json!("item");audit["entity_id"]=json!(row.id);
-        c.execute("INSERT INTO audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)",params![o,row.id,format!("operation.{direction}"),audit.to_string(),agent])?;
-        results.push(row.result(o,writeoff));
-    }
-    Ok(json!({"type":body["type"],"comment":comment,"operation":{"id":op,"direction":direction,"comment":comment},"payload":input,"rows":results}))
+    let results=journal.iter().map(|r|r.result(o,writeoff)).collect::<Vec<_>>();
+    let op=record(c,o,direction,comment,None,journal.into_iter().map(|r|(r,None)).collect(),agent)?;
+    Ok(json!({"type":body["type"],"comment":comment,"operation":crate::journal::detail(c,o,op)?,"payload":input,"rows":results}))
 }
+fn record(c:&Connection,o:i64,direction:&str,comment:Option<&str>,source:Option<i64>,journal:Vec<(Row,Option<i64>)>,agent:&str)->Result<i64,ApiError>{
+    if journal.is_empty(){return Err(invalid("Нет изменений остатка"))}
+    c.execute("INSERT INTO stock_operation(user_id,direction,comment,reversed_operation_id,created_at,updated_at) VALUES(?1,?2,?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,direction,comment,source])?;
+    let op=c.last_insert_rowid();
+    for (row,source_row) in journal{
+        let(pid,pt,amount,pb,pa)=match &row.part{Some((id,title,a,b,c))=>(Some(*id),Some(title.as_str()),Some(*a),Some(*b),Some(*c)),None=>(None,None,None,None,None)};
+        c.execute("INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,released_code_id,property_id,property_title,amount,property_before,property_after,source_row_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![op,row.id,o,row.title,row.quantity,row.before,row.after,row.released,pid,pt,amount,pb,pa,source_row])?;
+        let writeoff=if let (Some(b),Some(a))=(pb,pa){a<b}else{row.after<row.before};
+        let mut audit=row.result(o,writeoff);audit["delta"]=json!(row.after-row.before);audit["operation_id"]=json!(op);audit["comment"]=json!(comment);audit["entity_type"]=json!("item");audit["entity_id"]=json!(row.id);
+        c.execute("INSERT INTO audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)",params![o,row.id,if writeoff{"operation.writeoff"}else{"operation.replenish"},audit.to_string(),agent])?;
+    }Ok(op)
+}
+fn comment(v:&Value)->Result<Option<&str>,ApiError>{
+    if v.is_null(){return Ok(None)}
+    let s=v.as_str().filter(|s|s.chars().count()<=1000).ok_or_else(||invalid("Invalid comment"))?.trim();
+    Ok(if s.is_empty(){None}else{Some(s)})
+}
+fn persist_partial(c:&Connection,o:i64,id:i64,after:i64,remaining:HashMap<i64,Decimal>)->Result<(),ApiError>{
+    for(pid,r)in remaining{c.execute("INSERT INTO item_partial_remaining(item_id,property_id,remaining,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(item_id,property_id) DO UPDATE SET remaining=excluded.remaining,updated_at=CURRENT_TIMESTAMP",params![id,pid,real(r)?])?;}
+    update(c,o,id,after)
+}
+fn direction_weight(rows:&[(Row,Option<i64>)])->Result<&'static str,ApiError>{
+    let mut net=Decimal::ZERO;
+    for(r,_)in rows{
+        let d=if let Some((_,_,_,b,a))=r.part{sub(dec(&a.to_string())?,dec(&b.to_string())?)?}else{Decimal::from(r.after-r.before)};
+        net=add(net,d)?;
+    }Ok(if net<Decimal::ZERO{"writeoff"}else{"replenish"})
+}
+fn correct_body(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
+    let list=body["payload"].as_array().filter(|v|!v.is_empty()&&v.len()<=50).ok_or_else(||invalid("Invalid correction payload"))?;
+    let mut journal=Vec::new();let mut seen=std::collections::HashSet::new();
+    for r in list{
+        let id=crate::item_write::number(&r["item_id"],"item_id",1)?.ok_or_else(||invalid("Invalid item id"))?;
+        if !seen.insert(id){return Err(invalid("Предмет указан дважды"))}
+        let item=payload(c,o,"item",id)?;
+        let before=item["quantity"].as_i64().unwrap_or(1);
+        if before<0||item["release_code_on_writeoff"]==true{return Err(invalid("Некорректный остаток или индивидуальные коды"))}
+        let title=item["title"].as_str().ok_or(ApiError::Internal)?.to_owned();
+        let cfg=settings(c,o,id)?;
+        let empty=Vec::new();
+        let parts=if r["properties"].is_null(){&empty}else{r["properties"].as_array().filter(|v|v.len()<=100).ok_or_else(||invalid("Invalid properties"))?};
+        if cfg.is_empty(){
+            if !parts.is_empty()||item["partial_writeoff"]==true{return Err(invalid("Не настроено частичное списание"))}
+            let Some(after)=crate::item_write::number(&r["quantity"],"quantity",0)? else{continue};
+            if after==before{continue}
+            update(c,o,id,after)?;
+            journal.push((Row{code:String::new(),id,title,before,after,quantity:after.abs_diff(before) as i64,released:None,part:None},None));
+        }else{
+            let mut amounts=HashMap::new();let mut order=Vec::new();let mut seen=std::collections::HashSet::new();
+            for p in parts{
+                let pid=p["property_id"].as_i64().ok_or_else(||invalid("Invalid property id"))?;
+                if !seen.insert(pid){return Err(invalid("Свойство указано дважды"))}
+                let s=cfg.iter().find(|s|s.pid==pid).ok_or_else(||invalid("Неизвестное свойство"))?;
+                let actual=decimal(&p["actual"])?;if actual<Decimal::ZERO{return Err(invalid("Отрицательный остаток"))}
+                let delta=sub(actual,total(before,s)?)?;
+                if !delta.is_zero(){amounts.insert(pid,delta);order.push(pid);}
+            }
+            if amounts.is_empty(){continue}
+            let(after,rem)=calculate(before,&cfg,&amounts)?;
+            persist_partial(c,o,id,after,rem)?;
+            for(i,pid)in order.iter().enumerate(){
+                let s=cfg.iter().find(|s|s.pid==*pid).ok_or(ApiError::Internal)?;
+                let b=total(before,s)?;let d=amounts[pid];let a=add(b,d)?;
+                journal.push((Row{code:String::new(),id,title:title.clone(),before,after,quantity:if i+1==order.len(){after.abs_diff(before) as i64}else{0},released:None,part:Some((*pid,s.title.clone(),real(d.abs())?,real(b)?,real(a)?))},None));
+            }
+        }
+    }
+    let direction=direction_weight(&journal)?;
+    let label=match comment(&body["comment"])?{Some(s)=>format!("Корректировка: {s}"),None=>"Корректировка".into()};
+    let op=record(c,o,direction,Some(&label),None,journal,agent)?;
+    Ok(json!({"data":crate::journal::detail(c,o,op)?}))
+}
+#[derive(Clone)]
+struct Selection{rid:i64,id:i64,title:String,quantity:i64,amount:Option<Decimal>,pid:Option<i64>,released:Option<i64>,writeoff:bool,done:Decimal}
+fn reverse_body(c:&Connection,o:i64,op:i64,body:Value,agent:&str)->ApiResult{
+    let original=crate::journal::detail(c,o,op)?;
+    if original["is_reversal"]==true{return Err(invalid("Возврат нельзя отменить"))}
+    let list=body["rows"].as_array().filter(|v|!v.is_empty()&&v.len()<=1000).ok_or_else(||invalid("Invalid rows"))?;
+    let mut selections=Vec::new();let mut seen=std::collections::HashSet::new();
+    for v in list{
+        let rid=v["row_id"].as_i64().ok_or_else(||invalid("Invalid row id"))?;
+        if !seen.insert(rid){return Err(invalid("Строка указана дважды"))}
+        let r=original["rows"].as_array().and_then(|a|a.iter().find(|r|r["id"].as_i64()==Some(rid))).ok_or_else(||invalid("Строка не принадлежит операции"))?;
+        let id=r["item_id"].as_i64().ok_or_else(||invalid("Предмет удалён"))?;
+        let title=r["item_title"].as_str().ok_or(ApiError::Internal)?.to_owned();
+        let quantity=crate::item_write::number(&v["quantity"],"quantity",1)?.ok_or_else(||invalid("Invalid quantity"))?;
+        let (amount,done,writeoff)=if r["amount"].is_number(){
+            let amount=if v["amount"].is_null(){Decimal::from(quantity)}else{decimal(&v["amount"])?};
+            let done=decimal(&r["reversed_amount"])?;
+            if amount<=Decimal::ZERO||amount>sub(decimal(&r["amount"])?,done)?{return Err(invalid("Превышен остаток возврата"))}
+            let writeoff=match(r["property_before"].as_f64(),r["property_after"].as_f64()){(Some(b),Some(a))if b!=a=>a>b,_=>original["direction"]=="replenish"};
+            (Some(amount),done,writeoff)
+        }else{
+            if quantity>r["quantity"].as_i64().ok_or(ApiError::Internal)?-r["reversed_quantity"].as_i64().ok_or(ApiError::Internal)?{return Err(invalid("Превышен остаток возврата"))}
+            let writeoff=match(r["before"].as_i64(),r["after"].as_i64()){(Some(b),Some(a))if b!=a=>a>b,_=>original["direction"]=="replenish"};
+            (None,Decimal::ZERO,writeoff)
+        };
+        selections.push(Selection{rid,id,title,quantity,amount,pid:r["property_id"].as_i64(),released:r["released_code_id"].as_i64(),writeoff,done});
+    }
+    let mut journal=Vec::new();let mut processed=std::collections::HashSet::new();
+    for r in &selections{
+        if !processed.insert(r.rid){continue}
+        let item=payload(c,o,"item",r.id)?;
+        let before=item["quantity"].as_i64().unwrap_or(1);
+        if before<0{return Err(invalid("Некорректный остаток"))}
+        let cfg=settings(c,o,r.id)?;
+        if r.amount.is_some(){
+            if cfg.is_empty()||item["release_code_on_writeoff"]==true{return Err(invalid("Режим учёта изменён"))}
+            let group=selections.iter().filter(|x|x.id==r.id&&x.amount.is_some()).collect::<Vec<_>>();
+            let mut amounts=HashMap::new();
+            for g in &group{
+                processed.insert(g.rid);
+                let pid=g.pid.ok_or_else(||invalid("Свойство удалено"))?;
+                let amount=g.amount.ok_or(ApiError::Internal)?;
+                let signed=if g.writeoff{-amount}else{amount};
+                let old=amounts.get(&pid).copied().unwrap_or(Decimal::ZERO);
+                amounts.insert(pid,add(old,signed)?);
+            }
+            let(after,rem)=calculate(before,&cfg,&amounts)?;
+            persist_partial(c,o,r.id,after,rem)?;
+            let mut progress=HashMap::new();
+            for g in group{
+                let pid=g.pid.ok_or(ApiError::Internal)?;let amount=g.amount.ok_or(ApiError::Internal)?;
+                let s=cfg.iter().find(|s|s.pid==pid).ok_or_else(||invalid("Свойство удалено"))?;
+                let b=progress.get(&pid).copied().unwrap_or(total(before,s)?);
+                let a=add(b,if g.writeoff{-amount}else{amount})?;progress.insert(pid,a);
+                journal.push((Row{code:String::new(),id:r.id,title:g.title.clone(),before,after,quantity:0,released:None,part:Some((pid,s.title.clone(),real(amount)?,real(b)?,real(a)?))},Some(g.rid)));
+                c.execute("UPDATE stock_operation_item SET reversed_amount=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND owner_id=?3",params![real(add(g.done,amount)?)?,g.rid,o])?;
+            }
+        }else{
+            if !cfg.is_empty()||item["partial_writeoff"]==true{return Err(invalid("Режим учёта изменён"))}
+            let after=if r.writeoff{before.checked_sub(r.quantity).filter(|n|*n>=0)}else{before.checked_add(r.quantity)}.ok_or_else(||invalid("Недостаточный или слишком большой остаток"))?;
+            let coded=item["release_code_on_writeoff"]==true;
+            if coded&&r.writeoff{return Err(invalid("Необходимо выбрать конкретные коды"))}
+            if coded||r.released.is_some(){
+                let cid=r.released.filter(|_|r.quantity==1&&!r.writeoff).ok_or_else(||invalid("Нужен свободный исходный код"))?;
+                if c.execute("UPDATE code SET item_id=?1,sort=(SELECT COALESCE(max(sort),0)+1 FROM code WHERE item_id=?1),updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND user_id=?3 AND item_id IS NULL AND store_id IS NULL",params![r.id,cid,o])?!=1{return Err(invalid("Исходный код уже занят или удалён"))}
+                if coded{let n:i64=c.query_row("SELECT count(*) FROM code WHERE item_id=?1",[r.id],|r|r.get(0))?;if n!=after{return Err(invalid("Количество не совпадает с числом кодов"))}}
+            }
+            update(c,o,r.id,after)?;
+            journal.push((Row{code:String::new(),id:r.id,title:r.title.clone(),before,after,quantity:r.quantity,released:None,part:None},Some(r.rid)));
+            c.execute("UPDATE stock_operation_item SET reversed_quantity=reversed_quantity+?1,released_code_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND owner_id=?3",params![r.quantity,r.rid,o])?;
+        }
+    }
+    let direction=direction_weight(&journal)?;
+    let fallback=format!("Возврат операции №{op}");let label=comment(&body["comment"])?.unwrap_or(&fallback);
+    let id=record(c,o,direction,Some(label),Some(op),journal,agent)?;
+    c.execute("UPDATE stock_operation SET reversed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1",[op])?;
+    Ok(json!({"data":crate::journal::detail(c,o,id)?}))
+}
+pub(crate) async fn correct(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{
+    let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|correct_body(c,o,body,&agent)).await?)))
+}
+pub(crate) async fn reverse(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{
+    let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|reverse_body(c,o,id,body,&agent)).await?)))
+}
+
 pub(crate) async fn apply(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>,ApiError>{
     let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|apply_body(c,o,body,&agent)).await?))
 }
@@ -181,6 +331,20 @@ mod tests{
         {let tx=c.transaction().unwrap();assert!(apply_body(&tx,1,json!({"type":"operation.writeoff","payload":[{"code":"duplicate","item_id":2,"quantity":1},{"code":"private00","quantity":1}]}),"test").is_err());}
         assert_eq!(payload(&c,1,"item",2).unwrap()["quantity"],5);
         assert!(apply_body(&c,1,json!({"type":"operation.writeoff","payload":[{"code":"duplicate","quantity":1}]}),"test").is_err());
+    }
+    #[test]fn correction_and_reverse(){
+        let mut c=crate::tests::fixture();let tx=c.transaction().unwrap();
+        let op=correct_body(&tx,1,json!({"payload":[{"item_id":2,"quantity":8},{"item_id":1,"properties":[{"property_id":1,"actual":"109.9"}]}]}),"test").unwrap();
+        let id=op["data"]["id"].as_i64().unwrap();let rows=op["data"]["rows"].as_array().unwrap();
+        let ordinary=rows.iter().find(|x|x["item_id"]==2).unwrap()["id"].as_i64().unwrap();
+        let part=rows.iter().find(|x|x["item_id"]==1).unwrap()["id"].as_i64().unwrap();
+        reverse_body(&tx,1,id,json!({"rows":[{"row_id":ordinary,"quantity":2},{"row_id":part,"quantity":1,"amount":"3.1"}]}),"test").unwrap();
+        assert_eq!(payload(&tx,1,"item",2).unwrap()["quantity"],6);
+        assert_eq!(payload(&tx,1,"item",1).unwrap()["quantity"],12);
+        assert!(reverse_body(&tx,1,id,json!({"rows":[{"row_id":ordinary,"quantity":2}]}),"test").is_err());
+        reverse_body(&tx,1,id,json!({"rows":[{"row_id":ordinary,"quantity":1}]}),"test").unwrap();
+        assert_eq!(payload(&tx,1,"item",2).unwrap()["quantity"],5);
+        tx.commit().unwrap();
     }
     #[test]fn code_release(){
         let mut c=crate::tests::fixture();let tx=c.transaction().unwrap();

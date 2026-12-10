@@ -20,3 +20,27 @@
 
 /target/
 /rust/target/
+
+# Generated web assets, including leftovers from the Go branch
+/internal/webui/dist/
+/inyternal/webui/dist/
+/frontend/.output/
+/frontend/.nuxt/
+/frontend/.nitro/
+/frontend/.cache/
+/frontend/dist/
+/frontend/node_modules/
+**/node_modules/
+**/_nuxt/
+**/target/
+/legacy/go/internal/webui/dist/*
+!/legacy/go/internal/webui/dist/BUILD_REQUIRED.txt
+
+# Local build and runtime debris
+*.exe
+*.pdb
+*.log
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
