@@ -291,7 +291,7 @@ fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
     if q.chars().count() > 1000 { return Err(ApiError::Bad("Query too long")); }
     let words=q.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).collect::<Vec<_>>();
     if words.is_empty() { return Ok(json!({"data":[]})); }
-    let mut hits=Vec::new();
+    let mut hits: Vec<(&str, i64, f64, f64)> = Vec::new();
     for kind in ["item","store"] {
         let sql=format!("SELECT id,title FROM {kind} WHERE user_id=?1 AND deleted_at IS NULL");
         let mut stmt=c.prepare(&sql)?;
