@@ -19,7 +19,7 @@
     <hr class="page-divider" />
 
     <div v-if="readOnly" role="status" style="padding: 8px 16px; border-bottom: 1px solid var(--border)">
-      Rust · {{ catalogWrite ? (options.locale === 'en' ? 'Experimental write mode — use a test database' : 'Экспериментальная запись — используйте копию базы') : (options.locale === 'en' ? 'Read-only preview' : 'Тестовый режим: только чтение') }}
+      Rust · {{ catalogWrite ? (options.locale === 'en' ? 'Rust development version — editing enabled' : 'Версия в разработке — редактирование доступно') : (options.locale === 'en' ? 'Read-only preview' : 'Тестовый режим: только чтение') }}
     </div>
     <NuxtPage />
   </div>

@@ -31,7 +31,7 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(about = "HomeStore Rust read-only scanner prototype")]
+#[command(about = "HomeStore Rust")]
 struct Args {
     #[arg(long, default_value = "config.json")]
     config: PathBuf,
@@ -43,9 +43,12 @@ struct Args {
     port: u16,
     #[arg(long)]
     frontend: Option<PathBuf>,
-    /// Allow login/logout to persist tokens and audit events on a test database.
-    #[arg(long)]
+    /// Legacy flag; writes are now enabled by default.
+    #[arg(long, conflicts_with = "read_only")]
     write: bool,
+    /// Open the database without allowing mutations.
+    #[arg(long)]
+    read_only: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -121,7 +124,7 @@ impl IntoResponse for ApiError {
             Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "Too Many Attempts."),
             Self::Bad(s) => (StatusCode::BAD_REQUEST, s),
             Self::Missing => (StatusCode::NOT_FOUND, "Not found"),
-            Self::ReadOnly => (StatusCode::FORBIDDEN, "База открыта только для чтения. Запустите HomeStore с --write на тестовой копии базы."),
+            Self::ReadOnly => (StatusCode::FORBIDDEN, "База открыта только для чтения. Перезапустите HomeStore без --read-only."),
             Self::NotImplemented => (StatusCode::NOT_IMPLEMENTED, "Rust endpoint not yet migrated"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "Server Error"),
         };
@@ -367,8 +370,8 @@ async fn search_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) ->
     let writable=app.writable;
     app.read(move |c, owner| {let mut r=search(c,owner,&q.q)?; if writable {if let Some(rows)=r["data"].as_array_mut(){for v in rows {v["payload"]["rights"]=json!(["view","edit","delete"]);v["payload"]["can_edit"]=json!(true);v["payload"]["can_delete"]=json!(true);}}}Ok(r)}).await
 }
-async fn health() -> Json<Value> {
-    Json(json!({"status":"ok","version":"0.1.0","backend":"rust","read_only":true}))
+async fn health(State(a): State<App>) -> Json<Value> {
+    Json(json!({"status":"ok","version":"0.1.0","backend":"rust","read_only":!a.writable}))
 }
 
 // No remote access, CORS or browser cross-origin embedding for this prototype.
@@ -451,7 +454,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None if config.database.driver == "sqlite" => args.config.parent().unwrap_or(FsPath::new(".")).join(config.database.sqlite_path),
         None => return Err(bad_input("SQLite only; specify --db with a SQLite copy").into()),
     };
-    let db = open_db(&path, args.write)?;
+    let db = open_db(&path, !args.read_only)?;
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)", [owner], |r| r.get(0))?;
     if owner>0 && !exists { return Err(bad_input("Owner does not exist in this database").into()); }
     // Fail early on an incompatible schema rather than silently creating tables.
@@ -459,14 +462,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     db.prepare("SELECT code,item_id,store_id,label_list_id FROM code LIMIT 0")?;
     if args.port == 0 { return Err(bad_input("Port must be nonzero").into()); }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await?;
-    println!("HomeStore Rust: http://127.0.0.1:{} (SQLite {}, {})", args.port, if args.write {"experimental writes"}else{"read-only"},if owner>0{"local single-user"}else{"password login"});
+    println!("HomeStore Rust: http://127.0.0.1:{} (SQLite {}, {})", args.port, if !args.read_only {"read-write"}else{"read-only"},if owner>0{"local single-user"}else{"password login"});
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
     else { println!("Nuxt not built; using built-in scanner"); }
     let image_root = if config.images.kind=="local" {
         args.config.parent().unwrap_or(FsPath::new(".")).join(config.images.path).canonicalize().ok()
     } else { None };
-    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root, writable:args.write, request_token:None, login_limit:Default::default() };
+    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root, writable:!args.read_only, request_token:None, login_limit:Default::default() };
     axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
@@ -620,7 +623,7 @@ mod tests {
         }
         let input=json!({"title":"Тестовый товар","quantity":3,"codes":["http-test-001"],"properties":[],"partial_properties":[],"images":[]});
         let (status,v)=request(&router(state.clone()),"POST","/api/item",input.clone()).await;
-        assert_eq!(status,403);assert!(v["message"].as_str().unwrap().contains("--write"));
+        assert_eq!(status,403);assert!(v["message"].as_str().unwrap().contains("--read-only"));
         state.writable=true;
         let app=router(state.clone());
         let(status,v)=request(&app,"POST","/api/item",input).await;
@@ -642,6 +645,13 @@ mod tests {
         assert_eq!(status,404);
         let(status,_)=request(&app,"GET","/api/code/search?q=http-test-001",Value::Null).await;
         assert_eq!(status,404);
+    }
+    #[test]
+    fn cli_write_is_default() {
+        assert!(!Args::try_parse_from(["homestore"]).unwrap().read_only);
+        assert!(Args::try_parse_from(["homestore","--read-only"]).unwrap().read_only);
+        assert!(!Args::try_parse_from(["homestore","--write"]).unwrap().read_only);
+        assert!(Args::try_parse_from(["homestore","--write","--read-only"]).is_err());
     }
     #[test]
     fn detail_list_and_cyrillic_search() {
