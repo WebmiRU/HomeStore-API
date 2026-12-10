@@ -4,6 +4,7 @@ mod media;
 mod properties;
 mod auth;
 mod writes;
+mod item_write;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -343,10 +344,12 @@ async fn code_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> R
     app.read(move |c, owner| lookup(c, owner, &q.q)).await
 }
 async fn detail_api(auth::Scoped(app): auth::Scoped, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| item_detail(c, owner, id)).await
+    let writable=app.writable;
+    app.read(move |c, owner| {let mut r=item_detail(c, owner, id)?;item_write::capability(c,owner,&mut r["data"],writable)?;Ok(r)}).await
 }
 async fn list_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Page>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| items(c, owner, q.page.unwrap_or(1).max(1), q.per_page.unwrap_or(10).clamp(1,100), (q.category_id,q.vendor_id,q.store_id))).await
+    let writable=app.writable;
+    app.read(move |c, owner| {let mut r=items(c, owner, q.page.unwrap_or(1).max(1), q.per_page.unwrap_or(10).clamp(1,100), (q.category_id,q.vendor_id,q.store_id))?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{item_write::capability(c,owner,v,writable)?;}}Ok(r)}).await
 }
 async fn search_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| search(c, owner, &q.q)).await
@@ -378,8 +381,8 @@ fn router(app: App) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .route("/code/search", get(code_api))
-        .route("/item", get(list_api))
-        .route("/item/{id}", get(detail_api))
+        .route("/item", get(list_api).post(item_write::create))
+        .route("/item/{id}", get(detail_api).put(item_write::update).delete(item_write::remove))
         .route("/search", get(search_api))
         .route("/operation", axum::routing::post(web::not_implemented))
         .merge(catalog::routes())
@@ -456,8 +459,8 @@ mod tests {
         CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,password TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
         INSERT INTO "user"(id,name,email,password) VALUES(1,'Test','test@example.test','$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2'),(2,'Other','other@example.test',NULL);
         CREATE TABLE user_token(id INTEGER PRIMARY KEY,user_id INTEGER,name TEXT,token TEXT UNIQUE,expires_at TEXT,revoked_at TEXT,created_at TEXT,updated_at TEXT);
-        CREATE TABLE audit_log(id INTEGER PRIMARY KEY,actor_id INTEGER,owner_id INTEGER,target_user_id INTEGER,unit_id INTEGER,vendor_id INTEGER,property_group_id INTEGER,action TEXT,payload TEXT,client_ip TEXT,user_agent TEXT,created_at TEXT);
-        CREATE TABLE code(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,item_id INTEGER,store_id INTEGER,label_list_id INTEGER,sort INTEGER DEFAULT 0);
+        CREATE TABLE audit_log(id INTEGER PRIMARY KEY,actor_id INTEGER,owner_id INTEGER,target_user_id INTEGER,unit_id INTEGER,vendor_id INTEGER,property_group_id INTEGER,item_id INTEGER,action TEXT,payload TEXT,client_ip TEXT,user_agent TEXT,created_at TEXT);
+        CREATE TABLE code(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,item_id INTEGER,store_id INTEGER,label_list_id INTEGER,sort INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
         CREATE TABLE image(id INTEGER PRIMARY KEY,path TEXT,sha256 TEXT,mime TEXT,width INTEGER,height INTEGER,original_name TEXT,size INTEGER,created_at TEXT);
         CREATE TABLE image_m2m_item(id INTEGER PRIMARY KEY,image_id INTEGER,item_id INTEGER,alt TEXT,weight INTEGER);
         CREATE TABLE image_m2m_store(id INTEGER PRIMARY KEY,image_id INTEGER,store_id INTEGER,alt TEXT,weight INTEGER);
@@ -471,8 +474,8 @@ mod tests {
         CREATE TABLE item_property(id INTEGER PRIMARY KEY,item_id INTEGER,property_id INTEGER,value TEXT,dictionary_value_id INTEGER,sort INTEGER DEFAULT 0);
         CREATE TABLE item_partial_property(item_id INTEGER,property_id INTEGER,step REAL,is_full_reason INTEGER,sort INTEGER);
         CREATE TABLE item_partial_remaining(item_id INTEGER,property_id INTEGER,remaining REAL);
-        CREATE TABLE stock_operation(id INTEGER PRIMARY KEY,direction TEXT,created_at TEXT,reversed_at TEXT);
-        CREATE TABLE stock_operation_item(operation_id INTEGER,item_id INTEGER);
+        CREATE TABLE stock_operation(id INTEGER PRIMARY KEY,user_id INTEGER,direction TEXT,comment TEXT,created_at TEXT,updated_at TEXT,reversed_at TEXT);
+        CREATE TABLE stock_operation_item(id INTEGER PRIMARY KEY,operation_id INTEGER,item_id INTEGER,owner_id INTEGER,item_title TEXT,quantity INTEGER,before INTEGER,after INTEGER,created_at TEXT,updated_at TEXT);
         CREATE TABLE option(user_id INTEGER,menu_order TEXT,menu_hidden TEXT,locale TEXT,link_click TEXT,theme TEXT,accent TEXT);
         CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
         INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
@@ -480,8 +483,8 @@ mod tests {
         INSERT INTO item_property(id,item_id,property_id,value) VALUES(1,1,1,'10');
         INSERT INTO item_partial_property VALUES(1,1,1.0,1,0);
         INSERT INTO item_partial_remaining VALUES(1,1,3.0);
-        INSERT INTO stock_operation VALUES(1,'replenish','2026-01-01',NULL);
-        INSERT INTO stock_operation_item VALUES(1,1);
+        INSERT INTO stock_operation(id,direction,created_at) VALUES(1,'replenish','2026-01-01');
+        INSERT INTO stock_operation_item(operation_id,item_id) VALUES(1,1);
         INSERT INTO item(id,user_id,title,store_id,quantity,deleted_at) VALUES
           (1,1,'Болт М6',1,12,NULL),(2,1,'Гайка',1,5,NULL),
           (3,2,'Private',NULL,2,NULL),(4,1,'Deleted',NULL,1,'2026-01-01');
@@ -535,7 +538,7 @@ mod tests {
             ("GET","/api/property/all",200),
             ("GET","/api/unknown",501),
             ("POST","/api/operation",501),
-            ("PUT","/api/item/1",501),
+            ("PUT","/api/item/1",415),
             ("GET","/scanner",200),
         ] {
             let r=app.clone().oneshot(Request::builder().method(method).uri(path).header("host","127.0.0.1:8082").body(Body::empty()).unwrap()).await.unwrap();

@@ -63,7 +63,7 @@ fn delete(c:&Connection,o:i64,kind:&str,id:i64,agent:&str)->ApiResult{
     audit(c,t,o,id,"deleted",json!({"snapshot":after}),agent)?;
     Ok(Value::Null)
 }
-fn audit(c:&Connection,t:&str,o:i64,id:i64,action:&str,mut data:Value,agent:&str)->Result<(),ApiError>{
+pub(crate) fn audit(c:&Connection,t:&str,o:i64,id:i64,action:&str,mut data:Value,agent:&str)->Result<(),ApiError>{
     data["entity_type"]=json!(t);data["entity_id"]=json!(id);
     c.execute(&format!("INSERT INTO audit_log(actor_id,owner_id,{t}_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)"),params![o,id,format!("{t}.{action}"),data.to_string(),agent])?;
     Ok(())
