@@ -17,3 +17,6 @@
 
 /config.json
 /.config-*.tmp
+
+/target/
+/rust/target/
