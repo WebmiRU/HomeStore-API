@@ -15,7 +15,7 @@
  */
 export function useThumbnail() {
   const config = useRuntimeConfig()
-  const readOnly = useState<boolean>('backend-read-only', () => false)
+  const thumbnails = useState<boolean>('backend-thumbnails-available', () => true)
 
   function apiOrigin(): string {
     const base = String(config.public.apiBaseUrl ?? '')
@@ -84,7 +84,7 @@ export function useThumbnail() {
     crop: Crop = 'cover',
     originalUrl?: string | null,
   ): string {
-    if (readOnly.value || !image?.sha256 || isSvg(image, originalUrl)) return ''
+    if (!thumbnails.value || !image?.sha256 || isSvg(image, originalUrl)) return ''
 
     const limit = limitFor(image, crop)
     const parts: string[] = []
@@ -122,7 +122,7 @@ export function useThumbnail() {
     crop: Crop = 'cover',
     originalUrl?: string | null,
   ): string | null {
-    if (readOnly.value || !image?.sha256 || isSvg(image, originalUrl)) return originalUrl ?? null
+    if (!thumbnails.value || !image?.sha256 || isSvg(image, originalUrl)) return originalUrl ?? null
 
     const limit = limitFor(image, crop)
 
@@ -154,7 +154,7 @@ export function useThumbnail() {
   ): { src: string | null; srcset: string; sizes: string } {
     const base = sizesHint ?? `${Math.round(cssSize)}px`
 
-    if (readOnly.value || !image?.sha256 || isSvg(image, originalUrl)) {
+    if (!thumbnails.value || !image?.sha256 || isSvg(image, originalUrl)) {
       return { src: originalUrl ?? null, srcset: '', sizes: base }
     }
 

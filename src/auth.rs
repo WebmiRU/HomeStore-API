@@ -82,7 +82,6 @@ fn issue(c:&mut Connection,creds:Credentials,agent:&str)->Result<Value,ApiError>
 }
 async fn login(State(a):State<App>,headers:HeaderMap,Json(creds):Json<Credentials>)->Result<Response,ApiError>{
     if a.owner>0{return Err(ApiError::Forbidden)}
-    if !a.writable{return Err(ApiError::ReadOnly)}
     if !a.login_limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
     if creds.email.trim().is_empty()||creds.email.len()>255||!creds.email.contains('@'){return Err(ApiError::Validation("email".into(),"Укажите корректный e-mail".into()))}
     if creds.password.is_empty(){return Err(ApiError::Validation("password".into(),"Укажите пароль".into()))}
@@ -94,7 +93,6 @@ async fn login(State(a):State<App>,headers:HeaderMap,Json(creds):Json<Credential
     Ok(([(header::SET_COOKIE,cookie)],Json(result)).into_response())
 }
 async fn logout(Scoped(a):Scoped,headers:HeaderMap)->Result<Response,ApiError>{
-    if !a.writable{return Err(ApiError::ReadOnly)}
     let t=token(&headers,false).ok_or(ApiError::Unauthorized)?;
     let agent=agent(&headers);
     let db=a.db.clone();let id=a.owner;
@@ -108,17 +106,5 @@ async fn logout(Scoped(a):Scoped,headers:HeaderMap)->Result<Response,ApiError>{
 }
 pub(crate) fn routes()->Router<App>{Router::new().route("/login",post(login)).route("/logout",post(logout))}
 #[cfg(test)]
-mod tests{
-    use super::*;
-    #[test]
-    fn auth_lifecycle(){
-        let mut c=crate::tests::fixture();
-        let r=issue(&mut c,Credentials{email:"test@example.test".into(),password:"fixture-password".into()},"test").unwrap();
-        let t=r["token"].as_str().unwrap();
-        assert_eq!(t.len(),128);assert_eq!(authenticated(&c,t).unwrap(),1);
-        c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP WHERE token=?1",[t]).unwrap();
-        assert!(matches!(authenticated(&c,t),Err(ApiError::Unauthorized)));
-        let n:i64=c.query_row("SELECT count(*) FROM audit_log WHERE action='auth.login'",[],|r|r.get(0)).unwrap();
-        assert_eq!(n,1);
-    }
-}
+#[path = "tests/auth.rs"]
+mod tests;

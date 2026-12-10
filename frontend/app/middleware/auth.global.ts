@@ -2,6 +2,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (import.meta.server) return
   const stockWrite = useState<boolean>('backend-stock-write', () => false)
   const catalogWrite = useState<boolean>('backend-catalog-write', () => false)
+  const thumbnails = useState<boolean>('backend-thumbnails-available', () => true)
   const readOnly = useState<boolean>('backend-read-only', () => false)
   const single = useState<boolean>('single-user-mode', () => false)
   const id = useState<number | null>('current-user-id', () => null)
@@ -10,8 +11,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
   try {
     const response = await fetch('/api/system/session', { cache: 'no-store' })
     if (!response.ok) throw new Error('Session status unavailable')
-    const session = (await response.json()) as { single_user_mode: boolean; user?: { id: number }; read_only?: boolean; catalog_write?: boolean; stock_write?: boolean }
+    const session = (await response.json()) as { single_user_mode: boolean; user?: { id: number }; read_only?: boolean; catalog_write?: boolean; stock_write?: boolean; admin_available?: boolean; thumbnails_available?: boolean }
     readOnly.value = session.read_only === true
+    thumbnails.value = session.thumbnails_available !== false
     catalogWrite.value = session.catalog_write === true
     stockWrite.value = session.stock_write === true
     if (session.single_user_mode && session.user) {
@@ -19,7 +21,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
       localStorage.removeItem('home-store-token')
       localStorage.setItem('home-store-user-id', String(session.user.id))
       id.value = session.user.id
-      allowed.value = !readOnly.value
+      allowed.value = session.admin_available !== false && !readOnly.value
       if (to.path === '/login') return navigateTo('/', { replace: true })
       return
     }

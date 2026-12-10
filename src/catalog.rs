@@ -1,4 +1,4 @@
-//! Read-only API for the original Nuxt client. Every query is owner-scoped.
+//! API for the original Nuxt client. Every query is owner-scoped.
 use super::{App, ApiError, ApiResult, parse_json, media, properties, auth, writes};
 use axum::{extract::{Path, Query, State}, routing::get, Json, Router};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -19,9 +19,8 @@ pub(crate) fn user(c: &Connection, owner: i64) -> ApiResult {
     one(c, r#"SELECT json_object('id',id,'name',name,'email',email,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'avatar_url',NULL,'avatar_sha',NULL) FROM "user" WHERE id=?1 AND id=?2 AND deleted_at IS NULL"#,owner,owner)?.ok_or(ApiError::Missing)
 }
 async fn session(State(a):State<App>) -> Result<Json<Value>,ApiError> {
-    let writable=a.writable;
-    if a.owner==0 {return Ok(Json(json!({"single_user_mode":false,"read_only":true,"catalog_write":writable,"stock_write":writable})))}
-    a.read(move|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":true,"catalog_write":writable,"stock_write":writable}))).await
+    if a.owner==0 {return Ok(Json(json!({"single_user_mode":false,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":false,"thumbnails_available":false})))}
+    a.read(move|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":false,"thumbnails_available":false}))).await
 }
 async fn access() -> Json<Value> { Json(json!({"allowed":false})) }
 async fn profile(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>) -> Result<Json<Value>,ApiError> {
@@ -31,7 +30,7 @@ async fn options(auth::Scoped(a):auth::Scoped) -> Result<Json<Value>,ApiError> {
     a.read(|c,o| {
         let v = c.query_row("SELECT json_object('menu_order',json(menu_order),'menu_hidden',json(menu_hidden),'locale',locale,'link_click',link_click,'theme',theme,'accent',accent) FROM option WHERE user_id=?1",[o],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?;
         let mut v=v.unwrap_or_else(||json!({"menu_order":[],"menu_hidden":[],"locale":"ru","link_click":"navigate","theme":"system","accent":"blue"}));
-        // Explicit read-only profile: never enter stock mutation mode by default.
+        // Start the scanner in search mode until saved options are implemented.
         v["operation_mode"]=json!("search");
         v["remember_operation_mode"]=json!(false);
         Ok(json!({"data":v}))
@@ -47,8 +46,8 @@ const GROUPS: &str = "SELECT json_object('id',id,'user_id',user_id,'title',title
 const DICTS: &str = "SELECT json_object('id',d.id,'user_id',d.user_id,'title',d.title,'created_at',CAST(d.created_at AS TEXT),'updated_at',CAST(d.updated_at AS TEXT),'values_count',(SELECT count(*) FROM dictionary_value v WHERE v.dictionary_id=d.id AND v.deleted_at IS NULL),'values',json((SELECT json_group_array(json_object('id',v.id,'dictionary_id',v.dictionary_id,'title',v.title,'created_at',CAST(v.created_at AS TEXT),'updated_at',CAST(v.updated_at AS TEXT))) FROM dictionary_value v WHERE v.dictionary_id=d.id AND v.deleted_at IS NULL))) FROM dictionary d WHERE d.user_id=?1 AND d.deleted_at IS NULL ORDER BY d.id";
 const PROPERTIES: &str = "SELECT json_object('id',p.id,'user_id',p.user_id,'title',p.title,'type',p.type,'type_label',p.type,'group_id',p.group_id,'unit_id',p.unit_id,'dictionary_id',p.dictionary_id,'created_at',CAST(p.created_at AS TEXT),'updated_at',CAST(p.updated_at AS TEXT),'unit',(SELECT json_object('id',u.id,'title_short',u.title_short,'title_full',u.title_full) FROM unit u WHERE u.id=p.unit_id AND u.user_id=p.user_id AND u.deleted_at IS NULL),'group',(SELECT json_object('id',g.id,'title',g.title) FROM property_group g WHERE g.id=p.group_id AND g.user_id=p.user_id AND g.deleted_at IS NULL),'dictionary',(SELECT json_object('id',d.id,'title',d.title) FROM dictionary d WHERE d.id=p.dictionary_id AND d.user_id=p.user_id AND d.deleted_at IS NULL),'values_count',(SELECT count(*) FROM item_property ip JOIN item i ON i.id=ip.item_id WHERE ip.property_id=p.id AND i.user_id=p.user_id AND i.deleted_at IS NULL)) FROM property p WHERE p.user_id=?1 AND p.deleted_at IS NULL ORDER BY p.id";
 
-pub(crate) fn entity_rights(v:&mut Value,kind:&str,writable:bool){
-    if writable && matches!(kind,"store"|"warehouse"){v["rights"]=json!(["view","create","edit","delete"]);v["can_create"]=json!(true);v["can_edit"]=json!(true);v["can_delete"]=json!(true);}
+pub(crate) fn entity_rights(v:&mut Value,kind:&str){
+    if matches!(kind,"store"|"warehouse"){v["rights"]=json!(["view","create","edit","delete"]);v["can_create"]=json!(true);v["can_edit"]=json!(true);v["can_delete"]=json!(true);}
 }
 fn readonly(v:&mut Value) {
     v["rights"]=json!(["view"]);v["is_owner"]=json!(true);
@@ -125,13 +124,11 @@ pub(crate) fn records(c:&Connection,o:i64,kind:&str)->Result<Vec<Value>,ApiError
 #[derive(Deserialize)]
 struct Pages{page:Option<u32>,per_page:Option<u32>}
 async fn all(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>)->Result<Json<Value>,ApiError>{
-    let writable=a.writable;
-    a.read(move|c,o|{let mut rows=records(c,o,&kind)?;for row in &mut rows{entity_rights(row,&kind,writable);}Ok(json!({"data":rows}))}).await
+    a.read(move|c,o|{let mut rows=records(c,o,&kind)?;for row in &mut rows{entity_rights(row,&kind);}Ok(json!({"data":rows}))}).await
 }
 async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Query<Pages>)->Result<Json<Value>,ApiError>{
-    let writable=a.writable;
     a.read(move|c,o|{
-        let mut rows=records(c,o,&kind)?;for row in &mut rows{entity_rights(row,&kind,writable);}
+        let mut rows=records(c,o,&kind)?;for row in &mut rows{entity_rights(row,&kind);}
         let page=q.page.unwrap_or(1).max(1);let limit=q.per_page.unwrap_or(15).clamp(1,100);
         let total=rows.len() as i64;
         let out=rows.into_iter().skip(((u64::from(page)-1)*u64::from(limit)) as usize).take(limit as usize).collect();
@@ -139,10 +136,9 @@ async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Quer
     }).await
 }
 async fn detail(auth::Scoped(a):auth::Scoped,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>,ApiError>{
-    let writable=a.writable;
     a.read(move|c,o|{
         let mut v=records(c,o,&kind)?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
-        entity_rights(&mut v,&kind,writable);Ok(json!({"data":v}))
+        entity_rights(&mut v,&kind);Ok(json!({"data":v}))
     }).await
 }
 async fn category_properties(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{

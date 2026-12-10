@@ -85,7 +85,7 @@ pub(crate) fn save(c:&Connection,o:i64,t:&str,id:Option<i64>,body:Value,agent:&s
     let after=row(c,o,t,next)?;
     writes::audit(c,t,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent)?;
     let mut result=catalog::records(c,o,t)?.into_iter().find(|x|x["id"].as_i64()==Some(next)).ok_or(ApiError::Internal)?;
-    catalog::entity_rights(&mut result,t,true);
+    catalog::entity_rights(&mut result,t);
     Ok(json!({"data":result}))
 }
 pub(crate) fn delete(c:&Connection,o:i64,t:&str,id:i64,agent:&str)->ApiResult{
@@ -131,21 +131,5 @@ pub(crate) async fn remove_value(Scoped(a):Scoped,Path((dict,id)):Path<(i64,i64)
     let agent=auth::agent(&h);writes::run(a,move|c,o|delete_value(c,o,dict,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)
 }
 #[cfg(test)]
-mod tests{
-    use super::*;
-    #[test]fn store_tree_and_dictionary(){
-        let mut c=crate::tests::fixture();let tx=c.transaction().unwrap();
-        tx.execute("INSERT INTO warehouse(id,user_id,title) VALUES(1,1,'Warehouse')",[]).unwrap();
-        let p=save(&tx,1,"store",None,json!({"title":"Box","warehouse_id":1}),"test").unwrap()["data"]["id"].as_i64().unwrap();
-        let child=save(&tx,1,"store",None,json!({"title":"Drawer","parent_id":p}),"test").unwrap()["data"]["id"].as_i64().unwrap();
-        assert_eq!(row(&tx,1,"store",child).unwrap()["warehouse_root_id"],1);
-        assert!(save(&tx,1,"store",Some(p),json!({"warehouse_id":null,"parent_id":child}),"test").is_err());
-        assert!(delete(&tx,1,"store",p,"test").is_err());
-        tx.execute("INSERT INTO dictionary(id,user_id,title) VALUES(1,1,'Color')",[]).unwrap();
-        let id=dictionary_value(&tx,1,1,None,&json!({"title":"Red"}),"test").unwrap()["data"]["id"].as_i64().unwrap();
-        assert!(dictionary_value(&tx,2,1,Some(id),&json!({"title":"Bad"}),"test").is_err());
-        delete_value(&tx,1,1,id,"test").unwrap();
-        assert!(value_row(&tx,1,1,id).is_err());
-        tx.commit().unwrap();
-    }
-}
+#[path = "tests/entities.rs"]
+mod tests;
