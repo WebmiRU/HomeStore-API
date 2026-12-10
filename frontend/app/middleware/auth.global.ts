@@ -1,5 +1,6 @@
 export default defineNuxtRouteMiddleware(async (to) => {
   if (import.meta.server) return
+  const stockWrite = useState<boolean>('backend-stock-write', () => false)
   const catalogWrite = useState<boolean>('backend-catalog-write', () => false)
   const readOnly = useState<boolean>('backend-read-only', () => false)
   const single = useState<boolean>('single-user-mode', () => false)
@@ -9,9 +10,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
   try {
     const response = await fetch('/api/system/session', { cache: 'no-store' })
     if (!response.ok) throw new Error('Session status unavailable')
-    const session = (await response.json()) as { single_user_mode: boolean; user?: { id: number }; read_only?: boolean; catalog_write?: boolean }
+    const session = (await response.json()) as { single_user_mode: boolean; user?: { id: number }; read_only?: boolean; catalog_write?: boolean; stock_write?: boolean }
     readOnly.value = session.read_only === true
     catalogWrite.value = session.catalog_write === true
+    stockWrite.value = session.stock_write === true
     if (session.single_user_mode && session.user) {
       single.value = true
       localStorage.removeItem('home-store-token')

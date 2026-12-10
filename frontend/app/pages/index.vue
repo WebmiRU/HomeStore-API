@@ -25,7 +25,7 @@
       <button
         type="button"
         class="mode-btn mode-btn--replenish"
-        :disabled="readOnly"
+        :disabled="readOnly && !stockWrite"
         :class="{ 'mode-btn--active': hydrated && activeMode === 'replenish' }"
         @click="setMode('replenish')"
       >
@@ -47,7 +47,7 @@
       <button
         type="button"
         class="mode-btn mode-btn--writeoff"
-        :disabled="readOnly"
+        :disabled="readOnly && !stockWrite"
         :class="{ 'mode-btn--active': hydrated && activeMode === 'writeoff' }"
         @click="setMode('writeoff')"
       >
@@ -466,6 +466,7 @@ const route = useRoute()
 const router = useRouter()
 
 const { mode: savedMode, persist } = useOperationMode()
+const stockWrite = useState<boolean>('backend-stock-write', () => false)
 const readOnly = useState<boolean>('backend-read-only', () => false)
 const { chainForStore } = useLocationChain()
 
@@ -629,7 +630,7 @@ const foundLink = computed(() => {
 })
 
 function setMode(mode: Mode) {
-  if (readOnly.value && mode !== 'search') return
+  if (readOnly.value && !stockWrite.value && mode !== 'search') return
   const prev = activeMode.value
   if (prev === mode) return
 

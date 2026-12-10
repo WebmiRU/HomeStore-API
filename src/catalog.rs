@@ -20,8 +20,8 @@ pub(crate) fn user(c: &Connection, owner: i64) -> ApiResult {
 }
 async fn session(State(a):State<App>) -> Result<Json<Value>,ApiError> {
     let writable=a.writable;
-    if a.owner==0 {return Ok(Json(json!({"single_user_mode":false,"read_only":true,"catalog_write":writable})))}
-    a.read(move|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":true,"catalog_write":writable}))).await
+    if a.owner==0 {return Ok(Json(json!({"single_user_mode":false,"read_only":true,"catalog_write":writable,"stock_write":writable})))}
+    a.read(move|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":true,"catalog_write":writable,"stock_write":writable}))).await
 }
 async fn access() -> Json<Value> { Json(json!({"allowed":false})) }
 async fn profile(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>) -> Result<Json<Value>,ApiError> {
