@@ -374,7 +374,16 @@ async fn local_only(State(app): State<App>, req: Request, next: Next) -> Respons
         return StatusCode::FORBIDDEN.into_response();
     }
     if let Some(site) = req.headers().get("sec-fetch-site") {
-        if site != "same-origin" && site != "none" { return StatusCode::FORBIDDEN.into_response(); }
+        // A link opened from another website is a normal top-level navigation.
+        // Allow only the static entry documents, never cross-origin API calls.
+        let entry_navigation = req.method() == axum::http::Method::GET
+            && matches!(req.uri().path(), "/" | "/scanner")
+            && req.headers().get("sec-fetch-mode").is_some_and(|v| v == "navigate")
+            && req.headers().get("sec-fetch-dest").is_some_and(|v| v == "document")
+            && !req.headers().contains_key(header::ORIGIN);
+        if site != "same-origin" && site != "none" && !entry_navigation {
+            return StatusCode::FORBIDDEN.into_response();
+        }
     }
     if req.headers().contains_key(header::ORIGIN) {
         let origin = req.headers()[header::ORIGIN].to_str().unwrap_or("");
@@ -563,6 +572,32 @@ mod tests {
             }
         }
         let r=app.oneshot(Request::builder().uri("/api/item/1").header("host","evil.example").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(r.status(),StatusCode::FORBIDDEN);
+    }
+    #[tokio::test]
+    async fn external_link_navigation_but_not_cross_origin_api() {
+        use tower::ServiceExt;
+        use axum::{body::Body,http::Request};
+        let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:None,image_root:None,writable:false,request_token:None,login_limit:Default::default()});
+        for (method,path,mode,dest,status) in [
+            ("GET","/","navigate","document",200),
+            ("GET","/scanner","navigate","document",200),
+            ("GET","/","no-cors","iframe",403),
+            ("GET","/api/item/1","navigate","document",403),
+            ("GET","/api/item/1","cors","empty",403),
+            ("POST","/","navigate","document",403),
+            ("GET","/files/images/src/example.png","no-cors","image",403),
+        ] {
+            let r=app.clone().oneshot(Request::builder().method(method).uri(path)
+                .header("host","127.0.0.1:8082").header("sec-fetch-site","cross-site")
+                .header("sec-fetch-mode",mode).header("sec-fetch-dest",dest)
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(r.status().as_u16(),status,"{method} {path} {mode} {dest}");
+        }
+        let r=app.oneshot(Request::builder().uri("/")
+            .header("host","127.0.0.1:8082").header("sec-fetch-site","cross-site")
+            .header("sec-fetch-mode","navigate").header("sec-fetch-dest","document")
+            .header("origin","https://example.com").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(r.status(),StatusCode::FORBIDDEN);
     }
     #[test]
