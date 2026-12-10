@@ -89,7 +89,6 @@ fn conflicts(c:&Connection,o:i64,id:i64)->ApiResult{
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
-    if map.get("images").is_some_and(|v|!v.is_null()&&!v.as_array().is_some_and(|a|a.is_empty())){return Err(ApiError::NotImplemented)}
     let before=if let Some(id)=id{payload(c,o,"item",id)?}else{Value::Null};
     let old=if let Some(id)=id{crate::operations::settings(c,o,id)?}else{Vec::new()};
     if before["partial_writeoff"]==true&&old.is_empty(){return Err(invalid("partial_properties","Некорректные старые настройки"))}
@@ -127,6 +126,7 @@ fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     if release{quantity=Some(c.query_row("SELECT count(*) FROM code WHERE item_id=?1",[item_id],|r|r.get::<_,i64>(0))?);}
     else if !next.is_empty(){quantity=Some(next_q);}
     c.execute("UPDATE item SET quantity=?1,release_code_on_writeoff=?2,partial_writeoff=?3 WHERE id=?4 AND user_id=?5",params![quantity,release,!next.is_empty(),item_id,o])?;
+    if let Some(v)=map.get("images"){crate::image_write::attach_input(c,o,"item",item_id,v,agent)?;}
     let after=payload(c,o,"item",item_id)?;
     let action=if id.is_some(){"updated"}else{"created"};
     let data=if id.is_some(){let mut changes=writes::changes(&before,&after);if map.contains_key("properties"){changes["properties_changed"]=json!(true)}if map.contains_key("partial_properties"){changes["partial_settings_changed"]=json!(true)}if map.contains_key("partial_norms"){changes["partial_norms"]=body["partial_norms"].clone()}if map.contains_key("codes")||map.contains_key("code"){changes["codes_changed"]=json!(true)}json!({"changes":changes})}else{json!({"snapshot":after})};

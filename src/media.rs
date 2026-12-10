@@ -1,4 +1,4 @@
-//! Original local media only, no writes or on-demand thumbnail generation.
+//! Owner-scoped local original media.
 use super::{ApiError,parse_json,auth};
 use axum::{extract::Path,http::{header,StatusCode},response::{IntoResponse,Response}};
 use rusqlite::{params,Connection,OptionalExtension};
@@ -25,6 +25,7 @@ pub(crate) async fn original(auth::Scoped(a):auth::Scoped,Path(filename):Path<St
     let find=key.clone();
     let result=a.read(move|c,o|{
         let sql=r#"SELECT mime FROM image i WHERE i.path=?2 AND (
+        EXISTS(SELECT 1 FROM rust_image_upload p WHERE p.image_id=i.id AND p.user_id=?1) OR
         EXISTS(SELECT 1 FROM image_m2m_item p JOIN item e ON e.id=p.item_id WHERE p.image_id=i.id AND e.user_id=?1 AND e.deleted_at IS NULL) OR
         EXISTS(SELECT 1 FROM image_m2m_store p JOIN store e ON e.id=p.store_id WHERE p.image_id=i.id AND e.user_id=?1 AND e.deleted_at IS NULL) OR
         EXISTS(SELECT 1 FROM image_m2m_category p JOIN category e ON e.id=p.category_id WHERE p.image_id=i.id AND e.user_id=?1 AND e.deleted_at IS NULL) OR

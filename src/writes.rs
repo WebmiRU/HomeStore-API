@@ -43,7 +43,6 @@ fn save(c:&Connection,o:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Api
         }
         Some(p)
     }else{None};
-    if map.get("images").is_some_and(|v|!v.is_null()&&!v.as_array().is_some_and(|a|a.is_empty())){return Err(ApiError::NotImplemented)}
     if t=="dictionary" && id.is_some() && map.contains_key("values"){return Err(validation("values","Редактируйте значения отдельными запросами"))}
     let key=fields(t)[0].0;
     let duplicate:bool=if let Some(p)=parent{
@@ -63,6 +62,7 @@ fn save(c:&Connection,o:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Api
         let sql=format!("INSERT INTO {t} ({},user_id,created_at,updated_at) VALUES({bind},CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",names.join(","));
         values.push(SqlValue::Integer(o));c.execute(&sql,rusqlite::params_from_iter(values))?;c.last_insert_rowid()
     };
+    if let Some(v)=map.get("images"){crate::image_write::attach_input(c,o,t,new_id,v,agent)?;}
     let after=snapshot(c,t,o,new_id)?;
     let action=if id.is_some(){"updated"}else{"created"};
     let data=if id.is_some(){json!({"changes":changes(&before,&after)})}else{json!({"snapshot":after})};

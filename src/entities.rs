@@ -30,7 +30,6 @@ pub(crate) fn save(c:&Connection,o:i64,t:&str,id:Option<i64>,body:Value,agent:&s
     let before=if let Some(id)=id{row(c,o,t,id)?}else{Value::Null};
     let field=|k:&str|map.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
     let title=text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
-    if map.get("images").is_some_and(|v|!v.is_null()&&!v.as_array().is_some_and(|a|a.is_empty())){return Err(ApiError::NotImplemented)}
     let next=if t=="store"{
         let print=text(field("title_print"),"title_print",false)?;
         let parent=number(field("parent_id"),"parent_id",1)?;
@@ -82,6 +81,7 @@ pub(crate) fn save(c:&Connection,o:i64,t:&str,id:Option<i64>,body:Value,agent:&s
             c.execute("INSERT INTO property(user_id,title,type,group_id,unit_id,dictionary_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,title,kind,group,unit,dictionary])?;c.last_insert_rowid()
         }
     };
+    if let Some(v)=map.get("images"){crate::image_write::attach_input(c,o,t,next,v,agent)?;}
     let after=row(c,o,t,next)?;
     writes::audit(c,t,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent)?;
     let mut result=catalog::records(c,o,t)?.into_iter().find(|x|x["id"].as_i64()==Some(next)).ok_or(ApiError::Internal)?;

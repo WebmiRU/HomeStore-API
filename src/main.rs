@@ -10,6 +10,7 @@ mod entities;
 mod journal;
 mod norms;
 mod contents;
+mod image_write;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -405,6 +406,7 @@ fn router(app: App) -> Router {
         .merge(catalog::routes())
         .merge(journal::routes())
         .merge(contents::routes())
+        .merge(image_write::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)
         .method_not_allowed_fallback(web::not_implemented);
@@ -445,6 +447,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => return Err(bad_input("SQLite only; specify --db with a SQLite copy").into()),
     };
     let db = open_db(&path)?;
+    image_write::init(&db)?;
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)", [owner], |r| r.get(0))?;
     if owner>0 && !exists { return Err(bad_input("Owner does not exist in this database").into()); }
     // Fail early on an incompatible schema rather than silently creating tables.
@@ -457,7 +460,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
     else { println!("Nuxt not built; using built-in scanner"); }
     let image_root = if config.images.kind=="local" {
-        args.config.parent().unwrap_or(FsPath::new(".")).join(config.images.path).canonicalize().ok()
+        let path=args.config.parent().unwrap_or(FsPath::new(".")).join(config.images.path);
+        fs::create_dir_all(&path)?;
+        Some(path.canonicalize()?)
     } else { None };
     let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root, request_token:None, login_limit:Default::default() };
     axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
