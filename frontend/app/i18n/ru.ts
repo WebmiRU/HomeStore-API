@@ -1226,6 +1226,8 @@ export const ru = {
   },
 
   item_movements: {
+    all_history: 'Сводка за всё время',
+    current_page: 'Сводка по текущей странице',
     date: 'Дата',
     operation: 'Операция',
     comment: 'Комментарий',

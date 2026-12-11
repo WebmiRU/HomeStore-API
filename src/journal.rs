@@ -117,8 +117,20 @@ fn visible_detail(c:&Connection,actor:i64,id:i64)->ApiResult{
 }
 async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":visible_detail(c,o,id)?}))).await}
 async fn summary(Scoped(a):Scoped,Query(f):Query<Filters>)->Result<Json<Value>,ApiError>{a.read(move|c,o|summarize(c,o,f)).await}
-async fn item(Scoped(a):Scoped,Path(id):Path<i64>,Query(mut f):Query<Filters>)->Result<Json<Value>,ApiError>{
-    f.item_id=Some(id);a.read(move|c,o|{let actual=crate::access::owner(c,o,"item",id)?;let mut v=listing(c,actual,f)?;if actual!=o{if let Some(rows)=v["data"].as_array_mut(){for op in rows{op["comment"]=Value::Null}}}Ok(v)}).await
+fn item_history(c:&Connection,o:i64,id:i64,mut f:Filters)->ApiResult{
+    let actual=crate::access::owner(c,o,"item",id)?;
+    f.item_id=Some(id);
+    // Shared history must not allow probing hidden comments through filters.
+    if actual!=o{f.comment=None;}
+    let mut v=listing(c,actual,f)?;
+    if actual!=o{if let Some(rows)=v["data"].as_array_mut(){for op in rows{op["comment"]=Value::Null}}}
+    // Totals describe the entire item history, not the current page.
+    v["summary"]=summarize(c,actual,Filters{item_id:Some(id),..Default::default()})?;
+    v["partial_summary"]=crate::audit::item_partial_summary(c,actual,id)?;
+    Ok(v)
+}
+async fn item(Scoped(a):Scoped,Path(id):Path<i64>,Query(f):Query<Filters>)->Result<Json<Value>,ApiError>{
+    a.read(move|c,o|item_history(c,o,id,f)).await
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/stock-operation",get(list)).route("/stock-operation/summary",get(summary))

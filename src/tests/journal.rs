@@ -42,3 +42,23 @@ fn mixed_operation_counts_and_filters_follow_rows(){
     assert_eq!(v["writeoff"]["units"],2);
     assert_eq!(v["replenish"]["units"],0);
 }
+
+#[test]
+fn item_history_totals_cover_all_pages_and_are_scoped(){
+    let c=crate::tests::fixture();
+    for i in 2..=22{
+        c.execute("INSERT INTO stock_operation(id,direction,created_at) VALUES(?1,'writeoff','2026-01-02')",[i]).unwrap();
+        c.execute("INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,property_id,property_title,amount,property_before,property_after) VALUES(?1,1,1,'Partial',0,12,12,1,'Volume',0.5,10,9.5)",[i]).unwrap();
+        c.execute("INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after) VALUES(?1,2,1,'Other',1,5,4)",[i]).unwrap();
+    }
+    let one=item_history(&c,1,1,Filters{page:Some(1),per_page:Some(10),..Default::default()}).unwrap();
+    let two=item_history(&c,1,1,Filters{page:Some(2),per_page:Some(10),..Default::default()}).unwrap();
+    assert_eq!(one["data"].as_array().unwrap().len(),10);
+    assert_eq!(one["meta"]["total"],22);
+    assert_eq!(one["summary"],two["summary"]);
+    assert_eq!(one["summary"]["writeoff"]["operations"],21);
+    assert_eq!(one["summary"]["writeoff"]["units"],0);
+    assert_eq!(one["partial_summary"],two["partial_summary"]);
+    assert_eq!(one["partial_summary"][0]["writeoff"],json!(10.5));
+    assert!(item_history(&c,2,1,Filters::default()).is_err());
+}

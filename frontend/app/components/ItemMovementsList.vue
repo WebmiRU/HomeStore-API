@@ -7,6 +7,7 @@
     </div>
 
     <template v-else>
+      <p class="mvlist__sum-scope">{{ t(fullSummary ? "item_movements.all_history" : "item_movements.current_page") }}</p>
       <!--
         Сводка по штукам у расходуемого предмета показывала бы нули: списали
         350 мл из бутылки, штуки не сдвинулись. Поэтому у него своя сводка —
@@ -144,10 +145,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
 import { stockRowDirection } from '~/repository/modules/stockOperation'
-import type { StockOperation } from '~/repository/modules/stockOperation'
+import type { StockOperation, StockOperationSummary, StockPartialSummary } from '~/repository/modules/stockOperation'
 
 const props = defineProps<{ itemId: number }>()
 
@@ -155,6 +156,9 @@ const { $api } = useNuxtApp()
 const { t } = useI18n()
 
 const operations = ref<StockOperation[]>([])
+const fullSummary = ref<StockOperationSummary | null>(null)
+const fullPartial = ref<StockPartialSummary[] | null>(null)
+let requestId = 0
 const loading = ref(true)
 const error = ref<string | null>(null)
 const meta = ref<{ current_page: number; last_page: number }>({ current_page: 0, last_page: 0 })
@@ -187,6 +191,14 @@ function mineOf(op: StockOperation): number {
  * Пустая сводка означает обычный предмет, и тогда показываются штуки.
  */
 const spentSummary = computed(() => {
+  if (fullPartial.value) {
+    return fullPartial.value.map(row => ({
+      property_id: row.property_id,
+      title: [row.property_title ?? String(row.property_id), row.unit_short].filter(Boolean).join(', '),
+      writeoff: row.writeoff,
+      replenish: row.replenish,
+    }))
+  }
   const totals = new Map<number, { title: string; writeoff: number; replenish: number }>()
 
   for (const op of operations.value) {
@@ -226,7 +238,7 @@ function returnedOf(op: StockOperation): number {
   return rowsOf(op).reduce((sum, row) => sum + row.reversed_quantity, 0)
 }
 
-const summary = computed(() => ({
+const summary = computed(() => fullSummary.value ?? ({
   writeoff: {
     units: operations.value
       .reduce((sum, op) => sum + rowsOf(op).filter(row => !row.is_partial && stockRowDirection(row, op.direction) === 'writeoff').reduce((n, row) => n + row.quantity, 0), 0),
@@ -263,20 +275,24 @@ function formatDate(iso: string): string {
 }
 
 async function load(page = 1) {
+  const current = ++requestId
   loading.value = true
   error.value = null
   try {
     const result = await $api.stockOperation.forItem(props.itemId, { page, per_page: 50 })
+    if (current !== requestId) return
     operations.value = result.data
+    fullSummary.value = result.summary ?? null
+    fullPartial.value = result.partial_summary ?? null
     meta.value = { current_page: result.meta.current_page, last_page: result.meta.last_page }
   } catch (err: any) {
-    error.value = formatApiError(err, t('item_movements.load_failed'))
+    if (current === requestId) error.value = formatApiError(err, t('item_movements.load_failed'))
   } finally {
-    loading.value = false
+    if (current === requestId) loading.value = false
   }
 }
 
-onMounted(() => load(1))
+watch(() => props.itemId, () => load(1), { immediate: true })
 </script>
 
 <style scoped>
@@ -291,6 +307,11 @@ onMounted(() => load(1))
   border-radius: 4px;
 }
 
+.mvlist__sum-scope {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 0 0 6px;
+}
 .mvlist__sum {
   display: flex;
   flex-wrap: wrap;

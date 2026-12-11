@@ -108,6 +108,19 @@ type PaginatedResponse<T> = {
   }
 }
 
+export type StockPartialSummary = {
+  property_id: number
+  property_title: string | null
+  unit_short: string | null
+  unit_full: string | null
+  writeoff: number
+  replenish: number
+}
+export type ItemMovementsResponse = PaginatedResponse<StockOperation> & {
+  summary?: StockOperationSummary
+  partial_summary?: StockPartialSummary[]
+}
+
 class StockOperationModule extends FetchFactory<any> {
   private readonly baseUrl = '/stock-operation'
 
@@ -145,9 +158,9 @@ class StockOperationModule extends FetchFactory<any> {
   async forItem(
     itemId: number,
     params?: { page?: number; per_page?: number },
-  ): Promise<PaginatedResponse<StockOperation>> {
+  ): Promise<ItemMovementsResponse> {
     const result = await this.call('GET', `/item/${itemId}/movements`, undefined, { params })
-    return result as unknown as PaginatedResponse<StockOperation>
+    return result as unknown as ItemMovementsResponse
   }
 }
 

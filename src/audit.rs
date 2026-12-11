@@ -90,6 +90,9 @@ fn partial(c:&Connection,o:i64,f:&Filter)->ApiResult{
     let rows=s.query_map(rusqlite::params_from_iter(args),|r|Ok(json!({"property_id":r.get::<_,i64>(0)?,"property_title":r.get::<_,Option<String>>(1)?,"unit_short":r.get::<_,Option<String>>(2)?,"unit_full":r.get::<_,Option<String>>(3)?,"writeoff":r.get::<_,f64>(4)?,"replenish":r.get::<_,f64>(5)?})))?;
     Ok(json!({"data":rows.collect::<rusqlite::Result<Vec<_>>>()?}))
 }
+pub(crate) fn item_partial_summary(c:&Connection,o:i64,id:i64)->ApiResult{
+    Ok(partial(c,o,&Filter{entity_type:Some("item".into()),entity_id:Some(id),..Default::default()})?["data"].clone())
+}
 fn balance(c:&Connection,o:i64,f:&Filter)->ApiResult{
     let (sql,args)=item_rows(c,o,f)?;
     let query=format!("SELECT o.id,strftime('%Y-%m-%dT%H:%M:%SZ',o.created_at),r.before,r.after,r.property_id,r.property_title,r.property_after FROM stock_operation_item r JOIN stock_operation o ON o.id=r.operation_id WHERE {sql} ORDER BY o.created_at,o.id,r.id");

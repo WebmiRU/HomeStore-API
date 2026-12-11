@@ -1217,6 +1217,8 @@ export const en: Record<TranslationKey, string> = {
   },
 
   item_movements: {
+    all_history: 'All-time summary',
+    current_page: 'Current page summary',
     date: 'Date',
     operation: 'Operation',
     comment: 'Comment',
