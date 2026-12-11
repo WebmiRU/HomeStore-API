@@ -127,6 +127,67 @@ pub(crate) fn begin_pg_archive<W:Write+Seek>(tables:Vec<TransferTable>,out:W,now
     if m.tables.len()+originals.len()+usize::from(m.options.include_config)+1>100000{return Err(bad("Слишком много файлов в архиве"))}
     Ok(PendingArchive{zip:z,manifest:m,size,originals})
 }
+// Stream PostgreSQL's native COPY JSON into the existing portable v1 format.
+// The ZIP writer retains only one row, except for bounded image metadata.
+pub(crate) enum PgEvent {
+    Start(String,Vec<String>), Row(Vec<Option<String>>), End(i64),
+}
+pub(crate) struct PgArchiveWriter<'a,'r,W:Write+Seek>{
+    pending:PendingArchive<W>, report:&'a mut Report<'r>, total:usize,
+    table:Option<(String,Table)>, table_size:usize, count:usize,
+}
+impl<'a,'r,W:Write+Seek> PgArchiveWriter<'a,'r,W>{
+    pub(crate) fn new(out:W,now:&str,mut opt:Options,total:usize,report:&'a mut Report<'r>)->Result<Self>{
+        if !opt.include_config{opt.include_db_credentials=false;opt.include_s3_credentials=false;}
+        report("database",0,total)?;
+        let manifest=Manifest{format:"homestore-backup-v1".into(),dialect:"postgres".into(),created:now.into(),options:opt,tables:Vec::new(),sequences:BTreeMap::new(),image_count:0};
+        Ok(Self{pending:PendingArchive{zip:ZipWriter::new(out),manifest,size:0,originals:BTreeMap::new()},report,total,table:None,table_size:0,count:0})
+    }
+    fn append(&mut self,bytes:&[u8])->Result<()>{
+        self.table_size=self.table_size.saturating_add(bytes.len());
+        self.pending.size=self.pending.size.saturating_add(bytes.len());
+        let limit=if self.table.as_ref().is_some_and(|(n,_)|n=="image"){MAX_TABLE}else{1_000_000_000};
+        if self.table_size>limit||self.pending.size>MAX_ARCHIVE{return Err(bad("Превышен лимит таблицы или архива"))}
+        io(self.pending.zip.write_all(bytes))
+    }
+    pub(crate) fn event(&mut self,event:PgEvent)->Result<()>{
+        match event{
+            PgEvent::Start(name,columns)=>{
+                if self.table.is_some()||!TABLES.contains(&name.as_str())||self.pending.manifest.tables.contains(&name)||columns.len()>256||columns.iter().any(|c|!ident(c))||!columns.iter().any(|c|c=="id")||columns.iter().collect::<BTreeSet<_>>().len()!=columns.len(){return Err(bad("Некорректная структура PostgreSQL"))}
+                let header=json_bytes(&columns)?;
+                zip(self.pending.zip.start_file(format!("data/{name}.json"),SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).unix_permissions(0o600)))?;
+                self.table=Some((name,Table{columns,rows:Vec::new()}));self.table_size=0;self.count=0;
+                self.append(b"{\"columns\":")?;self.append(&header)?;self.append(b",\"rows\":[")?;
+            },
+            PgEvent::Row(mut row)=>{
+                let (name,meta)=self.table.as_mut().ok_or_else(||bad("Нет активной таблицы"))?;
+                if row.len()!=meta.columns.len(){return Err(bad("Некорректная строка PostgreSQL"))}
+                if name=="user_token"{revoke(meta,&mut row,&self.pending.manifest.created)?;}
+                let encoded=json_bytes(&row)?;
+                if encoded.len()>16*1024*1024-1024{return Err(bad("Строка таблицы слишком велика"))}
+                if name=="image"&&self.pending.manifest.options.include_images{meta.rows.push(row);}
+                if self.count>0{self.append(b",")?;}self.append(&encoded)?;
+                self.count+=1;
+                if self.count%4096==0{(self.report)("database",self.pending.manifest.tables.len(),self.total)?;}
+            },
+            PgEvent::End(sequence)=>{
+                if sequence<0||sequence==i64::MAX||self.table.is_none(){return Err(bad("Некорректная последовательность ID"))}
+                self.append(b"]}")?;
+                let (name,meta)=self.table.take().ok_or(ApiError::Internal)?;
+                if name=="image"&&self.pending.manifest.options.include_images{self.pending.originals=keys(&meta)?;}
+                self.pending.manifest.sequences.insert(name.clone(),sequence);
+                self.pending.manifest.tables.push(name);
+                (self.report)("database",self.pending.manifest.tables.len(),self.total)?;
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn finish(self)->Result<PendingArchive<W>>{
+        let m=&self.pending.manifest;
+        if self.table.is_some()||m.tables.len()!=self.total||["user","item","store","image","user_token"].iter().any(|n|!m.tables.iter().any(|t|t==n))||m.tables.len()+self.pending.originals.len()+usize::from(m.options.include_config)+1>100000{return Err(bad("Неполный архив PostgreSQL"))}
+        Ok(self.pending)
+    }
+}
 fn keys(t:&Table)->Result<BTreeMap<String,String>>{
     let p=t.columns.iter().position(|x|x=="path").ok_or_else(||bad("Нет пути изображения"))?;
     let h=t.columns.iter().position(|x|x=="sha256").ok_or_else(||bad("Нет хеша изображения"))?;
@@ -306,7 +367,7 @@ pub(crate) fn archived_config<R:Read+Seek>(input:R)->Result<Option<Value>>{
 // objects may remain. Database rows are replaced in a separate PG transaction.
 pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::ImageStore>,expected:&Value,admin:i64,require_password:bool)->Result<Vec<TransferTable>>{
     let mut z=zip(ZipArchive::new(input))?;
-    let archive=validate(&mut z,true)?;
+    let archive=validate(&mut z,false)?;
     let schema=expected.as_object().ok_or(ApiError::Internal)?;
     if archive.tables.keys().ne(schema.keys()){return Err(bad("Набор таблиц отличается от схемы PostgreSQL"))}
     for(t,table)in &archive.tables{
@@ -316,8 +377,16 @@ pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::Imag
     let users=&archive.tables["user"];
     let col=|key:&str|users.columns.iter().position(|c|c==key).ok_or_else(||bad("Неполная таблица пользователей"));
     let(id,pw,deleted)=(col("id")?,col("password")?,col("deleted_at")?);
-    let account=users.rows.iter().find(|r|r[id].as_deref().and_then(|s|s.parse::<i64>().ok())==Some(admin)&&r[deleted].is_none()).ok_or_else(||bad("В архиве отсутствует действующий администратор"))?;
-    if require_password&&!account[pw].as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
+    let mut found=false;
+    scan_table(&mut z,"data/user.json",|row|{
+        if row.len()!=users.columns.len(){return Err(bad("Некорректная строка пользователя"))}
+        if row[id].as_deref().and_then(|s|s.parse::<i64>().ok())==Some(admin)&&row[deleted].is_none(){
+            if require_password&&!row[pw].as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
+            found=true;
+        }
+        Ok(())
+    })?;
+    if !found{return Err(bad("В архиве отсутствует действующий администратор"))}
     if !archive.originals.is_empty(){
         let images=Originals::open(storage)?;
         let metadata=&archive.tables["image"];
@@ -329,18 +398,26 @@ pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::Imag
             images.put(k,&bytes,ty)?;
         }
     }
-    let now=chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let mut tables=Vec::new();
-    for(name,mut t)in archive.tables{
-        if name=="user_token"{
-            let mut rows=std::mem::take(&mut t.rows);
-            for row in &mut rows{revoke(&t,row,&now)?}
-            t.rows=rows;
-        }
+    for(name,t)in archive.tables{
         let sequence=archive.manifest.sequences.get(&name).copied().unwrap_or(0);
-        tables.push(TransferTable{name,columns:t.columns,rows:t.rows,sequence});
+        tables.push(TransferTable{name,columns:t.columns,rows:Vec::new(),sequence});
     }
     Ok(tables)
+}
+// Called from a blocking parser thread. Bounded channel applies backpressure
+// from the PostgreSQL transaction; dropping the receiver cancels parsing.
+pub(crate) fn stream_pg_rows(path:&Path,name:&str,columns:Vec<String>,sender:tokio::sync::mpsc::Sender<Vec<Option<String>>>)->Result<()>{
+    let mut z=zip(ZipArchive::new(io(fs::File::open(path))?))?;
+    let table=Table{columns,rows:Vec::new()};
+    let now=chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let got=scan_table(&mut z,&format!("data/{name}.json"),|mut row|{
+        if row.len()!=table.columns.len(){return Err(bad("Некорректная строка архива"))}
+        if name=="user_token"{revoke(&table,&mut row,&now)?;}
+        sender.blocking_send(row).map_err(|_|bad("Восстановление отменено"))
+    })?;
+    if got!=table.columns{return Err(bad("Столбцы архива изменились"))}
+    Ok(())
 }
 #[cfg(test)]
 pub(crate) fn restore<R:Read+Seek>(c:&mut Connection,root:Option<&Path>,input:R,admin:i64,require_password:bool)->Result<()>{

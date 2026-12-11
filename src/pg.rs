@@ -177,13 +177,13 @@ async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::bac
     // pg_catalog remains implicitly searched before public; CREATE targets public.
     tx.batch_execute("SET LOCAL search_path=public").await.map_err(|_|bad("Не удалось выбрать схему public"))?;
     tx.batch_execute(SCHEMA).await.map_err(|e|{eprintln!("PostgreSQL schema initialization failed: {}",e.code().map(|c|c.code()).unwrap_or("unknown"));bad("Не удалось создать схему PostgreSQL")})?;
-    let mut result=load_tables(&tx,tables,false).await?;
+    let mut result=load_tables(&tx,tables,false,None).await?;
     tx.execute("INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(1)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
     tx.commit().await.map_err(|_|bad("Не удалось подтвердить перенос PostgreSQL"))?;
     result["active_driver"]=json!("sqlite");
     Ok(result)
 }
-async fn load_tables(tx:&tokio_postgres::Transaction<'_>,tables:Vec<crate::backup::TransferTable>,replace_existing:bool)->Result<Value>{
+async fn load_tables(tx:&tokio_postgres::Transaction<'_>,tables:Vec<crate::backup::TransferTable>,replace_existing:bool,archive:Option<&std::path::Path>)->Result<Value>{
     use tokio_postgres::types::ToSql;
     tx.batch_execute("SET CONSTRAINTS ALL DEFERRED").await.map_err(|_|bad("Не удалось отложить проверку связей PostgreSQL"))?;
     let mut types=BTreeMap::<String,BTreeMap<String,String>>::new();
@@ -213,7 +213,24 @@ async fn load_tables(tx:&tokio_postgres::Transaction<'_>,tables:Vec<crate::backu
         let n=casts.len();
         let id=t.columns.iter().position(|c|c=="id").ok_or_else(||bad("Отсутствует ID таблицы"))?;
         let mut max_id=t.sequence.max(0);
-        for chunk in t.rows.chunks(128){
+        let mut rows=t.rows.into_iter();
+        let (mut receiver,reader)=if let Some(path)=archive{
+            let path=path.to_owned();let name=t.name.clone();let columns=t.columns.clone();
+            let (send,recv)=tokio::sync::mpsc::channel(2);
+            let job=tokio::task::spawn_blocking(move||crate::backup::stream_pg_rows(&path,&name,columns,send));
+            (Some(recv),Some(job))
+        }else{(None,None)};
+        let mut row_count=0usize;
+        loop{
+            let mut chunk=Vec::new();let mut bytes=0usize;
+            while chunk.len()<128&&bytes<4*1024*1024{
+                let next=if let Some(recv)=receiver.as_mut(){recv.recv().await}else{rows.next()};
+                let Some(row)=next else{break};
+                bytes=bytes.saturating_add(row.iter().flatten().map(String::len).sum::<usize>());
+                chunk.push(row);
+            }
+            if chunk.is_empty(){break}
+            row_count+=chunk.len();
             let mut values=Vec::new();
             for(i,row)in chunk.iter().enumerate(){
                 if row.len()!=n{return Err(bad("Некорректная строка переноса"))}
@@ -229,11 +246,12 @@ async fn load_tables(tx:&tokio_postgres::Transaction<'_>,tables:Vec<crate::backu
             })?;
             if inserted!=chunk.len() as u64{return Err(bad("Неполная запись таблицы PostgreSQL"))}
         }
+        if let Some(job)=reader{job.await.map_err(|_|ApiError::Internal)??;}
         let count:i64=tx.query_one(&format!("SELECT count(*) FROM {name}"),&[]).await.map_err(|_|bad("Не удалось проверить число строк PostgreSQL"))?.get(0);
-        if count!=t.rows.len() as i64{return Err(bad("Число строк после переноса отличается"))}
+        if count!=row_count as i64{return Err(bad("Число строк после переноса отличается"))}
         let next=max_id.checked_add(1).ok_or_else(||bad("Исчерпан диапазон ID"))?;
         identity_resets.push(format!("ALTER TABLE {name} ALTER COLUMN id RESTART WITH {next}"));
-        total+=t.rows.len();counts.insert(t.name,json!(count));
+        total+=row_count;counts.insert(t.name,json!(count));
     }
     // Drain deferred triggers before ALTER TABLE, which refuses pending trigger events.
     tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE").await.map_err(|_|bad("Нарушены связи PostgreSQL; перенос отменён"))?;
@@ -262,7 +280,7 @@ fn copy_json_row(line:&[u8],columns:&[String])->Result<Vec<Option<String>>>{
     if !object.is_empty(){return Err(bad("Неожиданный столбец COPY JSON"))}
     Ok(row)
 }
-async fn export_inner(client:&mut tokio_postgres::Client,expected:Value,actor:Option<(i64,Option<String>)>)->Result<Vec<crate::backup::TransferTable>>{
+async fn export_inner<F:FnMut(crate::backup::PgEvent)->Result<()>>(client:&mut tokio_postgres::Client,expected:Value,actor:Option<(i64,Option<String>)>,streaming:bool,mut sink:F)->Result<Vec<crate::backup::TransferTable>>{
     use crate::backup::{TransferTable,MAX_TABLE,MAX_DATA};
     use futures_util::StreamExt;
     require_version(client).await?;
@@ -288,25 +306,28 @@ async fn export_inner(client:&mut tokio_postgres::Client,expected:Value,actor:Op
         let select=columns.iter().map(|c|format!("{}::text AS {}",qi(c),qi(c))).collect::<Vec<_>>().join(",");
         let sql=format!("COPY (SELECT {select} FROM {table} ORDER BY id) TO STDOUT (FORMAT JSON)");
         let mut rows=Vec::new();let mut size=0usize;let mut seq=0i64;
+        if streaming{sink(crate::backup::PgEvent::Start(name.clone(),columns.clone()))?;}
         {
             let mut stream=Box::pin(tx.copy_out(&sql).await.map_err(|_|bad("Не удалось начать COPY JSON PostgreSQL"))?);
             let mut line=Vec::new();
             while let Some(chunk)=stream.next().await{
                 let chunk=chunk.map_err(|_|bad("Не удалось прочитать COPY JSON PostgreSQL"))?;
                 for part in chunk.split_inclusive(|b|*b==b'\n'){
-                    if line.len().saturating_add(part.len())>MAX_TABLE{return Err(bad("Строка COPY JSON слишком велика"))}
+                    if line.len().saturating_add(part.len())>16*1024*1024{return Err(bad("Строка COPY JSON слишком велика"))}
                     line.extend_from_slice(part);
                     if !part.ends_with(b"\n"){continue}
                     let row=copy_json_row(&line,&columns)?;
                     line.clear();
                     let row_id=row[id].as_deref().and_then(|v|v.parse::<i64>().ok()).ok_or_else(||bad("Некорректный ID PostgreSQL"))?;
                     seq=seq.max(row_id);
-                    for v in &row{
-                        let n=v.as_ref().map_or(8,|s|s.len().saturating_add(16));
-                        size=size.saturating_add(n);total=total.saturating_add(n);
-                        if size>MAX_TABLE||total>MAX_DATA{return Err(bad("Данные превышают лимит экспорта"))}
+                    if streaming{sink(crate::backup::PgEvent::Row(row))?;}else{
+                        for v in &row{
+                            let n=v.as_ref().map_or(8,|s|s.len().saturating_add(16));
+                            size=size.saturating_add(n);total=total.saturating_add(n);
+                            if size>MAX_TABLE||total>MAX_DATA{return Err(bad("Данные превышают лимит экспорта"))}
+                        }
+                        rows.push(row);
                     }
-                    rows.push(row);
                 }
             }
             if !line.is_empty(){return Err(bad("Незавершённая строка COPY JSON PostgreSQL"))}
@@ -317,7 +338,7 @@ async fn export_inner(client:&mut tokio_postgres::Client,expected:Value,actor:Op
             let last:i64=row.get(0);let called:bool=row.get(1);
             seq=seq.max(if called{last}else{last.saturating_sub(1)});
         }
-        result.push(TransferTable{name:name.clone(),columns,rows,sequence:seq});
+        if streaming{sink(crate::backup::PgEvent::End(seq))?;}else{result.push(TransferTable{name:name.clone(),columns,rows,sequence:seq});}
     }
     tx.commit().await.map_err(|_|bad("Не удалось завершить снимок PostgreSQL"))?;
     Ok(result)
@@ -326,15 +347,24 @@ pub(crate) async fn export_snapshot(profile:Value,expected:Value)->Result<Vec<cr
     export_authorized(profile,expected,None).await
 }
 pub(crate) async fn export_authorized(profile:Value,expected:Value,actor:Option<(i64,Option<String>)>)->Result<Vec<crate::backup::TransferTable>>{
+    export_to(profile,expected,actor,false,|_|Ok(())).await
+}
+async fn export_to<F:FnMut(crate::backup::PgEvent)->Result<()>>(profile:Value,expected:Value,actor:Option<(i64,Option<String>)>,streaming:bool,sink:F)->Result<Vec<crate::backup::TransferTable>>{
     let c=config(&profile)?;
     let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
     let(mut client,connection)=tokio::time::timeout(Duration::from_secs(12),c.connect(tls)).await
         .map_err(|_|bad("Истекло время подключения к PostgreSQL"))?.map_err(|_|bad("Не удалось подключиться к PostgreSQL"))?;
     let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
-    tokio::time::timeout(Duration::from_secs(1200),export_inner(&mut client,expected,actor)).await.map_err(|_|bad("Истекло время экспорта PostgreSQL"))?
+    tokio::time::timeout(Duration::from_secs(1200),export_inner(&mut client,expected,actor,streaming,sink)).await.map_err(|_|bad("Истекло время экспорта PostgreSQL"))?
+}
+pub(crate) async fn export_archive<W:std::io::Write+std::io::Seek>(profile:Value,expected:Value,actor:Option<(i64,Option<String>)>,out:W,now:&str,opt:crate::backup::Options,report:&mut crate::backup::Report<'_>)->Result<crate::backup::PendingArchive<W>>{
+    let total=expected.as_object().ok_or(ApiError::Internal)?.len();
+    let mut writer=crate::backup::PgArchiveWriter::new(out,now,opt,total,report)?;
+    export_to(profile,expected,actor,true,|event|writer.event(event)).await?;
+    writer.finish()
 }
 
-pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::TransferTable>,admin:i64,owner:i64,actor:i64,token:Option<&str>)->Result<()>{
+pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::TransferTable>,archive:&std::path::Path,admin:i64,owner:i64,actor:i64,token:Option<&str>)->Result<()>{
     if actor!=admin{return Err(ApiError::Forbidden)}
     let mut cfg=config(&profile)?;
     cfg.options("-c default_transaction_read_only=off -c statement_timeout=30000 -c lock_timeout=5000 -c timezone=UTC -c search_path=pg_catalog,public");
@@ -347,7 +377,7 @@ pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::Tra
     session::check_actor(&tx,actor,token).await?;
     let marker=tx.query_opt("SELECT version FROM public.homestore_rust_pg_migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|ApiError::Internal)?;
     if marker.is_none_or(|r|r.get::<_,i64>(0)!=1){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
-    load_tables(&tx,tables,true).await?;
+    load_tables(&tx,tables,true,Some(archive)).await?;
     let row=tx.query_opt("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL",&[&admin]).await.map_err(|_|ApiError::Internal)?.ok_or_else(||bad("В архиве отсутствует администратор"))?;
     if owner==0&&!row.get::<_,Option<String>>(0).as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
     if owner>0&&owner!=admin&&tx.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL",&[&owner]).await.map_err(|_|ApiError::Internal)?.is_none(){return Err(bad("В архиве отсутствует локальный пользователь"))}

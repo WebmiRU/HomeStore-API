@@ -421,12 +421,9 @@ fn create_backup(source:BackupSource,r:Runtime,opt:backup::Options,report:&mut b
             if actor!=r.0.admin{return Err(ApiError::Forbidden)}
             let profile=r.0.postgres.clone().ok_or(ApiError::Internal)?;
             let expected=crate::pg::expected_schema()?;
-            let total=expected.as_object().ok_or(ApiError::Internal)?.len();
-            report("database",0,total)?;
-            let tables=tokio::runtime::Handle::current().block_on(crate::pg::export_authorized(profile,expected,Some((actor,token))))?;
             let now=chrono::Utc::now();
             let name=format!("homestore-{}-{}.zip",now.format("%Y%m%dT%H%M%SZ"),item_write::fresh_code()?);
-            let pending=backup::begin_pg_archive(tables,file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),opt,report)?;
+            let pending=tokio::runtime::Handle::current().block_on(crate::pg::export_archive(profile,expected,Some((actor,token)),file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),opt,report))?;
             (name,pending)
           }
         };
@@ -661,7 +658,7 @@ pub(crate) async fn pg_restore(r:Runtime,actor:i64,token:Option<String>,q:Restor
         r.check_pg_admin(actor,token.as_deref())?;
         let schema=crate::pg::expected_schema()?;
         let tables=backup::pg_restore_tables(fs::File::open(&staged.0).map_err(io_error)?,r.image_storage().as_ref(),&schema,r.0.admin,r.0.owner==0)?;
-        tokio::runtime::Handle::current().block_on(crate::pg::restore_snapshot(profile,tables,r.0.admin,r.0.owner,actor,token.as_deref()))?;
+        tokio::runtime::Handle::current().block_on(crate::pg::restore_snapshot(profile,tables,&staged.0,r.0.admin,r.0.owner,actor,token.as_deref()))?;
         let mut saved=true;let mut pending=false;let mut restored=false;
         if let Some((next,port))=desired{
             saved=r.save(&next).is_ok();
@@ -680,12 +677,14 @@ pub(crate) async fn pg_export(r:Runtime,actor:i64,token:Option<String>,body:Valu
         if body["target"][key]!=profile[key]{return Err(invalid("database.postgres","Профиль PostgreSQL не соответствует активному"))}
     }
     let expected=tokio::task::spawn_blocking(crate::pg::expected_schema).await.map_err(|_|ApiError::Internal)??;
-    let tables=crate::pg::export_authorized(profile,expected,Some((actor,token))).await?;
     let (staged,file,size,name)=tokio::task::spawn_blocking(move||->Result<_>{
         use std::io::{Seek,SeekFrom};
         let (staged,mut file)=temporary("postgres-export")?;
         let now=chrono::Utc::now();
-        backup::write_postgres_archive(tables,&mut file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string())?;
+        let opt=backup::Options{include_images:false,include_config:false,include_db_credentials:false,include_s3_credentials:false};
+        let mut report=|_:&str,_:usize,_:usize|Ok(());
+        let pending=tokio::runtime::Handle::current().block_on(crate::pg::export_archive(profile,expected,Some((actor,token)),&mut file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),opt,&mut report))?;
+        backup::finish_archive(pending,None,Value::Null,&mut report)?;
         file.sync_all().map_err(io_error)?;
         let size=file.metadata().map_err(io_error)?.len();
         if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив превышает 4 ГБ"))}
@@ -758,12 +757,14 @@ async fn export_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(b
         auth::check_actor(&db,a.owner,a.request_token.as_deref())?;
         backup::compatibility_schema(&db)
     }).await.map_err(|_|ApiError::Internal)??;
-    let tables=crate::pg::export_snapshot(profile,expected).await?;
     let (staged,file,size,name)=tokio::task::spawn_blocking(move||->Result<_>{
         use std::io::{Seek,SeekFrom};
         let (staged,mut file)=temporary("postgres-export")?;
         let now=chrono::Utc::now();
-        backup::write_postgres_archive(tables,&mut file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string())?;
+        let opt=backup::Options{include_images:false,include_config:false,include_db_credentials:false,include_s3_credentials:false};
+        let mut report=|_:&str,_:usize,_:usize|Ok(());
+        let pending=tokio::runtime::Handle::current().block_on(crate::pg::export_archive(profile,expected,None,&mut file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),opt,&mut report))?;
+        backup::finish_archive(pending,None,Value::Null,&mut report)?;
         file.sync_all().map_err(io_error)?;
         let size=file.metadata().map_err(io_error)?.len();
         if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив превышает 4 ГБ"))}
