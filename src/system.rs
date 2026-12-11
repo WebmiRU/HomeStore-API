@@ -3,6 +3,7 @@
 use super::{App,ApiError,Config,auth::{self,Scoped},backup,item_write};
 use axum::{Extension,Json,Router,body::{Body,Bytes},extract::{Path as AxPath,Query,DefaultBodyLimit},http::header,response::{Response,IntoResponse},routing::get};
 use serde::Deserialize;
+use rusqlite::OptionalExtension;
 use serde_json::{json,Value};
 use std::{fs,io::{self,Write},path::{Path,PathBuf},sync::{Arc,Mutex}};
 use tokio_util::io::ReaderStream;
@@ -25,7 +26,32 @@ fn overlay(base:&mut Value,patch:Value){
     }else{*base=patch}
 }
 pub(crate) fn initial_config(c:&Config,port:u16)->Value{
-    let mut v=defaults(port);overlay(&mut v,serde_json::to_value(c).expect("serializable config"));v
+    let mut v=defaults(port);overlay(&mut v,serde_json::to_value(c).expect("serializable config"));v["listen"]=json!(format!("127.0.0.1:{port}"));v
+}
+// Older Go configs default to port 8081. Preserve the Rust default 8082
+// until the listener is explicitly saved in the Rust settings UI.
+// The small sidecar does not add fields to Go's strict JSON schema.
+fn port_marker(path:&Path)->PathBuf{path.with_extension("rust-listen")}
+pub(crate) fn configured_port(path:&Path,listen:Option<&str>)->io::Result<u16>{
+    let marker=port_marker(path);
+    let explicit=marker.is_file();
+    if let Some(s)=listen{
+        let (_,port)=s.rsplit_once(':').ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Invalid listen address"))?;
+        let port=port.parse::<u16>().ok().filter(|n|*n>0).ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Invalid listen port"))?;
+        if port==8081&&!explicit{return Ok(8082)}
+        return Ok(port)
+    }
+    Ok(8082)
+}
+fn local_port(v:&Value)->Result<u16>{
+    let s=v.as_str().ok_or_else(||invalid("listen","Некорректный адрес"))?;
+    let (host,p)=s.rsplit_once(':').ok_or_else(||invalid("listen","Некорректный адрес"))?;
+    if !matches!(host,"127.0.0.1"|"localhost"){return Err(invalid("listen","Rust пока слушает только 127.0.0.1"))}
+    p.parse::<u16>().ok().filter(|p|*p>0).ok_or_else(||invalid("listen","Порт от 1 до 65535"))
+}
+fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
+    let h=c.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL",[id],|r|r.get::<_,Option<String>>(0)).optional()?;
+    Ok(h.flatten().is_some_and(|s|s.len()==60&&matches!(s.get(..4),Some("$2a$"|"$2b$"|"$2y$"))&&s.get(4..6).and_then(|n|n.parse::<u32>().ok()).is_some_and(|n|(4..=16).contains(&n))))
 }
 impl Runtime{
     pub(crate) fn new(path:&Path,db:&Path,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{
@@ -50,9 +76,10 @@ impl Runtime{
     fn response(&self,mut c:Value)->Value{
         c["database"]["postgres"]["password"]=json!("");
         if let Some(s)=c["s3"].as_array_mut(){for v in s{v["access_key"]=json!("");v["secret_key"]=json!("");}}
-        // Until configurable listeners are ported, expose the actual address.
-        c["listen"]=json!(format!("127.0.0.1:{}",self.0.port));
-        json!({"config":c,"restart_required":false,"active_driver":"sqlite","active_single_user_mode":self.0.owner>0})
+        let port=configured_port(&self.0.config,c["listen"].as_str()).unwrap_or(self.0.port);
+        c["listen"]=json!(format!("127.0.0.1:{port}"));
+        let pending=port!=self.0.port||self.validate_active(&c).is_err();
+        json!({"config":c,"restart_required":pending,"active_driver":"sqlite","active_single_user_mode":self.0.owner>0})
     }
     fn save(&self,c:&Value)->Result<()>{
         let data=serde_json::to_vec_pretty(c).map_err(|_|ApiError::Internal)?;
@@ -88,21 +115,67 @@ async fn settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>)->Result<Json
 }
 async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
-    let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
-    let mut old=r.load()?;let exposed=r.response(old.clone())["config"].clone();
-    // Only backup preferences are currently editable. Reject unsupported
-    // changes rather than silently accepting a broken server configuration.
-    for k in ["version","single_user_mode","console_colors","listen","admin_user_id","database","images","s3"]{
-        if body.get(k).is_some_and(|v|v!=&exposed[k]){return Err(invalid(k,"Эта настройка пока не перенесена в Rust"))}
-    }
-    if let Some(v)=body.get("backup"){
-        if v["type"]!="local"{return Err(invalid("backup.type","S3 пока не реализован"))}
-        let mut next=old["backup"].clone();overlay(&mut next,v.clone());
-        let _:backup::Options=options(&next)?;
-        old["backup"]=next;r.backup_dir(&old)?;
-    }
-    r.save(&old)?;Ok(Json(r.response(old)))
+    if !body.is_object(){return Err(invalid("config","Ожидается объект JSON"))}
+    let result=tokio::task::spawn_blocking(move||->Result<Value>{
+        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+        let mut old=r.load()?;let exposed=r.response(old.clone())["config"].clone();
+        for k in ["version","console_colors","admin_user_id","s3"]{
+            if body.get(k).is_some_and(|v|v!=&exposed[k]){return Err(invalid(k,"Эта настройка пока не перенесена в Rust"))}
+        }
+        let mut new_port=None;
+        if let Some(v)=body.get("listen"){
+            let p=local_port(v)?;
+            if v!=&exposed["listen"]{new_port=Some(p);old["listen"]=json!(format!("127.0.0.1:{p}"))}
+        }
+        if let Some(v)=body.get("database"){
+            if v["driver"]!="sqlite"{return Err(invalid("database.driver","PostgreSQL пока не реализован"))}
+            if v["postgres"]!=exposed["database"]["postgres"]{return Err(invalid("database.postgres","PostgreSQL пока не реализован"))}
+            let path=v["sqlite_path"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=4096).ok_or_else(||invalid("database.sqlite_path","Укажите путь SQLite"))?;
+            let next=r.base().join(path);
+            if next.canonicalize().ok().as_ref()!=Some(&r.0.db){
+                // Validate an existing destination before allowing restart into it.
+                if next.exists(){
+                    let db=rusqlite::Connection::open_with_flags(&next,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)",[r.0.admin],|row|row.get(0))?;
+                    if !ok{return Err(invalid("database.sqlite_path","В другой базе нет действующего администратора"))}
+                    if old["single_user_mode"]==false&&!password_ready(&db,r.0.admin)?{return Err(invalid("database.sqlite_path","В другой базе нет пароля администратора"))}
+                }else if r.0.admin!=1||r.0.owner==0{
+                    return Err(invalid("database.sqlite_path","Новая база требует локального режима и администратора ID 1"))
+                }
+            }
+            old["database"]["sqlite_path"]=json!(path);
+        }
+        if let Some(v)=body.get("images"){
+            if v["type"]!="local"{return Err(invalid("images.type","S3 пока не реализован"))}
+            let path=v["path"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=4096).ok_or_else(||invalid("images.path","Укажите путь изображений"))?;
+            old["images"]["type"]=json!("local");old["images"]["path"]=json!(path);
+        }
+        if let Some(v)=body.get("single_user_mode"){
+            let single=v.as_bool().ok_or_else(||invalid("single_user_mode","Ожидается логическое значение"))?;
+            if single!=(r.0.owner>0){
+                let next=old["database"]["sqlite_path"].as_str().ok_or(ApiError::Internal)?;
+                if r.base().join(next).canonicalize().ok().as_ref()!=Some(&r.0.db){return Err(invalid("single_user_mode","Меняйте базу и режим по отдельности"))}
+                if !single{
+                    let db=a.db.lock().map_err(|_|ApiError::Internal)?;
+                    auth::check_actor(&db,a.owner,a.request_token.as_deref())?;
+                    if !password_ready(&db,r.0.admin)?{return Err(invalid("single_user_mode","Сначала установите пароль администратора в профиле"))}
+                }
+            }
+            old["single_user_mode"]=json!(single);
+        }
+        if let Some(v)=body.get("backup"){
+            if v["type"]!="local"{return Err(invalid("backup.type","S3 пока не реализован"))}
+            let mut next=old["backup"].clone();overlay(&mut next,v.clone());
+            let _:backup::Options=options(&next)?;
+            old["backup"]=next;r.backup_dir(&old)?;
+        }
+        r.save(&old)?;
+        if new_port.is_some(){fs::write(port_marker(&r.0.config),b"1\n").map_err(io_error)?;}
+        Ok(r.response(old))
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(result))
 }
+
 fn options(v:&Value)->Result<backup::Options>{
     let flag=|k:&str|v[k].as_bool().ok_or_else(||invalid(k,"Ожидается логическое значение"));
     Ok(backup::Options{include_images:flag("include_images")?,include_config:flag("include_config")?,include_db_credentials:flag("include_db_credentials")?,include_s3_credentials:flag("include_s3_credentials")?})

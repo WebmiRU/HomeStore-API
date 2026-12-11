@@ -50,8 +50,8 @@ struct Args {
     db: Option<PathBuf>,
     #[arg(long)]
     owner: Option<i64>,
-    #[arg(long, default_value_t = 8082)]
-    port: u16,
+    #[arg(long)]
+    port: Option<u16>,
     #[arg(long)]
     frontend: Option<PathBuf>,
     /// Legacy compatibility flag; writes are always enabled.
@@ -64,6 +64,7 @@ struct Args {
 struct Config {
     single_user_mode: bool,
     admin_user_id: i64,
+    listen: Option<String>,
     database: Database,
     images: ImageConfig,
 }
@@ -466,6 +467,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             (Config::default(),false),
         Err(e) => return Err(e.into()),
     };
+    let port=match args.port {Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&args.config,config.listen.as_deref())?};
     let path=match args.db.as_ref(){
         Some(p)=>p.clone(),
         None if config.database.driver=="sqlite"=>args.config.parent().unwrap_or(FsPath::new(".")).join(&config.database.sqlite_path),
@@ -496,13 +498,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Fail early on an incompatible schema rather than silently creating tables.
     db.prepare(&format!("{ITEM} LIMIT 0"))?;
     db.prepare("SELECT code,item_id,store_id,label_list_id FROM code LIMIT 0")?;
-    if args.port == 0 { return Err(bad_input("Port must be nonzero").into()); }
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await?;
-    println!("HomeStore Rust: http://127.0.0.1:{} (SQLite read-write, {})", args.port,if owner>0{"local single-user"}else{"password login"});
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    println!("HomeStore Rust: http://127.0.0.1:{} (SQLite read-write, {})", port,if owner>0{"local single-user"}else{"password login"});
     if new_config{
         use std::io::Write;
         if let Some(parent)=args.config.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
-        let data=serde_json::to_vec_pretty(&system::initial_config(&config,args.port))?;
+        let data=serde_json::to_vec_pretty(&system::initial_config(&config,port))?;
         // Publish only a fully written file, do not overwrite existing config.
         let temp=args.config.with_extension(format!("json.{}.tmp",std::process::id()));
         let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
@@ -518,8 +519,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fs::create_dir_all(&path)?;
         Some(path.canonicalize()?)
     } else { None };
-    let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root, request_token:None, login_limit:Default::default() };
-    let runtime=system::Runtime::new(&args.config,&path,config.admin_user_id,owner,args.port,app.image_root.clone())?;
+    let app = App { db: Arc::new(Mutex::new(db)), owner, port: port, frontend, image_root, request_token:None, login_limit:Default::default() };
+    let runtime=system::Runtime::new(&args.config,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
     axum::serve(listener, router(app).layer(axum::Extension(runtime))).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
