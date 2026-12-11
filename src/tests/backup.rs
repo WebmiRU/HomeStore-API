@@ -21,3 +21,80 @@ fn roundtrip_and_redaction(){
     assert!(restore(&mut c,None,Cursor::new(b"not zip"),1,false).is_err());
     assert_eq!(c.query_row("SELECT title FROM item",[],|r|r.get::<_,String>(0)).unwrap(),"Original");
 }
+
+fn new_db()->Connection{
+    let mut c=Connection::open_in_memory().unwrap();
+    c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    crate::migrations::apply(&mut c).unwrap();
+    crate::image_write::init(&c).unwrap();
+    crate::migrations::seed_local(&mut c).unwrap();
+    c
+}
+fn archive_options(images:bool)->Options{
+    Options{include_images:images,include_config:false,include_db_credentials:false,include_s3_credentials:false}
+}
+#[test]
+fn image_roundtrip_and_corrupt_archive_leave_database_unchanged(){
+    let mut c=new_db();
+    let dir=std::env::temp_dir().join(format!("homestore-backup-images-{}",crate::item_write::fresh_code().unwrap()));
+    fs::create_dir_all(&dir).unwrap();
+    let root=dir.canonicalize().unwrap();
+    let bytes=br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 1L15 15"/></svg>"#;
+    let img=image_write::persist(&c,1,&root,"icon.svg",bytes,image_write::inspect(bytes).unwrap()).unwrap();
+    let id=img["id"].as_i64().unwrap();
+    c.execute("INSERT INTO item(id,user_id,title,quantity) VALUES(100,1,'Original',4)",[]).unwrap();
+    c.execute("INSERT INTO image_m2m_item(item_id,image_id,alt,weight) VALUES(100,?1,'Icon',0)",[id]).unwrap();
+    let key=img["url"].as_str().unwrap().strip_prefix("/files/").unwrap();
+    let mut out=Cursor::new(Vec::new());
+    let manifest=create(&c,Some(&root),serde_json::json!({}),archive_options(true),&mut out).unwrap();
+    assert_eq!(manifest.image_count,1);
+    let mut z=ZipArchive::new(Cursor::new(out.get_ref())).unwrap();
+    assert_eq!(entry(&mut z,key,MAX_IMAGE).unwrap(),bytes);
+    // Repack a valid ZIP with a deliberately incorrect image checksum.
+    let mut broken=Cursor::new(Vec::new());
+    {
+        let mut writer=ZipWriter::new(&mut broken);
+        for i in 0..z.len(){
+            let mut f=z.by_index(i).unwrap();
+            let name=f.name().to_owned();
+            let mut data=Vec::new();f.read_to_end(&mut data).unwrap();
+            if name==key{data=b"corrupt image".to_vec();}
+            writer.start_file(name,SimpleFileOptions::default()).unwrap();
+            writer.write_all(&data).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    c.execute("UPDATE item SET title='Changed',quantity=8 WHERE id=100",[]).unwrap();
+    fs::remove_file(root.join(key)).unwrap();
+    assert!(restore(&mut c,Some(&root),Cursor::new(broken.get_ref()),1,false).is_err());
+    assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=100",[],|r|r.get::<_,i64>(0)).unwrap(),8);
+    assert!(!root.join(key).exists());
+    restore(&mut c,Some(&root),Cursor::new(out.get_ref()),1,false).unwrap();
+    assert_eq!(fs::read(root.join(key)).unwrap(),bytes);
+    assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=100",[],|r|r.get::<_,i64>(0)).unwrap(),4);
+    assert_eq!(crate::media::images(&c,1,"item",100).unwrap()[0]["alt"],"Icon");
+    // A data-only backup neither reads nor includes the missing original.
+    fs::remove_file(root.join(key)).unwrap();
+    let mut data_only=Cursor::new(Vec::new());
+    assert_eq!(create(&c,None,serde_json::json!({}),archive_options(false),&mut data_only).unwrap().image_count,0);
+    assert!(create(&c,Some(&root),serde_json::json!({}),archive_options(true),Cursor::new(Vec::new())).is_err());
+    restore(&mut c,Some(&root),Cursor::new(data_only.get_ref()),1,false).unwrap();
+    assert!(!root.join(key).exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn password_mode_refuses_unusable_admin_hash_before_commit(){
+    let mut c=new_db();
+    c.execute("UPDATE \"user\" SET password='xxxx12invalid' WHERE id=1",[]).unwrap();
+    let mut out=Cursor::new(Vec::new());
+    create(&c,None,serde_json::json!({}),archive_options(false),&mut out).unwrap();
+    let hash="$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2";
+    assert!(crate::auth::valid_password_hash(hash));
+    c.execute("UPDATE \"user\" SET password=?1 WHERE id=1",[hash]).unwrap();
+    assert!(restore(&mut c,None,Cursor::new(out.get_ref()),1,true).is_err());
+    assert_eq!(c.query_row("SELECT password FROM \"user\" WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),hash);
+    let mut valid=Cursor::new(Vec::new());
+    create(&c,None,serde_json::json!({}),archive_options(true),&mut valid).unwrap();
+    restore(&mut c,None,Cursor::new(valid.get_ref()),1,true).unwrap();
+}

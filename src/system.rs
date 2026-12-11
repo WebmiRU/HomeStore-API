@@ -53,7 +53,7 @@ fn local_port(v:&Value)->Result<u16>{
 }
 fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
     let h=c.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL",[id],|r|r.get::<_,Option<String>>(0)).optional()?;
-    Ok(h.flatten().is_some_and(|s|s.len()==60&&matches!(s.get(..4),Some("$2a$"|"$2b$"|"$2y$"))&&s.get(4..6).and_then(|n|n.parse::<u32>().ok()).is_some_and(|n|(4..=16).contains(&n))))
+    Ok(h.flatten().is_some_and(|s|auth::valid_password_hash(&s)))
 }
 impl Runtime{
     pub(crate) fn new(path:&Path,db:&Path,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{

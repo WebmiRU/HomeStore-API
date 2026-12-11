@@ -111,12 +111,21 @@ pub(crate) fn create<W:Write+Seek>(c:&Connection,root:Option<&Path>,cfg:Value,mu
         if encoded.len()>MAX_TABLE{return Err(bad("JSON таблицы слишком велик"))}
         add(&mut z,&format!("data/{t}.json"),&encoded,&mut size)?;
     }
-    if m.options.include_images{
+    if m.tables.len()+originals.len()+usize::from(m.options.include_config)+1>100000{
+        return Err(bad("Слишком много файлов в архиве"))
+    }
+    if m.options.include_images&&!originals.is_empty(){
         let root=root.ok_or_else(||bad("Хранилище изображений недоступно"))?;
         for (k,h) in originals{add(&mut z,&k,&read_image(root,&k,&h)?,&mut size)?;m.image_count+=1;}
     }
-    if m.options.include_config{add(&mut z,"config.json",&json_bytes(&redact(cfg,&m.options))?,&mut size)?;}
-    add(&mut z,"manifest.json",&json_bytes(&m)?,&mut size)?;zip(z.finish())?;Ok(m)
+    if m.options.include_config{
+        let config=json_bytes(&redact(cfg,&m.options))?;
+        if config.len()>1024*1024{return Err(bad("Слишком большая конфигурация"))}
+        add(&mut z,"config.json",&config,&mut size)?;
+    }
+    let manifest=json_bytes(&m)?;
+    if manifest.len()>1024*1024{return Err(bad("Слишком большой манифест"))}
+    add(&mut z,"manifest.json",&manifest,&mut size)?;zip(z.finish())?;Ok(m)
 }
 fn entry<R:Read+Seek>(z:&mut ZipArchive<R>,name:&str,limit:usize)->Result<Vec<u8>>{
     let f=zip(z.by_name(name))?;if f.size()>limit as u64{return Err(bad("Слишком большой файл в архиве"))}
@@ -197,7 +206,7 @@ pub(crate) fn restore<R:Read+Seek>(c:&mut Connection,root:Option<&Path>,input:R,
     if tx.query_row("PRAGMA foreign_key_check",[],|_|Ok(false)).optional()?.is_some(){return Err(bad("Архив содержит нарушенные связи"))}
     if admin>0{
         let hash=tx.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL",[admin],|r|r.get::<_,Option<String>>(0)).optional()?.ok_or_else(||bad("В архиве отсутствует действующий администратор"))?;
-        if require_password&&!hash.as_ref().is_some_and(|s|s.get(4..6).and_then(|n|n.parse::<u32>().ok()).is_some_and(|n|(4..=16).contains(&n))){return Err(bad("В архиве отсутствует пароль администратора"))}
+        if require_password&&!hash.as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
     }
     // Images are immutable content-addressed objects. A failed restore can
     // leave unused files, but will not overwrite a different existing image.
