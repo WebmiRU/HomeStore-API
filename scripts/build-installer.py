@@ -27,32 +27,79 @@ def find_makensis(explicit=None):
     raise SystemExit("Install NSIS 3.x or pass --makensis PATH")
 
 
-def build_release():
-    icon = None
+def cargo_release_attempt(opt_level=None):
+    icon = binary = None
+    access_violation = False
+    env = os.environ.copy()
+    if opt_level is not None:
+        env["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = opt_level
     with subprocess.Popen(
         ["cargo", "build", "--release", "--features", "desktop",
          "--message-format=json-render-diagnostics"],
-        cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-        errors="replace"
+        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", env=env
     ) as proc:
         for line in proc.stdout:
             try:
                 event = json.loads(line)
             except ValueError:
-                print(line.rstrip())
+                print(line.rstrip(), flush=True)
+                access_violation |= ("0xc0000005" in line.lower()
+                                     or "STATUS_ACCESS_VIOLATION" in line)
                 continue
             if event.get("reason") == "compiler-message":
-                sys.stderr.write(event.get("message", {}).get("rendered") or "")
+                rendered = event.get("message", {}).get("rendered") or ""
+                sys.stderr.write(rendered)
+                access_violation |= ("0xc0000005" in rendered.lower()
+                                     or "STATUS_ACCESS_VIOLATION" in rendered)
             if event.get("reason") == "build-script-executed":
                 path = Path(event["out_dir"]) / "HomeStore-installer.ico"
                 if path.is_file() and "homestore-rust" in event.get("package_id", ""):
                     icon = path
-        if proc.wait():
-            raise SystemExit("Rust desktop build failed")
-    if icon is None:
-        raise SystemExit("Cargo did not report the HomeStore installer icon")
-    return icon
+            if (event.get("reason") == "compiler-artifact"
+                    and event.get("target", {}).get("name") == "homestore-rust"
+                    and event.get("executable")):
+                binary = Path(event["executable"])
+        status = proc.wait()
+    return status, access_violation, binary, icon
 
+
+def build_release():
+    for level in (None, "2", "1"):
+        if level is not None:
+            print(f"Retrying Rust release with opt-level={level} after compiler access violation",
+                  flush=True)
+        status, crashed, binary, icon = cargo_release_attempt(level)
+        if not status:
+            if binary is None or not binary.is_file():
+                raise SystemExit("Cargo did not report the HomeStore executable")
+            if icon is None:
+                raise SystemExit("Cargo did not report the HomeStore installer icon")
+            return binary, icon
+        if not crashed:
+            break
+    raise SystemExit("Rust desktop build failed. Build in RustRover with --release --features desktop, then use --skip-build.")
+
+
+def existing_release(binary=None, icon=None):
+    binary = (binary or ROOT / "target/release/homestore-rust.exe").resolve()
+    if not binary.is_file() or not binary.stat().st_size:
+        raise SystemExit(f"Missing desktop executable: {binary}. Build with --release --features desktop or pass --binary PATH.")
+    if icon is None:
+        # Cargo's classic layout and newer split build-directory layout.
+        build = binary.parent / "build"
+        candidates = [p for pattern in ("homestore-rust-*/out/HomeStore-installer.ico",
+                                        "homestore-rust/*/out/HomeStore-installer.ico")
+                      for p in build.glob(pattern) if p.is_file()]
+        if not candidates:
+            raise SystemExit(f"Missing generated NSIS icon in {build}; pass --icon PATH to HomeStore-installer.ico.")
+        icon = max(candidates, key=lambda p: p.stat().st_mtime_ns)
+    icon = icon.resolve()
+    if not icon.is_file() or not icon.stat().st_size:
+        raise SystemExit(f"Missing installer icon: {icon}")
+    print(f"Using existing desktop executable (no Cargo build): {binary}", flush=True)
+    print(f"Installer icon: {icon}", flush=True)
+    return binary, icon
 
 def build_installer(makensis, output, binary, public, fonts, icon):
     # Same NSIS file as final Go version. Stage only clean distribution files,
@@ -93,16 +140,21 @@ def build_installer(makensis, output, binary, public, fonts, icon):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--makensis")
+    parser.add_argument("--skip-build", action="store_true", help="Package an existing desktop executable without Cargo")
+    parser.add_argument("--binary", type=Path, help="Existing desktop executable (requires --skip-build)")
+    parser.add_argument("--icon", type=Path, help="Generated HomeStore-installer.ico (requires --skip-build)")
     parser.add_argument("--skip-frontend", action="store_true")
     parser.add_argument("--output", type=Path, default=ROOT / "build/rust/windows")
     args = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("Build the native Windows installer on Windows")
+    if (args.binary or args.icon) and not args.skip_build:
+        parser.error("--binary and --icon require --skip-build")
     nsis = find_makensis(args.makensis)
-    icon = build_release()
+    binary, icon = existing_release(args.binary, args.icon) if args.skip_build else build_release()
     output = args.output.resolve()
     cmd = [sys.executable, str(ROOT / "scripts/build-portable.py"),
-           "--skip-build", "--output", str(output)]
+           "--skip-build", "--binary", str(binary), "--output", str(output)]
     if args.skip_frontend:
         cmd.append("--skip-frontend")
     subprocess.run(cmd, check=True, cwd=ROOT)
