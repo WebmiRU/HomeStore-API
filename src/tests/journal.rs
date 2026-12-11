@@ -22,3 +22,23 @@ fn journal_remaining_is_decimal_and_item_summary_excludes_other_rows(){
     let v=summarize(&c,1,Filters{item_id:Some(2),..Default::default()}).unwrap();
     assert_eq!(v["writeoff"]["units"],3);
 }
+
+#[test]
+fn mixed_operation_counts_and_filters_follow_rows(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO stock_operation(id,direction,comment,created_at) VALUES(2,'replenish','Mixed','2026-01-02');
+        INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after) VALUES
+        (2,1,1,'Bolt',2,12,10),(2,2,1,'Other',4,5,9);").unwrap();
+    let f=Filters{comment:Some("Mixed".into()),..Default::default()};
+    let v=summarize(&c,1,f).unwrap();
+    assert_eq!(v["writeoff"],json!({"operations":1,"units":2}));
+    assert_eq!(v["replenish"],json!({"operations":1,"units":4}));
+    let f=Filters{direction:Some("writeoff".into()),item_id:Some(2),comment:Some("Mixed".into()),..Default::default()};
+    assert_eq!(listing(&c,1,f).unwrap()["meta"]["total"],0);
+    let f=Filters{direction:Some("writeoff".into()),item_id:Some(1),comment:Some("Mixed".into()),..Default::default()};
+    assert_eq!(listing(&c,1,f).unwrap()["meta"]["total"],1);
+    let f=Filters{direction:Some("writeoff".into()),comment:Some("Mixed".into()),..Default::default()};
+    let v=summarize(&c,1,f).unwrap();
+    assert_eq!(v["writeoff"]["units"],2);
+    assert_eq!(v["replenish"]["units"],0);
+}

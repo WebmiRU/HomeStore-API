@@ -1099,6 +1099,7 @@ export const ru = {
   },
 
   movements: {
+    mixed: 'Смешанная операция',
     partial_reversal_rows: 'Возврат проведён по {count} из {total} строк',
     reverse_rows_count: 'Доступно для возврата: {count} строк.',
     reverse_effect_mixed: 'Остаток изменится в направлении, указанном у каждой выбранной строки.',

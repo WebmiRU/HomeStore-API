@@ -58,6 +58,10 @@ export function stockRowDirection(row: StockOperationRow, fallback: StockDirecti
   return fallback
 }
 
+export function stockOperationIsMixed(op: StockOperation): boolean {
+  return new Set(op.rows.map(row => stockRowDirection(row, op.direction))).size > 1
+}
+
 export type StockOperationFilters = {
   page?: number
   per_page?: number

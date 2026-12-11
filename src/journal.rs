@@ -7,6 +7,10 @@ use serde_json::{json,Value};
 
 const HEADER:&str=r#"SELECT json_object('id',o.id,'direction',o.direction,'direction_label',CASE o.direction WHEN 'replenish' THEN 'Пополнение' ELSE 'Списание' END,'comment',o.comment,'user_id',o.user_id,'author',CASE WHEN u.id IS NOT NULL THEN json_object('id',u.id,'name',u.name) END,'reversed_operation_id',o.reversed_operation_id,'reversed_at',strftime('%Y-%m-%dT%H:%M:%SZ',o.reversed_at),'is_reversal',json(CASE WHEN o.reversed_operation_id IS NULL THEN 'false' ELSE 'true' END),'is_reversed',json(CASE WHEN o.reversed_at IS NULL THEN 'false' ELSE 'true' END),'created_at',strftime('%Y-%m-%dT%H:%M:%SZ',o.created_at)) FROM stock_operation o LEFT JOIN "user" u ON u.id=o.user_id AND u.deleted_at IS NULL WHERE "#;
 const OWN:&str="EXISTS(SELECT 1 FROM stock_operation_item r WHERE r.operation_id=o.id AND r.owner_id=?1)";
+// The header direction is a legacy net direction. Mixed corrections can have
+// both incoming and outgoing rows, including different properties of one item.
+const ROW_DIR:&str="CASE WHEN r.amount IS NOT NULL AND r.property_after>r.property_before THEN 'replenish' WHEN r.amount IS NOT NULL AND r.property_after<r.property_before THEN 'writeoff' WHEN r.amount IS NULL AND r.after>r.before THEN 'replenish' WHEN r.amount IS NULL AND r.after<r.before THEN 'writeoff' ELSE o.direction END";
+const UNIT_DIR:&str="CASE WHEN r.after>r.before THEN 'replenish' WHEN r.after<r.before THEN 'writeoff' ELSE o.direction END";
 pub(crate) fn detail(c:&Connection,o:i64,id:i64)->ApiResult{
     let sql=format!("{HEADER}{OWN} AND o.id=?2");
     let mut v=c.query_row(&sql,params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)?;
@@ -40,10 +44,17 @@ struct Filters{
 fn truth(v:Option<&str>)->bool{v.is_some_and(|s|matches!(s.to_ascii_lowercase().as_str(),"true"|"1"|"yes"|"on"))}
 fn condition(f:&Filters,o:i64)->(String,Vec<Sql>){
     let mut sql=OWN.to_owned();let mut args=vec![Sql::Integer(o)];
+    if let Some(id)=f.item_id{
+        args.push(Sql::Integer(id));
+        sql.push_str(" AND EXISTS(SELECT 1 FROM stock_operation_item x WHERE x.operation_id=o.id AND x.owner_id=?1 AND x.item_id=?2)");
+    }
+    if let Some(d)=f.direction.as_deref().filter(|s|!s.is_empty()){
+        args.push(Sql::Text(d.into()));
+        let item=if f.item_id.is_some(){" AND r.item_id=?2"}else{""};
+        sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM stock_operation_item r WHERE r.operation_id=o.id AND r.owner_id=?1{item} AND ({ROW_DIR})=?{})",args.len()));
+    }
     let mut push=|prefix:&str,v:Sql,suffix:&str|{args.push(v);sql.push_str(&format!(" AND {prefix}?{}{suffix}",args.len()));};
-    if let Some(d)=f.direction.as_deref().filter(|s|!s.is_empty()){push("o.direction=",Sql::Text(d.into()),"");}
     if let Some(s)=f.comment.as_deref().map(str::trim).filter(|s|!s.is_empty()){push("o.comment LIKE ",Sql::Text(format!("%{s}%")),"");}
-    if let Some(id)=f.item_id{push("EXISTS(SELECT 1 FROM stock_operation_item x WHERE x.operation_id=o.id AND x.owner_id=?1 AND x.item_id=",Sql::Integer(id),")");}
     if f.period.as_deref()==Some("custom"){
         if let Some(d)=f.date_from.as_ref(){push("date(o.created_at)>=date(",Sql::Text(d.clone()),")");}
         if let Some(d)=f.date_to.as_ref(){push("date(o.created_at)<=date(",Sql::Text(d.clone()),")");}
@@ -74,8 +85,12 @@ fn summarize(c:&Connection,o:i64,f:Filters)->ApiResult{
     let(sql,args)=condition(&f,o);
     let mut out=json!({});
     for direction in ["writeoff","replenish"]{
+        if f.direction.as_deref().is_some_and(|s|!s.is_empty()&&s!=direction){
+            out[direction]=json!({"operations":0,"units":0});continue
+        }
         let mut bound=args.clone();bound.push(Sql::Text(direction.into()));
-        let mut q=format!("SELECT count(DISTINCT o.id),COALESCE(sum(r.quantity),0) FROM stock_operation o JOIN stock_operation_item r ON r.operation_id=o.id AND r.owner_id=?1 WHERE {sql} AND o.direction=?{}",bound.len());
+        let n=bound.len();
+        let mut q=format!("SELECT count(DISTINCT CASE WHEN ({ROW_DIR})=?{n} OR (r.quantity>0 AND ({UNIT_DIR})=?{n}) THEN o.id END),COALESCE(sum(CASE WHEN ({UNIT_DIR})=?{n} THEN r.quantity ELSE 0 END),0) FROM stock_operation o JOIN stock_operation_item r ON r.operation_id=o.id AND r.owner_id=?1 WHERE {sql}");
         // A filtered item summary must not count other items in the same batch.
         if let Some(id)=f.item_id{bound.push(Sql::Integer(id));q.push_str(&format!(" AND r.item_id=?{}",bound.len()));}
         let (ops,units):(i64,i64)=c.query_row(&q,rusqlite::params_from_iter(bound.iter()),|r|Ok((r.get(0)?,r.get(1)?)))?;

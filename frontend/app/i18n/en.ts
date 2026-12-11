@@ -1088,6 +1088,7 @@ export const en: Record<TranslationKey, string> = {
   },
 
   movements: {
+    mixed: 'Mixed operation',
     partial_reversal_rows: 'Returned on {count} of {total} rows',
     reverse_rows_count: 'Rows available for reversal: {count}.',
     reverse_effect_mixed: 'Stock will change in the direction shown for each selected row.',

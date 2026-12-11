@@ -326,12 +326,13 @@ fn reverse_body(c:&Connection,actor:i64,op:i64,body:Value,agent:&str)->ApiResult
             let(after,rem)=calculate(before,&cfg,&amounts)?;
             persist_partial(c,o,r.id,after,rem)?;
             let mut progress=HashMap::new();
-            for g in group{
+            let count=group.len();
+            for(i,g) in group.into_iter().enumerate(){
                 let pid=g.pid.ok_or(ApiError::Internal)?;let amount=g.amount.ok_or(ApiError::Internal)?;
                 let s=cfg.iter().find(|s|s.pid==pid).ok_or_else(||invalid("Свойство удалено"))?;
                 let b=progress.get(&pid).copied().unwrap_or(total(before,s)?);
                 let a=add(b,if g.writeoff{-amount}else{amount})?;progress.insert(pid,a);
-                journal.push((Row{code:String::new(),id:r.id,title:g.title.clone(),before,after,quantity:0,released:None,part:Some((pid,s.title.clone(),real(amount)?,real(b)?,real(a)?))},Some(g.rid)));
+                journal.push((Row{code:String::new(),id:r.id,title:g.title.clone(),before,after,quantity:if i+1==count{after.abs_diff(before) as i64}else{0},released:None,part:Some((pid,s.title.clone(),real(amount)?,real(b)?,real(a)?))},Some(g.rid)));
                 c.execute("UPDATE stock_operation_item SET reversed_amount=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND owner_id=?3",params![real(add(g.done,amount)?)?,g.rid,o])?;
             }
         }else{

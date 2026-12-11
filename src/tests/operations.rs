@@ -185,3 +185,19 @@ fn displayed_consumable_total_matches_decimal_stock_math(){
     let s=settings(&c,1,1).unwrap();
     assert_eq!(total(3,&s[0]).unwrap(),dec("0.3").unwrap());
 }
+
+#[test]
+fn partial_reversal_records_recovered_unit_count(){
+    let mut c=crate::tests::fixture();
+    let tx=c.transaction().unwrap();
+    tx.execute("UPDATE item SET quantity=2 WHERE id=1",[]).unwrap();
+    tx.execute("UPDATE item_partial_remaining SET remaining=10 WHERE item_id=1 AND property_id=1",[]).unwrap();
+    let result=apply_body(&tx,1,json!({"type":"operation.writeoff","payload":[{"code":"0123456789012","parts":[{"property_id":1,"amount":15}]}]}),"test").unwrap();
+    let id=result["operation"]["id"].as_i64().unwrap();
+    let row=result["operation"]["rows"][0]["id"].as_i64().unwrap();
+    assert_eq!(payload(&tx,1,"item",1).unwrap()["quantity"],1);
+    let result=reverse_body(&tx,1,id,json!({"rows":[{"row_id":row,"quantity":1,"amount":15}]}),"test").unwrap();
+    assert_eq!(payload(&tx,1,"item",1).unwrap()["quantity"],2);
+    assert_eq!(result["data"]["rows"][0]["quantity"],1);
+    tx.commit().unwrap();
+}

@@ -118,8 +118,8 @@
         ]"
       >
         <header class="mv-card__head">
-          <span class="mv-card__sign">{{ signOf(op.direction) }}</span>
-          <span class="mv-card__title">{{ op.direction_label }}</span>
+          <span class="mv-card__sign">{{ stockOperationIsMixed(op) ? "±" : signOf(op.direction) }}</span>
+          <span class="mv-card__title">{{ stockOperationIsMixed(op) ? t("movements.mixed") : op.direction_label }}</span>
           <span class="mv-card__num">№{{ op.id }}</span>
 
           <span v-if="op.is_reversal" class="mv-badge mv-badge--return">
@@ -346,7 +346,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
-import { stockRowDirection } from '~/repository/modules/stockOperation'
+import { stockRowDirection, stockOperationIsMixed } from '~/repository/modules/stockOperation'
 import type {
   StockDirectionValue,
   StockOperation,
