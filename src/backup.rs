@@ -39,6 +39,13 @@ fn columns(c:&Connection,t:&str)->Result<Vec<(String,String)>>{
     let v=s.query_map([t],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     if v.is_empty()||v.iter().any(|(n,_)|!ident(n))||!v.iter().any(|(n,_)|n=="id"){return Err(bad("Неизвестная структура таблицы"))}Ok(v)
 }
+pub(crate) fn compatibility_schema(c:&Connection)->Result<Value>{
+    let mut out=serde_json::Map::new();
+    for t in schema(c)?{
+        out.insert(t.clone(),serde_json::json!(columns(c,&t)?.into_iter().map(|(n,_)|n).collect::<Vec<_>>()));
+    }
+    Ok(Value::Object(out))
+}
 fn revoke(t:&Table,row:&mut [Option<String>],now:&str)->Result<()>{
     let ti=t.columns.iter().position(|k|k=="token").ok_or_else(||bad("Неполная таблица токенов"))?;
     let ri=t.columns.iter().position(|k|k=="revoked_at").ok_or_else(||bad("Неполная таблица токенов"))?;

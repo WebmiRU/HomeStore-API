@@ -223,7 +223,9 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
         }
         if let Some(v)=body.get("database"){
             if v["driver"]!="sqlite"{return Err(invalid("database.driver","PostgreSQL пока не реализован"))}
-            if v["postgres"]!=exposed["database"]["postgres"]{return Err(invalid("database.postgres","PostgreSQL пока не реализован"))}
+            if let Some(p)=v.get("postgres"){
+                if p!=&exposed["database"]["postgres"]{old["database"]["postgres"]=crate::pg::merge_profile(p,&old["database"]["postgres"])?;}
+            }
             let path=v["sqlite_path"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=4096).ok_or_else(||invalid("database.sqlite_path","Укажите путь SQLite"))?;
             let next=r.base().join(path);
             if next.canonicalize().ok().as_ref()!=Some(&r.0.db){
@@ -455,6 +457,27 @@ async fn restore(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Query(q):Query
     }).await.map_err(|_|ApiError::Internal)??;Ok(Json(v))
 }
 
+async fn check_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Json<Value>>{
+    authorize(&a,&r).await?;
+    let profile={
+        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+        crate::pg::merge_profile(&body,&r.load()?["database"]["postgres"])?
+    };
+    let expected=a.read(|c,_|backup::compatibility_schema(c)).await?.0;
+    Ok(Json(crate::pg::probe(profile,expected).await?))
+}
+async fn save_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Json<Value>>{
+    authorize(&a,&r).await?;
+    let v=tokio::task::spawn_blocking(move||->Result<Value>{
+        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+        {let db=a.db.lock().map_err(|_|ApiError::Internal)?;auth::check_actor(&db,a.owner,a.request_token.as_deref())?;}
+        let mut cfg=r.load()?;
+        cfg["database"]["postgres"]=crate::pg::merge_profile(&body,&cfg["database"]["postgres"])?;
+        r.save(&cfg)?;
+        Ok(r.response(cfg))
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(v))
+}
 async fn check_s3(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(id):AxPath<String>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
@@ -471,6 +494,8 @@ pub(crate) fn routes()->Router<App>{
         .route("/system/backups",get(list).post(create)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))
+        .route("/system/postgres/check",axum::routing::post(check_postgres))
+        .route("/system/postgres/profile",axum::routing::post(save_postgres))
 }
 #[cfg(test)]
 #[path="tests/system.rs"]

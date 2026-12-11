@@ -63,6 +63,18 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     edited[0]["endpoint"]=json!("https://other.example.test");
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"s3":edited}).to_string())).await.0,422);
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"backup":{"type":"s3","s3_id":"missing"}}).to_string())).await.0,422);
+    let pg=json!({"host":"db.example.test","port":5432,"database":"home","user":"home","password":"pg-example-secret","ssl_mode":"require"});
+    let(status,b)=req(&app,"POST","/api/system/postgres/profile",Body::from(pg.to_string())).await;
+    assert_eq!(status,200,"{}",String::from_utf8_lossy(&b));
+    let exposed:Value=serde_json::from_slice(&b).unwrap();
+    assert_eq!(exposed["active_driver"],"sqlite");
+    assert_eq!(exposed["config"]["database"]["driver"],"sqlite");
+    assert_eq!(exposed["config"]["database"]["postgres"]["password"],"");
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["database"]["postgres"]["password"],"pg-example-secret");
+    let mut candidate=exposed["config"]["database"]["postgres"].clone();candidate["host"]=json!("other.example.test");
+    assert_eq!(req(&app,"POST","/api/system/postgres/profile",Body::from(candidate.to_string())).await.0,200);
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["database"]["postgres"]["password"],"");
+    assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"database":{"driver":"postgres"}}).to_string())).await.0,422);
     let (status,v)=req(&app,"POST","/api/system/backups",Body::from(json!({"include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false}).to_string())).await;
     assert_eq!(status,200,"{}",String::from_utf8_lossy(&v));
     let v:Value=serde_json::from_slice(&v).unwrap();let name=v["name"].as_str().unwrap();

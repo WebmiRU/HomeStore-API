@@ -86,6 +86,7 @@ mod audit;
 mod backup;
 mod system;
 mod s3;
+mod pg;
 mod users;
 mod access;
 mod trash;

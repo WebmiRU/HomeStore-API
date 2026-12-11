@@ -94,6 +94,21 @@
               ></label
             >
           </div>
+          <template v-if="config.database.driver === 'postgres'">
+            <p class="hint">{{ t('system.pg_preflight_hint') }}</p>
+            <div class="head">
+              <button type="button" class="btn-plain" :disabled="busy" @click="checkPostgres">{{ t('system.pg_check') }}</button>
+              <button type="button" class="btn-plain" :disabled="busy" @click="savePostgres">{{ t('system.pg_save_profile') }}</button>
+            </div>
+            <p v-if="pgCheck" role="status" class="hint">
+              PostgreSQL {{ pgCheck.version }} — {{ pgCheck.columns_match ? t('system.pg_columns_match') : t('system.pg_columns_differ') }}
+            </p>
+            <ul v-if="pgCheck && !pgCheck.columns_match">
+              <li v-for="name in pgCheck.missing_tables" :key="'table-'+name">{{ t('system.pg_missing_table') }}: {{ name }}</li>
+              <li v-for="name in pgCheck.missing_columns" :key="'column-'+name">{{ t('system.pg_missing_column') }}: {{ name }}</li>
+              <li v-for="name in pgCheck.extra_columns" :key="'extra-'+name">{{ t('system.pg_extra_column') }}: {{ name }}</li>
+            </ul>
+          </template>
           <p class="hint">{{ t('system.db_hint') }}</p>
         </template>
         <template v-else-if="section === 's3'">
@@ -200,6 +215,7 @@ const error = ref(''),
 const storedProfiles = ref<Record<string, string>>({})
 const checkedProfile = ref('')
 const checkMessage = ref('')
+const pgCheck = ref<{ version: string; columns_match: boolean; missing_tables: string[]; missing_columns: string[]; extra_columns: string[] } | null>(null)
 const sslModes = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']
 const listenIP = computed({
   get: () => {
@@ -259,6 +275,29 @@ async function checkS3(id: string) {
   } finally {
     busy.value = false
   }
+}
+async function checkPostgres() {
+  if (!config.value) return
+  busy.value = true
+  error.value = ''
+  pgCheck.value = null
+  try {
+    pgCheck.value = await systemJSON<NonNullable<typeof pgCheck.value>>('postgres/check', jsonBody('POST', config.value.database.postgres))
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('system.error')
+  } finally { busy.value = false }
+}
+async function savePostgres() {
+  if (!config.value) return
+  busy.value = true
+  error.value = ''
+  saved.value = false
+  try {
+    apply(await systemJSON<SettingsResponse>('postgres/profile', jsonBody('POST', config.value.database.postgres)))
+    saved.value = true
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('system.error')
+  } finally { busy.value = false }
 }
 async function load() {
   try {
