@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_USER: homestore
           POSTGRES_PASSWORD: fixture
@@ -56,6 +56,12 @@ jobs:
           extensions: mbstring,bcmath,gd,pdo_pgsql,zip,dom,fileinfo
           tools: composer:v2
           coverage: none
+      - name: Verify PostgreSQL 19 server version
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          version=$(docker exec "$PG_CONTAINER" psql -U homestore -d homestore_reference -Atc 'SHOW server_version_num')
+          test "$version" -ge 190000 && test "$version" -lt 200000
       - name: Install reference dependencies
         working-directory: .laravel-reference
         run: composer install --prefer-dist --no-interaction --no-progress
