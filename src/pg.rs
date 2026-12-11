@@ -277,7 +277,7 @@ mod tests{
         for n in [170000,180005,189999,200000]{assert!(!supported_version(n));}
         for n in [190000,190001,199999]{assert!(supported_version(n));}
         let cols=vec!["id".to_owned(),"title".to_owned(),"empty".to_owned()];
-        let row=copy_json_row(br#"{"title":"Строка\n\"\\","id":"0001","empty":null}"#,&cols).unwrap();
+        let row=copy_json_row(r#"{"title":"Строка\n\"\\","id":"0001","empty":null}"#.as_bytes(),&cols).unwrap();
         assert_eq!(row,vec![Some("0001".into()),Some("Строка\n\"\\".into()),None]);
         assert!(copy_json_row(br#"{"id":1,"title":"x","empty":null}"#,&cols).is_err());
         assert!(copy_json_row(br#"{"id":"1","title":"x"}"#,&cols).is_err());
