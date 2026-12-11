@@ -4,6 +4,7 @@ Run only against two dedicated empty CI databases (never a production server).
 import argparse
 import io
 import json
+import os
 import pathlib
 import socket
 import sqlite3
@@ -35,7 +36,7 @@ def run(binary):
             if data is not None and not isinstance(data, bytes):
                 data = json.dumps(data).encode()
             req = urllib.request.Request(origin + path, data=data, method=method, headers=h)
-            with urllib.request.urlopen(req, timeout=60) as response:
+            with urllib.request.urlopen(req, timeout=180) as response:
                 return response.read()
         def js(path, data=None, method=None):
             raw = request("/api/" + path, data, method)
@@ -111,6 +112,28 @@ def run(binary):
                     b'Content-Type: image/svg+xml\r\n\r\n' + svg + b'\r\n--pgsmoke--\r\n')
             img = json.loads(request(f"/api/image/item/{item}", data, "POST", "multipart/form-data; boundary=pgsmoke"))["data"]
             assert request(img["url"]) == svg
+            # Deliberately exceed the old per-table 64 MiB materialization limit.
+            container = os.environ.get("HOMESTORE_TEST_PG_CONTAINER")
+            if container:
+                def sql(query):
+                    return subprocess.check_output(
+                        ["docker", "exec", container, "psql", "-U", "homestore",
+                         "-d", "homestore_runtime", "-v", "ON_ERROR_STOP=1", "-At", "-c", query],
+                        text=True).strip()
+                sql("INSERT INTO audit_log(actor_id,owner_id,target_user_id,action,payload,client_ip,user_agent,created_at) "
+                    "SELECT 1,1,1,'system.load_fixture',jsonb_build_object('padding',repeat('x',16384),'n',g),"
+                    "'127.0.0.1','load fixture',CURRENT_TIMESTAMP FROM generate_series(1,4600) g")
+                large_name = js("system/backups", opts, "POST")["name"]
+                large_archive = request("/api/system/backups/" + large_name)
+                with zipfile.ZipFile(io.BytesIO(large_archive)) as z:
+                    assert z.getinfo("data/audit_log.json").file_size > 64 * 1024 * 1024
+                sql("DELETE FROM audit_log WHERE action='system.load_fixture'")
+                assert sql("SELECT count(*) FROM audit_log WHERE action='system.load_fixture'") == "0"
+                assert json.loads(request("/api/system/backups/restore?confirm=replace", large_archive,
+                                          "POST", "application/zip"))["data_restored"]
+                assert sql("SELECT count(*) FROM audit_log WHERE action='system.load_fixture'") == "4600"
+                assert js(f"item/{item}")["data"]["payload"]["quantity"] == 7
+                print("PostgreSQL large-table backup and restore passed (>64 MiB).")
             key = img["url"].removeprefix("/files/")
             task = js("system/backups/jobs", opts, "POST")
             assert task["id"]

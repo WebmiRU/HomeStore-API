@@ -106,6 +106,8 @@ jobs:
       - name: Build production binary for PostgreSQL runtime smoke
         run: cargo +stable build
       - name: Exercise engine switching, initialization and full PostgreSQL backup/restore
+        env:
+          HOMESTORE_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           docker exec ${{ job.services.postgres.id }} createdb -U homestore homestore_runtime
           docker exec ${{ job.services.postgres.id }} createdb -U homestore homestore_runtime_empty

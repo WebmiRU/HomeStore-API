@@ -77,7 +77,7 @@
                   <input
                     type="checkbox"
                     :checked="shown.has(item.key)"
-                    :aria-label="t('options_page.show_item', { label: item.label })"
+                    :aria-label="t('options_page.show_item', { label: t(item.labelKey) })"
                     @change="toggleShown(item.key)"
                   />
                   <span class="menu-row__label">{{ t(item.labelKey) }}</span>
@@ -216,7 +216,7 @@
             :checked="localeChoice === item.value"
             @change="switchLanguage(item.value)"
           />
-          <span>{{ t(item.labelKey) }}</span>
+          <span>{{ item.label }}</span>
         </label>
       </div>
     </section>
