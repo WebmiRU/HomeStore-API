@@ -111,3 +111,20 @@ fn archive_media_limit_is_independent_of_logical_data() {
     size=MAX_ARCHIVE;
     assert!(add(&mut z,"overflow.bin",b"x",&mut size).is_err());
 }
+
+#[test]
+fn streamed_tables_validate_reordered_fields_and_reject_bad_rows(){
+    let mut out=Cursor::new(Vec::new());
+    let mut z=ZipWriter::new(&mut out);
+    let mut size=0;
+    add(&mut z,"rows.json",br#"{"rows":[["1","x"],["2",null]],"columns":["id","title"]}"#,&mut size).unwrap();
+    add(&mut z,"bad.json",br#"{"columns":["id","title"],"rows":[["1"],["2","x"]]}"#,&mut size).unwrap();
+    add(&mut z,"extra.json",br#"{"columns":["id"],"rows":[["1"]],"extra":true}"#,&mut size).unwrap();
+    add(&mut z,"duplicate.json",br#"{"columns":["id"],"rows":[],"rows":[]}"#,&mut size).unwrap();
+    z.finish().unwrap();
+    let mut z=ZipArchive::new(Cursor::new(out.into_inner())).unwrap();
+    let mut rows=Vec::new();
+    assert_eq!(scan_table(&mut z,"rows.json",|r|{rows.push(r);Ok(())}).unwrap(),vec!["id","title"]);
+    assert_eq!(rows.len(),2);assert_eq!(rows[1][1],None);
+    for name in ["bad.json","extra.json","duplicate.json"]{assert!(scan_table(&mut z,name,|_|Ok(())).is_err());}
+}

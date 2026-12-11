@@ -228,6 +228,8 @@ def main():
                      args.requests, args.workers)
         reports.append(report)
         args.output.write_text(json.dumps(reports, indent=2, ensure_ascii=False), encoding="utf-8")
+    if any(r.get("backup", {}).get("status") != "completed" or r.get("restore", {}).get("status") != "completed" for r in reports):
+        raise SystemExit("Load test backup/restore failed; see report")
 
 
 if __name__ == "__main__":
