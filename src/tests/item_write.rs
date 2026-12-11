@@ -38,3 +38,22 @@ fn rollback_on_code_conflict(){
     {let tx=c.transaction().unwrap();assert!(matches!(save(&tx,1,None,json!({"title":"bad","codes":["store000"]}),"test"),Err(ApiError::Validation(..))));}
     let n:i64=c.query_row("SELECT count(*) FROM item",[],|r|r.get(0)).unwrap();assert_eq!(n,4);
 }
+
+#[test]
+fn move_item_preserves_quantity_codes_and_stock_history(){
+    let mut c=crate::tests::fixture();
+    let tx=c.transaction().unwrap();
+    tx.execute("INSERT INTO store(id,user_id,title) VALUES(2,1,'Другой ящик'),(3,2,'Private')",[]).unwrap();
+    let before:i64=tx.query_row("SELECT count(*) FROM stock_operation_item WHERE item_id=2",[],|r|r.get(0)).unwrap();
+    let result=save(&tx,1,Some(2),json!({"store_id":2}),"test").unwrap();
+    assert_eq!(result["data"]["payload"]["store_id"],2);
+    assert_eq!(result["data"]["payload"]["quantity"],5);
+    assert_eq!(tx.query_row("SELECT item_id FROM code WHERE id=4",[],|r|r.get::<_,Option<i64>>(0)).unwrap(),Some(2));
+    let audit:String=tx.query_row("SELECT payload FROM audit_log WHERE item_id=2 AND action='item.updated' ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).unwrap();
+    let audit:Value=serde_json::from_str(&audit).unwrap();
+    assert_eq!(audit["changes"]["store_id"],json!([1,2]));
+    assert_eq!(tx.query_row("SELECT count(*) FROM stock_operation_item WHERE item_id=2",[],|r|r.get::<_,i64>(0)).unwrap(),before);
+    assert!(save(&tx,1,Some(2),json!({"store_id":3}),"test").is_err());
+    assert_eq!(payload(&tx,1,"item",2).unwrap()["store_id"],2);
+    tx.commit().unwrap();
+}

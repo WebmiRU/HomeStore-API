@@ -141,3 +141,34 @@ fn partial_fractional_return_matches_journal_remaining(){
     assert_eq!(decimal(&json!(1e-7)).unwrap(),dec("0.0000001").unwrap());
     tx.commit().unwrap();
 }
+
+#[test]
+fn two_consumable_properties_are_changed_together_or_not_at_all(){
+    let mut c=crate::tests::fixture();
+    c.execute_batch("UPDATE item SET quantity=2 WHERE id=1;
+        UPDATE item_partial_remaining SET remaining=10 WHERE item_id=1 AND property_id=1;
+        INSERT INTO property(id,user_id,title,type) VALUES(2,1,'Масса','float');
+        INSERT INTO item_property(item_id,property_id,value) VALUES(1,2,'5');
+        INSERT INTO item_partial_property(item_id,property_id,step,is_full_reason,sort) VALUES(1,2,1,1,1);
+        INSERT INTO item_partial_remaining(item_id,property_id,remaining) VALUES(1,2,5);").unwrap();
+    let before=|c:&Connection|{let s=settings(c,1,1).unwrap();(total(2,&s[0]).unwrap(),total(2,&s[1]).unwrap())};
+    {
+        let tx=c.transaction().unwrap();
+        assert!(apply_body(&tx,1,json!({"type":"operation.writeoff","payload":[{"code":"0123456789012","parts":[{"property_id":1,"amount":15}]}]}),"test").is_err());
+    }
+    assert_eq!(before(&c),(Decimal::from(20),Decimal::from(10)));
+    let tx=c.transaction().unwrap();
+    let v=apply_body(&tx,1,json!({"type":"operation.writeoff","payload":[{"code":"0123456789012","parts":[{"property_id":1,"amount":15},{"property_id":2,"amount":7.5}]}]}),"test").unwrap();
+    assert_eq!(payload(&tx,1,"item",1).unwrap()["quantity"],1);
+    let s=settings(&tx,1,1).unwrap();
+    assert_eq!(total(1,&s[0]).unwrap(),Decimal::from(5));
+    assert_eq!(total(1,&s[1]).unwrap(),dec("2.5").unwrap());
+    assert_eq!(v["operation"]["rows"].as_array().unwrap().len(),2);
+    let op=v["operation"]["id"].as_i64().unwrap();
+    let rows=v["operation"]["rows"].as_array().unwrap();
+    let ids=(rows[0]["id"].as_i64().unwrap(),rows[1]["id"].as_i64().unwrap());
+    reverse_body(&tx,1,op,json!({"rows":[{"row_id":ids.0,"quantity":1,"amount":15},{"row_id":ids.1,"quantity":1,"amount":7.5}]}),"test").unwrap();
+    assert_eq!(payload(&tx,1,"item",1).unwrap()["quantity"],2);
+    assert_eq!(before(&tx),(Decimal::from(20),Decimal::from(10)));
+    tx.commit().unwrap();
+}

@@ -125,6 +125,42 @@ def main():
                 ]})
                 assert balance() == 5
                 journal_count = js(journal_path)["meta"]["total"]
+
+                # Consume and return a fractional amount; changing the norm
+                # with recalculate must preserve the total amount on hand.
+                prop_id = js("/api/property", {"title": "Объём", "type": "float"})["data"]["id"]
+                bottle = js("/api/item", {
+                    "title": "Бутылка", "quantity": 2, "codes": ["bottle-smoke"],
+                    "properties": [{"property_id": prop_id, "values": [{"value": "10"}]}],
+                    "partial_properties": [{"property_id": prop_id, "step": 0.1}]
+                })["data"]
+                bid = bottle["payload"]["id"]
+
+                def bottle_total():
+                    return js(f"/api/item/{bid}")["data"]["partial"][0]["total"]
+
+                assert bottle_total() == 20
+                movement = js("/api/operation", {"type": "operation.writeoff", "payload": [{
+                    "code": "bottle-smoke", "parts": [{"property_id": prop_id, "amount": 0.3}]
+                }]})["operation"]
+                assert bottle_total() == 19.7
+                rid = movement["rows"][0]["id"]
+                js(f"/api/stock-operation/{movement['id']}/reverse", {"rows": [
+                    {"row_id": rid, "quantity": 1, "amount": 0.1}
+                ]})
+                remaining = js(f"/api/stock-operation/{movement['id']}")["data"]["rows"][0]["remaining"]
+                assert remaining == 0.2
+                js(f"/api/stock-operation/{movement['id']}/reverse", {"rows": [
+                    {"row_id": rid, "quantity": 1, "amount": remaining}
+                ]})
+                assert bottle_total() == 20
+                js(f"/api/item/{bid}", {
+                    "properties": [{"property_id": prop_id, "values": [{"value": "5"}]}],
+                    "partial_norms": {str(prop_id): "recalculate"}
+                }, "PUT")
+                assert bottle_total() == 20
+                assert js(f"/api/item/{bid}")["data"]["payload"]["quantity"] == 4
+
                 _, pdf, h = request("/api/label/generate", {
                     "labels": [{"code": "0123456789012", "title": "Болт М6"}],
                     "options": {}
@@ -145,7 +181,9 @@ def main():
                 assert js(f"/api/item/{iid}")["data"]["payload"]["title"] == "Болт М6"
                 assert balance() == 5
                 assert js(journal_path)["meta"]["total"] == journal_count
-                print("Portable smoke: first launch, local font, stock, reversal, PDF, backup/restore passed.")
+                assert bottle_total() == 20
+                assert js(f"/api/item/{bid}")["data"]["payload"]["quantity"] == 4
+                print("Portable smoke: first launch, local font, ordinary/partial stock, reversals, norm change, PDF, backup/restore passed.")
             finally:
                 proc.terminate()
                 try:
