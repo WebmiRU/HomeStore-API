@@ -1,0 +1,9 @@
+/* Ubuntu Condensed, distributed locally under the Ubuntu Font Licence 1.0.
+ * See public/fonts/UFL.txt. No runtime or build-time Google Fonts request. */
+@font-face {
+  font-family: 'Ubuntu Condensed';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/UbuntuCondensed-Regular.ttf') format('truetype');
+}

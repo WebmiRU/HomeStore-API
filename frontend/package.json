@@ -18,7 +18,6 @@
     "vue-router": "^5.2.0"
   },
   "devDependencies": {
-    "@nuxtjs/google-fonts": "^3.2.0",
     "sass": "^1.102.0"
   },
   "overrides": {

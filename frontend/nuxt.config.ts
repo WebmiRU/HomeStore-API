@@ -6,15 +6,8 @@ export default defineNuxtConfig({
 
   // Токены темы идут первыми: остальные стили берут цвета из переменных, и
   // порядок подключения здесь не декоративный.
-  css: ['~/assets/theme.sass', '~/assets/template.sass', '~/assets/checkboxes.css'],
+  css: ['~/assets/fonts.css', '~/assets/theme.sass', '~/assets/template.sass', '~/assets/checkboxes.css'],
 
-  modules: ['@nuxtjs/google-fonts'],
-
-  googleFonts: {
-    families: {
-      'Ubuntu Condensed': true,
-    },
-  },
 
   app: {
     head: {
@@ -28,7 +21,7 @@ export default defineNuxtConfig({
   },
 
   runtimeConfig: {
-    // Embedded SPA always uses its Go server as the same-origin API.
+    // Embedded SPA always uses its local server as the same-origin API.
     public: {
       apiBaseUrl: '/',
     },
