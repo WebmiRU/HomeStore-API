@@ -70,6 +70,10 @@ try {
         try{$health=Invoke-RestMethod "$url/api/health" -TimeoutSec 2;break}catch{Start-Sleep -Milliseconds 200}
     }
     if($health.status -ne 'ok'){throw 'Installed application did not start'}
+    # A duplicate background launch exits without replacing the active server.
+    $duplicate=Start-Process -FilePath (Join-Path $root 'HomeStore.exe') -ArgumentList @('--background','--port',"$port") -WorkingDirectory $root -Wait -PassThru
+    if($duplicate.ExitCode -ne 0 -or $server.HasExited){throw 'Duplicate background launch failed'}
+    if((Invoke-RestMethod "$url/api/health").status -ne 'ok'){throw 'Original server was replaced'}
     $item=Invoke-RestMethod "$url/api/item" -Method Post -ContentType 'application/json' -Body '{"title":"Installer smoke item","quantity":2}'
     if(-not $item.data.payload.id){throw 'Cannot create item'}
     $config=Join-Path $root 'config.json'
@@ -81,8 +85,23 @@ try {
     if(-not $server.WaitForExit(10000)){throw 'Upgrade did not stop running app'}
     if($server.ExitCode -ne 0){throw 'Server did not exit gracefully'}
     if((Get-FileHash $config).Hash -ne $configHash){throw 'Upgrade changed configuration'}
-    $dbHash=(Get-FileHash $db).Hash
     if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'Upgrade lost data' }
+    # The installer must also stop a terminal-mode instance, without requiring
+    # a visible tray or terminating an active SQLite request.
+    $server=Start-Process -FilePath (Join-Path $root 'HomeStore.exe') -ArgumentList @('--console','--port',"$port") -WorkingDirectory $root -PassThru
+    $health=$null
+    for($i=0;$i -lt 100;$i++){
+        if($server.HasExited){throw "Console application exited: $($server.ExitCode)"}
+        try{$health=Invoke-RestMethod "$url/api/health" -TimeoutSec 2;break}catch{Start-Sleep -Milliseconds 200}
+    }
+    if($health.status -ne 'ok'){throw 'Console application did not start'}
+    $stored=Invoke-RestMethod "$url/api/item/$($item.data.payload.id)"
+    if($stored.data.payload.quantity -ne 2){throw 'Upgrade lost the item'}
+    Install-Test
+    if(-not $server.WaitForExit(10000)){throw 'Upgrade did not stop terminal-mode app'}
+    if($server.ExitCode -ne 0){throw 'Terminal-mode server did not exit gracefully'}
+    if((Get-FileHash $config).Hash -ne $configHash){throw 'Console-mode upgrade changed configuration'}
+    $dbHash=(Get-FileHash $db).Hash
     $un = Join-Path $root 'Uninstall.exe'
     $p = Start-Process -FilePath $un -ArgumentList @('/S', ('_?=' + $root)) -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Uninstaller exit code $($p.ExitCode)" }

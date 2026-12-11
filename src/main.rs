@@ -648,12 +648,18 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     let runtime=system::Runtime::new(&config_path,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
     let router=router(app).layer(axum::Extension(runtime));
     #[cfg(all(windows,feature="desktop"))]
-    if !args.console{
-        let (_tray,stop)=desktop::start(&config_path,port,args.background)?;
-        axum::serve(listener,router).with_graceful_shutdown(async{let _=stop.await;}).await?;
+    {
+        // Console mode has only the hidden control window. It does not create
+        // a tray icon, log window or launch a browser on startup.
+        let (_control,stop)=desktop::start(&config_path,port,args.background,args.console)?;
+        let console=args.console;
+        axum::serve(listener,router).with_graceful_shutdown(async move{
+            if console{tokio::select!{_ = stop => {}, _ = tokio::signal::ctrl_c() => {}}}
+            else{let _=stop.await;}
+        }).await?;
         println!("HomeStore stopped");
-        return Ok(())
     }
+    #[cfg(not(all(windows,feature="desktop")))]
     axum::serve(listener,router).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }

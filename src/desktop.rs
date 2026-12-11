@@ -16,6 +16,7 @@ const OPEN:u32=WM_APP+2;
 const LOG_CLASS:&str="HomeStoreRustConsole";
 thread_local!{
     static PORT:Cell<u16>=const{Cell::new(0)};
+    static HAS_TRAY:Cell<bool>=const{Cell::new(false)};
     static TASKBAR:Cell<u32>=const{Cell::new(0)};
     static DIRECTORY:RefCell<String>=const{RefCell::new(String::new())};
     static ICON:Cell<HICON>=const{Cell::new(null_mut())};
@@ -47,7 +48,7 @@ fn mutex(k:&str)->io::Result<(Handle,bool)>{
 pub(crate) fn acquire(path:&Path,background:bool)->io::Result<Option<Instance>>{
     let k=key(path);let(h,exists)=mutex(&k)?;
     if !exists{return Ok(Some(Instance{_handle:h}))}
-    for _ in 0..20{
+    for _ in 0..50{
         let w=unsafe{window(&k)};
         if !w.is_null(){
             if !background&&unsafe{PostMessageW(w,OPEN,0,0)}==0{return Err(io::Error::last_os_error())}
@@ -55,14 +56,18 @@ pub(crate) fn acquire(path:&Path,background:bool)->io::Result<Option<Instance>>{
         }
         thread::sleep(Duration::from_millis(100));
     }
-    Err(error("HomeStore already runs in console mode or is starting; close it first"))
+    Err(error("HomeStore is already running or starting; retry shortly"))
 }
 pub(crate) fn quit(path:&Path)->io::Result<()>{
     let k=key(path);let(_h,exists)=mutex(&k)?;
     if !exists{return Ok(())}
     unsafe{
-        let w=window(&k);
-        if w.is_null(){return Err(error("HomeStore is running without a tray window; close it manually"))}
+        let mut w=window(&k);
+        for _ in 0..50{
+            if !w.is_null(){break}
+            thread::sleep(Duration::from_millis(100));w=window(&k);
+        }
+        if w.is_null(){return Err(error("HomeStore control window is not available; close it manually"))}
         let mut pid=0;GetWindowThreadProcessId(w,&mut pid);
         if pid==0{return Err(error("Cannot identify HomeStore process"))}
         // SYNCHRONIZE, only for waiting on this process, never termination.
@@ -193,15 +198,15 @@ unsafe fn menu(w:HWND){
     match id{1=>open_browser(),2=>DIRECTORY.with(|p|shell_open(&p.borrow())),3=>{PostMessageW(w,WM_CLOSE,0,0);},4=>toggle_log(),_=>{}}
 }
 unsafe extern "system" fn wndproc(w:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT{
-    if msg!=0&&TASKBAR.with(Cell::get)==msg{notification(w,true);return 0}
+    if msg!=0&&HAS_TRAY.with(Cell::get)&&TASKBAR.with(Cell::get)==msg{notification(w,true);return 0}
     match msg{
-        TRAY=>{match lp as u32{WM_LBUTTONDBLCLK=>open_browser(),WM_RBUTTONUP=>menu(w),_=>{}}0},
+        TRAY=>{if HAS_TRAY.with(Cell::get){match lp as u32{WM_LBUTTONDBLCLK=>open_browser(),WM_RBUTTONUP=>menu(w),_=>{}}}0},
         OPEN=>{open_browser();0},
         WM_TIMER=>{refresh_log();0},
         WM_QUERYENDSESSION=>1,
         WM_ENDSESSION=>{if wp!=0{DestroyWindow(w);}0},
         WM_CLOSE=>{DestroyWindow(w);0},
-        WM_DESTROY=>{KillTimer(w,1);let log=LOG_WINDOW.with(Cell::get);if !log.is_null(){DestroyWindow(log);}notification(w,false);PostQuitMessage(0);0},
+        WM_DESTROY=>{if HAS_TRAY.with(Cell::get){KillTimer(w,1);let log=LOG_WINDOW.with(Cell::get);if !log.is_null(){DestroyWindow(log);}notification(w,false);}PostQuitMessage(0);0},
         _=>DefWindowProcW(w,msg,wp,lp)
     }
 }
@@ -214,13 +219,14 @@ impl Drop for Tray{
         }
     }
 }
-pub(crate) fn start(path:&Path,port:u16,background:bool)->io::Result<(Tray,oneshot::Receiver<()>)>{
+pub(crate) fn start(path:&Path,port:u16,background:bool,console:bool)->io::Result<(Tray,oneshot::Receiver<()>)>{
     let k=key(path);let directory=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new(".")).canonicalize()?.to_string_lossy().into_owned();
     let (ready,wait)=std::sync::mpsc::sync_channel::<io::Result<usize>>(1);
     let (stopped,stop)=oneshot::channel();
-    let t=thread::Builder::new().name("homestore-tray".into()).spawn(move||unsafe{
+    let t=thread::Builder::new().name("homestore-control".into()).spawn(move||unsafe{
         PORT.with(|p|p.set(port));DIRECTORY.with(|p|*p.borrow_mut()=directory);
-        TASKBAR.with(|m|m.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr())));
+        HAS_TRAY.with(|v|v.set(!console));
+        if !console{TASKBAR.with(|m|m.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr())));}
         let class=wide(CLASS);let title=wide(&k);let instance=GetModuleHandleW(null());
         // Load the small frame, at the system tray size, rather than scaling
         // down the full warehouse illustration.
@@ -231,10 +237,12 @@ pub(crate) fn start(path:&Path,port:u16,background:bool)->io::Result<(Tray,onesh
         let w=CreateWindowExW(0,class.as_ptr(),title.as_ptr(),0,0,0,0,0,null_mut(),null_mut(),instance,null());
         if w.is_null(){let _=ready.send(Err(io::Error::last_os_error()));return}
         // Explorer can start after logon; TaskbarCreated re-adds the icon.
-        if !notification(w,true){warnln!("HomeStore tray icon not available yet");}
-        if SetTimer(w,1,500,None)==0{let e=io::Error::last_os_error();DestroyWindow(w);let _=ready.send(Err(e));return}
+        if !console{
+            if !notification(w,true){warnln!("HomeStore tray icon not available yet");}
+            if SetTimer(w,1,500,None)==0{let e=io::Error::last_os_error();DestroyWindow(w);let _=ready.send(Err(e));return}
+        }
         if ready.send(Ok(w as usize)).is_err(){DestroyWindow(w);return}
-        if !background{open_browser();}
+        if !background&&!console{open_browser();}
         let mut msg:MSG=std::mem::zeroed();
         loop{let result=GetMessageW(&mut msg,null_mut(),0,0);if result<=0{break}TranslateMessage(&msg);DispatchMessageW(&msg);}
         if IsWindow(w)!=0{DestroyWindow(w);}
