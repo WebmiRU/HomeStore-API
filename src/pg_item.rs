@@ -98,10 +98,10 @@ async fn apply_norms(c:&Transaction<'_>,o:i64,id:i64,q:i64,old:&[Setting],body:&
     for s in &mut next{s.remaining=r[&s.pid];}
     native::persist_parts(c,o,id,n,r).await?;Ok((n,next))
 }
-async fn movement(c:&Transaction<'_>,o:i64,id:i64,title:&str,before:i64,after:i64,comment:&str)->Result<()>{
+async fn movement(c:&Transaction<'_>,actor:i64,o:i64,id:i64,title:&str,before:i64,after:i64,comment:&str)->Result<()>{
     if before==after{return Ok(())}
     let(dir,delta)=if after>before{("replenish",after-before)}else{("writeoff",before-after)};
-    let op:i64=c.query_one("INSERT INTO public.stock_operation(user_id,direction,comment,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&dir,&comment]).await.map_err(err)?.get(0);
+    let op:i64=c.query_one("INSERT INTO public.stock_operation(user_id,direction,comment,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&actor,&dir,&comment]).await.map_err(err)?.get(0);
     c.execute("INSERT INTO public.stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",&[&op,&id,&o,&title,&delta,&before,&after]).await.map_err(err)?;
     Ok(())
 }
@@ -124,7 +124,9 @@ async fn conflicts(c:&Transaction<'_>,o:i64,id:i64)->Result<Value>{
     for r in rows{result.entry(r.get(0)).or_default().push(json!({"id":r.get::<_,i64>(1),"title":r.get::<_,String>(2)}));}
     Ok(if result.is_empty(){json!([])}else{json!(result)})
 }
-pub(super) async fn save(c:&Transaction<'_>,o:i64,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
+pub(super) async fn save(c:&Transaction<'_>,actor:i64,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
+    let o=if id.is_none(){super::access_pg::new_item_owner(c,actor,&body).await?}else{actor};
+    if actor!=o{crate::access::shared_item_fields(&body)?;}
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{catalog_pg::payload(c,o,"item",id).await?}else{Value::Null};
     let old=if let Some(id)=id{native::settings(c,o,id).await?}else{Vec::new()};
@@ -158,7 +160,7 @@ pub(super) async fn save(c:&Transaction<'_>,o:i64,id:Option<i64>,body:Value,agen
     if release{quantity=Some(c.query_one("SELECT count(*) FROM public.code WHERE item_id=$1",&[&item_id]).await.map_err(err)?.get(0));}
     else if !next.is_empty(){quantity=Some(next_q);}
     c.execute("UPDATE public.item SET quantity=$1,release_code_on_writeoff=$2,partial_writeoff=$3 WHERE id=$4 AND user_id=$5",&[&quantity,&release,&!next.is_empty(),&item_id,&o]).await.map_err(err)?;
-    if let Some(v)=map.get("images"){write_pg::attach_input(c,o,"item",item_id,v,agent).await?;}
+    if let Some(v)=map.get("images"){write_pg::attach_input_as(c,actor,o,"item",item_id,v,agent).await?;}
     let after=catalog_pg::payload(c,o,"item",item_id).await?;
     let data=if id.is_some(){
         let mut changes=writes::changes(&before,&after);
@@ -168,17 +170,17 @@ pub(super) async fn save(c:&Transaction<'_>,o:i64,id:Option<i64>,body:Value,agen
         if map.contains_key("codes")||map.contains_key("code"){changes["codes_changed"]=json!(true)}
         json!({"changes":changes})
     }else{json!({"snapshot":after})};
-    write_pg::audit(c,"item",o,item_id,if id.is_some(){"updated"}else{"created"},data,agent).await?;
+    write_pg::audit_as(c,"item",actor,o,item_id,if id.is_some(){"updated"}else{"created"},data,agent).await?;
     if old.is_empty()&&next.is_empty(){
-        if id.is_some(){movement(c,o,item_id,&title,old_qty,quantity.unwrap_or(1),"Изменение количества").await?}
-        else if let Some(n)=quantity{movement(c,o,item_id,&title,0,n,"Заведение карточки").await?}
+        if id.is_some(){movement(c,actor,o,item_id,&title,old_qty,quantity.unwrap_or(1),"Изменение количества").await?}
+        else if let Some(n)=quantity{movement(c,actor,o,item_id,&title,0,n,"Заведение карточки").await?}
     }else if id.is_none()&&!next.is_empty(){
         norm_journal(c,o,item_id,&title,0,quantity.unwrap_or(1),&old,&next,true,agent).await?;
     }else if !old.is_empty()&&!next.is_empty()&&map.contains_key("partial_norms"){
         norm_journal(c,o,item_id,&title,old_qty,quantity.unwrap_or(1),&old,&next,false,agent).await?;
     }
-    let mut result=catalog_pg::item_detail(c,o,item_id).await?;
-    result["data"]["conflicts"]=conflicts(c,o,item_id).await?;
+    let mut result=catalog_pg::item_detail(c,actor,item_id).await?;
+    if actor==o{result["data"]["conflicts"]=conflicts(c,o,item_id).await?;}
     Ok(result)
 }
 pub(super) async fn delete(c:&Transaction<'_>,actor:i64,id:i64,agent:&str)->Result<()>{

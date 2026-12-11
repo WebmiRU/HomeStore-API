@@ -59,6 +59,27 @@ pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value
     readonly(v);
     if authorize(c,actor,kind,id,"delete").is_ok(){v["rights"]=json!(["view","delete"]);v["can_delete"]=json!(true);}
     if kind=="item"{v["can_stock"]=json!(authorize(c,actor,kind,id,"edit").is_ok());}
+    if kind=="store"&&authorize(c,actor,kind,id,"create").is_ok(){
+        v["can_create"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("create"));
+    }
+}
+// A shared item must be placed in an explicitly authorized store.
+pub(crate) fn new_item_owner(c:&Connection,actor:i64,body:&Value)->Result<i64,ApiError>{
+    let Some(id)=crate::item_write::number(&body["store_id"],"store_id",1)? else{return Ok(actor)};
+    // Preserve the usual validation error for invalid private references.
+    if let Ok(o)=owner(c,actor,"store",id){
+        return if o==actor{Ok(o)}else{authorize(c,actor,"store",id,"create")};
+    }
+    Ok(actor)
+}
+// Until owner-scoped catalog choices are exposed, do not allow guessed IDs
+// to reveal the owner's private categories, vendors or property definitions.
+pub(crate) fn shared_item_fields(body:&Value)->Result<(),ApiError>{
+    if ["category_id","vendor_id"].iter().any(|k|!body[*k].is_null())||
+        ["properties","partial_properties","partial_norms","partial_actual"].iter().any(|k|{
+            let v=&body[*k];!v.is_null()&&!v.as_array().is_some_and(|a|a.is_empty())&&!v.as_object().is_some_and(|a|a.is_empty())
+        }){return Err(bad("payload","При создании общей карточки пока доступны основные поля, коды и фото; справочники владельца настраивает владелец"))}
+    Ok(())
 }
 pub(crate) fn shared(c:&Connection,actor:i64,kind:&str)->Result<Vec<(i64,i64)>,ApiError>{
     if !has_shares(c,actor)?{return Ok(Vec::new())}
@@ -85,8 +106,8 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
 }
 pub(crate) fn rights(v:&Value)->Result<String,ApiError>{
     let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=4).ok_or_else(||bad("rights","Выберите права доступа"))?;
-    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"|"delete"))){return Err(bad("rights","Сейчас доступны просмотр, складские операции и удаление"))}
-    Ok(json!(["view","edit","delete"].into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
+    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"|"delete"|"create"))){return Err(bad("rights","Доступны просмотр, складские операции, создание и удаление"))}
+    Ok(json!(["view","edit","delete","create"].into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
     let rights=rights(&v["rights"])?;

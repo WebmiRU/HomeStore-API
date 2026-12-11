@@ -13,10 +13,11 @@ async fn target(c:&impl GenericClient,o:i64,k:&str,id:i64)->Result<()>{
     if !matches!(k,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Missing)}
     write_pg::reference(c,o,k,Some(id)).await
 }
-pub(super) async fn audit(c:&impl GenericClient,o:i64,k:&str,id:i64,action:&str,mut v:Value,agent:&str)->Result<()>{
+pub(super) async fn audit(c:&impl GenericClient,o:i64,k:&str,id:i64,action:&str,v:Value,agent:&str)->Result<()>{audit_as(c,o,o,k,id,action,v,agent).await}
+pub(super) async fn audit_as(c:&impl GenericClient,actor:i64,o:i64,k:&str,id:i64,action:&str,mut v:Value,agent:&str)->Result<()>{
     if !matches!(k,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Missing)}
     v["entity_type"]=json!(k);v["entity_id"]=json!(id);
-    c.execute(&format!("INSERT INTO public.audit_log(actor_id,owner_id,{k}_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$1,$2,$3,$4::text::jsonb,'127.0.0.1',$5,CURRENT_TIMESTAMP)"),&[&o,&id,&action,&v.to_string(),&agent]).await.map_err(err)?;Ok(())
+    c.execute(&format!("INSERT INTO public.audit_log(actor_id,owner_id,{k}_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$2,$3,$4,$5::text::jsonb,'127.0.0.1',$6,CURRENT_TIMESTAMP)"),&[&actor,&o,&id,&action,&v.to_string(),&agent]).await.map_err(err)?;Ok(())
 }
 pub(super) async fn multipart(mut m:Multipart)->Result<(String,Vec<u8>)>{
     let mut file=None;

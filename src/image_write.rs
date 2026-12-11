@@ -86,25 +86,28 @@ pub(crate) fn alt(v:&Value)->Result<Option<String>,ApiError>{
 fn attached(c:&Connection,o:i64,k:&str,id:i64,img:i64)->ApiResult{
     media::images(c,o,k,id)?.into_iter().find(|r|r["id"].as_i64()==Some(img)).ok_or(ApiError::Missing)
 }
-fn audit(c:&Connection,o:i64,k:&str,id:i64,action:&str,mut v:Value,agent:&str)->Result<(),ApiError>{
+fn audit(c:&Connection,o:i64,k:&str,id:i64,action:&str,v:Value,agent:&str)->Result<(),ApiError>{audit_as(c,o,o,k,id,action,v,agent)}
+fn audit_as(c:&Connection,actor:i64,o:i64,k:&str,id:i64,action:&str,mut v:Value,agent:&str)->Result<(),ApiError>{
     v["entity_type"]=json!(k);v["entity_id"]=json!(id);
-    c.execute(&format!("INSERT INTO audit_log(actor_id,owner_id,{k}_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)"),params![o,id,action,v.to_string(),agent])?;Ok(())
+    c.execute(&format!("INSERT INTO audit_log(actor_id,owner_id,{k}_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,?5,'127.0.0.1',?6,CURRENT_TIMESTAMP)"),params![actor,o,id,action,v.to_string(),agent])?;Ok(())
 }
-fn attach(c:&Connection,o:i64,k:&str,id:i64,img:i64,description:Option<String>,agent:&str)->Result<bool,ApiError>{
+fn attach(c:&Connection,o:i64,k:&str,id:i64,img:i64,description:Option<String>,agent:&str)->Result<bool,ApiError>{attach_as(c,o,o,k,id,img,description,agent)}
+fn attach_as(c:&Connection,actor:i64,o:i64,k:&str,id:i64,img:i64,description:Option<String>,agent:&str)->Result<bool,ApiError>{
     target(c,o,k,id)?;
-    if !visible(c,o,img)?{return Err(bad("images","Изображение недоступно"))}
+    if !visible(c,actor,img)?{return Err(bad("images","Изображение недоступно"))}
     if c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM image_m2m_{k} WHERE {k}_id=?1 AND image_id=?2)"),params![id,img],|r|r.get::<_,bool>(0))?{return Ok(false)}
     c.execute(&format!("INSERT INTO image_m2m_{k}({k}_id,image_id,alt,weight,created_at,updated_at) VALUES(?1,?2,?3,(SELECT COALESCE(max(weight),-1)+1 FROM image_m2m_{k} WHERE {k}_id=?1),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"),params![id,img,description])?;
-    audit(c,o,k,id,"image.attached",json!({"image_id":img}),agent)?;Ok(true)
+    audit_as(c,actor,o,k,id,"image.attached",json!({"image_id":img}),agent)?;Ok(true)
 }
-pub(crate) fn attach_input(c:&Connection,o:i64,k:&str,id:i64,v:&Value,agent:&str)->Result<(),ApiError>{
+pub(crate) fn attach_input(c:&Connection,o:i64,k:&str,id:i64,v:&Value,agent:&str)->Result<(),ApiError>{attach_input_as(c,o,o,k,id,v,agent)}
+pub(crate) fn attach_input_as(c:&Connection,actor:i64,o:i64,k:&str,id:i64,v:&Value,agent:&str)->Result<(),ApiError>{
     if v.is_null(){return Ok(())}
     let rows=v.as_array().filter(|r|r.len()<=1000).ok_or_else(||bad("images","Некорректный список изображений"))?;
     if rows.is_empty(){return Ok(())}
     kind(k)?;let mut seen=HashSet::new();
     for row in rows{
         let img=row["id"].as_i64().filter(|n|*n>0).ok_or_else(||bad("images","Некорректный ID изображения"))?;
-        if seen.insert(img){attach(c,o,k,id,img,alt(&row["alt"])?,agent)?;}
+        if seen.insert(img){attach_as(c,actor,o,k,id,img,alt(&row["alt"])?,agent)?;}
     }Ok(())
 }
 #[cfg(test)]

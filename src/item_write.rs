@@ -72,10 +72,10 @@ fn codes(c:&Connection,o:i64,id:i64,input:&Value,release:bool)->Result<(),ApiErr
     }}
     Ok(())
 }
-fn movement(c:&Connection,o:i64,id:i64,title:&str,before:i64,after:i64,comment:&str)->Result<(),ApiError>{
+fn movement(c:&Connection,actor:i64,o:i64,id:i64,title:&str,before:i64,after:i64,comment:&str)->Result<(),ApiError>{
     if before==after{return Ok(())}
     let (direction,delta)=if after>before{("replenish",after-before)}else{("writeoff",before-after)};
-    c.execute("INSERT INTO stock_operation(user_id,direction,comment,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,direction,comment])?;
+    c.execute("INSERT INTO stock_operation(user_id,direction,comment,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![actor,direction,comment])?;
     let op=c.last_insert_rowid();
     c.execute("INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![op,id,o,title,delta,before,after])?;
     Ok(())
@@ -87,7 +87,9 @@ fn conflicts(c:&Connection,o:i64,id:i64)->ApiResult{
     for r in rows{let (code,id,title)=r?;result.entry(code).or_default().push(json!({"id":id,"title":title}));}
     Ok(if result.is_empty(){json!([])}else{json!(result)})
 }
-fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
+fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
+    let o=if id.is_none(){crate::access::new_item_owner(c,actor,&body)?}else{actor};
+    if actor!=o{crate::access::shared_item_fields(&body)?;}
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{payload(c,o,"item",id)?}else{Value::Null};
     let old=if let Some(id)=id{crate::operations::settings(c,o,id)?}else{Vec::new()};
@@ -126,22 +128,24 @@ fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     if release{quantity=Some(c.query_row("SELECT count(*) FROM code WHERE item_id=?1",[item_id],|r|r.get::<_,i64>(0))?);}
     else if !next.is_empty(){quantity=Some(next_q);}
     c.execute("UPDATE item SET quantity=?1,release_code_on_writeoff=?2,partial_writeoff=?3 WHERE id=?4 AND user_id=?5",params![quantity,release,!next.is_empty(),item_id,o])?;
-    if let Some(v)=map.get("images"){crate::image_write::attach_input(c,o,"item",item_id,v,agent)?;}
+    if let Some(v)=map.get("images"){crate::image_write::attach_input_as(c,actor,o,"item",item_id,v,agent)?;}
     let after=payload(c,o,"item",item_id)?;
     let action=if id.is_some(){"updated"}else{"created"};
     let data=if id.is_some(){let mut changes=writes::changes(&before,&after);if map.contains_key("properties"){changes["properties_changed"]=json!(true)}if map.contains_key("partial_properties"){changes["partial_settings_changed"]=json!(true)}if map.contains_key("partial_norms"){changes["partial_norms"]=body["partial_norms"].clone()}if map.contains_key("codes")||map.contains_key("code"){changes["codes_changed"]=json!(true)}json!({"changes":changes})}else{json!({"snapshot":after})};
-    writes::audit(c,"item",o,item_id,action,data,agent)?;
+    writes::audit_as(c,"item",actor,o,item_id,action,data,agent)?;
     if old.is_empty()&&next.is_empty(){
-        if id.is_some(){movement(c,o,item_id,&title,old_qty,quantity.unwrap_or(1),"Изменение количества")?}
-        else if let Some(n)=quantity{movement(c,o,item_id,&title,0,n,"Заведение карточки")?}
+        if id.is_some(){movement(c,actor,o,item_id,&title,old_qty,quantity.unwrap_or(1),"Изменение количества")?}
+        else if let Some(n)=quantity{movement(c,actor,o,item_id,&title,0,n,"Заведение карточки")?}
     }else if id.is_none()&&!next.is_empty(){
         crate::operations::norm_journal(c,o,item_id,&title,0,quantity.unwrap_or(1),&old,&next,true,agent)?;
     }else if !old.is_empty()&&!next.is_empty()&&map.contains_key("partial_norms"){
         crate::operations::norm_journal(c,o,item_id,&title,old_qty,quantity.unwrap_or(1),&old,&next,false,agent)?;
     }
     let mut r=item_detail(c,o,item_id)?;
-    capability(c,o,&mut r["data"])?;
-    r["data"]["conflicts"]=conflicts(c,o,item_id)?;
+    if actor==o{
+        capability(c,o,&mut r["data"])?;
+        r["data"]["conflicts"]=conflicts(c,o,item_id)?;
+    }else{crate::access::capabilities(c,actor,"item",item_id,&mut r["data"]);}
     Ok(r)
 }
 fn delete(c:&Connection,actor:i64,id:i64,agent:&str)->ApiResult{
