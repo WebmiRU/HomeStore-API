@@ -67,11 +67,13 @@ function isActive(key: string): boolean {
 .tabbar--wrap {
   flex-wrap: wrap;
   overflow-x: visible;
-  row-gap: 2px;
+  row-gap: 4px;
+  padding-bottom: 6px;
 }
 
 .tabbar--wrap .tabbar__item {
   margin-right: 0;
+  margin-bottom: 0;
 }
 
 /* Подчёркивание активной вкладки в режиме переноса пришлось бы висеть
@@ -114,7 +116,7 @@ function isActive(key: string): boolean {
   /* На телефоне тринадцать вкладок в несколько строк съедают пол-экрана,
      поэтому в переносе они мельче и короче. */
   .tabbar--wrap {
-    row-gap: 0;
+    row-gap: 4px;
   }
 
   .tabbar--wrap .tabbar__item {
