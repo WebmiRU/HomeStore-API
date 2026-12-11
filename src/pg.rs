@@ -31,6 +31,15 @@ pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
     }
     Ok(json!({"host":host,"port":port,"database":database,"user":user,"password":password,"ssl_mode":mode}))
 }
+// Target the stable PostgreSQL 19.x series. A future major must be tested
+// explicitly before the compatibility contract is widened.
+fn supported_version(n:i32)->bool{(190000..200000).contains(&n)}
+async fn require_version(c:&impl tokio_postgres::GenericClient)->Result<i32>{
+    let n:i32=c.query_one("SELECT current_setting('server_version_num')::integer",&[]).await
+        .map_err(|_|bad("Не удалось определить версию PostgreSQL"))?.get(0);
+    if !supported_version(n){return Err(bad("HomeStore требует PostgreSQL 19.x"))}
+    Ok(n)
+}
 fn config(profile:&Value)->Result<Config>{
     let p=merge_profile(profile,&json!({}))?;
     let ssl=match p["ssl_mode"].as_str(){
@@ -82,6 +91,7 @@ pub(crate) async fn probe(profile:Value,expected:Value)->Result<Value>{
         .map_err(|_|bad("Не удалось подключиться к PostgreSQL; проверьте адрес, пароль и TLS"))?;
     let driver=tokio::spawn(async move{let _=connection.await;});
     let result=tokio::time::timeout(Duration::from_secs(12),async{
+        let server_version_num=require_version(&client).await?;
         let row=client.query_one("SELECT current_database()::text,current_setting('server_version')::text, current_setting('transaction_read_only')::text",&[]).await
             .map_err(|_|bad("Не удалось проверить PostgreSQL"))?;
         let database:String=row.get(0);let version:String=row.get(1);let readonly:String=row.get(2);
@@ -92,7 +102,7 @@ pub(crate) async fn probe(profile:Value,expected:Value)->Result<Value>{
         }
         let mut result=compare(&expected,&actual);
         result["ok"]=json!(true);result["database"]=json!(database);result["version"]=json!(version);
-        result["read_only"]=json!(true);
+        result["read_only"]=json!(true);result["server_version_num"]=json!(server_version_num);
         Ok(result)
     }).await;
     drop(client);driver.abort();
@@ -113,6 +123,7 @@ fn pg_type(t:&str)->Result<&str>{
 }
 async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::backup::TransferTable>)->Result<Value>{
     use tokio_postgres::types::ToSql;
+    require_version(client).await?;
     let tx=client.transaction().await.map_err(|_|bad("Не удалось начать транзакцию PostgreSQL"))?;
     tx.batch_execute("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='30s'").await.map_err(|_|bad("Не удалось настроить транзакцию PostgreSQL"))?;
     tx.query_one("SELECT pg_catalog.pg_advisory_xact_lock(70461217::bigint)",&[]).await.map_err(|_|bad("Другая операция подготовки PostgreSQL"))?;
@@ -184,10 +195,20 @@ pub(crate) async fn copy_to_empty(profile:Value,tables:Vec<crate::backup::Transf
     tokio::time::timeout(Duration::from_secs(1200),transfer_inner(&mut client,tables)).await
         .map_err(|_|bad("Истекло время переноса PostgreSQL"))?
 }
-// Read a consistent logical snapshot. A server-side cursor bounds each fetch;
-// sequence high-water marks may advance concurrently, which is safe on restore.
+// Read a consistent logical snapshot with PostgreSQL 19 native COPY JSON.
+// Keep the portable v1 archive representation (string or null per cell).
+// Sequence high-water marks may advance concurrently, which is safe on restore.
+fn copy_json_row(line:&[u8],columns:&[String])->Result<Vec<Option<String>>>{
+    let mut object: BTreeMap<String,Option<String>>=serde_json::from_slice(line)
+        .map_err(|_|bad("Некорректная строка COPY JSON"))?;
+    let row=columns.iter().map(|name|object.remove(name).ok_or_else(||bad("Отсутствует столбец COPY JSON"))).collect::<Result<Vec<_>>>()?;
+    if !object.is_empty(){return Err(bad("Неожиданный столбец COPY JSON"))}
+    Ok(row)
+}
 async fn export_inner(client:&mut tokio_postgres::Client,expected:Value)->Result<Vec<crate::backup::TransferTable>>{
     use crate::backup::{TransferTable,MAX_TABLE,MAX_ARCHIVE};
+    use futures_util::StreamExt;
+    require_version(client).await?;
     let tx=client.build_transaction().isolation_level(tokio_postgres::IsolationLevel::RepeatableRead).read_only(true).start().await.map_err(|_|bad("Не удалось начать снимок PostgreSQL"))?;
     let mut actual=BTreeMap::<String,BTreeSet<String>>::new();
     for row in tx.query("SELECT c.table_name::text,c.column_name::text FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name WHERE c.table_schema='public' AND t.table_type='BASE TABLE' AND c.is_generated='NEVER'",&[]).await.map_err(|_|bad("Не удалось прочитать схему PostgreSQL"))?{
@@ -203,25 +224,32 @@ async fn export_inner(client:&mut tokio_postgres::Client,expected:Value)->Result
         let columns=cols.as_array().ok_or_else(||bad("Некорректная схема"))?.iter().map(|c|c.as_str().map(str::to_owned).ok_or_else(||bad("Некорректный столбец"))).collect::<Result<Vec<_>>>()?;
         let id=columns.iter().position(|c|c=="id").ok_or_else(||bad("Нет столбца ID"))?;
         let table=format!("public.{}",qi(name));
-        let select=columns.iter().map(|c|format!("{}::text",qi(c))).collect::<Vec<_>>().join(",");
-        tx.batch_execute(&format!("DECLARE homestore_export NO SCROLL CURSOR FOR SELECT {select} FROM {table} ORDER BY id")).await.map_err(|_|bad("Не удалось открыть таблицу PostgreSQL"))?;
+        let select=columns.iter().map(|c|format!("{}::text AS {}",qi(c),qi(c))).collect::<Vec<_>>().join(",");
+        let sql=format!("COPY (SELECT {select} FROM {table} ORDER BY id) TO STDOUT (FORMAT JSON)");
         let mut rows=Vec::new();let mut size=0usize;let mut seq=0i64;
-        loop{
-            let chunk=tx.query("FETCH FORWARD 512 FROM homestore_export",&[]).await.map_err(|_|bad("Не удалось прочитать строки PostgreSQL"))?;
-            if chunk.is_empty(){break}
-            for r in chunk{
-                let row=(0..columns.len()).map(|i|r.get::<_,Option<String>>(i)).collect::<Vec<_>>();
-                let row_id=row[id].as_deref().and_then(|v|v.parse::<i64>().ok()).ok_or_else(||bad("Некорректный ID PostgreSQL"))?;
-                seq=seq.max(row_id);
-                for v in &row{
-                    let n=v.as_ref().map_or(8,|s|s.len().saturating_add(16));
-                    size=size.saturating_add(n);total=total.saturating_add(n);
-                    if size>MAX_TABLE||total>MAX_ARCHIVE{return Err(bad("Данные превышают лимит экспорта"))}
+        {
+            let mut stream=Box::pin(tx.copy_out(&sql).await.map_err(|_|bad("Не удалось начать COPY JSON PostgreSQL"))?);
+            let mut line=Vec::new();
+            while let Some(chunk)=stream.next().await{
+                let chunk=chunk.map_err(|_|bad("Не удалось прочитать COPY JSON PostgreSQL"))?;
+                for part in chunk.split_inclusive(|b|*b==b'\n'){
+                    if line.len().saturating_add(part.len())>MAX_TABLE{return Err(bad("Строка COPY JSON слишком велика"))}
+                    line.extend_from_slice(part);
+                    if !part.ends_with(b"\n"){continue}
+                    let row=copy_json_row(&line,&columns)?;
+                    line.clear();
+                    let row_id=row[id].as_deref().and_then(|v|v.parse::<i64>().ok()).ok_or_else(||bad("Некорректный ID PostgreSQL"))?;
+                    seq=seq.max(row_id);
+                    for v in &row{
+                        let n=v.as_ref().map_or(8,|s|s.len().saturating_add(16));
+                        size=size.saturating_add(n);total=total.saturating_add(n);
+                        if size>MAX_TABLE||total>MAX_ARCHIVE{return Err(bad("Данные превышают лимит экспорта"))}
+                    }
+                    rows.push(row);
                 }
-                rows.push(row);
             }
+            if !line.is_empty(){return Err(bad("Незавершённая строка COPY JSON PostgreSQL"))}
         }
-        tx.batch_execute("CLOSE homestore_export").await.map_err(|_|bad("Не удалось закрыть курсор PostgreSQL"))?;
         if let Some(r)=tx.query_opt("SELECT n.nspname::text,c.relname::text FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=pg_catalog.pg_get_serial_sequence($1,'id')::regclass AND c.relkind='S'",&[&table]).await.map_err(|_|bad("Не удалось определить последовательность ID"))?{
             let n:String=r.get(0);let s:String=r.get(1);
             let row=tx.query_one(&format!("SELECT last_value::bigint,is_called FROM {}.{}",qi(&n),qi(&s)),&[]).await.map_err(|_|bad("Нет доступа к последовательности ID PostgreSQL"))?;
@@ -244,6 +272,17 @@ pub(crate) async fn export_snapshot(profile:Value,expected:Value)->Result<Vec<cr
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn version_and_json_copy_contract(){
+        for n in [170000,180005,189999,200000]{assert!(!supported_version(n));}
+        for n in [190000,190001,199999]{assert!(supported_version(n));}
+        let cols=vec!["id".to_owned(),"title".to_owned(),"empty".to_owned()];
+        let row=copy_json_row(br#"{"title":"Строка\n\"\\","id":"0001","empty":null}"#,&cols).unwrap();
+        assert_eq!(row,vec![Some("0001".into()),Some("Строка\n\"\\".into()),None]);
+        assert!(copy_json_row(br#"{"id":1,"title":"x","empty":null}"#,&cols).is_err());
+        assert!(copy_json_row(br#"{"id":"1","title":"x"}"#,&cols).is_err());
+        assert!(copy_json_row(br#"{"id":"1","title":"x","empty":null,"extra":null}"#,&cols).is_err());
+    }
     fn profile()->Value{json!({"host":"127.0.0.1","port":5432,"database":"homestore","user":"homestore","password":"probe-password","ssl_mode":"disable"})}
     #[test]
     fn password_is_destination_bound_and_schema_diff_is_explicit(){
@@ -270,7 +309,7 @@ mod tests{
         c.batch_execute("CREATE TABLE IF NOT EXISTS public.probe_fixture(id bigint PRIMARY KEY,title text)").await.unwrap();
         drop(c);driver.abort();
         let result=probe(p.clone(),json!({"probe_fixture":["id","title"]})).await.unwrap();
-        assert_eq!(result["ok"],true);assert_eq!(result["columns_match"],true);assert_eq!(result["read_only"],true);
+        assert_eq!(result["ok"],true);assert_eq!(result["columns_match"],true);assert_eq!(result["read_only"],true);assert!(supported_version(result["server_version_num"].as_i64().unwrap() as i32));
         let mut wrong=p.clone();wrong["password"]=json!("wrong-password");
         assert!(probe(wrong,json!({})).await.is_err());
         let result=probe(p,json!({"probe_fixture":["id","missing"]})).await.unwrap();

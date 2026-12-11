@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: postgres:19
         env:
           POSTGRES_USER: homestore
           POSTGRES_PASSWORD: probe-password
@@ -90,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
-      - name: Test real PostgreSQL connection and schema probe
+      - name: Test PostgreSQL 19 connection, native JSON export and round trip
         env:
           HOMESTORE_TEST_POSTGRES: '1'
         run: cargo +stable test pg::tests -- --nocapture
