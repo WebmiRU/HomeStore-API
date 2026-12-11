@@ -105,7 +105,13 @@ async fn http_shared_reads_never_enable_mutations(){
     assert_eq!(state.db.lock().unwrap().query_row("SELECT quantity FROM item WHERE id=?1",[new],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),json!({"title":"Renamed storage"})).await.0,200);
     assert_eq!(req(&app,"PUT","/api/warehouse/10",json!({"title":"Renamed warehouse"})).await.0,200);
-    assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),json!({"warehouse_id":999})).await.0,422);
+    assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),json!({"warehouse_id":999})).await.0,404);
+    let child=child["data"]["id"].as_i64().unwrap();
+    let(status,v)=req(&app,"PUT",&format!("/api/store/{child}"),json!({"warehouse_id":10,"parent_id":null,"code":"sharedstorecode01"})).await;
+    assert_eq!(status,200,"{v}");assert_eq!(v["data"]["parent_id"],Value::Null);assert_eq!(v["data"]["warehouse_root_id"],10);
+    assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),json!({"warehouse_id":null,"parent_id":root})).await.0,422);
+    let(status,v)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"codes":["shareditemcode01","shareditemcode02"]})).await;
+    assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["quantity"],2);assert_eq!(v["data"]["codes"],json!(["shareditemcode01","shareditemcode02"]));
     assert_eq!(state.db.lock().unwrap().query_row("SELECT actor_id,owner_id FROM audit_log WHERE item_id=?1 AND action='item.updated' ORDER BY id DESC LIMIT 1",[new],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(2,1));
     remove(&state.db.lock().unwrap(),1,id,"test").unwrap();
     assert_eq!(req(&app,"GET","/api/item/1",Value::Null).await.0,404);

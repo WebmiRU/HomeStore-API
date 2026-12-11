@@ -83,7 +83,7 @@
       исчезло, он уже мог уйти с вкладки. Теперь крыжик не нажимается, а под
       ним стоит объяснение, что мешает и что снять.
     -->
-    <label v-if="!readonly" class="field field--check">
+    <label v-if="!readonly && !hideReleaseToggle" class="field field--check">
       <input
         type="checkbox"
         class="field-check"
@@ -97,7 +97,7 @@
       </span>
     </label>
     <p
-      v-if="!readonly && releaseBlocked && !releaseCodeOnWriteoff"
+      v-if="!readonly && !hideReleaseToggle && releaseBlocked && !releaseCodeOnWriteoff"
       class="field-hint field-hint--block"
     >
       {{ t('items.release_blocked_by_partial') }}
@@ -125,6 +125,7 @@ const props = withDefaults(
   defineProps<{
     modelValue: string[]
     readonly?: boolean
+    hideReleaseToggle?: boolean
     /** Пометка «списывать по коду» живёт в карточке предмета, а не здесь. */
     releaseCodeOnWriteoff?: boolean
     /**
@@ -139,6 +140,7 @@ const props = withDefaults(
   }>(),
   {
     readonly: false,
+    hideReleaseToggle: false,
     releaseCodeOnWriteoff: false,
     releaseBlocked: false,
   },

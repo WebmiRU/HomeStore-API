@@ -38,7 +38,7 @@ pub(crate) fn fresh_code()->Result<String,ApiError>{
     let s:String=b.iter().map(|x|format!("{x:02x}")).collect();
     Ok(format!("{}-{}-{}-{}-{}",&s[..8],&s[8..12],&s[12..16],&s[16..20],&s[20..]))
 }
-fn codes(c:&Connection,o:i64,id:i64,input:&Value,release:bool)->Result<(),ApiError>{
+pub(crate) fn codes(c:&Connection,o:i64,id:i64,input:&Value,release:bool)->Result<(),ApiError>{
     let list=if input.is_null(){Vec::new()}else{input.as_array().cloned().ok_or_else(||invalid("codes","Expected an array"))?};
     if list.len()>100{return Err(invalid("codes","Maximum 100 codes"))}
     let mut wanted=Vec::new();let mut seen=HashSet::new();
@@ -72,7 +72,7 @@ fn codes(c:&Connection,o:i64,id:i64,input:&Value,release:bool)->Result<(),ApiErr
     }}
     Ok(())
 }
-fn movement(c:&Connection,actor:i64,o:i64,id:i64,title:&str,before:i64,after:i64,comment:&str)->Result<(),ApiError>{
+pub(crate) fn movement(c:&Connection,actor:i64,o:i64,id:i64,title:&str,before:i64,after:i64,comment:&str)->Result<(),ApiError>{
     if before==after{return Ok(())}
     let (direction,delta)=if after>before{("replenish",after-before)}else{("writeoff",before-after)};
     c.execute("INSERT INTO stock_operation(user_id,direction,comment,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![actor,direction,comment])?;

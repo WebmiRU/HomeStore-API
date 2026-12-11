@@ -80,7 +80,7 @@ async fn bind_store(c:&Transaction<'_>,o:i64,id:i64,code:&str)->Result<()>{
     c.execute("DELETE FROM public.code WHERE store_id=$1 AND id<>$2",&[&id,&keep]).await.map_err(err)?;
     Ok(())
 }
-async fn save_store(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Value,before:&Value)->Result<i64>{
+pub(super) async fn save_store(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Value,before:&Value)->Result<i64>{
     let field=|k:&str|body.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
     let title=text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
     let print=text(field("title_print"),"title_print",false)?;

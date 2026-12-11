@@ -27,6 +27,10 @@ fn bind(c:&Connection,o:i64,id:i64,code:&str)->Result<(),ApiError>{
 }
 pub(crate) fn save(c:&Connection,actor:i64,t:&str,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let o=if t=="store"&&id.is_none(){crate::access::new_store_owner(c,actor,&body)?}else{actor};
+    save_owned(c,actor,o,t,id,body,agent)
+}
+// Call only after the shared authorization checks in the same transaction.
+pub(crate) fn save_owned(c:&Connection,actor:i64,o:i64,t:&str,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{row(c,o,t,id)?}else{Value::Null};
     let field=|k:&str|map.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
@@ -84,7 +88,9 @@ pub(crate) fn save(c:&Connection,actor:i64,t:&str,id:Option<i64>,body:Value,agen
     };
     if let Some(v)=map.get("images"){crate::image_write::attach_input_as(c,actor,o,t,next,v,agent)?;}
     let after=row(c,o,t,next)?;
-    writes::audit_as(c,t,actor,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent)?;
+    let mut changes=writes::changes(&before,&after);
+    if t=="store"&&map.contains_key("code"){changes["codes_changed"]=json!(true);}
+    writes::audit_as(c,t,actor,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":changes})}else{json!({"snapshot":after})},agent)?;
     let mut result=catalog::records(c,o,t)?.into_iter().find(|x|x["id"].as_i64()==Some(next)).ok_or(ApiError::Internal)?;
     if actor==o{catalog::entity_rights(&mut result,t);}else{crate::access::capabilities(c,actor,t,next,&mut result);}
     Ok(json!({"data":result}))

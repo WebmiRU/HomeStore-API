@@ -9,7 +9,7 @@ fn err(e:tokio_postgres::Error)->ApiError{
     eprintln!("PostgreSQL item SQLSTATE {}",e.code().map(|c|c.code()).unwrap_or("unknown"));ApiError::Internal
 }
 fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
-async fn codes(c:&Transaction<'_>,o:i64,id:i64,input:&Value,release:bool)->Result<()>{
+pub(super) async fn codes(c:&Transaction<'_>,o:i64,id:i64,input:&Value,release:bool)->Result<()>{
     let list=if input.is_null(){Vec::new()}else{input.as_array().cloned().ok_or_else(||bad("codes","Expected an array"))?};
     if list.len()>100{return Err(bad("codes","Maximum 100 codes"))}
     let mut wanted=Vec::new();let mut seen=HashSet::new();
@@ -98,7 +98,7 @@ async fn apply_norms(c:&Transaction<'_>,o:i64,id:i64,q:i64,old:&[Setting],body:&
     for s in &mut next{s.remaining=r[&s.pid];}
     native::persist_parts(c,o,id,n,r).await?;Ok((n,next))
 }
-async fn movement(c:&Transaction<'_>,actor:i64,o:i64,id:i64,title:&str,before:i64,after:i64,comment:&str)->Result<()>{
+pub(super) async fn movement(c:&Transaction<'_>,actor:i64,o:i64,id:i64,title:&str,before:i64,after:i64,comment:&str)->Result<()>{
     if before==after{return Ok(())}
     let(dir,delta)=if after>before{("replenish",after-before)}else{("writeoff",before-after)};
     let op:i64=c.query_one("INSERT INTO public.stock_operation(user_id,direction,comment,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&actor,&dir,&comment]).await.map_err(err)?.get(0);

@@ -107,10 +107,11 @@
               v-model="codes"
               v-model:release-code-on-writeoff="releaseCodeOnWriteoff"
               :release-blocked="partialEnabled"
-              :readonly="!fullEdit"
+              :hide-release-toggle="!fullEdit"
+              :readonly="!canEditCodes"
             />
             <button
-              v-if="codesChanged && fullEdit"
+              v-if="codesChanged && canEditCodes"
               type="button"
               class="btn-reset-code"
               @click="resetCodes"
@@ -289,6 +290,7 @@ const itemEntity = ref<ItemResponse | null>(null)
 const canEdit = computed(() => itemEntity.value?.rights?.includes('edit') ?? false)
 const fullEdit = computed(() => canEdit.value && itemEntity.value?.is_owner !== false)
 const canCorrect = computed(() => itemEntity.value?.can_stock ?? fullEdit.value)
+const canEditCodes = computed(() => canEdit.value && (fullEdit.value || !itemEntity.value?.payload?.release_code_on_writeoff || canCorrect.value))
 
 const tabs = computed(() => [
   { key: 'main', label: t('items.main_tab') },
@@ -650,6 +652,7 @@ async function save(
       title: form.title,
       title_print: form.title_print || null,
       store_id: form.store_id,
+      ...(canEditCodes.value && codesChanged.value ? { codes: filledCodes() } : {}),
     })
     $notify.add(t('form.saved', { title: t('items.one') }), { type: 'success' })
     notifyCodeConflicts(saved)

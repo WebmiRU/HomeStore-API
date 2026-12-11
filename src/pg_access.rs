@@ -55,7 +55,15 @@ pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Val
     if authorize(tx,actor,k,id,"modify").await?!=o{return Err(ApiError::Forbidden)}
     let before=rename_snapshot(tx,o,k,id).await?;
     let(title,print)=crate::access::metadata_fields(k,body,&before)?;
-    if k=="warehouse"{
+    let mut codes_changed=false;
+    if k=="store"{
+        let parent=number(body.get("parent_id").unwrap_or(&before["parent_id"]),"parent_id",1)?;
+        let warehouse=number(body.get("warehouse_id").unwrap_or(&before["warehouse_id"]),"warehouse_id",1)?;
+        let(kind,dest)=crate::access::store_destination(parent,warehouse)?;
+        if authorize(tx,actor,kind,dest,"modify").await?!=o{return Err(ApiError::Forbidden)}
+        write_pg::save_store(tx,o,Some(id),body,&before).await?;
+        codes_changed=body.get("code").is_some();
+    }else if k=="warehouse"{
         if tx.query_one("SELECT EXISTS(SELECT 1 FROM public.warehouse WHERE user_id=$1 AND title=$2 AND id<>$3 AND deleted_at IS NULL)",&[&o,&title,&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("title","Такое название уже существует"))}
         tx.execute("UPDATE public.warehouse SET title=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND user_id=$3 AND deleted_at IS NULL",&[&title,&id,&o]).await.map_err(err)?;
     }else if k=="item"{
@@ -65,11 +73,25 @@ pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Val
             Some(dest)
         }else{before["store_id"].as_i64()};
         tx.execute("UPDATE public.item SET title=$1,title_print=$2,store_id=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4 AND user_id=$5 AND deleted_at IS NULL",&[&title,&print,&store,&id,&o]).await.map_err(err)?;
+        if body.get("codes").is_some()||body.get("code").is_some(){
+            let coded=before["release_code_on_writeoff"]==true;
+            if coded{authorize(tx,actor,"item",id,"edit").await?;}
+            let single=json!([body["code"]]);
+            super::item_pg::codes(tx,o,id,body.get("codes").unwrap_or(&single),coded).await?;
+            if coded{
+                let qty:i64=tx.query_one("SELECT count(*) FROM public.code WHERE item_id=$1",&[&id]).await.map_err(err)?.get(0);
+                tx.execute("UPDATE public.item SET quantity=$1 WHERE id=$2 AND user_id=$3",&[&qty,&id,&o]).await.map_err(err)?;
+                super::item_pg::movement(tx,actor,o,id,&title,before["quantity"].as_i64().unwrap_or(1),qty,"Изменение индивидуальных кодов").await?;
+            }
+            codes_changed=true;
+        }
     }else{
         tx.execute(&format!("UPDATE public.{k} SET title=$1,title_print=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND user_id=$4 AND deleted_at IS NULL"),&[&title,&print,&id,&o]).await.map_err(err)?;
     }
     let after=rename_snapshot(tx,o,k,id).await?;
-    write_pg::audit_as(tx,k,actor,o,id,"updated",json!({"changes":writes::changes(&before,&after)}),agent).await?;
+    let mut changes=writes::changes(&before,&after);
+    if codes_changed{changes["codes_changed"]=json!(true);}
+    write_pg::audit_as(tx,k,actor,o,id,"updated",json!({"changes":changes}),agent).await?;
     if k=="item"{super::catalog_pg::item_detail(tx,actor,id).await}
     else{let mut v=super::catalog_pg::records(tx,o,k).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Internal)?;capabilities(tx,actor,k,id,&mut v).await?;Ok(json!({"data":v}))}
 }

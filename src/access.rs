@@ -71,8 +71,13 @@ pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value
 // upgrading never silently widens an existing user's privileges.
 pub(crate) fn metadata_fields(kind:&str,body:&Value,before:&Value)->Result<(String,Option<String>),ApiError>{
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
-    if map.keys().any(|k|k!="title"&&(k!="title_print"||kind=="warehouse")&&(k!="store_id"||kind!="item")){
-        return Err(bad("payload","Совместное редактирование допускает названия и перемещение карточки в разрешённое хранилище; остальные поля не изменены"))
+    let allowed:&[&str]=match kind{
+        "item"=>&["title","title_print","store_id","code","codes"],
+        "store"=>&["title","title_print","parent_id","warehouse_id","code"],
+        "warehouse"=>&["title"],_=>return Err(ApiError::Missing),
+    };
+    if map.keys().any(|k|!allowed.contains(&k.as_str())){
+        return Err(bad("payload","Поле пока недоступно для совместного редактирования"))
     }
     let field=|k:&str|map.get(k).unwrap_or(&before[k]);
     let title=crate::item_write::text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
@@ -89,6 +94,14 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
     };
     let before=snapshot()?;
     let (title,print)=metadata_fields(kind,body,&before)?;
+    if kind=="store"{
+        let parent=crate::item_write::number(body.get("parent_id").unwrap_or(&before["parent_id"]),"parent_id",1)?;
+        let warehouse=crate::item_write::number(body.get("warehouse_id").unwrap_or(&before["warehouse_id"]),"warehouse_id",1)?;
+        let(k,dest)=store_destination(parent,warehouse)?;
+        if authorize(c,actor,k,dest,"modify")?!=o{return Err(ApiError::Forbidden)}
+        return crate::entities::save_owned(c,actor,o,"store",Some(id),body.clone(),agent);
+    }
+    let mut codes_changed=false;
     if kind=="warehouse"{
         if c.query_row("SELECT EXISTS(SELECT 1 FROM warehouse WHERE user_id=?1 AND title=?2 AND id<>?3 AND deleted_at IS NULL)",params![o,title,id],|r|r.get::<_,bool>(0))?{return Err(bad("title","Такое название уже существует"))}
         c.execute("UPDATE warehouse SET title=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND user_id=?3 AND deleted_at IS NULL",params![title,id,o])?;
@@ -99,13 +112,30 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
             Some(dest)
         }else{before["store_id"].as_i64()};
         c.execute("UPDATE item SET title=?1,title_print=?2,store_id=?3,updated_at=CURRENT_TIMESTAMP WHERE id=?4 AND user_id=?5 AND deleted_at IS NULL",params![title,print,store,id,o])?;
+        if body.get("codes").is_some()||body.get("code").is_some(){
+            let coded=before["release_code_on_writeoff"]==true;
+            if coded{authorize(c,actor,"item",id,"edit")?;}
+            let single=json!([body["code"]]);
+            crate::item_write::codes(c,o,id,body.get("codes").unwrap_or(&single),coded)?;
+            if coded{
+                let qty:i64=c.query_row("SELECT count(*) FROM code WHERE item_id=?1",[id],|r|r.get(0))?;
+                c.execute("UPDATE item SET quantity=?1 WHERE id=?2 AND user_id=?3",params![qty,id,o])?;
+                crate::item_write::movement(c,actor,o,id,&title,before["quantity"].as_i64().unwrap_or(1),qty,"Изменение индивидуальных кодов")?;
+            }
+            codes_changed=true;
+        }
     }else{
         c.execute(&format!("UPDATE {kind} SET title=?1,title_print=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3 AND user_id=?4 AND deleted_at IS NULL"),params![title,print,id,o])?;
     }
     let after=snapshot()?;
-    writes::audit_as(c,kind,actor,o,id,"updated",json!({"changes":writes::changes(&before,&after)}),agent)?;
+    let mut changes=writes::changes(&before,&after);
+    if codes_changed{changes["codes_changed"]=json!(true);}
+    writes::audit_as(c,kind,actor,o,id,"updated",json!({"changes":changes}),agent)?;
     if kind=="item"{let mut v=crate::item_detail(c,o,id)?;capabilities(c,actor,kind,id,&mut v["data"]);Ok(v)}
     else{let mut v=crate::catalog::records(c,o,kind)?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Internal)?;capabilities(c,actor,kind,id,&mut v);Ok(json!({"data":v}))}
+}
+pub(crate) fn store_destination(parent:Option<i64>,warehouse:Option<i64>)->Result<(&'static str,i64),ApiError>{
+    match (parent,warehouse){(Some(p),None)=>Ok(("store",p)),(None,Some(w))=>Ok(("warehouse",w)),(None,None)=>Err(ApiError::Forbidden),_=>Err(bad("parent_id","Выберите склад или родительское хранилище"))}
 }
 pub(crate) fn new_item_owner(c:&Connection,actor:i64,body:&Value)->Result<i64,ApiError>{
     let Some(id)=crate::item_write::number(&body["store_id"],"store_id",1)? else{return Ok(actor)};

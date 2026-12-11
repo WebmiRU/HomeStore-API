@@ -35,7 +35,7 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.warehouse') }}</span>
-            <select v-model.number="form.warehouse_id" class="field-select" :disabled="!fullEdit">
+            <select v-model.number="form.warehouse_id" class="field-select" :disabled="!canEdit">
               <option :value="null">{{ t('placeholders.none') }}</option>
               <option v-if="deletedWarehouse" :value="deletedWarehouse.id" disabled>
                 {{ deletedWarehouse.label }}
@@ -48,7 +48,7 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.parent') }}</span>
-            <select v-model.number="form.parent_id" class="field-select" :disabled="!fullEdit">
+            <select v-model.number="form.parent_id" class="field-select" :disabled="!canEdit">
               <option :value="null">{{ t('placeholders.none') }}</option>
               <option v-for="opt in parentOptions" :key="opt.id" :value="opt.id"
                 >{{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : ''
@@ -64,7 +64,7 @@
               type="text"
               class="field-input"
               maxlength="256"
-              :readonly="!fullEdit"
+              :readonly="!canEdit"
               @keydown="onKeydown"
             />
           </label>
@@ -134,7 +134,6 @@ const images = ref<ImageResponse[]>([])
 const storeEntity = ref<StoreResponse | null>(null)
 
 const canEdit = computed(() => storeEntity.value?.rights?.includes('edit') ?? false)
-const fullEdit = computed(() => canEdit.value && storeEntity.value?.is_owner !== false)
 
 /**
  * Позиция «текущее значение удалено» в селекте склада.
@@ -230,10 +229,16 @@ async function load() {
     form.parent_id = store.parent_id
     form.code = store.code ?? ''
     images.value = store.images ?? []
-    warehouseOptions.value = warehouses
+    warehouseOptions.value = store.is_owner !== false ? warehouses : warehouses.filter(w => w.user_id === store.user_id && w.rights.includes('edit'))
 
     // Строим дерево для селекта, исключая текущее хранилище
-    const filtered = stores.filter((s) => s.id !== store.id)
+    const excluded = new Set<number>([store.id])
+    let previous = -1
+    while (previous !== excluded.size) {
+      previous = excluded.size
+      for (const s of stores) if (s.parent_id != null && excluded.has(s.parent_id)) excluded.add(s.id)
+    }
+    const filtered = stores.filter(s => !excluded.has(s.id) && (store.is_owner !== false || (s.user_id === store.user_id && s.can_edit)))
     const tree = buildTree(filtered)
     parentOptions.value = flattenTree(tree)
   } catch (err: any) {
@@ -249,11 +254,9 @@ async function save() {
     await $api.store.update(Number(id), {
       title: form.title,
       title_print: form.title_print || null,
-      ...(fullEdit.value ? {
-        warehouse_id: form.warehouse_id,
-        parent_id: form.parent_id,
-        code: form.code.trim() || null,
-      } : {}),
+      warehouse_id: form.warehouse_id,
+      parent_id: form.parent_id,
+      code: form.code.trim() || null,
     })
     $notify.add(t('form.saved', { title: t('stores.one') }), { type: 'success' })
   } catch (err: any) {
