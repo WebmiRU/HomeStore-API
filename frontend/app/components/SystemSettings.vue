@@ -144,6 +144,13 @@
               ><input v-model="profile.path_style" type="checkbox" />
               {{ t('system.path_style') }}</label
             >
+            <div class="head">
+              <button type="button" class="btn-plain" :disabled="storedProfiles[profile.id] !== JSON.stringify(profile)" @click="checkS3(profile.id)">
+                {{ t('system.s3_check') }}
+              </button>
+              <small v-if="checkedProfile === profile.id && checkMessage" role="status">{{ checkMessage }}</small>
+              <small v-else-if="storedProfiles[profile.id] !== JSON.stringify(profile)" class="hint">{{ t('system.s3_save_first') }}</small>
+            </div>
           </div>
           <button type="button" class="btn-plain" @click="addS3">{{ t('system.add_s3') }}</button>
         </template>
@@ -189,6 +196,9 @@ const busy = ref(false),
   restartRequired = ref(false)
 const error = ref(''),
   activeDriver = ref('')
+const storedProfiles = ref<Record<string, string>>({})
+const checkedProfile = ref('')
+const checkMessage = ref('')
 const sslModes = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']
 const listenIP = computed({
   get: () => {
@@ -212,6 +222,9 @@ const port = computed({
 })
 function apply(response: SettingsResponse) {
   config.value = response.config
+  storedProfiles.value = Object.fromEntries(response.config.s3.map(profile => [profile.id, JSON.stringify(profile)]))
+  checkedProfile.value = ''
+  checkMessage.value = ''
   restartRequired.value = response.restart_required
   activeDriver.value = response.active_driver
   activeSingleUser.value = response.active_single_user_mode
@@ -231,6 +244,20 @@ function addS3() {
     secret_key: '',
     path_style: true,
   })
+}
+async function checkS3(id: string) {
+  busy.value = true
+  error.value = ''
+  checkedProfile.value = id
+  checkMessage.value = ''
+  try {
+    await systemJSON<{ ok: boolean }>('s3/' + encodeURIComponent(id) + '/check', jsonBody('POST', {}))
+    checkMessage.value = t('system.s3_check_ok')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('system.error')
+  } finally {
+    busy.value = false
+  }
 }
 async function load() {
   try {

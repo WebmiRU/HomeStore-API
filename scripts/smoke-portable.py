@@ -14,6 +14,7 @@ import urllib.error
 import zipfile
 import io
 import os
+from s3_smoke import exercise_s3
 
 
 def main():
@@ -254,6 +255,7 @@ def main():
                 assert bottle_total() == 20
                 assert js(f"/api/item/{bid}")["data"]["payload"]["quantity"] == 4
                 print("Portable smoke: first launch, local font, ordinary/partial stock, reversals, norm change, PDF, backup/restore passed.")
+                exercise_s3(request, js, iid)
             finally:
                 proc.terminate()
                 try:
