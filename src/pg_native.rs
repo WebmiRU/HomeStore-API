@@ -62,12 +62,12 @@ pub(super) struct OrdinaryLine{pub id:i64,pub code:String,pub quantity:i64}
 pub(super) enum Change{Units(i64),Parts(Vec<(i64,Decimal)>)}
 pub(super) struct ScanLine{pub id:i64,pub code:String,pub change:Change}
 struct Stock{title:String,quantity:i64,coded:bool,partial:bool}
-async fn begin(c:&mut Client,owner:i64)->Result<Transaction<'_>>{
+async fn begin<'a>(c:&'a mut Client,owner:i64,token:Option<&str>)->Result<Transaction<'a>>{
     require_version(c).await?;
     if owner<=0{return Err(ApiError::Forbidden)}
     let tx=c.transaction().await.map_err(db_error)?;
     tx.batch_execute("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='30s'").await.map_err(db_error)?;
-    super::session::check_actor(&tx,owner,None).await?;
+    super::session::check_actor(&tx,owner,token).await?;
     Ok(tx)
 }
 async fn lock_stock(tx:&Transaction<'_>,owner:i64,ids:Vec<i64>)->Result<BTreeMap<i64,Stock>>{
@@ -128,7 +128,7 @@ async fn record(tx:&Transaction<'_>,owner:i64,direction:&str,comment:Option<&str
 }
 fn validate_lines(lines:&[ScanLine],comment:Option<&str>)->Result<()>{
     if lines.is_empty()||lines.len()>1000||comment.is_some_and(|s|s.chars().count()>1000)||
-        lines.iter().any(|l|l.id<=0||!(8..=256).contains(&l.code.trim().len())){return Err(bad("Некорректная операция"))}
+        lines.iter().any(|l|l.id<0||!(8..=256).contains(&l.code.trim().len())){return Err(bad("Некорректная операция"))}
     Ok(())
 }
 pub(super) async fn ordinary_batch(c:&mut Client,owner:i64,lines:&[OrdinaryLine],writeoff:bool,comment:Option<&str>,agent:&str)->Result<Value>{
@@ -136,30 +136,48 @@ pub(super) async fn ordinary_batch(c:&mut Client,owner:i64,lines:&[OrdinaryLine]
     scan_batch(c,owner,&lines,writeoff,comment,agent).await
 }
 pub(super) async fn scan_batch(c:&mut Client,owner:i64,lines:&[ScanLine],writeoff:bool,comment:Option<&str>,agent:&str)->Result<Value>{
+    scan_batch_as(c,owner,None,lines,writeoff,comment,agent).await
+}
+pub(super) async fn scan_batch_as(c:&mut Client,owner:i64,token:Option<&str>,lines:&[ScanLine],writeoff:bool,comment:Option<&str>,agent:&str)->Result<Value>{
     validate_lines(lines,comment)?;
-    let tx=begin(c,owner).await?;
-    let mut stock=lock_stock(&tx,owner,lines.iter().map(|l|l.id).collect()).await?;
-    let mut entries=Vec::new();
+    let tx=begin(c,owner,token).await?;
+    let mut resolved=Vec::new();
     for l in lines{
         let(a,b,d)=crate::candidates(&l.code);
+        // Existing scanner contract: no implicit choice when a barcode is
+        // attached to multiple cards, and no stock operations on a store code.
+        if tx.query_one("SELECT EXISTS(SELECT 1 FROM public.code c JOIN public.store s ON s.id=c.store_id WHERE s.user_id=$1 AND s.deleted_at IS NULL AND c.code IN($2,$3,$4))",&[&owner,&a,&b,&d]).await.map_err(db_error)?.get::<_,bool>(0){
+            return Err(bad("Хранилище нельзя списать или пополнить"))
+        }
+        let rows=tx.query("SELECT DISTINCT i.id FROM public.code c JOIN public.item i ON i.id=c.item_id
+            WHERE i.user_id=$1 AND i.deleted_at IS NULL AND c.code IN($2,$3,$4) AND c.user_id=$1",&[&owner,&a,&b,&d]).await.map_err(db_error)?;
+        let ids=rows.iter().map(|r|r.get::<_,i64>(0)).collect::<Vec<_>>();
+        let id=if l.id>0{if !ids.contains(&l.id){return Err(bad("Код не принадлежит выбранному предмету"))}l.id}
+            else if ids.len()==1{ids[0]}else{return Err(bad("Код не найден или неоднозначен — выберите предмет"))};
+        resolved.push(id);
+    }
+    let mut stock=lock_stock(&tx,owner,resolved.clone()).await?;
+    let mut entries=Vec::new();
+    for (l,id) in lines.iter().zip(resolved){
+        let(a,b,d)=crate::candidates(&l.code);
         // Lock the code row itself: changing its assignment must serialize.
-        let cid:i64=tx.query_opt("SELECT id FROM public.code WHERE item_id=$1 AND user_id=$2 AND code IN($3,$4,$5) ORDER BY sort,id DESC LIMIT 1 FOR UPDATE",&[&l.id,&owner,&a,&b,&d]).await.map_err(db_error)?.ok_or_else(||bad("Код не принадлежит выбранному предмету"))?.get(0);
-        let item=stock.get_mut(&l.id).ok_or(ApiError::Internal)?;
-        let before=item.quantity;let cfg=settings(&tx,owner,l.id).await?;
+        let cid:i64=tx.query_opt("SELECT id FROM public.code WHERE item_id=$1 AND user_id=$2 AND code IN($3,$4,$5) ORDER BY sort,id DESC LIMIT 1 FOR UPDATE",&[&id,&owner,&a,&b,&d]).await.map_err(db_error)?.ok_or_else(||bad("Код не принадлежит выбранному предмету"))?.get(0);
+        let item=stock.get_mut(&id).ok_or(ApiError::Internal)?;
+        let before=item.quantity;let cfg=settings(&tx,owner,id).await?;
         if (item.partial&&cfg.is_empty())||(item.coded&&!cfg.is_empty()){return Err(bad("Некорректные настройки списания"))}
         let after;
         match &l.change{
             Change::Units(q)=>{
-                if !cfg.is_empty()||*q<=0||item.coded&&!writeoff{return Err(bad("Некорректный режим списания"))}
+                if !cfg.is_empty()||(!item.coded&&*q<=0)||item.coded&&!writeoff{return Err(bad("Некорректный режим списания"))}
                 let quantity=if item.coded{1}else{*q};
                 after=ordinary_after(before,quantity,writeoff)?;
                 let released=if item.coded{
-                    if tx.execute("UPDATE public.code SET item_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND item_id=$2",&[&cid,&l.id]).await.map_err(db_error)?!=1{return Err(bad("Код уже списан"))}
-                    let n:i64=tx.query_one("SELECT count(*) FROM public.code WHERE item_id=$1",&[&l.id]).await.map_err(db_error)?.get(0);
+                    if tx.execute("UPDATE public.code SET item_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND item_id=$2",&[&cid,&id]).await.map_err(db_error)?!=1{return Err(bad("Код уже списан"))}
+                    let n:i64=tx.query_one("SELECT count(*) FROM public.code WHERE item_id=$1",&[&id]).await.map_err(db_error)?.get(0);
                     if n!=after{return Err(bad("Количество не совпадает с числом кодов"))}Some(cid)
                 }else{None};
-                update(&tx,owner,l.id,after).await?;
-                entries.push(Entry{id:l.id,title:item.title.clone(),code:l.code.clone(),before,after,quantity,released,part:None,source:None});
+                update(&tx,owner,id,after).await?;
+                entries.push(Entry{id:id,title:item.title.clone(),code:l.code.clone(),before,after,quantity,released,part:None,source:None});
             }
             Change::Parts(parts)=>{
                 if cfg.is_empty()||item.coded||parts.is_empty()||parts.len()>20{return Err(bad("Укажите расход по свойствам"))}
@@ -168,17 +186,25 @@ pub(super) async fn scan_batch(c:&mut Client,owner:i64,lines:&[ScanLine],writeof
                     if *pid<=0||*amount<=Decimal::ZERO||amounts.insert(*pid,if writeoff{-*amount}else{*amount}).is_some(){return Err(bad("Некорректное или повторное свойство"))}
                 }
                 let(next,rem)=calculate(before,&cfg,&amounts)?;after=next;
-                persist_parts(&tx,owner,l.id,after,rem).await?;
+                persist_parts(&tx,owner,id,after,rem).await?;
                 for(i,(pid,amount))in parts.iter().enumerate(){
                     let s=cfg.iter().find(|s|s.pid==*pid).ok_or(ApiError::Internal)?;
                     let b=total(before,s)?;let a=add(b,amounts[pid])?;
-                    entries.push(Entry{id:l.id,title:item.title.clone(),code:l.code.clone(),before,after,quantity:if i+1==parts.len(){after.abs_diff(before) as i64}else{0},released:None,part:Some((*pid,s.title.clone(),real(*amount)?,real(b)?,real(a)?)),source:None});
+                    entries.push(Entry{id:id,title:item.title.clone(),code:l.code.clone(),before,after,quantity:if i+1==parts.len(){after.abs_diff(before) as i64}else{0},released:None,part:Some((*pid,s.title.clone(),real(*amount)?,real(b)?,real(a)?)),source:None});
                 }
             }
         }
         item.quantity=after;
     }
-    let result=record(&tx,owner,if writeoff{"writeoff"}else{"replenish"},comment,None,entries,agent).await?;
+    let scan_rows=entries.iter().map(|e|{
+        let mut v=json!({"code":e.code,"item_id":e.id,"title":e.title,"owner_id":owner,"before":e.before,"after":e.after,"delta":e.quantity,"released_code_id":e.released});
+        if let Some((id,title,amount,b,a))=&e.part{
+            v["delta"]=json!(e.after-e.before);v["property_id"]=json!(id);v["property_title"]=json!(title);
+            v["amount"]=json!(amount);v["property_before"]=json!(b);v["property_after"]=json!(a);v["is_writeoff"]=json!(writeoff);
+        }v
+    }).collect::<Vec<_>>();
+    let mut result=record(&tx,owner,if writeoff{"writeoff"}else{"replenish"},comment,None,entries,agent).await?;
+    result["scan_rows"]=json!(scan_rows);
     tx.commit().await.map_err(db_error)?;Ok(result)
 }
 
@@ -192,12 +218,15 @@ fn direction(entries:&[Entry])->Result<&'static str>{
 }
 pub(super) struct Correction{pub id:i64,pub quantity:Option<i64>,pub actual:Vec<(i64,Decimal)>}
 pub(super) async fn correct(c:&mut Client,owner:i64,lines:&[Correction],comment:Option<&str>,agent:&str)->Result<Value>{
+    correct_as(c,owner,None,lines,comment,agent).await
+}
+pub(super) async fn correct_as(c:&mut Client,owner:i64,token:Option<&str>,lines:&[Correction],comment:Option<&str>,agent:&str)->Result<Value>{
     if lines.is_empty()||lines.len()>50||comment.is_some_and(|s|s.chars().count()>1000)||lines.iter().any(|l|l.id<=0||l.actual.len()>100){
         return Err(bad("Некорректная корректировка"))
     }
     let ids=lines.iter().map(|l|l.id).collect::<BTreeSet<_>>();
     if ids.len()!=lines.len(){return Err(bad("Предмет указан дважды"))}
-    let tx=begin(c,owner).await?;
+    let tx=begin(c,owner,token).await?;
     let stock=lock_stock(&tx,owner,ids.into_iter().collect()).await?;
     let mut entries=Vec::new();
     for l in lines{
@@ -238,11 +267,14 @@ pub(super) async fn correct(c:&mut Client,owner:i64,lines:&[Correction],comment:
 pub(super) struct ReturnLine{pub row_id:i64,pub quantity:i64,pub amount:Option<Decimal>}
 struct Selected{rid:i64,id:i64,title:String,quantity:i64,amount:Option<Decimal>,pid:Option<i64>,released:Option<i64>,writeoff:bool,done:Decimal}
 pub(super) async fn reverse(c:&mut Client,owner:i64,op:i64,lines:&[ReturnLine],comment:Option<&str>,agent:&str)->Result<Value>{
+    reverse_as(c,owner,None,op,lines,comment,agent).await
+}
+pub(super) async fn reverse_as(c:&mut Client,owner:i64,token:Option<&str>,op:i64,lines:&[ReturnLine],comment:Option<&str>,agent:&str)->Result<Value>{
     if op<=0||lines.is_empty()||lines.len()>1000||comment.is_some_and(|s|s.chars().count()>1000)||
         lines.iter().any(|l|l.row_id<=0||l.quantity<=0){return Err(bad("Некорректный возврат"))}
     let ids=lines.iter().map(|l|l.row_id).collect::<BTreeSet<_>>();
     if ids.len()!=lines.len(){return Err(bad("Строка указана дважды"))}
-    let tx=begin(c,owner).await?;
+    let tx=begin(c,owner,token).await?;
     // Serialize all returns of the same original, before reading its row limits.
     let header=tx.query_opt("SELECT direction,reversed_operation_id FROM public.stock_operation o WHERE id=$1
         AND EXISTS(SELECT 1 FROM public.stock_operation_item r WHERE r.operation_id=o.id AND r.owner_id=$2) FOR UPDATE",&[&op,&owner]).await.map_err(db_error)?.ok_or(ApiError::Missing)?;

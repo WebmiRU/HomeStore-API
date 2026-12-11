@@ -17,6 +17,9 @@ mod journal;
 #[allow(dead_code)]
 #[path="pg_catalog.rs"]
 mod catalog_pg;
+#[allow(dead_code)]
+#[path="pg_http.rs"]
+mod http;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -520,5 +523,32 @@ mod tests{
         let hits=catalog_pg::search(&client,1,"болт").await.unwrap();
         assert_eq!(hits["data"][0]["payload"]["id"],41);
         assert!(catalog_pg::search(&client,999,"болт").await.unwrap()["data"].as_array().unwrap().is_empty());
+        use axum::{body::{Body,to_bytes},http::Request};
+        use tower::ServiceExt;
+        let app=http::router(p.clone(),0,1);
+        async fn req(app:&axum::Router,method:&str,path:&str,token:Option<&str>,body:Value)->(u16,Value){
+            let mut req=Request::builder().method(method).uri(path).header("content-type","application/json");
+            if let Some(t)=token{req=req.header("authorization",format!("Bearer {t}"));}
+            let r=app.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+            let status=r.status().as_u16();
+            let bytes=to_bytes(r.into_body(),1024*1024).await.unwrap();
+            (status,serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        }
+        assert_eq!(req(&app,"GET","/api/item/41",None,Value::Null).await.0,401);
+        let (status,login)=req(&app,"POST","/api/login",None,json!({"email":"pg-test@example.test","password":"test-password"})).await;
+        assert_eq!(status,200,"{login}");
+        let token=login["token"].as_str().unwrap();
+        let (status,detail)=req(&app,"GET","/api/item/41",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{detail}");assert_eq!(detail["data"]["payload"]["title"],"Болт М6");
+        let(status,result)=req(&app,"POST","/api/operation",Some(token),json!({"type":"operation.writeoff","payload":[{"code":"ordinary000","quantity":2}]})).await;
+        assert_eq!(status,200,"{result}");assert_eq!(result["rows"][0]["after"],6);
+        let op=result["operation"]["id"].as_i64().unwrap();let rid=result["operation"]["rows"][0]["id"].as_i64().unwrap();
+        let(status,result)=req(&app,"POST",&format!("/api/stock-operation/{op}/reverse"),Some(token),json!({"rows":[{"row_id":rid,"quantity":2}]})).await;
+        assert_eq!(status,201,"{result}");assert_eq!(result["data"]["rows"][0]["after"],8);
+        assert_eq!(req(&app,"GET","/api/item/200/movements",Some(token),Value::Null).await.0,200);
+        assert_eq!(req(&app,"POST","/api/logout",Some(token),Value::Null).await.0,204);
+        assert_eq!(req(&app,"GET","/api/item/41",Some(token),Value::Null).await.0,401);
+        // Missing write routes are deliberately not forwarded to a SQLite DB.
+        assert_eq!(req(&app,"POST","/api/item",Some(token),json!({"title":"Unported"})).await.0,405);
     }
 }

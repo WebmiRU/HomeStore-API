@@ -9,7 +9,7 @@ use std::time::{Instant,Duration};
 #[derive(Default)]
 pub(crate) struct LoginLimit{ window:Option<(Instant,u32)> }
 impl LoginLimit{
-    fn allow(&mut self)->bool{
+    pub(crate) fn allow(&mut self)->bool{
         let now=Instant::now();
         let entry=self.window.get_or_insert((now,0));
         if now.duration_since(entry.0)>=Duration::from_secs(60){*entry=(now,0)}
@@ -21,7 +21,7 @@ pub(crate) fn active(c:&Connection,id:i64)->Result<(),ApiError>{
     let yes:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)",[id],|r|r.get(0))?;
     if !yes{return Err(ApiError::Unauthorized)}Ok(())
 }
-fn token(headers:&HeaderMap,media:bool)->Option<String>{
+pub(crate) fn token(headers:&HeaderMap,media:bool)->Option<String>{
     let raw=headers.get(header::AUTHORIZATION).and_then(|v|v.to_str().ok()).and_then(|v|v.strip_prefix("Bearer ")).map(str::trim)
         .or_else(|| if media {headers.get(header::COOKIE).and_then(|v|v.to_str().ok()).and_then(|v|v.split(';').find_map(|x|x.trim().strip_prefix("homestore_rust_media=")))}else{None})?;
     if raw.len()!=128||!raw.bytes().all(|b|b.is_ascii_hexdigit()){return None}

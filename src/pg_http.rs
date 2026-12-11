@@ -1,0 +1,186 @@
+//! Staged PostgreSQL HTTP router. It deliberately has no SQLite fallback.
+//! Not mounted by the production binary until all required routes are ready.
+use super::{config,tls,require_version,Driver,Result,native,session,catalog_pg,journal};
+use crate::{ApiError,auth,item_write,operations};
+use axum::{Router,Json,extract::{State,Path,Query},http::{HeaderMap,StatusCode,header},response::{Response,IntoResponse},routing::{get,post}};
+use serde::Deserialize;
+use serde_json::{json,Value};
+use std::{sync::{Arc,Mutex},time::Duration};
+use tokio::sync::{Semaphore,OwnedSemaphorePermit};
+use tokio_postgres::{Client,Transaction};
+#[derive(Clone)]
+struct PgState{profile:Arc<Value>,owner:i64,admin:i64,limit:Arc<Mutex<auth::LoginLimit>>,connections:Arc<Semaphore>}
+struct Connection{client:Client,_driver:Driver,_permit:OwnedSemaphorePermit}
+impl PgState{
+    async fn connect(&self)->Result<Connection>{
+        let permit=tokio::time::timeout(Duration::from_secs(8),self.connections.clone().acquire_owned()).await.map_err(|_|ApiError::RateLimited)?.map_err(|_|ApiError::Internal)?;
+        let mut c=config(&self.profile)?;
+        c.application_name("HomeStore PostgreSQL").options("-c default_transaction_read_only=off -c statement_timeout=30000 -c lock_timeout=5000 -c timezone=UTC -c search_path=pg_catalog,public");
+        let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
+        let(client,driver)=tokio::time::timeout(Duration::from_secs(12),c.connect(tls)).await.map_err(|_|ApiError::Internal)?.map_err(|_|ApiError::Internal)?;
+        let driver=Driver(tokio::spawn(async move{let _=driver.await;}));
+        require_version(&client).await?;
+        Ok(Connection{client,_driver:driver,_permit:permit})
+    }
+    async fn scoped(&self,h:&HeaderMap)->Result<(Connection,i64,Option<String>)>{
+        let mut c=self.connect().await?;
+        let (id,token)=if self.owner>0{(self.owner,None)}else{
+            let t=auth::token(h,false).ok_or(ApiError::Unauthorized)?;
+            let id=session::authenticated(&c.client,&t).await?;(id,Some(t))
+        };
+        // Even single-user mode must have an active user.
+        let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;
+        session::check_actor(&tx,id,token.as_deref()).await?;
+        tx.commit().await.map_err(|_|ApiError::Internal)?;
+        Ok((c,id,token))
+    }
+}
+async fn read<'a>(c:&'a mut Client,id:i64,t:Option<&str>)->Result<Transaction<'a>>{
+    let tx=c.build_transaction().isolation_level(tokio_postgres::IsolationLevel::RepeatableRead).start().await.map_err(|_|ApiError::Internal)?;
+    session::check_actor(&tx,id,t).await?;Ok(tx)
+}
+#[derive(Deserialize)]struct Credentials{email:String,password:String}
+async fn login(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Credentials>)->Result<Response>{
+    if s.owner>0{return Err(ApiError::Forbidden)}
+    if !s.limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
+    let mut c=s.connect().await?;
+    let v=session::issue(&mut c.client,&v.email,&v.password,&auth::agent(&h)).await?;
+    let t=v["token"].as_str().ok_or(ApiError::Internal)?;
+    let cookie=format!("homestore_rust_media={t}; HttpOnly; SameSite=Strict; Path=/files/images/src/; Max-Age=604800");
+    Ok(([(header::SET_COOKIE,cookie)],Json(v)).into_response())
+}
+async fn logout(State(s):State<PgState>,h:HeaderMap)->Result<Response>{
+    let(mut c,id,t)=s.scoped(&h).await?;let t=t.ok_or(ApiError::Unauthorized)?;
+    session::logout(&mut c.client,id,&t,&auth::agent(&h)).await?;
+    Ok((StatusCode::NO_CONTENT,[(header::SET_COOKIE,"homestore_rust_media=; HttpOnly; SameSite=Strict; Path=/files/images/src/; Max-Age=0")]).into_response())
+}
+async fn health(State(s):State<PgState>)->Result<Json<Value>>{
+    let _c=s.connect().await?;Ok(Json(json!({"status":"ok","version":"0.1.0","backend":"rust","database":"postgres","read_only":false})))
+}
+async fn session_info(State(s):State<PgState>)->Result<Json<Value>>{
+    if s.owner==0{return Ok(Json(json!({"single_user_mode":false,"read_only":false,"catalog_write":false,"stock_write":true,"admin_available":false,"thumbnails_available":false})))}
+    let mut c=s.connect().await?;let tx=read(&mut c.client,s.owner,None).await?;
+    let u=session::profile(&tx,s.owner).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(json!({"single_user_mode":true,"user":u,"read_only":false,"catalog_write":false,"stock_write":true,"admin_available":s.admin==s.owner,"thumbnails_available":false})))
+}
+#[derive(Deserialize)]struct Page{page:Option<u32>,per_page:Option<u32>,category_id:Option<i64>,vendor_id:Option<i64>,store_id:Option<i64>}
+#[derive(Deserialize)]struct Search{q:String}
+async fn items(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{
+    let(mut c,id,t)=s.scoped(&h).await?;let tx=read(&mut c.client,id,t.as_deref()).await?;
+    let v=catalog_pg::items(&tx,id,f.page.unwrap_or(1),f.per_page.unwrap_or(10),f.category_id,f.vendor_id,f.store_id).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn item(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::item_detail(&tx,o,id).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn search(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Search>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::search(&tx,o,&f.q).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn all(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::records(&tx,o,&kind).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
+}
+async fn listing(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>,Query(f):Query<Page>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let rows=catalog_pg::records(&tx,o,&kind).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;
+    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(15).clamp(1,100);let total=rows.len() as i64;
+    let out=rows.into_iter().skip((u64::from(page-1)*u64::from(limit)) as usize).take(limit as usize).collect();
+    Ok(Json(crate::catalog::pagination(out,page,limit,total)))
+}
+async fn detail(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::records(&tx,o,&kind).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
+}
+async fn stock_list(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate::journal::Filters>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=journal::listing(&tx,o,&f).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn stock_summary(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate::journal::Filters>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=journal::summarize(&tx,o,&f).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn stock_detail(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=journal::detail(&tx,o,id).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
+}
+async fn movements(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Query(f):Query<crate::journal::Filters>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=journal::item_history(&tx,o,id,f).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+fn invalid(s:&str)->ApiError{ApiError::Validation("payload".into(),s.into())}
+fn comment(v:&Value)->Result<Option<&str>>{
+    if v.is_null(){return Ok(None)}
+    let v=v.as_str().filter(|v|v.chars().count()<=1000).ok_or_else(||invalid("Invalid comment"))?.trim();
+    Ok((!v.is_empty()).then_some(v))
+}
+async fn apply(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>>{
+    let writeoff=match body["type"].as_str(){Some("operation.writeoff")=>true,Some("operation.replenish")=>false,_=>return Err(invalid("Invalid operation"))};
+    let comment=comment(&body["comment"])?;
+    let input=body["payload"].as_array().filter(|v|!v.is_empty()&&v.len()<=1000).ok_or_else(||invalid("Invalid payload"))?;
+    let mut lines=Vec::new();
+    for r in input{
+        let code=r["code"].as_str().ok_or_else(||invalid("Invalid code"))?.trim().to_owned();
+        let id=item_write::number(&r["item_id"],"item_id",1)?.unwrap_or(0);
+        let change=if let Some(parts)=r.get("parts"){
+            let parts=parts.as_array().filter(|p|!p.is_empty()&&p.len()<=20).ok_or_else(||invalid("Invalid parts"))?;
+            let mut out=Vec::new();for p in parts{
+                let pid=p["property_id"].as_i64().filter(|n|*n>0).ok_or_else(||invalid("Invalid property id"))?;
+                out.push((pid,operations::decimal(&p["amount"])?));
+            }native::Change::Parts(out)
+        }else{native::Change::Units(item_write::number(&r["quantity"],"quantity",1)?.unwrap_or(0))};
+        lines.push(native::ScanLine{id,code,change});
+    }
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let mut op=native::scan_batch_as(&mut c.client,o,t.as_deref(),&lines,writeoff,comment,&auth::agent(&h)).await?;
+    let rows=op.as_object_mut().and_then(|v|v.remove("scan_rows")).ok_or(ApiError::Internal)?;
+    Ok(Json(json!({"type":body["type"],"comment":comment,"operation":op,"payload":input,"rows":rows})))
+}
+async fn correct(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
+    let input=body["payload"].as_array().filter(|v|!v.is_empty()&&v.len()<=50).ok_or_else(||invalid("Invalid correction payload"))?;
+    let mut lines=Vec::new();
+    for r in input{
+        let id=item_write::number(&r["item_id"],"item_id",1)?.ok_or_else(||invalid("Invalid item id"))?;
+        let quantity=item_write::number(&r["quantity"],"quantity",0)?;
+        let mut actual=Vec::new();
+        if !r["properties"].is_null(){
+            for p in r["properties"].as_array().filter(|v|v.len()<=100).ok_or_else(||invalid("Invalid properties"))?{
+                let pid=p["property_id"].as_i64().filter(|n|*n>0).ok_or_else(||invalid("Invalid property id"))?;
+                actual.push((pid,operations::decimal(&p["actual"])?));
+            }
+        }
+        lines.push(native::Correction{id,quantity,actual});
+    }
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let v=native::correct_as(&mut c.client,o,t.as_deref(),&lines,comment(&body["comment"])?,&auth::agent(&h)).await?;
+    Ok((StatusCode::CREATED,Json(json!({"data":v}))))
+}
+async fn reverse(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
+    let input=body["rows"].as_array().filter(|v|!v.is_empty()&&v.len()<=1000).ok_or_else(||invalid("Invalid rows"))?;
+    let mut lines=Vec::new();
+    for r in input{
+        let row_id=r["row_id"].as_i64().ok_or_else(||invalid("Invalid row id"))?;
+        let quantity=item_write::number(&r["quantity"],"quantity",1)?.ok_or_else(||invalid("Invalid quantity"))?;
+        let amount=if r["amount"].is_null(){None}else{Some(operations::decimal(&r["amount"])?)};lines.push(native::ReturnLine{row_id,quantity,amount});
+    }
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let v=native::reverse_as(&mut c.client,o,t.as_deref(),id,&lines,comment(&body["comment"])?,&auth::agent(&h)).await?;
+    Ok((StatusCode::CREATED,Json(json!({"data":v}))))
+}
+pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{
+    let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8))};
+    let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
+        .route("/system/session",get(session_info)).route("/item",get(items)).route("/item/{id}",get(item)).route("/search",get(search))
+        .route("/operation",post(apply)).route("/operation/correction",post(correct)).route("/stock-operation/{id}/reverse",post(reverse))
+        .route("/stock-operation",get(stock_list)).route("/stock-operation/summary",get(stock_summary)).route("/stock-operation/{id}",get(stock_detail))
+        .route("/item/{id}/movements",get(movements)).route("/{kind}/all",get(all)).route("/{kind}",get(listing)).route("/{kind}/{id}",get(detail))
+        .with_state(state);
+    Router::new().nest("/api",api)
+}
