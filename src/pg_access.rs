@@ -54,6 +54,16 @@ pub(super) async fn new_item_owner(tx:&Transaction<'_>,actor:i64,body:&Value)->R
     }
     Ok(actual)
 }
+pub(super) async fn new_store_owner(tx:&Transaction<'_>,actor:i64,body:&Value)->Result<i64>{
+    let parent=number(&body["parent_id"],"parent_id",1)?;
+    let warehouse=number(&body["warehouse_id"],"warehouse_id",1)?;
+    if parent.is_some()&&warehouse.is_some(){return Err(bad("parent_id","Выберите склад или родительское хранилище"))}
+    let target=parent.map(|p|("store",p)).or_else(||warehouse.map(|w|("warehouse",w)));
+    let o=if let Some((k,id))=target{match owner(tx,actor,k,id).await{Ok(o)=>o,Err(ApiError::Missing)=>actor,Err(e)=>return Err(e)}}else{actor};
+    write_pg::catalog_lock(tx,o,true).await?;
+    if o!=actor{let(k,id)=target.ok_or(ApiError::Forbidden)?;if authorize(tx,actor,k,id,"create").await?!=o{return Err(ApiError::Forbidden)}}
+    Ok(o)
+}
 pub(super) async fn delete_owner(tx:&Transaction<'_>,actor:i64,k:&str,id:i64)->Result<i64>{
     let o=owner(tx,actor,k,id).await?;
     write_pg::catalog_lock(tx,o,true).await?;
@@ -67,7 +77,7 @@ pub(super) async fn capabilities(c:&impl GenericClient,actor:i64,k:&str,id:i64,v
         Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e),
     }
     if k=="item"{v["can_stock"]=json!(can_stock(c,actor,id).await?);}
-    if k=="store"{
+    if matches!(k,"store"|"warehouse"){
         match authorize(c,actor,k,id,"create").await{
             Ok(_)=>{v["can_create"]=json!(true);v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!("create"));},
             Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e)

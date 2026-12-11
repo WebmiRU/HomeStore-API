@@ -163,18 +163,20 @@ async fn save_simple(c:&Transaction<'_>,o:i64,t:&str,id:Option<i64>,body:&Value,
     };
     Ok(next)
 }
-pub(super) async fn save(c:&Transaction<'_>,o:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
+pub(super) async fn save(c:&Transaction<'_>,actor:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
     let t=writes::table(kind)?;body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
+    let o=if t=="store"&&id.is_none(){super::access_pg::new_store_owner(c,actor,&body).await?}else{catalog_lock(c,actor,true).await?;actor};
     let before=if let Some(id)=id{let x=snapshot(c,t,o,id).await?;if !x["deleted_at"].is_null(){return Err(ApiError::Missing)}x}else{Value::Null};
     let next=match t{"store"=>save_store(c,o,id,&body,&before).await?,"property"=>save_property(c,o,id,&body,&before).await?,_=>save_simple(c,o,t,id,&body,&before).await?};
-    if let Some(v)=body.get("images"){attach_input(c,o,t,next,v,agent).await?;}
+    if let Some(v)=body.get("images"){attach_input_as(c,actor,o,t,next,v,agent).await?;}
     let after=snapshot(c,t,o,next).await?;
-    audit(c,t,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent).await?;
+    audit_as(c,t,actor,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent).await?;
     if t=="dictionary"{if let Some(values)=body.get("values"){
         let rows=values.as_array().filter(|v|v.len()<=1000).ok_or_else(||bad("values","Invalid values"))?;
         for v in rows{dictionary_value(c,o,next,None,&json!({"title":v}),agent).await?;}
     }}
-    let result=catalog_pg::records(c,o,kind).await?.into_iter().find(|x|x["id"].as_i64()==Some(next)).ok_or(ApiError::Internal)?;
+    let mut result=catalog_pg::records(c,o,kind).await?.into_iter().find(|x|x["id"].as_i64()==Some(next)).ok_or(ApiError::Internal)?;
+    if actor!=o{super::access_pg::capabilities(c,actor,t,next,&mut result).await?;}
     Ok(json!({"data":result}))
 }
 async fn value_row(c:&impl GenericClient,o:i64,dict:i64,id:i64)->Result<Value>{

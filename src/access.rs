@@ -59,7 +59,7 @@ pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value
     readonly(v);
     if authorize(c,actor,kind,id,"delete").is_ok(){v["rights"]=json!(["view","delete"]);v["can_delete"]=json!(true);}
     if kind=="item"{v["can_stock"]=json!(authorize(c,actor,kind,id,"edit").is_ok());}
-    if kind=="store"&&authorize(c,actor,kind,id,"create").is_ok(){
+    if matches!(kind,"store"|"warehouse")&&authorize(c,actor,kind,id,"create").is_ok(){
         v["can_create"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("create"));
     }
 }
@@ -69,6 +69,15 @@ pub(crate) fn new_item_owner(c:&Connection,actor:i64,body:&Value)->Result<i64,Ap
     // Preserve the usual validation error for invalid private references.
     if let Ok(o)=owner(c,actor,"store",id){
         return if o==actor{Ok(o)}else{authorize(c,actor,"store",id,"create")};
+    }
+    Ok(actor)
+}
+pub(crate) fn new_store_owner(c:&Connection,actor:i64,body:&Value)->Result<i64,ApiError>{
+    let parent=crate::item_write::number(&body["parent_id"],"parent_id",1)?;
+    let warehouse=crate::item_write::number(&body["warehouse_id"],"warehouse_id",1)?;
+    if parent.is_some()&&warehouse.is_some(){return Err(bad("parent_id","Выберите склад или родительское хранилище"))}
+    if let Some((kind,id))=parent.map(|p|("store",p)).or_else(||warehouse.map(|w|("warehouse",w))){
+        if let Ok(o)=owner(c,actor,kind,id){return if o==actor{Ok(o)}else{authorize(c,actor,kind,id,"create")};}
     }
     Ok(actor)
 }

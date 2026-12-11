@@ -850,7 +850,13 @@ mod tests{
         let row=client.query_one("SELECT actor_id,owner_id FROM public.audit_log WHERE item_id=$1 AND action='item.deleted' ORDER BY id DESC LIMIT 1",&[&did]).await.unwrap();
         assert_eq!((row.get::<_,i64>(0),row.get::<_,i64>(1)),(uid,1));
         assert_eq!(req(&app,"POST","/api/item",Some(other_token),json!({"title":"Denied create","store_id":301})).await.0,403);
+        assert_eq!(req(&app,"POST","/api/store",Some(other_token),json!({"title":"Denied child","parent_id":301})).await.0,403);
         assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","create"]})).await.0,200);
+        let(status,root)=req(&app,"POST","/api/store",Some(other_token),json!({"title":"Shared root","warehouse_id":300})).await;
+        assert_eq!(status,201,"{root}");assert_eq!(root["data"]["user_id"],1);assert_eq!(root["data"]["can_create"],true);
+        let root=root["data"]["id"].as_i64().unwrap();
+        let(status,child)=req(&app,"POST","/api/store",Some(other_token),json!({"title":"Shared child","parent_id":root})).await;
+        assert_eq!(status,201,"{child}");assert_eq!(child["data"]["user_id"],1);assert_eq!(child["data"]["warehouse_root_id"],300);
         let(status,created)=req(&app,"POST","/api/item",Some(other_token),json!({"title":"Shared creation","store_id":301,"quantity":2})).await;
         assert_eq!(status,201,"{created}");assert_eq!(created["data"]["payload"]["user_id"],1);assert_eq!(created["data"]["is_owner"],false);
         let new=created["data"]["payload"]["id"].as_i64().unwrap();

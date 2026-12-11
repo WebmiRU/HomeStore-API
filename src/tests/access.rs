@@ -59,10 +59,16 @@ async fn http_shared_reads_never_enable_mutations(){
     assert_eq!(req(&app,"DELETE","/api/item/1",Value::Null).await.0,204);
     assert_eq!(state.db.lock().unwrap().query_row("SELECT actor_id,owner_id FROM audit_log WHERE action='item.deleted' ORDER BY id DESC LIMIT 1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(2,1));
     assert_eq!(req(&app,"POST","/api/item",json!({"title":"Denied create","store_id":1})).await.0,403);
+    assert_eq!(req(&app,"POST","/api/store",json!({"title":"Denied child","parent_id":1})).await.0,403);
     {
         let c=state.db.lock().unwrap();
         save(&c,1,Some(id),json!({"rights":["view","create"]}),"test").unwrap();
     }
+    let(status,root)=req(&app,"POST","/api/store",json!({"title":"Shared root","warehouse_id":10})).await;
+    assert_eq!(status,201,"{root}");assert_eq!(root["data"]["user_id"],1);assert_eq!(root["data"]["can_create"],true);
+    let root=root["data"]["id"].as_i64().unwrap();
+    let(status,child)=req(&app,"POST","/api/store",json!({"title":"Shared child","parent_id":root})).await;
+    assert_eq!(status,201,"{child}");assert_eq!(child["data"]["user_id"],1);assert_eq!(child["data"]["warehouse_root_id"],10);
     let(status,v)=req(&app,"POST","/api/item",json!({"title":"Shared creation","store_id":1,"quantity":2})).await;
     assert_eq!(status,201,"{v}");assert_eq!(v["data"]["payload"]["user_id"],1);assert_eq!(v["data"]["is_owner"],false);
     let new=v["data"]["payload"]["id"].as_i64().unwrap();

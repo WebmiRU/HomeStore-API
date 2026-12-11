@@ -262,7 +262,7 @@ async fn option_put(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)-
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 async fn create_entity(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     let v=super::write_pg::save(&tx,o,&kind,None,body,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((StatusCode::CREATED,Json(v)))
 }
