@@ -7,15 +7,30 @@ mod consolelog {
     #[derive(Default)]
     struct Buffer { lines: VecDeque<(Level, String)>, bytes: usize, revision: u64 }
     static LOG: OnceLock<Mutex<Buffer>> = OnceLock::new();
+    #[cfg(all(windows, feature = "desktop"))]
     pub(crate) fn enable() { LOG.get_or_init(|| Mutex::new(Buffer::default())); }
     pub(crate) fn write(level: Level, args: fmt::Arguments<'_>) {
         let message = args.to_string();
-        if level == Level::Info { std::println!("{message}"); }
-        else { std::eprintln!("{message}"); }
+        // Keep redirected output plain (CI and logs); use color in a terminal.
+        use std::io::{IsTerminal, Write};
+        let (tag, color) = match level {
+            Level::Info => ("INFO", "\x1b[32m"),
+            Level::Warn => ("WARN", "\x1b[33m"),
+            Level::Error => ("ERROR", "\x1b[31m"),
+        };
+        let plain = std::env::var_os("NO_COLOR").is_some();
+        if level == Level::Info {
+            let mut out = std::io::stdout().lock();
+            if !plain && out.is_terminal() { let _ = writeln!(out, "{color}[{tag}]\x1b[0m {message}"); }
+            else { let _ = writeln!(out, "[{tag}] {message}"); }
+        } else {
+            let mut out = std::io::stderr().lock();
+            if !plain && out.is_terminal() { let _ = writeln!(out, "{color}[{tag}]\x1b[0m {message}"); }
+            else { let _ = writeln!(out, "[{tag}] {message}"); }
+        }
         if let Some(log) = LOG.get() {
             if let Ok(mut b) = log.lock() {
                 let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-                let tag = match level { Level::Info => "INFO", Level::Warn => "WARN", Level::Error => "ERROR" };
                 // Display elapsed UTC time-of-day; never retain an unbounded line.
                 let seconds = elapsed.as_secs() % 86400;
                 let prefix = format!("{:02}:{:02}:{:02} UTC [{tag}] ", seconds / 3600, seconds / 60 % 60, seconds % 60);
