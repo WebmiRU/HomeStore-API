@@ -14,6 +14,7 @@ mod image_write;
 mod thumbnails;
 mod labels;
 mod codes;
+mod label_pdf;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -421,6 +422,7 @@ fn router(app: App) -> Router {
         .merge(image_write::routes())
         .merge(labels::routes())
         .merge(codes::routes())
+        .merge(label_pdf::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)
         .method_not_allowed_fallback(web::not_implemented);

@@ -20,6 +20,10 @@ bcrypt = "0.17"
 getrandom = "0.2"
 rust_decimal = { version = "1", default-features = false, features = ["std"] }
 
+datamatrix = "0.3.3"
+ttf-parser = "0.25"
+flate2 = "1"
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 

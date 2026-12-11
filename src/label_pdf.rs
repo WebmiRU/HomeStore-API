@@ -1,0 +1,204 @@
+//! Small vector PDF generator for Data Matrix labels. Fonts remain external.
+use super::{App,ApiError,ApiResult,auth::{self,Scoped},labels,writes};
+use axum::{extract::{Path,Query},http::{header,HeaderMap},response::{IntoResponse,Response},routing::{get,post},Json,Router};
+use datamatrix::{DataMatrix,SymbolList};
+use flate2::{read::ZlibDecoder,write::ZlibEncoder,Compression};
+use rusqlite::{Connection,params};
+use serde::Deserialize;
+use serde_json::{json,Value};
+use std::{fmt::Write as _,io::{Read,Write as _},fs,path::PathBuf};
+use ttf_parser::{Face,OutlineBuilder};
+const MM:f64=72.0/25.4;
+const MAX:usize=10000;
+fn invalid(s:&str)->ApiError{ApiError::Validation("options".into(),s.into())}
+#[derive(Clone,Deserialize)]struct Label{code:String,title:String}
+struct Options{pw:f64,ph:f64,mt:f64,mr:f64,mb:f64,ml:f64,cw:f64,ch:f64,pt:f64,pr:f64,pb:f64,pl:f64,size:f64,gap:f64,min:f64,max:f64,step:f64,line:f64,position:String,show:bool,font:String,cols:usize,rows:usize}
+impl Options{
+    fn read(v:&Value)->Result<Self,ApiError>{
+        let n=|k:&str,d:f64|->Result<f64,ApiError>{
+            if v.get(k).is_none(){return Ok(d)}
+            v[k].as_f64().or_else(||v[k].as_str()?.parse().ok()).filter(|n|n.is_finite()&&*n>=0.0&&*n<=2000.0).ok_or_else(||invalid(k))
+        };
+        let mut o=Self{pw:n("page_width",210.)?,ph:n("page_height",297.)?,mt:n("page_margin_top",10.)?,mr:n("page_margin_right",10.)?,mb:n("page_margin_bottom",10.)?,ml:n("page_margin_left",10.)?,cw:n("cell_width",78.)?,ch:n("cell_height",23.)?,pt:n("cell_pad_top",3.)?,pr:n("cell_pad_right",5.)?,pb:n("cell_pad_bottom",5.)?,pl:n("cell_pad_left",5.)?,size:n("barcode_size",13.)?,gap:n("barcode_text_gap",2.)?,min:n("font_size_min",5.)?,max:n("font_size_max",24.)?,step:n("font_size_step",0.5)?,line:n("line_height_factor",1.25)?,position:v["barcode_position"].as_str().unwrap_or("left").into(),show:v["show_text"].as_bool().unwrap_or(true),font:v["font"]["key"].as_str().or_else(||v["font_family"].as_str()).unwrap_or("robotocondensedb").into(),cols:0,rows:0};
+        let(w,h)=(o.pw-o.ml-o.mr,o.ph-o.mt-o.mb);let(iw,ih)=(o.cw-o.pl-o.pr,o.ch-o.pt-o.pb);
+        if o.cw<1.||o.ch<1.||w+1e-8<o.cw||h+1e-8<o.ch||o.size<1.||iw+1e-8<o.size||ih+1e-8<o.size{return Err(invalid("Этикетка или код не помещается на листе"))}
+        if !matches!(o.position.as_str(),"left"|"right"|"top"|"bottom"){return Err(invalid("Положение кода"))}
+        if o.show&&if matches!(o.position.as_str(),"left"|"right"){iw-o.size-o.gap<=0.}else{ih-o.size-o.gap<=0.}{return Err(invalid("Нет места для текста"))}
+        if o.min<1.||o.max<o.min||o.max>72.||o.step<0.1||o.line<0.5||o.line>5.{return Err(invalid("Размер шрифта"))}
+        o.cols=((w/o.cw)+1e-9).floor() as usize;o.rows=((h/o.ch)+1e-9).floor() as usize;
+        if o.cols==0||o.rows==0||o.cols*o.rows>MAX{return Err(invalid("Слишком много этикеток на листе"))}
+        Ok(o)
+    }
+}
+fn font_key(key:&str)->String{
+    let k=key.to_ascii_lowercase();let s=k.strip_prefix("pdfa").unwrap_or(&k);
+    match s{
+        "helvetica"=>"dejavusans","helveticab"=>"dejavusansb","helveticai"=>"dejavusansi","helveticabi"=>"dejavusansbi",
+        "times"=>"dejavuserif","timesb"=>"dejavuserifb","timesi"=>"dejavuserifi","timesbi"=>"dejavuserifbi",
+        "courier"=>"dejavusansmono","courierb"=>"dejavusansmonob","courieri"=>"dejavusansmonoi","courierbi"=>"dejavusansmonobi",_=>&k,
+    }.into()
+}
+fn load_font(key:&str)->Result<Vec<u8>,ApiError>{
+    let key=font_key(key);
+    if key.is_empty()||key.len()>100||!key.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'){return Err(invalid("Некорректный ключ шрифта"))}
+    let mut dirs=vec![PathBuf::from("data/fonts"),PathBuf::from("resources/fonts")];
+    if let Ok(exe)=std::env::current_exe(){if let Some(p)=exe.parent(){dirs.insert(0,p.join("data/fonts"));}}
+    for p in dirs{
+        let Ok(file)=fs::File::open(p.join(format!("{key}.z")))else{continue};
+        if file.metadata().map_err(|_|ApiError::Internal)?.len()>16*1024*1024{return Err(invalid("Размер файла шрифта"))}
+        let mut raw=Vec::new();ZlibDecoder::new(file).take(32*1024*1024+1).read_to_end(&mut raw).map_err(|_|invalid("Повреждённый шрифт"))?;
+        if raw.len()>32*1024*1024{return Err(invalid("Размер шрифта"))}return Ok(raw)
+    }
+    Err(invalid("Шрифт не найден: установите каталог data/fonts"))
+}
+fn width(face:&Face<'_>,s:&str,scale:f64)->Result<f64,ApiError>{
+    let mut w=0.;
+    for c in s.chars(){let g=face.glyph_index(c).ok_or_else(||invalid("В шрифте отсутствует символ"))?;w+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*scale;}
+    Ok(w)
+}
+fn wrap(face:&Face<'_>,s:&str,scale:f64,w:f64)->Result<Vec<String>,ApiError>{
+    let mut lines=Vec::new();let mut line=String::new();
+    for word in s.split_whitespace(){
+        let next=if line.is_empty(){word.to_owned()}else{format!("{line} {word}")};
+        if width(face,&next,scale)?<=w{line=next;continue}
+        if !line.is_empty(){lines.push(std::mem::take(&mut line))}
+        for c in word.chars(){let mut next=line.clone();next.push(c);
+            if !line.is_empty()&&width(face,&next,scale)?>w{lines.push(std::mem::take(&mut line))}
+            line.push(c);
+        }
+    }
+    if !line.is_empty(){lines.push(line)}Ok(lines)
+}
+struct Outline<'a>{out:&'a mut String,x:f64,y:f64,scale:f64,current:(f64,f64)}
+impl Outline<'_>{
+    fn p(&self,x:f32,y:f32)->(f64,f64){(self.x+f64::from(x)*self.scale,self.y+f64::from(y)*self.scale)}
+}
+impl OutlineBuilder for Outline<'_>{
+    fn move_to(&mut self,x:f32,y:f32){let p=self.p(x,y);let _=writeln!(self.out,"{:.4} {:.4} m",p.0,p.1);self.current=p;}
+    fn line_to(&mut self,x:f32,y:f32){let p=self.p(x,y);let _=writeln!(self.out,"{:.4} {:.4} l",p.0,p.1);self.current=p;}
+    fn quad_to(&mut self,x1:f32,y1:f32,x:f32,y:f32){
+        let a=self.current;let b=self.p(x1,y1);let c=self.p(x,y);
+        let _=writeln!(self.out,"{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c",a.0+(b.0-a.0)*2./3.,a.1+(b.1-a.1)*2./3.,c.0+(b.0-c.0)*2./3.,c.1+(b.1-c.1)*2./3.,c.0,c.1);self.current=c;
+    }
+    fn curve_to(&mut self,x1:f32,y1:f32,x2:f32,y2:f32,x:f32,y:f32){let a=self.p(x1,y1);let b=self.p(x2,y2);let c=self.p(x,y);let _=writeln!(self.out,"{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c",a.0,a.1,b.0,b.1,c.0,c.1);self.current=c;}
+    fn close(&mut self){self.out.push_str("h\n")}
+}
+fn draw_text(out:&mut String,face:&Face<'_>,o:&Options,title:&str,x:f64,y:f64,w:f64,h:f64)->Result<(),ApiError>{
+    let mut size=o.max;let units=f64::from(face.units_per_em());
+    loop{
+        let scale=size/units;let lh=size*o.line;let lines=wrap(face,title,scale,w*MM*0.98)?;
+        let mut fits=lines.len() as f64*lh<=h*MM;
+        for l in &lines{if width(face,l,scale)?>w*MM{fits=false;break}}
+        if fits{
+            let top=(o.ph-y)*MM-(h*MM-lines.len() as f64*lh)/2.;
+            for(i,line)in lines.iter().enumerate(){
+                let mut left=x*MM+(w*MM-width(face,line,scale)?)/2.;
+                let base=top-i as f64*lh-(lh-(f64::from(face.ascender())-f64::from(face.descender()))*scale)/2.-f64::from(face.ascender())*scale;
+                for ch in line.chars(){
+                    let g=face.glyph_index(ch).ok_or_else(||invalid("В шрифте отсутствует символ"))?;
+                    let mut b=Outline{out,x:left,y:base,scale,current:(0.,0.)};
+                    if face.outline_glyph(g,&mut b).is_some(){b.out.push_str("f\n")}
+                    left+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*scale;
+                }
+            }return Ok(())
+        }
+        if size<=o.min{return Err(invalid("Название не помещается на этикетке"))}size=(size-o.step).max(o.min);
+    }
+}
+fn draw(out:&mut String,o:&Options,l:&Label,k:usize,face:Option<&Face<'_>>)->Result<(),ApiError>{
+    if l.code.trim().is_empty()||l.code.chars().count()>255||l.title.chars().count()>500{return Err(invalid("Некорректная этикетка"))}
+    let x=o.ml+(k%o.cols) as f64*o.cw;let y=o.mt+(k/o.cols) as f64*o.ch;
+    let (iw,ih)=(o.cw-o.pl-o.pr,o.ch-o.pt-o.pb);let(ix,iy)=(x+o.pl,y+o.pt);
+    let mut bx=ix+(iw-o.size)/2.;let mut by=iy+(ih-o.size)/2.;let(mut tx,mut ty,mut tw,mut th)=(ix,iy,iw,ih);
+    if o.show{match o.position.as_str(){
+        "left"=>{bx=ix;tx=ix+o.size+o.gap;tw=iw-o.size-o.gap},
+        "right"=>{bx=ix+iw-o.size;tw=iw-o.size-o.gap},
+        "top"=>{by=iy;ty=iy+o.size+o.gap;th=ih-o.size-o.gap},
+        "bottom"=>{by=iy+ih-o.size;th=ih-o.size-o.gap},_=>{}
+    }}
+    let _=writeln!(out,"0 G 0 g {:.4} w {:.4} {:.4} {:.4} {:.4} re S",0.2*MM,x*MM,(o.ph-y-o.ch)*MM,o.cw*MM,o.ch*MM);
+    let dm=DataMatrix::encode(l.code.as_bytes(),SymbolList::default()).map_err(|_|invalid("Код не помещается в Data Matrix"))?;
+    let bm=dm.bitmap();let side=o.size*MM/(bm.width().max(bm.height())+2) as f64;
+    let left=bx*MM+(o.size*MM-bm.width() as f64*side)/2.;
+    let bottom=(o.ph-by-o.size)*MM+(o.size*MM-bm.height() as f64*side)/2.;
+    for(px,py)in bm.pixels(){let _=writeln!(out,"{:.5} {:.5} {:.5} {:.5} re",left+px as f64*side,bottom+(bm.height()-1-py) as f64*side,side,side);}
+    out.push_str("f\n");
+    if o.show&&!l.title.trim().is_empty(){draw_text(out,face.ok_or_else(||invalid("Шрифт отсутствует"))?,o,&l.title,tx,ty,tw,th)?;}
+    Ok(())
+}
+fn render(ls:&[Label],o:&Options)->Result<Vec<u8>,ApiError>{
+    let cap=o.cols*o.rows;
+    if ls.is_empty()||ls.len()>MAX||ls.len().div_ceil(cap)>500{return Err(invalid("Некорректное количество этикеток"))}
+    let raw=if o.show&&ls.iter().any(|l|!l.title.trim().is_empty()){Some(load_font(&o.font)?)}else{None};
+    let face=raw.as_ref().map(|b|Face::parse(b,0).map_err(|_|invalid("Повреждённый шрифт"))).transpose()?;
+    let mut objects:Vec<Vec<u8>>=vec![b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),Vec::new()];
+    let mut kids=Vec::new();
+    for chunk in ls.chunks(cap){
+        let mut stream=String::new();
+        for(k,l)in chunk.iter().enumerate(){draw(&mut stream,o,l,k,face.as_ref())?;}
+        let mut z=ZlibEncoder::new(Vec::new(),Compression::fast());z.write_all(stream.as_bytes()).map_err(|_|ApiError::Internal)?;let compressed=z.finish().map_err(|_|ApiError::Internal)?;
+        let page=objects.len()+1;let contents=page+1;kids.push(format!("{page} 0 R"));
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.4} {:.4}] /Resources << >> /Contents {contents} 0 R >>",o.pw*MM,o.ph*MM).into_bytes());
+        let mut obj=format!("<< /Length {} /Filter /FlateDecode >>\nstream\n",compressed.len()).into_bytes();obj.extend(compressed);obj.extend(b"\nendstream");objects.push(obj);
+    }
+    objects[1]=format!("<< /Type /Pages /Count {} /Kids [{}] >>",kids.len(),kids.join(" ")).into_bytes();
+    let mut pdf=b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();let mut offsets=Vec::new();
+    for(i,obj)in objects.iter().enumerate(){offsets.push(pdf.len());write!(pdf,"{} 0 obj\n",i+1).map_err(|_|ApiError::Internal)?;pdf.extend(obj);pdf.extend(b"\nendobj\n");}
+    let xref=pdf.len();write!(pdf,"xref\n0 {}\n0000000000 65535 f \n",offsets.len()+1).map_err(|_|ApiError::Internal)?;
+    for off in offsets{writeln!(pdf,"{off:010} 00000 n ").map_err(|_|ApiError::Internal)?;}
+    write!(pdf,"trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",objects.len()+1).map_err(|_|ApiError::Internal)?;
+    Ok(pdf)
+}
+fn set_job(c:&Connection,o:i64,id:i64)->ApiResult{
+    let set=labels::set_base(c,o,id)?;let p=set["label_preset_id"].as_i64().ok_or_else(||invalid("Шаблон не указан"))?;
+    let options=labels::preset(c,o,p,true)?;
+    let mut out=Vec::new();
+    let mut q=String::from("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title) FROM item i JOIN label_list_m2m_item t ON t.item_id=i.id JOIN code c ON c.item_id=i.id WHERE t.label_list_id=?2 AND i.user_id=?1 AND i.deleted_at IS NULL");
+    if set["print_all_codes"]!=true{q.push_str(" AND c.id=(SELECT id FROM code WHERE item_id=i.id ORDER BY sort,id LIMIT 1)")}
+    q.push_str(" ORDER BY i.id,c.sort,c.id LIMIT 10001");
+    for sql in [q,"SELECT c.code,COALESCE(NULLIF(s.title_print,''),s.title) FROM store s JOIN label_list_m2m_store t ON t.store_id=s.id JOIN code c ON c.id=(SELECT id FROM code WHERE store_id=s.id ORDER BY sort,id LIMIT 1) WHERE t.label_list_id=?2 AND s.user_id=?1 AND s.deleted_at IS NULL ORDER BY s.id LIMIT 10001".into(),"SELECT code,'' FROM code WHERE user_id=?1 AND label_list_id=?2 ORDER BY id LIMIT 10001".into()]{
+        let mut stmt=c.prepare(&sql)?;let rows=stmt.query_map(params![o,id],|r|Ok(json!({"code":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?})))?;
+        for r in rows{out.push(r?);if out.len()>MAX{return Err(invalid("Слишком много этикеток"))}}
+    }
+    Ok(json!({"labels":out,"options":options}))
+}
+async fn build(body:Value)->Result<Vec<u8>,ApiError>{
+    tokio::task::spawn_blocking(move||{
+        let ls:Vec<Label>=serde_json::from_value(body["labels"].clone()).map_err(|_|invalid("Некорректные этикетки"))?;
+        let o=Options::read(&body["options"])?;render(&ls,&o)
+    }).await.map_err(|_|ApiError::Internal)?
+}
+fn response(pdf:Vec<u8>,name:&str)->Response{
+    ([(header::CONTENT_TYPE,"application/pdf".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{name}\""))],pdf).into_response()
+}
+async fn generate(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<Response,ApiError>{
+    let count=body["labels"].as_array().map(Vec::len).unwrap_or(0);
+    let bytes=build(body).await?;let agent=auth::agent(&h);
+    writes::run(a,move|c,o|{c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,'label.generate',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,json!({"count":count}).to_string(),agent])?;Ok(Value::Null)}).await?;
+    Ok(response(bytes,"labels.pdf"))
+}
+async fn generate_set(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Response,ApiError>{
+    let job=a.read(move|c,o|set_job(c,o,id)).await?.0;
+    Ok(response(build(job).await?,"labels.pdf"))
+}
+#[derive(Deserialize)]struct Age{older_than_days:Option<i64>}
+async fn orphans(Scoped(a):Scoped,Query(q):Query<Age>)->Result<Response,ApiError>{
+    let days=q.older_than_days.unwrap_or(0);if !(0..=36500).contains(&days){return Err(invalid("Некорректный возраст кодов"))}
+    let body=a.read(move|c,o|{
+        let condition="user_id=?1 AND item_id IS NULL AND store_id IS NULL AND label_list_id IS NULL AND (?2=0 OR julianday(created_at)<julianday('now','-'||?2||' days'))";
+        let total:i64=c.query_row(&format!("SELECT count(*) FROM code WHERE {condition}"),params![o,days],|r|r.get(0))?;
+        let mut s=c.prepare(&format!("SELECT code FROM code WHERE {condition} ORDER BY id LIMIT 2000"))?;
+        let rows=s.query_map(params![o,days],|r|Ok(json!({"code":r.get::<_,String>(0)?,"title":""})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"total":total,"labels":rows,"options":{"cell_width":16,"cell_height":16,"cell_pad_top":3,"cell_pad_right":3,"cell_pad_bottom":3,"cell_pad_left":3,"barcode_size":10,"barcode_text_gap":0,"show_text":false}}))
+    }).await?.0;
+    let total=body["total"].as_i64().unwrap_or(0);let rendered=body["labels"].as_array().map(Vec::len).unwrap_or(0);
+    let mut res=response(build(body).await?,"orphaned-codes.pdf");
+    res.headers_mut().insert("x-codes-total",total.to_string().parse().map_err(|_|ApiError::Internal)?);
+    res.headers_mut().insert("x-codes-rendered",rendered.to_string().parse().map_err(|_|ApiError::Internal)?);Ok(res)
+}
+pub(crate) fn routes()->Router<App>{
+    Router::new().route("/label/generate",post(generate)).route("/label-list/{id}/generate",get(generate_set)).route("/code/orphans/preview",get(orphans))
+}
+#[cfg(test)]
+#[path="tests/label_pdf.rs"]
+mod tests;

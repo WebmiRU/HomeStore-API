@@ -59,7 +59,7 @@ fn remove_preset(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
     writes::audit(c,"label_preset",o,id,"deleted",json!({"snapshot":p}),agent)?;Ok(Value::Null)
 }
 const SET:&str=r#"SELECT json_object('id',l.id,'title',l.title,'user_id',l.user_id,'user',json_object('id',u.id,'name',u.name,'email',u.email),'label_preset_id',l.label_preset_id,'print_all_codes',json(CASE WHEN l.print_all_codes THEN 'true' ELSE 'false' END),'created_at',CAST(l.created_at AS TEXT),'updated_at',CAST(l.updated_at AS TEXT),'codes_count',(SELECT count(*) FROM code c WHERE c.user_id=?1 AND c.label_list_id=l.id)) FROM label_list l JOIN "user" u ON u.id=l.user_id WHERE l.user_id=?1 AND l.deleted_at IS NULL"#;
-fn set_base(c:&Connection,o:i64,id:i64)->ApiResult{
+pub(crate) fn set_base(c:&Connection,o:i64,id:i64)->ApiResult{
     c.query_row(&format!("{SET} AND l.id=?2"),params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
 }
 fn linked(c:&Connection,o:i64,id:i64,k:&str)->Result<Vec<i64>,ApiError>{
