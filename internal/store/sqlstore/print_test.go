@@ -3,10 +3,12 @@ package sqlstore
 import (
 	"context"
 	"errors"
-	"github.com/WebmiRU/HomeStore-API/go-backend/internal/labelpdf"
-	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/labelpdf"
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 )
 
 func TestPrintJobsSQLite(t *testing.T) {
@@ -43,7 +45,7 @@ func TestPrintJobsSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = labelpdf.Render(job.Labels, o); err != nil {
+	if _, err = labelpdf.Render(os.DirFS("../../../resources/fonts"), job.Labels, o); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = d.SQL.ExecContext(ctx, "UPDATE label_list SET print_all_codes=true WHERE id=1"); err != nil {
