@@ -1,12 +1,22 @@
 package sqlstore
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/appconfig"
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/backup"
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/media"
+	"github.com/WebmiRU/HomeStore-API/go-backend/internal/s3store"
 	"github.com/WebmiRU/HomeStore-API/go-backend/internal/store"
 )
 
@@ -28,6 +38,18 @@ func TestPostgres19InitialMigration(t *testing.T) {
 	}
 	if err = d.CheckPostgres(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if _, err = d.SQL.ExecContext(ctx, "CREATE TABLE unrelated_fixture (id integer)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.CheckPostgres(ctx); err == nil {
+		t.Fatal("unrelated database accepted")
+	}
+	if err = d.MigratePostgres(ctx); err == nil {
+		t.Fatal("unrelated database migrated")
+	}
+	if _, err = d.SQL.ExecContext(ctx, "DROP TABLE unrelated_fixture"); err != nil {
+		t.Fatal("unrelated database modified", err)
 	}
 	if err = d.MigratePostgres(ctx); err != nil {
 		t.Fatal(err)
@@ -103,5 +125,101 @@ func TestPostgres19InitialMigration(t *testing.T) {
 	x, err = d.Item(ctx, u.ID, x.ID)
 	if err != nil || x.Quantity == nil || *x.Quantity != 2 {
 		t.Fatal("restart changed data", x, err)
+	}
+	checkPostgres19Backup(t, ctx, d, u.ID, x.ID)
+}
+
+func checkPostgres19Backup(t *testing.T, ctx context.Context, d *DB, userID, itemID int64) {
+	t.Helper()
+	objects := map[string][]byte{}
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=key/") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodPut:
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			objects[r.URL.Path] = b
+		case http.MethodGet:
+			b, ok := objects[r.URL.Path]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write(b)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+	newBlobs := func(bucket string) media.S3Blobs {
+		client, err := s3store.New(appconfig.S3{Endpoint: srv.URL, Bucket: bucket, Region: "us-east-1", AccessKey: "key", SecretKey: "secret", PathStyle: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return media.S3Blobs{Client: client}
+	}
+	source, dest := newBlobs("source-bucket"), newBlobs("dest-bucket")
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>`)
+	im, err := media.Inspect(svg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = source.Put(ctx, im.Path, svg, im.MIME); err != nil {
+		t.Fatal(err)
+	}
+	var imageID int64
+	if err = d.SQL.QueryRowContext(ctx, "INSERT INTO image(path,sha256,mime) VALUES($1,$2,$3) RETURNING id", im.Path, im.Hash, im.MIME).Scan(&imageID); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := d.SQL.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE \"user\" SET avatar_id=$1 WHERE id=$2", imageID, userID)
+	cfg := appconfig.Default()
+	var buf bytes.Buffer
+	m, err := backup.Create(ctx, d.SQL, "postgres", source, cfg, backup.Options{IncludeImages: true, IncludeConfig: true}, &buf)
+	if err != nil || len(m.Tables) != 34 || m.ImageCount != 1 {
+		t.Fatal("full-schema backup with S3 originals", m, err)
+	}
+	a, err := backup.Open(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE item SET quantity=99 WHERE id=$1", itemID)
+	if err = backup.Restore(ctx, d.SQL, "postgres", dest, a); err != nil {
+		t.Fatal("full-schema restore", err)
+	}
+	var quantity int64
+	if err = d.SQL.QueryRowContext(ctx, "SELECT quantity FROM item WHERE id=$1", itemID).Scan(&quantity); err != nil || quantity != 2 {
+		t.Fatal("restore quantity", quantity, err)
+	}
+	b, err := dest.Get(ctx, im.Path)
+	if err != nil || !bytes.Equal(b, svg) {
+		t.Fatal("restored S3 original", err)
+	}
+	bad := "999999"
+	for i, col := range a.Data["item"].Columns {
+		if col == "store_id" {
+			a.Data["item"].Rows[0][i] = &bad
+		}
+	}
+	exec("UPDATE item SET quantity=88 WHERE id=$1", itemID)
+	if err = backup.Restore(ctx, d.SQL, "postgres", dest, a); err == nil {
+		t.Fatal("invalid foreign key restored")
+	}
+	if err = d.SQL.QueryRowContext(ctx, "SELECT quantity FROM item WHERE id=$1", itemID).Scan(&quantity); err != nil || quantity != 88 {
+		t.Fatal("failed restore must roll back", quantity, err)
 	}
 }
