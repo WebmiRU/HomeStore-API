@@ -45,12 +45,8 @@
               <NuxtLink :to="`/categories/${child.id}`" class="children__link">{{
                 child.title
               }}</NuxtLink>
-              <span class="children__count">
-                {{
-                  child.items_count
-                    ? t('categories.items_short', { count: child.items_count })
-                    : t('categories.empty_word')
-                }}
+              <span class="children__count" :title="t('categories.count_with_nested_hint')">
+                {{ child.items_count ?? 0 }}<template v-if="child.items_total != null"> ({{ child.items_total }})</template>
               </span>
             </li>
           </ul>

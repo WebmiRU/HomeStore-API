@@ -25,7 +25,14 @@ async fn session(State(a):State<App>,runtime:Option<axum::Extension<crate::syste
 
 const STORES: &str = "SELECT json_object('id',id,'user_id',user_id,'title',title,'title_print',title_print,'parent_id',parent_id,'warehouse_id',warehouse_id,'warehouse_root_id',warehouse_root_id,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',CAST(deleted_at AS TEXT)) FROM store WHERE user_id=?1 ORDER BY id";
 const WAREHOUSES: &str = "SELECT json_object('id',id,'user_id',user_id,'title',title,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',CAST(deleted_at AS TEXT)) FROM warehouse WHERE user_id=?1 ORDER BY id";
-const CATEGORIES: &str = "SELECT json_object('id',x.id,'user_id',x.user_id,'title',x.title,'parent_id',x.parent_id,'created_at',CAST(x.created_at AS TEXT),'updated_at',CAST(x.updated_at AS TEXT),'items_count',(SELECT count(*) FROM item i WHERE i.user_id=x.user_id AND i.category_id=x.id AND i.deleted_at IS NULL),'parent',(SELECT json_object('id',p.id,'title',p.title,'deleted',json(CASE WHEN p.deleted_at IS NULL THEN 'false' ELSE 'true' END)) FROM category p WHERE p.id=x.parent_id AND p.user_id=x.user_id),'images',json('[]')) FROM category x WHERE x.user_id=?1 AND x.deleted_at IS NULL ORDER BY x.id";
+// UNION deduplicates ancestor/category pairs, including cycles in imported data.
+const CATEGORIES: &str = "WITH RECURSIVE tree(root_id,id) AS (
+    SELECT id,id FROM category WHERE user_id=?1 AND deleted_at IS NULL
+    UNION
+    SELECT t.root_id,x.id FROM tree t JOIN category x ON x.parent_id=t.id WHERE x.user_id=?1 AND x.deleted_at IS NULL
+), totals AS (
+    SELECT t.root_id,count(DISTINCT i.id) AS n FROM tree t JOIN item i ON i.category_id=t.id WHERE i.user_id=?1 AND i.deleted_at IS NULL GROUP BY t.root_id
+) SELECT json_object('id',x.id,'user_id',x.user_id,'title',x.title,'parent_id',x.parent_id,'created_at',CAST(x.created_at AS TEXT),'updated_at',CAST(x.updated_at AS TEXT),'items_count',(SELECT count(*) FROM item i WHERE i.user_id=x.user_id AND i.category_id=x.id AND i.deleted_at IS NULL),'items_total',COALESCE((SELECT n FROM totals WHERE root_id=x.id),0),'parent',(SELECT json_object('id',p.id,'title',p.title,'deleted',json(CASE WHEN p.deleted_at IS NULL THEN 'false' ELSE 'true' END)) FROM category p WHERE p.id=x.parent_id AND p.user_id=x.user_id),'images',json('[]')) FROM category x WHERE x.user_id=?1 AND x.deleted_at IS NULL ORDER BY x.id";
 const VENDORS: &str = "SELECT json_object('id',v.id,'user_id',v.user_id,'title',v.title,'description',v.description,'logo_id',v.logo_id,'logo_url','/files/'||i.path,'logo_sha',i.sha256,'logo_width',i.width,'logo_height',i.height,'logo_thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0 THEN json_object('cover',min(i.width,i.height),'contain',max(i.width,i.height)) ELSE NULL END,'created_at',CAST(v.created_at AS TEXT),'updated_at',CAST(v.updated_at AS TEXT)) FROM vendor v LEFT JOIN image i ON i.id=v.logo_id WHERE v.user_id=?1 AND v.deleted_at IS NULL ORDER BY v.id";
 const UNITS: &str = "SELECT json_object('id',id,'user_id',user_id,'title_short',title_short,'title_full',title_full,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT)) FROM unit WHERE user_id=?1 AND deleted_at IS NULL ORDER BY id";
 const GROUPS: &str = "SELECT json_object('id',id,'user_id',user_id,'title',title,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'properties_count',(SELECT count(*) FROM property p WHERE p.group_id=g.id AND p.user_id=g.user_id AND p.deleted_at IS NULL)) FROM property_group g WHERE user_id=?1 AND deleted_at IS NULL ORDER BY id";
@@ -171,3 +178,7 @@ pub(crate) fn routes()->Router<App>{
         .route("/dictionary/{id}/values/{value}",axum::routing::put(crate::entities::update_value).delete(crate::entities::remove_value))
         .route("/{kind}/all",get(all)).route("/{kind}/{id}",get(detail).put(writes::update).delete(writes::remove)).route("/{kind}",get(list).post(writes::create))
 }
+
+#[cfg(test)]
+#[path = "tests/category_counts.rs"]
+mod category_count_tests;

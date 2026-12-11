@@ -23,8 +23,9 @@
         {{ row.title }}
       </template>
       <template #cell-items_count="{ row }">
-        <span v-if="row.itemsCount">{{ row.itemsCount }}</span>
-        <span v-else class="muted">—</span>
+        <span :title="t('categories.count_with_nested_hint')">
+          {{ row.itemsCount }}<template v-if="row.itemsTotal != null"> ({{ row.itemsTotal }})</template>
+        </span>
       </template>
       <template #cell-created_at="{ row }">
         {{ formatDate(row.createdAt) }}
@@ -96,6 +97,7 @@ const rows = computed(() => {
     const category = byId.get(option.id)
     return {
       ...option,
+      itemsTotal: category?.items_total,
       images: category?.images ?? [],
       createdAt: category?.created_at ?? '',
     }

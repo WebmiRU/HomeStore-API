@@ -412,8 +412,9 @@ export const en: Record<TranslationKey, string> = {
     properties_hint:
       'The set is counted by the server from the values already filled in and includes the items of nested categories. A property shows up here on its own as soon as at least one item has it filled in.',
     no_properties: 'This category has no filled-in properties yet',
+    count_with_nested_hint: 'Items directly in the category (total including subcategories)',
     counter_hint:
-      'The counter shows the items of the category itself. Deleting takes away the whole branch of nested categories, while the items stay — they simply lose the category.',
+      'The first number is the items in the category itself; the number in parentheses is the unique items in the entire branch. Deleting takes away the whole branch of nested categories, while the items stay — they simply lose the category.',
     with_nested: 'Together with the nested categories.',
     one: 'Category',
   },

@@ -20,6 +20,8 @@ export type CategoryResponse = {
   parent?: CategoryBrief | null
   /** Сколько предметов лежит прямо в этой категории, без вложенных. */
   items_count: number
+  /** Уникальные карточки в категории и всех её подкатегориях. */
+  items_total?: number
   /** Фотографии категории: ею её узнают в списке и в «Каталоге». */
   images: ImageResponse[]
   created_at: string

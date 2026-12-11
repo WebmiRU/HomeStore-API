@@ -29,9 +29,9 @@
             <ItemPhoto :images="category.images" :alt="category.title" :size="200" square />
           </span>
           <span class="tile__title">{{ category.title }}</span>
-          <span class="tile__count">{{
-            t('catalog.items_count', { count: category.items_count ?? 0 })
-          }}</span>
+          <span class="tile__count" :title="t('categories.count_with_nested_hint')">
+            {{ t('catalog.items_count', { count: category.items_count ?? 0 }) }}<template v-if="category.items_total != null"> ({{ category.items_total }})</template>
+          </span>
         </button>
 
         <div v-if="!rootCategories.length" class="empty">{{ t('catalog.no_categories') }}</div>
@@ -66,9 +66,9 @@
                   <ItemPhoto :images="child.images" :alt="child.title" :size="200" square />
                 </span>
                 <span class="tile__title">{{ child.title }}</span>
-                <span class="tile__count">{{
-                  t('catalog.items_count', { count: child.items_count ?? 0 })
-                }}</span>
+                <span class="tile__count" :title="t('categories.count_with_nested_hint')">
+                  {{ t('catalog.items_count', { count: child.items_count ?? 0 }) }}<template v-if="child.items_total != null"> ({{ child.items_total }})</template>
+                </span>
               </button>
             </div>
           </div>
