@@ -42,6 +42,15 @@ jobs:
         name: Test Windows installer lifecycle
         shell: pwsh
         run: ./scripts/smoke-windows-installer.ps1 -Installer build/portable/HomeStore-Setup.exe
+      - if: runner.os == 'Linux'
+        name: Measure Rust SQLite on synthetic home warehouse workloads
+        run: python scripts/load-test.py build/portable/homestore --output load-report.json
+      - if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HomeStore-load-report
+          path: load-report.json
+          if-no-files-found: warn
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
