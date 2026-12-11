@@ -135,7 +135,7 @@ async fn configure(s:&Setup,input:Input)->Result<()>{
             let mut db=crate::open_db(&stage_for_task)?;
             seed(&mut db,&locale,single,&admin,&id_for_task)?;
             db.close().map_err(|(_,e)|ApiError::from(e))?;
-            fs::File::open(&stage_for_task).and_then(|f|f.sync_all()).map_err(io_error)?;
+            fs::OpenOptions::new().write(true).open(&stage_for_task).and_then(|f|f.sync_all()).map_err(io_error)?;
             Ok(())
         }).await.map_err(|_|ApiError::Internal)?;
         if let Err(e)=result{let _=fs::remove_file(stage);let _=fs::remove_file(pending);return Err(e)}

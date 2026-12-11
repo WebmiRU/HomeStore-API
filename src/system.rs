@@ -521,7 +521,21 @@ fn backup_progress(source:BackupSource,r:Runtime,opt:backup::Options)->Response{
     let (send,recv)=tokio::sync::mpsc::channel::<std::result::Result<axum::body::Bytes,std::convert::Infallible>>(32);
     tokio::task::spawn_blocking(move||{
         let event=|v:Value|->Result<()>{
-            send.blocking_send(Ok(axum::body::Bytes::from(format!("{v}\n")))).map_err(|_|invalid("backup","Соединение с клиентом закрыто"))
+            // The PostgreSQL exporter invokes this callback inside Handle::block_on.
+            // We are on the backup blocking worker, but blocking_send would panic
+            // inside the runtime. Keep bounded backpressure without that API.
+            let mut msg=Ok(axum::body::Bytes::from(format!("{v}\n")));
+            loop {
+                match send.try_send(msg) {
+                    Ok(())=>return Ok(()),
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(v))=>{
+                        msg=v;
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_))=>
+                        return Err(invalid("backup","Соединение с клиентом закрыто")),
+                }
+            }
         };
         let result=create_backup(source,r,opt,&mut |stage,done,total|event(json!({"type":"progress","stage":stage,"done":done,"total":total})));
         let _=match result{
