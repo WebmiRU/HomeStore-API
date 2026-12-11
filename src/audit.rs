@@ -83,12 +83,40 @@ fn item_rows(c:&Connection,o:i64,f:&Filter)->Result<(String,Vec<Sql>),ApiError>{
     let mut sql="r.owner_id=?1 AND r.item_id=?2".to_owned();let mut args=vec![Sql::Integer(o),Sql::Integer(id)];
     date_filters(c,f,&mut sql,&mut args,"o.created_at")?;Ok((sql,args))
 }
+// Accumulate each property independently using the same decimal math as stock
+// mutations. Imported values beyond the supported precision remain readable.
+struct AmountTotal{exact:Option<rust_decimal::Decimal>,approx:f64}
+impl Default for AmountTotal{
+    fn default()->Self{Self{exact:Some(rust_decimal::Decimal::ZERO),approx:0.0}}
+}
+impl AmountTotal{
+    fn push(&mut self,n:f64){
+        self.approx+=n;
+        self.exact=self.exact.and_then(|total|crate::operations::dec(&n.to_string()).ok().and_then(|v|total.checked_add(v)));
+    }
+    fn value(&self)->f64{
+        use rust_decimal::prelude::ToPrimitive;
+        self.exact.and_then(|v|v.to_f64()).unwrap_or(self.approx)
+    }
+}
+#[derive(Default)]
+struct PartialTotal{title:Option<String>,short:Option<String>,long:Option<String>,writeoff:AmountTotal,replenish:AmountTotal}
 fn partial(c:&Connection,o:i64,f:&Filter)->ApiResult{
     let (sql,args)=item_rows(c,o,f)?;
-    let query=format!("SELECT r.property_id,COALESCE(p.title,max(r.property_title)),u.title_short,u.title_full,COALESCE(sum(CASE WHEN r.property_after<r.property_before THEN r.amount ELSE 0 END),0),COALESCE(sum(CASE WHEN r.property_after>r.property_before THEN r.amount ELSE 0 END),0) FROM stock_operation_item r JOIN stock_operation o ON o.id=r.operation_id LEFT JOIN property p ON p.id=r.property_id AND p.user_id=?1 AND p.deleted_at IS NULL LEFT JOIN unit u ON u.id=p.unit_id AND u.user_id=?1 AND u.deleted_at IS NULL WHERE {sql} AND r.property_id IS NOT NULL AND r.amount IS NOT NULL GROUP BY r.property_id,p.title,u.title_short,u.title_full ORDER BY r.property_id");
+    let query=format!("SELECT r.property_id,COALESCE(p.title,r.property_title),u.title_short,u.title_full,r.amount,CASE WHEN r.property_after<r.property_before THEN 'writeoff' WHEN r.property_after>r.property_before THEN 'replenish' ELSE o.direction END FROM stock_operation_item r JOIN stock_operation o ON o.id=r.operation_id LEFT JOIN property p ON p.id=r.property_id AND p.user_id=?1 AND p.deleted_at IS NULL LEFT JOIN unit u ON u.id=p.unit_id AND u.user_id=?1 AND u.deleted_at IS NULL WHERE {sql} AND r.property_id IS NOT NULL AND r.amount IS NOT NULL ORDER BY r.property_id,r.id DESC");
     let mut s=c.prepare(&query)?;
-    let rows=s.query_map(rusqlite::params_from_iter(args),|r|Ok(json!({"property_id":r.get::<_,i64>(0)?,"property_title":r.get::<_,Option<String>>(1)?,"unit_short":r.get::<_,Option<String>>(2)?,"unit_full":r.get::<_,Option<String>>(3)?,"writeoff":r.get::<_,f64>(4)?,"replenish":r.get::<_,f64>(5)?})))?;
-    Ok(json!({"data":rows.collect::<rusqlite::Result<Vec<_>>>()?}))
+    let rows=s.query_map(rusqlite::params_from_iter(args),|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,f64>(4)?,r.get::<_,String>(5)?)))?;
+    let mut totals=BTreeMap::<i64,PartialTotal>::new();
+    for row in rows{
+        let(pid,title,short,long,amount,direction)=row?;
+        let p=totals.entry(pid).or_default();
+        if p.title.is_none(){p.title=title;}
+        if p.short.is_none(){p.short=short;}
+        if p.long.is_none(){p.long=long;}
+        if direction=="writeoff"{p.writeoff.push(amount);}
+        else if direction=="replenish"{p.replenish.push(amount);}
+    }
+    Ok(json!({"data":totals.into_iter().map(|(pid,p)|json!({"property_id":pid,"property_title":p.title,"unit_short":p.short,"unit_full":p.long,"writeoff":p.writeoff.value(),"replenish":p.replenish.value()})).collect::<Vec<_>>()}))
 }
 pub(crate) fn item_partial_summary(c:&Connection,o:i64,id:i64)->ApiResult{
     Ok(partial(c,o,&Filter{entity_type:Some("item".into()),entity_id:Some(id),..Default::default()})?["data"].clone())

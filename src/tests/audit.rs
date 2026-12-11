@@ -15,3 +15,19 @@ fn filters_and_scrubs_legacy_snapshots(){
     assert_eq!(balance(&c,1,&f).unwrap()["data"][0]["qty"],12);
     assert_eq!(balance(&c,2,&f).unwrap()["data"],json!([]));
 }
+
+#[test]
+fn partial_history_sums_decimal_amounts_by_property_and_direction(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO stock_operation(id,direction,created_at) VALUES(2,'replenish','2026-01-02');
+        INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,property_id,property_title,amount,property_before,property_after) VALUES
+        (2,1,1,'Bolt',0,1,'Volume',0.1,10,9.9),
+        (2,1,1,'Bolt',0,1,'Volume',0.2,9.9,9.7),
+        (2,1,1,'Bolt',0,1,'Volume',0.05,9.7,9.75),
+        (2,2,1,'Other',0,1,'Volume',5,10,5);").unwrap();
+    let f=Filter{entity_type:Some("item".into()),entity_id:Some(1),..Default::default()};
+    let v=partial(&c,1,&f).unwrap();
+    assert_eq!(v["data"][0]["writeoff"],json!(0.3));
+    assert_eq!(v["data"][0]["replenish"],json!(0.05));
+    assert_eq!(partial(&c,2,&f).unwrap()["data"],json!([]));
+}
