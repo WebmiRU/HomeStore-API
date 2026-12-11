@@ -7,12 +7,12 @@ use serde_json::{json,Value};
 use std::collections::{HashMap,HashSet};
 
 #[derive(Serialize)]
-struct Node{
-    id:i64,title:String,kind:&'static str,deleted:bool,image:Value,
-    items_count:i64,items:Vec<Value>,items_hidden:i64,items_total:i64,children:Vec<Node>,
+pub(crate) struct Node{
+    pub id:i64,pub title:String,pub kind:&'static str,pub deleted:bool,pub image:Value,
+    pub items_count:i64,pub items:Vec<Value>,pub items_hidden:i64,pub items_total:i64,pub children:Vec<Node>,
 }
 impl Node{
-    fn new(id:i64,title:String,kind:&'static str,deleted:bool,image:Value)->Self{
+    pub(crate) fn new(id:i64,title:String,kind:&'static str,deleted:bool,image:Value)->Self{
         Self{id,title,kind,deleted,image,items_count:0,items:Vec::new(),items_hidden:0,items_total:0,children:Vec::new()}
     }
 }
@@ -39,7 +39,7 @@ fn all_items(c:&Connection,o:i64,id:i64)->ApiResult{
     let mut out=Vec::new();for row in rows{let(id,t)=row?;out.push(json!({"id":id,"title":t,"image":pics.remove(&id)}))}
     Ok(json!({"data":out}))
 }
-fn assemble(id:i64,nodes:&mut HashMap<i64,Node>,children:&HashMap<i64,Vec<i64>>,seen:&mut HashSet<i64>,depth:u32)->Result<Option<Node>,ApiError>{
+pub(crate) fn assemble(id:i64,nodes:&mut HashMap<i64,Node>,children:&HashMap<i64,Vec<i64>>,seen:&mut HashSet<i64>,depth:u32)->Result<Option<Node>,ApiError>{
     // Reject pathological depth rather than overflow the stack during JSON encoding.
     if depth>128{return Err(ApiError::Bad("Storage hierarchy too deep"))}
     if !seen.insert(id){return Ok(None)}

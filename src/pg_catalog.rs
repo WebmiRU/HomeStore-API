@@ -193,3 +193,93 @@ pub(super) async fn search(c:&impl GenericClient,o:i64,q:&str)->Result<Value>{
     }
     Ok(json!({"data":out}))
 }
+
+fn scan_rights(v:&mut Value,kind:&str){
+    v["rights"]=json!(["view","edit","delete"]);v["is_owner"]=json!(true);v["can_edit"]=json!(true);v["can_delete"]=json!(true);
+    if kind=="item"{v["can_stock"]=json!(true);}
+}
+pub(super) async fn lookup(c:&impl GenericClient,owner:i64,code:&str)->Result<Value>{
+    let code=code.trim();if !(8..=256).contains(&code.len()){return Err(ApiError::Bad("Invalid code length"))}
+    let(a,b,d)=crate::candidates(code);
+    let rows=c.query(r#"SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id,
+        (SELECT max(o.created_at)::text FROM public.stock_operation_item r JOIN public.stock_operation o ON o.id=r.operation_id
+          WHERE r.item_id=c.item_id AND o.direction='replenish' AND o.reversed_at IS NULL)
+        FROM public.code c LEFT JOIN public.item i ON i.id=c.item_id LEFT JOIN public.store s ON s.id=c.store_id
+        WHERE c.code IN($2,$3,$4) AND ((i.user_id=$1 AND i.deleted_at IS NULL) OR (s.user_id=$1 AND s.deleted_at IS NULL)
+          OR (c.item_id IS NULL AND c.store_id IS NULL AND c.user_id=$1))
+        ORDER BY CASE WHEN c.user_id=$1 THEN 0 ELSE 1 END,c.id DESC"#,&[&owner,&a,&b,&d]).await.map_err(db_error)?;
+    let mut matches=Vec::new();let mut seen=HashSet::new();let mut blank=None;
+    for r in rows{
+        let matched:String=r.get(0);let user:Option<i64>=r.get(1);
+        let item:Option<i64>=r.get(2);let store:Option<i64>=r.get(3);let label:Option<i64>=r.get(4);let last:Option<String>=r.get(5);
+        if let Some(id)=store{
+            let mut p=payload(c,owner,"store",id).await?;
+            p["images"]=json!(images(c,owner,"store",id).await?);scan_rights(&mut p,"store");
+            return Ok(json!({"data":{"code":matched,"user_id":user,"type":"store","payload":p}}))
+        }
+        if let Some(id)=item{
+            if seen.insert(id){
+                let mut p=payload(c,owner,"item",id).await?;
+                p["images"]=json!(images(c,owner,"item",id).await?);
+                p["partial"]=json!(partial(c,owner,id,p["quantity"].as_i64().unwrap_or(1)).await?);
+                scan_rights(&mut p,"item");
+                matches.push((last,json!({"code":matched,"user_id":user,"type":"item","payload":p})));
+            }
+        }else if blank.is_none(){blank=Some(label);}
+    }
+    match matches.len(){
+        1=>Ok(json!({"data":matches.remove(0).1})),
+        n if n>1=>{matches.sort_by(|a,b|b.0.cmp(&a.0));Ok(json!({"code":code,"ambiguous":true,"matches":matches.into_iter().map(|(_,v)|v).collect::<Vec<_>>()}))},
+        _=>if let Some(label_id)=blank{
+            let label=if let Some(id)=label_id{
+                one(c,"SELECT jsonb_build_object('id',id,'title',title) FROM public.label_list WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",&[&id,&owner]).await?
+            }else{None};
+            Ok(json!({"code":code,"blank":true,"label_set":label}))
+        }else{Err(ApiError::Missing)}
+    }
+}
+pub(super) async fn category_properties(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+    related(c,o,"category",Some(id)).await?.filter(|v|v["deleted"]==false).ok_or(ApiError::Missing)?;
+    let rows=c.query("WITH RECURSIVE tree(id) AS (SELECT id FROM public.category WHERE id=$2 AND user_id=$1 AND deleted_at IS NULL
+        UNION SELECT x.id FROM public.category x JOIN tree t ON x.parent_id=t.id WHERE x.user_id=$1 AND x.deleted_at IS NULL)
+        SELECT DISTINCT ip.property_id FROM public.item_property ip JOIN public.item i ON i.id=ip.item_id JOIN tree t ON i.category_id=t.id WHERE i.user_id=$1 AND i.deleted_at IS NULL",&[&o,&id]).await.map_err(db_error)?;
+    let ids=rows.into_iter().map(|r|r.get::<_,i64>(0)).collect::<HashSet<_>>();
+    Ok(json!({"data":records(c,o,"property").await?.into_iter().filter(|v|v["id"].as_i64().is_some_and(|id|ids.contains(&id))).collect::<Vec<_>>() }))
+}
+pub(super) async fn dictionary_values(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+    let d=records(c,o,"dictionary").await?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+    Ok(json!({"data":d["values"]}))
+}
+const ORPHANS:&str="user_id=$1 AND item_id IS NULL AND store_id IS NULL AND label_list_id IS NULL";
+pub(super) async fn orphans(c:&impl GenericClient,o:i64)->Result<Value>{
+    let row=c.query_one(&format!("SELECT count(*),min(created_at)::text,max(created_at)::text FROM public.code WHERE {ORPHANS}"),&[&o]).await.map_err(db_error)?;
+    let total:i64=row.get(0);let old:Option<String>=row.get(1);let new:Option<String>=row.get(2);
+    let mut buckets=Vec::new();
+    for d in [7i64,30,90,365]{
+        let n:i64=c.query_one(&format!("SELECT count(*) FROM public.code WHERE {ORPHANS} AND created_at<CURRENT_TIMESTAMP-($2::bigint*interval '1 day')"),&[&o,&d]).await.map_err(db_error)?.get(0);
+        buckets.push(json!({"days":d,"count":n,"label":format!("старше {d} дн.")}));
+    }
+    buckets.push(json!({"days":0,"count":total,"label":"все, независимо от возраста"}));
+    Ok(json!({"total":total,"oldest":old,"newest":new,"buckets":buckets}))
+}
+pub(super) async fn remove_orphans(c:&impl GenericClient,o:i64,d:i64)->Result<Value>{
+    let n=c.execute(&format!("DELETE FROM public.code WHERE {ORPHANS} AND ($2::bigint=0 OR created_at<CURRENT_TIMESTAMP-($2*interval '1 day'))"),&[&o,&d]).await.map_err(db_error)?;
+    Ok(json!({"deleted":n}))
+}
+pub(super) async fn conflicts(c:&impl GenericClient,o:i64,page:u32,limit:u32)->Result<Value>{
+    let page=page.max(1);let limit=limit.clamp(1,100);
+    let grouped="SELECT c.code FROM public.code c JOIN public.item i ON i.id=c.item_id WHERE i.deleted_at IS NULL AND i.user_id=$1 GROUP BY c.code HAVING count(DISTINCT c.item_id)>1";
+    let total:i64=c.query_one(&format!("SELECT count(*) FROM ({grouped}) AS conflicts"),&[&o]).await.map_err(db_error)?.get(0);
+    let rows=c.query(&format!("{grouped} ORDER BY c.code LIMIT $2 OFFSET $3"),&[&o,&i64::from(limit),&(i64::from(page-1)*i64::from(limit))]).await.map_err(db_error)?;
+    let mut out=Vec::new();
+    for row in rows{
+        let code:String=row.get(0);
+        let items=c.query("SELECT i.id,i.title FROM public.code c JOIN public.item i ON i.id=c.item_id WHERE i.deleted_at IS NULL AND i.user_id=$1 AND c.code=$2 GROUP BY i.id,i.title ORDER BY min(c.id)",&[&o,&code]).await.map_err(db_error)?;
+        out.push(json!({"code":code,"items":items.iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1)})).collect::<Vec<_>>()}));
+    }
+    Ok(catalog::pagination(out,page,limit,total))
+}
+pub(super) async fn fonts(c:&impl GenericClient)->Result<Value>{
+    let rows=c.query("SELECT id,name,key FROM public.font ORDER BY name,id",&[]).await.map_err(db_error)?;
+    Ok(json!({"data":rows.iter().map(|r|json!({"id":r.get::<_,i64>(0),"name":r.get::<_,String>(1),"key":r.get::<_,String>(2)})).collect::<Vec<_>>() }))
+}

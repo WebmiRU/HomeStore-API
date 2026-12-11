@@ -20,6 +20,12 @@ mod catalog_pg;
 #[allow(dead_code)]
 #[path="pg_http.rs"]
 mod http;
+#[allow(dead_code)]
+#[path="pg_contents.rs"]
+mod contents_pg;
+#[allow(dead_code)]
+#[path="pg_options.rs"]
+mod options_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -546,6 +552,21 @@ mod tests{
         let(status,result)=req(&app,"POST",&format!("/api/stock-operation/{op}/reverse"),Some(token),json!({"rows":[{"row_id":rid,"quantity":2}]})).await;
         assert_eq!(status,201,"{result}");assert_eq!(result["data"]["rows"][0]["after"],8);
         assert_eq!(req(&app,"GET","/api/item/200/movements",Some(token),Value::Null).await.0,200);
+        let (status,lookup)=req(&app,"GET","/api/code/search?q=ordinary000",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{lookup}");assert_eq!(lookup["data"]["payload"]["id"],200);
+        assert_eq!(req(&app,"GET","/api/code/orphans",Some(token),Value::Null).await.0,200);
+        assert_eq!(req(&app,"GET","/api/code/conflicts",Some(token),Value::Null).await.0,200);
+        let(status,props)=req(&app,"GET","/api/category/30/properties",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{props}");assert_eq!(props["data"][0]["id"],61);
+        let(status,opts)=req(&app,"PUT","/api/option",Some(token),json!({"theme":"dark","accent":"purple"})).await;
+        assert_eq!(status,200,"{opts}");assert_eq!(opts["data"]["accent"],"purple");
+        assert_eq!(req(&app,"GET","/api/option",Some(token),Value::Null).await.1["data"]["theme"],"dark");
+        client.batch_execute("INSERT INTO public.warehouse(id,user_id,title) VALUES(300,1,'Warehouse');
+            INSERT INTO public.store(id,user_id,title,warehouse_id,warehouse_root_id) VALUES(301,1,'Shelf',300,300);
+            UPDATE public.item SET store_id=301 WHERE id=200").await.unwrap();
+        let(status,tree)=req(&app,"GET","/api/warehouse/300/contents",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{tree}");assert_eq!(tree["data"]["items_total"],1);
+        assert_eq!(req(&app,"GET","/api/store/301/contents/items",Some(token),Value::Null).await.1["data"][0]["id"],200);
         assert_eq!(req(&app,"POST","/api/logout",Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET","/api/item/41",Some(token),Value::Null).await.0,401);
         // Missing write routes are deliberately not forwarded to a SQLite DB.

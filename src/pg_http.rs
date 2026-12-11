@@ -174,13 +174,86 @@ async fn reverse(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(bod
     let v=native::reverse_as(&mut c.client,o,t.as_deref(),id,&lines,comment(&body["comment"])?,&auth::agent(&h)).await?;
     Ok((StatusCode::CREATED,Json(json!({"data":v}))))
 }
+async fn lookup(State(s):State<PgState>,h:HeaderMap, Query(f):Query<Search>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::lookup(&tx,o,&f.q).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn category_properties(State(s):State<PgState>,h:HeaderMap, Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::category_properties(&tx,o,id).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn dictionary_values(State(s):State<PgState>,h:HeaderMap, Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::dictionary_values(&tx,o,id).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn store_contents(State(s):State<PgState>,h:HeaderMap, Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::contents_pg::contents(&tx,o,id,false).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn warehouse_contents(State(s):State<PgState>,h:HeaderMap, Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::contents_pg::contents(&tx,o,id,true).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn store_items(State(s):State<PgState>,h:HeaderMap, Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::contents_pg::all_items(&tx,o,id).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn orphans(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::orphans(&tx,o).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn conflicts(State(s):State<PgState>,h:HeaderMap, Query(f):Query<Page>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::conflicts(&tx,o,f.page.unwrap_or(1),f.per_page.unwrap_or(25)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn fonts(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::fonts(&tx).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(v))
+}
+async fn option_get(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::options_pg::load(&tx,o).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(json!({"data":v})))
+}
+async fn uuid(State(s):State<PgState>,h:HeaderMap)->Result<String>{let _=s.scoped(&h).await?;item_write::fresh_code()}
+#[derive(Deserialize)]struct Age{older_than_days:Option<i64>}
+async fn delete_orphans(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Age>)->Result<Json<Value>>{
+    let days=crate::codes::age(f.older_than_days)?;
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;
+    session::check_actor(&tx,o,t.as_deref()).await?;
+    let v=catalog_pg::remove_orphans(&tx,o,days).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn option_put(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;
+    session::check_actor(&tx,o,t.as_deref()).await?;
+    let v=super::options_pg::save(&tx,o,body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8))};
     let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
         .route("/system/session",get(session_info)).route("/item",get(items)).route("/item/{id}",get(item)).route("/search",get(search))
         .route("/operation",post(apply)).route("/operation/correction",post(correct)).route("/stock-operation/{id}/reverse",post(reverse))
         .route("/stock-operation",get(stock_list)).route("/stock-operation/summary",get(stock_summary)).route("/stock-operation/{id}",get(stock_detail))
-        .route("/item/{id}/movements",get(movements)).route("/{kind}/all",get(all)).route("/{kind}",get(listing)).route("/{kind}/{id}",get(detail))
+        .route("/item/{id}/movements",get(movements))
+        .route("/code/search",get(lookup)).route("/code",get(uuid)).route("/code/uuid",get(uuid))
+        .route("/code/orphans",get(orphans).delete(delete_orphans)).route("/code/conflicts",get(conflicts))
+        .route("/font/all",get(fonts)).route("/font",get(fonts))
+        .route("/category/{id}/properties",get(category_properties)).route("/dictionary/{id}/values",get(dictionary_values))
+        .route("/store/{id}/contents",get(store_contents)).route("/store/{id}/contents/items",get(store_items)).route("/warehouse/{id}/contents",get(warehouse_contents))
+        .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing)).route("/{kind}/{id}",get(detail))
         .with_state(state);
     Router::new().nest("/api",api)
 }

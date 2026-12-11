@@ -22,22 +22,25 @@ fn keys(v:&Value,k:&str,strict:bool)->Result<Value,ApiError>{
     }
     Ok(json!(out))
 }
-fn defaults()->Value{
+pub(crate) fn defaults()->Value{
     json!({"menu_order":[],"menu_hidden":[],"operation_mode":"search","locale":"ru","link_click":"navigate","remember_operation_mode":true,"theme":"system","accent":"blue"})
 }
 fn load(c:&Connection,o:i64)->ApiResult{
     let raw=c.query_row("SELECT json_object('menu_order',json(menu_order),'menu_hidden',json(menu_hidden),'operation_mode',operation_mode,'locale',locale,'link_click',link_click,'theme',theme,'accent',accent,'remember_operation_mode',json(CASE WHEN remember_operation_mode THEN 'true' ELSE 'false' END)) FROM option WHERE user_id=?1",[o],|r|r.get::<_,String>(0)).optional()?;
     let Some(raw)=raw else{return Ok(defaults())};
     let mut v=parse_json(raw)?;
+    normalize(&mut v)?;Ok(v)
+}
+pub(crate) fn normalize(v:&mut Value)->Result<(),ApiError>{
     for (k,allowed,default) in ENUMS{
         if !v[*k].as_str().is_some_and(|s|allowed.contains(&s)){v[*k]=json!(default)}
     }
     for k in ["menu_order","menu_hidden"]{v[k]=keys(&v[k],k,false)?;}
-    Ok(v)
+    Ok(())
 }
-fn save(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
+pub(crate) fn apply_patch(before:&Value,body:&Value)->ApiResult{
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
-    let before=load(c,o)?;let mut after=before.clone();
+    let mut after=before.clone();
     for(k,allowed,_)in ENUMS{
         if let Some(v)=map.get(*k){
             after[*k]=json!(v.as_str().map(str::trim).filter(|s|allowed.contains(s)).ok_or_else(||invalid(k))?);
@@ -48,6 +51,10 @@ fn save(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
         let b=match v{Value::Bool(b)=>*b,_ if v==&json!(0)||v==&json!("0")=>false,_ if v==&json!(1)||v==&json!("1")=>true,_=>return Err(invalid("remember_operation_mode"))};
         after["remember_operation_mode"]=json!(b);
     }
+    Ok(after)
+}
+fn save(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
+    let before=load(c,o)?;let after=apply_patch(&before,&body)?;
     c.execute("INSERT INTO option(user_id,menu_order,menu_hidden,operation_mode,locale,link_click,remember_operation_mode,theme,accent,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET menu_order=excluded.menu_order,menu_hidden=excluded.menu_hidden,operation_mode=excluded.operation_mode,locale=excluded.locale,link_click=excluded.link_click,remember_operation_mode=excluded.remember_operation_mode,theme=excluded.theme,accent=excluded.accent,updated_at=CURRENT_TIMESTAMP",params![o,after["menu_order"].to_string(),after["menu_hidden"].to_string(),after["operation_mode"].as_str(),after["locale"].as_str(),after["link_click"].as_str(),after["remember_operation_mode"].as_bool(),after["theme"].as_str(),after["accent"].as_str()])?;
     let changed=after.as_object().ok_or(ApiError::Internal)?.keys().filter(|k|before[*k]!=after[*k]).collect::<Vec<_>>();
     if !changed.is_empty(){

@@ -21,7 +21,7 @@ fn conflicts(c:&Connection,o:i64,page:u32,limit:u32)->ApiResult{
     }
     Ok(catalog::pagination(out,page,limit,total))
 }
-fn age(days:Option<i64>)->Result<i64,ApiError>{
+pub(crate) fn age(days:Option<i64>)->Result<i64,ApiError>{
     let d=days.unwrap_or(0);
     if !(0..=36500).contains(&d){return Err(ApiError::Validation("older_than_days".into(),"Укажите число дней от 0 до 36500".into()))}Ok(d)
 }
