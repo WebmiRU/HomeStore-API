@@ -18,6 +18,7 @@ mod label_pdf;
 mod migrations;
 mod options;
 mod audit;
+mod backup;
 
 use axum::{
     extract::{Path, Query, Request, State},

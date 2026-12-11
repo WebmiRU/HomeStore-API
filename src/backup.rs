@@ -1,0 +1,204 @@
+//! Go-compatible logical ZIP backups, without an external database utility.
+//! Validate archive and schema before changing the destination database.
+use crate::{ApiError,image_write,media};
+use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params,types::ValueRef};
+use serde::{Deserialize,Serialize};
+use serde_json::Value;
+use sha2::{Digest,Sha256};
+use std::{collections::{BTreeMap,BTreeSet},fs,io::{Read,Write,Seek},path::Path};
+use zip::{ZipArchive,ZipWriter,write::SimpleFileOptions,CompressionMethod};
+pub(crate) const MAX_ARCHIVE:usize=256*1024*1024;
+const MAX_TABLE:usize=64*1024*1024;
+const MAX_IMAGE:usize=20*1024*1024;
+const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file"];
+const IGNORE:&[&str]=&["homestore_go_migrations","rust_image_upload","migrations","users","password_reset_tokens","sessions","cache","cache_locks","jobs","job_batches","failed_jobs"];
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Options{pub include_images:bool,pub include_config:bool,pub include_db_credentials:bool,pub include_s3_credentials:bool}
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Manifest{format:String,dialect:String,created:String,options:Options,tables:Vec<String>,sequences:BTreeMap<String,i64>,image_count:usize}
+#[derive(Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+struct Table{columns:Vec<String>,rows:Vec<Vec<Option<String>>>}
+type Result<T>=std::result::Result<T,ApiError>;
+fn bad(s:&str)->ApiError{ApiError::Validation("backup".into(),s.into())}
+fn io<T>(r:std::io::Result<T>)->Result<T>{r.map_err(|e|{eprintln!("backup I/O: {e}");bad("Ошибка чтения или записи архива")})}
+fn zip<T>(r:zip::result::ZipResult<T>)->Result<T>{r.map_err(|e|{eprintln!("backup ZIP: {e}");bad("Некорректный ZIP-архив")})}
+fn ident(s:&str)->bool{!s.is_empty()&&s.len()<=128&&s.bytes().enumerate().all(|(i,b)|b.is_ascii_lowercase()||b==b'_'||(i>0&&b.is_ascii_digit()))}
+fn qi(s:&str)->String{format!("\"{s}\"")}
+fn schema(c:&Connection)->Result<Vec<String>>{
+    let mut s=c.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")?;
+    let found=s.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    if found.iter().any(|t|!TABLES.contains(&t.as_str())&&!IGNORE.contains(&t.as_str())){return Err(bad("В базе есть неизвестная таблица; создание архива остановлено"))}
+    for t in ["user","item","store","image","user_token"]{if !found.contains(t){return Err(bad("Неполная схема базы"))}}
+    Ok(TABLES.iter().filter(|t|found.contains(**t)).map(|t|t.to_string()).collect())
+}
+fn columns(c:&Connection,t:&str)->Result<Vec<(String,String)>>{
+    let mut s=c.prepare("SELECT name,type FROM pragma_table_xinfo(?1) WHERE hidden=0 ORDER BY cid")?;
+    let v=s.query_map([t],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if v.is_empty()||v.iter().any(|(n,_)|!ident(n))||!v.iter().any(|(n,_)|n=="id"){return Err(bad("Неизвестная структура таблицы"))}Ok(v)
+}
+fn revoke(t:&Table,row:&mut [Option<String>],now:&str)->Result<()>{
+    let ti=t.columns.iter().position(|k|k=="token").ok_or_else(||bad("Неполная таблица токенов"))?;
+    let ri=t.columns.iter().position(|k|k=="revoked_at").ok_or_else(||bad("Неполная таблица токенов"))?;
+    let mut b=[0u8;64];getrandom::getrandom(&mut b).map_err(|_|ApiError::Internal)?;
+    row[ti]=Some(b.iter().map(|n|format!("{n:02x}")).collect());if row[ri].is_none(){row[ri]=Some(now.to_owned())}Ok(())
+}
+fn read_table(c:&Connection,t:&str,now:&str)->Result<Table>{
+    let cols=columns(c,t)?.into_iter().map(|(n,_)|n).collect::<Vec<_>>();
+    let mut s=c.prepare(&format!("SELECT {} FROM {} ORDER BY id",cols.iter().map(|n|qi(n)).collect::<Vec<_>>().join(","),qi(t)))?;
+    let mut rows=s.query([])?;let mut result=Table{columns:cols,rows:Vec::new()};let mut size=0usize;
+    while let Some(r)=rows.next()?{
+        let mut row=Vec::new();
+        for i in 0..result.columns.len(){
+            let v=match r.get_ref(i)?{
+                ValueRef::Null=>None,ValueRef::Integer(n)=>Some(n.to_string()),ValueRef::Real(n) if n.is_finite()=>Some(n.to_string()),
+                ValueRef::Text(s)=>Some(std::str::from_utf8(s).map_err(|_|bad("Некорректный UTF-8"))?.to_owned()),_=>return Err(bad("Неподдерживаемое значение в таблице"))
+            };
+            size=size.saturating_add(v.as_ref().map_or(8,|s|s.len()+16));
+            if size>MAX_TABLE{return Err(bad("Таблица слишком велика для архива"))}row.push(v);
+        }
+        if t=="user_token"{revoke(&result,&mut row,now)?;}result.rows.push(row);
+    }Ok(result)
+}
+fn keys(t:&Table)->Result<BTreeMap<String,String>>{
+    let p=t.columns.iter().position(|x|x=="path").ok_or_else(||bad("Нет пути изображения"))?;
+    let h=t.columns.iter().position(|x|x=="sha256").ok_or_else(||bad("Нет хеша изображения"))?;
+    let mut out=BTreeMap::new();
+    for row in &t.rows{
+        if let Some(path)=row[p].as_ref().filter(|s|!s.is_empty()){
+            let hash=row[h].as_ref().ok_or_else(||bad("Нет хеша изображения"))?;
+            let filename=path.strip_prefix("images/src/").filter(|n|media::valid_filename(n)).ok_or_else(||bad("Недопустимый путь изображения"))?;
+            if !filename.starts_with(&format!("{hash}.")){return Err(bad("Некорректный хеш изображения"))}
+            if out.insert(path.clone(),hash.clone()).is_some(){return Err(bad("Повторяющийся путь изображения"))}
+        }
+    }Ok(out)
+}
+fn check_image(b:&[u8],hash:&str)->Result<()>{
+    if b.len()>MAX_IMAGE||format!("{:x}",Sha256::digest(b))!=hash{return Err(bad("Контрольная сумма изображения не совпадает"))}Ok(())
+}
+fn read_image(root:&Path,path:&str,hash:&str)->Result<Vec<u8>>{
+    let p=io(root.join(path).canonicalize())?;
+    if !p.starts_with(root){return Err(bad("Изображение вне хранилища"))}
+    let mut b=Vec::new();io(io(fs::File::open(p))?.take(MAX_IMAGE as u64+1).read_to_end(&mut b))?;check_image(&b,hash)?;Ok(b)
+}
+fn add<W:Write+Seek>(z:&mut ZipWriter<W>,name:&str,b:&[u8],size:&mut usize)->Result<()>{
+    *size=size.saturating_add(b.len());if *size>MAX_ARCHIVE{return Err(bad("Архив превышает лимит 256 МБ"))}
+    zip(z.start_file(name,SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).unix_permissions(0o600)))?;
+    io(z.write_all(b))
+}
+fn json_bytes<T:Serialize>(v:&T)->Result<Vec<u8>>{serde_json::to_vec(v).map_err(|_|ApiError::Internal)}
+pub(crate) fn redact(mut cfg:Value,opt:&Options)->Value{
+    if !opt.include_db_credentials{
+        cfg["database"]["postgres"]=serde_json::json!({"host":"","port":5432,"database":"","user":"","password":"","ssl_mode":"require"});
+    }
+    if !opt.include_s3_credentials{if let Some(rows)=cfg["s3"].as_array_mut(){for v in rows{v["access_key"]=Value::String(String::new());v["secret_key"]=Value::String(String::new());}}}
+    cfg
+}
+pub(crate) fn create<W:Write+Seek>(c:&Connection,root:Option<&Path>,cfg:Value,mut opt:Options,out:W)->Result<Manifest>{
+    if !opt.include_config{opt.include_db_credentials=false;opt.include_s3_credentials=false;}
+    let tables=schema(c)?;
+    let now:String=c.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')",[],|r|r.get(0))?;
+    let mut m=Manifest{format:"homestore-backup-v1".into(),dialect:"sqlite".into(),created:now.clone(),options:opt,tables,sequences:BTreeMap::new(),image_count:0};
+    let mut z=ZipWriter::new(out);let mut size=0;let mut originals=BTreeMap::new();
+    for t in &m.tables{
+        let v=read_table(c,t,&now)?;
+        if t=="image"&&m.options.include_images{originals=keys(&v)?}
+        let seq=c.query_row("SELECT seq FROM sqlite_sequence WHERE name=?1",[t],|r|r.get::<_,i64>(0)).optional()?.unwrap_or(0);
+        m.sequences.insert(t.clone(),seq);
+        add(&mut z,&format!("data/{t}.json"),&json_bytes(&v)?,&mut size)?;
+    }
+    if m.options.include_images{
+        let root=root.ok_or_else(||bad("Хранилище изображений недоступно"))?;
+        for (k,h) in originals{add(&mut z,&k,&read_image(root,&k,&h)?,&mut size)?;m.image_count+=1;}
+    }
+    if m.options.include_config{add(&mut z,"config.json",&json_bytes(&redact(cfg,&m.options))?,&mut size)?;}
+    add(&mut z,"manifest.json",&json_bytes(&m)?,&mut size)?;zip(z.finish())?;Ok(m)
+}
+fn entry<R:Read+Seek>(z:&mut ZipArchive<R>,name:&str,limit:usize)->Result<Vec<u8>>{
+    let f=zip(z.by_name(name))?;if f.size()>limit as u64{return Err(bad("Слишком большой файл в архиве"))}
+    let mut b=Vec::new();io(f.take(limit as u64+1).read_to_end(&mut b))?;
+    if b.len()>limit{return Err(bad("Слишком большой файл в архиве"))}Ok(b)
+}
+fn from_json<T:for<'de>Deserialize<'de>>(b:&[u8])->Result<T>{serde_json::from_slice(b).map_err(|_|bad("Некорректный JSON архива"))}
+struct Archive{manifest:Manifest,tables:BTreeMap<String,Table>,originals:BTreeMap<String,String>}
+fn validate<R:Read+Seek>(z:&mut ZipArchive<R>)->Result<Archive>{
+    if z.len()>100000{return Err(bad("Слишком много файлов в архиве"))}
+    let mut total=0u64;let mut actual=BTreeSet::new();
+    for i in 0..z.len(){let f=zip(z.by_index(i))?;
+        if f.is_dir()||f.unix_mode().is_some_and(|m|m&0o170000==0o120000)||!actual.insert(f.name().to_owned()){return Err(bad("Некорректные записи ZIP"))}
+        total=total.saturating_add(f.size());if total>MAX_ARCHIVE as u64{return Err(bad("Распакованный архив превышает 256 МБ"))}
+    }
+    let m:Manifest=from_json(&entry(z,"manifest.json",1024*1024)?)?;
+    if m.format!="homestore-backup-v1"||!matches!(m.dialect.as_str(),"sqlite"|"postgres"){return Err(bad("Неизвестный формат архива"))}
+    let mut expected=BTreeSet::from(["manifest.json".to_owned()]);let mut tables=BTreeMap::new();
+    for t in &m.tables{
+        if !TABLES.contains(&t.as_str())||tables.contains_key(t){return Err(bad("Неизвестная или повторная таблица"))}
+        let n=format!("data/{t}.json");expected.insert(n.clone());
+        let v:Table=from_json(&entry(z,&n,MAX_TABLE)?)?;
+        let cols=v.columns.iter().collect::<BTreeSet<_>>();
+        if cols.len()!=v.columns.len()||!v.columns.iter().any(|c|c=="id")||v.columns.iter().any(|c|!ident(c))||v.rows.iter().any(|r|r.len()!=v.columns.len()){return Err(bad("Некорректная структура таблицы архива"))}
+        tables.insert(t.clone(),v);
+    }
+    for t in ["user","item","store","image","user_token"]{if !tables.contains_key(t){return Err(bad("Неполный архив"))}}
+    if m.sequences.iter().any(|(t,n)|!tables.contains_key(t)||*n<0||*n==i64::MAX){return Err(bad("Некорректная последовательность ID"))}
+    let mut originals=BTreeMap::new();
+    if m.options.include_images{
+        originals=keys(&tables["image"])?;
+        if originals.len()!=m.image_count{return Err(bad("Количество изображений не совпадает"))}
+        for(k,h)in &originals{expected.insert(k.clone());check_image(&entry(z,k,MAX_IMAGE)?,h)?;}
+    }else if m.image_count!=0{return Err(bad("Некорректное количество изображений"))}
+    if m.options.include_config{expected.insert("config.json".into());let _:Value=from_json(&entry(z,"config.json",1024*1024)?)?;}
+    if actual!=expected{return Err(bad("Архив содержит лишние или отсутствующие файлы"))}
+    Ok(Archive{manifest:m,tables,originals})
+}
+pub(crate) fn restore<R:Read+Seek>(c:&mut Connection,root:Option<&Path>,input:R,admin:i64,require_password:bool)->Result<()>{
+    let mut z=zip(ZipArchive::new(input))?;let archive=validate(&mut z)?;
+    let dest=schema(c)?;
+    if dest.iter().collect::<BTreeSet<_>>()!=archive.tables.keys().collect::<BTreeSet<_>>(){return Err(bad("Набор таблиц отличается от текущей базы"))}
+    // Check column compatibility before starting any replacement.
+    for t in &dest{
+        let cols=columns(c,t)?;
+        if cols.iter().map(|(n,_)|n).collect::<BTreeSet<_>>()!=archive.tables[t].columns.iter().collect::<BTreeSet<_>>(){return Err(bad("Столбцы архива отличаются от текущей базы"))}
+    }
+    let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch("PRAGMA defer_foreign_keys=ON; DELETE FROM rust_image_upload;")?;
+    for t in dest.iter().rev(){tx.execute(&format!("DELETE FROM {}",qi(t)),[])?;}
+    let now:String=tx.query_row("SELECT datetime('now')",[],|r|r.get(0))?;
+    for t in &dest{
+        let table=&archive.tables[t];let types=columns(&tx,t)?.into_iter().collect::<BTreeMap<_,_>>();
+        let names=table.columns.iter().map(|n|qi(n)).collect::<Vec<_>>().join(",");
+        let placeholders=(1..=table.columns.len()).map(|i|format!("?{i}")).collect::<Vec<_>>().join(",");
+        let mut stmt=tx.prepare(&format!("INSERT INTO {}({names}) VALUES({placeholders})",qi(t)))?;
+        for row in &table.rows{
+            let mut row=row.clone();if t=="user_token"{revoke(table,&mut row,&now)?;}
+            for (i,v) in row.iter_mut().enumerate(){
+                if types[&table.columns[i]].eq_ignore_ascii_case("boolean"){
+                    if let Some(s)=v.as_mut(){match s.as_str(){"true"|"t"|"1"=>*s="1".into(),"false"|"f"|"0"=>*s="0".into(),_=>return Err(bad("Некорректное логическое значение"))}}
+                }
+            }
+            stmt.execute(rusqlite::params_from_iter(row.iter())).map_err(|e|{eprintln!("restore table {t}: {e}");bad("Данные архива несовместимы со схемой")})?;
+        }
+        drop(stmt);
+        if let Some(seq)=archive.manifest.sequences.get(t){
+            tx.execute("UPDATE sqlite_sequence SET seq=max(seq,?1) WHERE name=?2",params![seq,t])?;
+            tx.execute("INSERT INTO sqlite_sequence(name,seq) SELECT ?1,?2 WHERE ?2>0 AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name=?1)",params![t,seq])?;
+        }
+    }
+    if tx.query_row("PRAGMA foreign_key_check",[],|_|Ok(false)).optional()?.is_some(){return Err(bad("Архив содержит нарушенные связи"))}
+    if admin>0{
+        let hash=tx.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL",[admin],|r|r.get::<_,Option<String>>(0)).optional()?.ok_or_else(||bad("В архиве отсутствует действующий администратор"))?;
+        if require_password&&!hash.as_ref().is_some_and(|s|s.get(4..6).and_then(|n|n.parse::<u32>().ok()).is_some_and(|n|(4..=16).contains(&n))){return Err(bad("В архиве отсутствует пароль администратора"))}
+    }
+    // Images are immutable content-addressed objects. A failed restore can
+    // leave unused files, but will not overwrite a different existing image.
+    if !archive.originals.is_empty(){
+        let root=root.ok_or_else(||bad("Локальное хранилище изображений недоступно"))?;
+        for(k,h)in &archive.originals{let bytes=entry(&mut z,k,MAX_IMAGE)?;check_image(&bytes,h)?;image_write::store_file(root,k,&bytes)?;}
+    }
+    tx.commit()?;Ok(())
+}
+#[cfg(test)]
+#[path="tests/backup.rs"]
+mod tests;
