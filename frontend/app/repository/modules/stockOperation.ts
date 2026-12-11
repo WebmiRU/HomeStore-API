@@ -50,6 +50,14 @@ export type StockOperation = {
   rows: StockOperationRow[]
 }
 
+/** A mixed correction or reversal can contain rows in both directions. */
+export function stockRowDirection(row: StockOperationRow, fallback: StockDirectionValue): StockDirectionValue {
+  const before = row.is_partial ? row.property_before : row.before
+  const after = row.is_partial ? row.property_after : row.after
+  if (before != null && after != null && before !== after) return after > before ? 'replenish' : 'writeoff'
+  return fallback
+}
+
 export type StockOperationFilters = {
   page?: number
   per_page?: number
@@ -65,7 +73,7 @@ export type StockOperationFilters = {
 }
 
 export type StockOperationReverseRequest = {
-  rows: { row_id: number; quantity: number }[]
+  rows: { row_id: number; quantity: number; amount?: number }[]
   comment?: string | null
 }
 

@@ -16,7 +16,20 @@ fn hydrate(c:&Connection,o:i64,v:&mut Value)->Result<(),ApiError>{
     let id=v["id"].as_i64().ok_or(ApiError::Internal)?;
     let mut stmt=c.prepare(r#"SELECT json_object('id',r.id,'item_id',r.item_id,'item_title',r.item_title,'source_row_id',r.source_row_id,'quantity',r.quantity,'reversed_quantity',r.reversed_quantity,'remaining',CASE WHEN r.amount IS NULL THEN max(0,r.quantity-r.reversed_quantity) ELSE max(0,r.amount-r.reversed_amount) END,'before',r.before,'after',r.after,'is_returned',json(CASE WHEN r.reversed_quantity>0 OR r.reversed_amount>0 THEN 'true' ELSE 'false' END),'is_partial',json(CASE WHEN r.amount IS NULL THEN 'false' ELSE 'true' END),'property_id',r.property_id,'property_title',r.property_title,'amount',r.amount,'property_before',r.property_before,'property_after',r.property_after,'reversed_amount',r.reversed_amount,'released_code_id',r.released_code_id,'released_code',c.code) FROM stock_operation_item r LEFT JOIN code c ON c.id=r.released_code_id AND c.user_id=?1 WHERE r.owner_id=?1 AND r.operation_id=?2 ORDER BY r.id"#)?;
     let rows=stmt.query_map(params![o,id],|r|r.get::<_,String>(0))?;
-    v["rows"]=json!(rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?);
+    let mut rows=rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
+    // SQLite REAL subtraction can produce 0.19999999999999998 for 0.3 - 0.1.
+    // Use the same decimal arithmetic as reverse_body, so the exact remaining
+    // amount shown to a user can be returned without a spurious rejection.
+    for row in &mut rows{
+        if row["amount"].is_number(){
+            use crate::operations::{decimal,sub,real};
+            let remaining=decimal(&row["amount"]).and_then(|a|decimal(&row["reversed_amount"]).and_then(|b|sub(a,b))).and_then(|r|real(r.max(rust_decimal::Decimal::ZERO)));
+            // Keep historical rows readable even if imported data exceeds the
+            // supported decimal precision.
+            if let Ok(n)=remaining{row["remaining"]=json!(n);}
+        }
+    }
+    v["rows"]=json!(rows);
     Ok(())
 }
 #[derive(Default,Deserialize)]
@@ -24,7 +37,7 @@ struct Filters{
     page:Option<u32>,per_page:Option<u32>,direction:Option<String>,comment:Option<String>,item_id:Option<i64>,
     period:Option<String>,date_from:Option<String>,date_to:Option<String>,only_reversals:Option<String>,only_reversed:Option<String>,only_active:Option<String>,
 }
-fn truth(v:Option<&str>)->bool{matches!(v,Some("true"|"1"|"yes"|"on"))}
+fn truth(v:Option<&str>)->bool{v.is_some_and(|s|matches!(s.to_ascii_lowercase().as_str(),"true"|"1"|"yes"|"on"))}
 fn condition(f:&Filters,o:i64)->(String,Vec<Sql>){
     let mut sql=OWN.to_owned();let mut args=vec![Sql::Integer(o)];
     let mut push=|prefix:&str,v:Sql,suffix:&str|{args.push(v);sql.push_str(&format!(" AND {prefix}?{}{suffix}",args.len()));};
@@ -62,7 +75,9 @@ fn summarize(c:&Connection,o:i64,f:Filters)->ApiResult{
     let mut out=json!({});
     for direction in ["writeoff","replenish"]{
         let mut bound=args.clone();bound.push(Sql::Text(direction.into()));
-        let q=format!("SELECT count(DISTINCT o.id),COALESCE(sum(r.quantity),0) FROM stock_operation o JOIN stock_operation_item r ON r.operation_id=o.id AND r.owner_id=?1 WHERE {sql} AND o.direction=?{}",bound.len());
+        let mut q=format!("SELECT count(DISTINCT o.id),COALESCE(sum(r.quantity),0) FROM stock_operation o JOIN stock_operation_item r ON r.operation_id=o.id AND r.owner_id=?1 WHERE {sql} AND o.direction=?{}",bound.len());
+        // A filtered item summary must not count other items in the same batch.
+        if let Some(id)=f.item_id{bound.push(Sql::Integer(id));q.push_str(&format!(" AND r.item_id=?{}",bound.len()));}
         let (ops,units):(i64,i64)=c.query_row(&q,rusqlite::params_from_iter(bound.iter()),|r|Ok((r.get(0)?,r.get(1)?)))?;
         out[direction]=json!({"operations":ops,"units":units});
     }

@@ -11,7 +11,13 @@ $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'HomeStore.lnk'
 $reg = 'HKCU:\Software\HomeStore'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $unreg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore'
-if ((Test-Path $reg) -or (Test-Path $unreg) -or (Get-ItemPropertyValue $run HomeStore -ErrorAction SilentlyContinue) -or (Test-Path $desktop) -or (Test-Path $startup) -or (Test-Path $menu)) {
+function Test-HomeStoreAutostart {
+    if (-not (Test-Path -LiteralPath $run)) { return $false }
+    $key = Get-Item -LiteralPath $run
+    try { return $key.GetValueNames() -contains 'HomeStore' }
+    finally { $key.Close() }
+}
+if ((Test-Path $reg) -or (Test-Path $unreg) -or (Test-HomeStoreAutostart) -or (Test-Path $desktop) -or (Test-Path $startup) -or (Test-Path $menu)) {
     throw 'Refusing to overwrite an existing HomeStore installation or shortcut'
 }
 # Explorer can store an 8.3 path in a shell link. Compare resolved long
@@ -84,12 +90,12 @@ try {
     if (Test-Path (Join-Path $root 'data/fonts')) { throw 'Packaged fonts not removed' }
     if ((Test-Path $desktop) -or (Test-Path $startup)) { throw 'Shortcuts not removed' }
     if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'Uninstall lost user data' }
-    if(Get-ItemPropertyValue $run HomeStore -ErrorAction SilentlyContinue){throw 'Uninstall left autostart'}
+    if(Test-HomeStoreAutostart){throw 'Uninstall left autostart'}
     if((Get-FileHash $db).Hash -ne $dbHash -or (Get-FileHash $config).Hash -ne $configHash){throw 'Uninstall changed user data'}
     Write-Host 'NSIS install/upgrade/uninstall smoke passed'
 } finally {
     if($server -and -not $server.HasExited){Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue}
-    Remove-ItemProperty $run HomeStore -ErrorAction SilentlyContinue
+    if (Test-HomeStoreAutostart) { Remove-ItemProperty $run HomeStore -ErrorAction SilentlyContinue }
     # These are known test-created files, never an existing installation.
     Remove-Item -LiteralPath $desktop,$startup,$menu -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $reg,'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore' -Recurse -Force -ErrorAction SilentlyContinue

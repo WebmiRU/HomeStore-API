@@ -16,7 +16,18 @@ pub(crate) fn dec(s:&str)->Result<Decimal,ApiError>{
     Decimal::from_str_exact(&s).map_err(|_|arithmetic())
 }
 pub(crate) fn decimal(v:&Value)->Result<Decimal,ApiError>{
-    if let Some(s)=v.as_str(){dec(s)}else if v.is_number(){dec(&v.to_string())}else{Err(arithmetic())}
+    if let Some(s)=v.as_str(){return dec(s)}
+    if v.is_number(){
+        let text=v.to_string();
+        // JSON serializers can emit small fractional amounts in exponent
+        // notation. f64 Display returns ordinary decimal notation, matching
+        // the representation already used for SQLite REAL values.
+        if text.contains(['e','E']){
+            return dec(&v.as_f64().filter(|n|n.is_finite()).ok_or_else(arithmetic)?.to_string());
+        }
+        return dec(&text)
+    }
+    Err(arithmetic())
 }
 pub(crate) fn add(a:Decimal,b:Decimal)->Result<Decimal,ApiError>{a.checked_add(b).ok_or_else(arithmetic)}
 pub(crate) fn sub(a:Decimal,b:Decimal)->Result<Decimal,ApiError>{a.checked_sub(b).ok_or_else(arithmetic)}

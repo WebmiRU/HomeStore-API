@@ -171,10 +171,10 @@
               </td>
               <td class="mv-row__qty">
                 <span v-if="row.is_partial" class="mv-row__delta"
-                  >{{ signOf(op.direction) }}{{ row.amount }}</span
+                  >{{ signOf(stockRowDirection(row, op.direction)) }}{{ row.amount }}</span
                 >
                 <span v-else class="mv-row__delta"
-                  >{{ signOf(op.direction) }}{{ row.quantity }}</span
+                  >{{ signOf(stockRowDirection(row, op.direction)) }}{{ row.quantity }}</span
                 >
               </td>
               <td class="mv-row__balance">
@@ -351,6 +351,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
+import { stockRowDirection } from '~/repository/modules/stockOperation'
 import type {
   StockDirectionValue,
   StockOperation,

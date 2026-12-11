@@ -103,3 +103,41 @@ fn reversal_rejects_duplicate_rows_without_changing_stock() {
     assert_eq!(payload(&tx, 1, "item", 2).unwrap()["quantity"], 5);
     tx.commit().unwrap();
 }
+
+#[test]
+fn reverse_after_later_replenishment_and_restore_unique_code(){
+    let mut c=crate::tests::fixture();let tx=c.transaction().unwrap();
+    let result=apply_body(&tx,1,json!({"type":"operation.writeoff","payload":[{"code":"duplicate","item_id":2,"quantity":5}]}),"test").unwrap();
+    let id=result["operation"]["id"].as_i64().unwrap();
+    let row=result["operation"]["rows"][0]["id"].as_i64().unwrap();
+    apply_body(&tx,1,json!({"type":"operation.replenish","payload":[{"code":"duplicate","item_id":2,"quantity":3}]}),"test").unwrap();
+    reverse_body(&tx,1,id,json!({"rows":[{"row_id":row,"quantity":2}]}),"test").unwrap();
+    assert_eq!(payload(&tx,1,"item",2).unwrap()["quantity"],5);
+    assert!(reverse_body(&tx,1,id,json!({"rows":[{"row_id":row,"quantity":4}]}),"test").is_err());
+    reverse_body(&tx,1,id,json!({"rows":[{"row_id":row,"quantity":3}]}),"test").unwrap();
+    assert_eq!(payload(&tx,1,"item",2).unwrap()["quantity"],8);
+    tx.execute("UPDATE item SET quantity=1,release_code_on_writeoff=1 WHERE id=2",[]).unwrap();
+    let result=apply_body(&tx,1,json!({"type":"operation.writeoff","payload":[{"code":"duplicate","item_id":2}]}),"test").unwrap();
+    let id=result["operation"]["id"].as_i64().unwrap();
+    let row=result["operation"]["rows"][0]["id"].as_i64().unwrap();
+    reverse_body(&tx,1,id,json!({"rows":[{"row_id":row,"quantity":1}]}),"test").unwrap();
+    assert_eq!(payload(&tx,1,"item",2).unwrap()["quantity"],1);
+    assert_eq!(tx.query_row("SELECT item_id FROM code WHERE id=4",[],|r|r.get::<_,Option<i64>>(0)).unwrap(),Some(2));
+    tx.commit().unwrap();
+}
+
+#[test]
+fn partial_fractional_return_matches_journal_remaining(){
+    let mut c=crate::tests::fixture();let tx=c.transaction().unwrap();
+    let result=apply_body(&tx,1,json!({"type":"operation.writeoff","payload":[{"code":"0123456789012","parts":[{"property_id":1,"amount":0.3}]}]}),"test").unwrap();
+    let id=result["operation"]["id"].as_i64().unwrap();
+    let row=result["operation"]["rows"][0]["id"].as_i64().unwrap();
+    reverse_body(&tx,1,id,json!({"rows":[{"row_id":row,"quantity":1,"amount":0.1}]}),"test").unwrap();
+    let remaining=crate::journal::detail(&tx,1,id).unwrap()["rows"][0]["remaining"].clone();
+    assert_eq!(remaining,json!(0.2));
+    reverse_body(&tx,1,id,json!({"rows":[{"row_id":row,"quantity":1,"amount":remaining}]}),"test").unwrap();
+    assert_eq!(crate::journal::detail(&tx,1,id).unwrap()["rows"][0]["remaining"],json!(0.0));
+    assert_eq!(total(12,&settings(&tx,1,1).unwrap()[0]).unwrap(),Decimal::from(113));
+    assert_eq!(decimal(&json!(1e-7)).unwrap(),dec("0.0000001").unwrap());
+    tx.commit().unwrap();
+}

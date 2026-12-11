@@ -81,7 +81,7 @@
               -->
               <span v-if="partialsOf(op).length" class="mvlist__partials">
                 <span v-for="row in partialsOf(op)" :key="row.id" class="mvlist__partial">
-                  {{ row.property_title }}: {{ op.direction === 'replenish' ? '+' : '−'
+                  {{ row.property_title }}: {{ stockRowDirection(row, op.direction) === 'replenish' ? '+' : '−'
                   }}{{ row.amount }}
                 </span>
               </span>
@@ -145,6 +145,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
+import { stockRowDirection } from '~/repository/modules/stockOperation'
 import type { StockOperation } from '~/repository/modules/stockOperation'
 
 const props = defineProps<{ itemId: number }>()
@@ -198,7 +199,7 @@ const spentSummary = computed(() => {
       }
       const amount = row.amount ?? 0
 
-      if (op.direction === 'writeoff') entry.writeoff += amount
+      if (stockRowDirection(row, op.direction) === 'writeoff') entry.writeoff += amount
       else entry.replenish += amount
 
       totals.set(row.property_id, entry)
@@ -251,13 +252,11 @@ function returnedOf(op: StockOperation): number {
 const summary = computed(() => ({
   writeoff: {
     units: operations.value
-      .filter((op) => op.direction === 'writeoff')
-      .reduce((sum, op) => sum + mineOf(op), 0),
+      .reduce((sum, op) => sum + rowsOf(op).filter(row => !row.is_partial && stockRowDirection(row, op.direction) === 'writeoff').reduce((n, row) => n + row.quantity, 0), 0),
   },
   replenish: {
     units: operations.value
-      .filter((op) => op.direction === 'replenish')
-      .reduce((sum, op) => sum + mineOf(op), 0),
+      .reduce((sum, op) => sum + rowsOf(op).filter(row => !row.is_partial && stockRowDirection(row, op.direction) === 'replenish').reduce((n, row) => n + row.quantity, 0), 0),
   },
   reversals: operations.value.filter((op) => op.is_reversal).length,
 }))
