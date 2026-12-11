@@ -106,6 +106,18 @@ def run(binary):
             img = json.loads(request(f"/api/image/item/{item}", data, "POST", "multipart/form-data; boundary=pgsmoke"))["data"]
             assert request(img["url"]) == svg
             key = img["url"].removeprefix("/files/")
+            task = js("system/backups/jobs", opts, "POST")
+            assert task["id"]
+            for _ in range(200):
+                job = next(j for j in js("system/backups/jobs") if j["id"] == task["id"])
+                if job["status"] == "completed":
+                    assert job["name"]
+                    break
+                assert job["status"] in ("queued", "running"), job
+                time.sleep(0.1)
+            else:
+                raise AssertionError("backup task did not finish")
+            assert config.with_suffix(".backup-jobs.json").is_file()
             events = [json.loads(line) for line in request("/api/system/backups/progress", opts, "POST").splitlines()]
             assert events[-1]["type"] == "result", events[-1]
             phases = {e["stage"]: (e["done"], e["total"]) for e in events if e["type"] == "progress"}

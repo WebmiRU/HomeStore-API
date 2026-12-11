@@ -27,7 +27,7 @@ pub(crate) fn token(headers:&HeaderMap,media:bool)->Option<String>{
     if raw.len()!=128||!raw.bytes().all(|b|b.is_ascii_hexdigit()){return None}
     Some(raw.to_ascii_lowercase())
 }
-fn authenticated(c:&Connection,t:&str)->Result<i64,ApiError>{
+pub(crate) fn authenticated(c:&Connection,t:&str)->Result<i64,ApiError>{
     c.query_row("SELECT t.user_id FROM user_token t JOIN \"user\" u ON u.id=t.user_id AND u.deleted_at IS NULL WHERE t.token=?1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>CURRENT_TIMESTAMP)",[t],|r|r.get(0)).optional()?.ok_or(ApiError::Unauthorized)
 }
 pub(crate) fn check_actor(c:&Connection,id:i64,token:Option<&str>)->Result<(),ApiError>{

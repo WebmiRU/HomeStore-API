@@ -75,6 +75,20 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     assert_eq!(req(&app,"POST","/api/system/postgres/profile",Body::from(candidate.to_string())).await.0,200);
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["database"]["postgres"]["password"],"");
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"database":{"driver":"postgres"}}).to_string())).await.0,422);
+    let(status,b)=req(&app,"POST","/api/system/backups/jobs",Body::from(json!({"include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false}).to_string())).await;
+    assert_eq!(status,202,"{}",String::from_utf8_lossy(&b));
+    let created:Value=serde_json::from_slice(&b).unwrap();let jid=created["id"].as_str().unwrap();
+    let mut completed=false;
+    for _ in 0..200{
+        let(status,b)=req(&app,"GET","/api/system/backups/jobs",Body::empty()).await;
+        assert_eq!(status,200,"{}",String::from_utf8_lossy(&b));let list:Value=serde_json::from_slice(&b).unwrap();
+        assert_eq!(list[0]["id"],jid);
+        if list[0]["status"]=="completed"{assert!(list[0]["name"].is_string());completed=true;break;}
+        assert_ne!(list[0]["status"],"failed","{list}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(completed);assert!(config.with_extension("backup-jobs.json").is_file());
+    assert_eq!(req(&app,"POST",&format!("/api/system/backups/jobs/{jid}/cancel"),Body::empty()).await.0,422);
     let (status,v)=req(&app,"POST","/api/system/backups",Body::from(json!({"include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false}).to_string())).await;
     assert_eq!(status,200,"{}",String::from_utf8_lossy(&v));
     let v:Value=serde_json::from_slice(&v).unwrap();let name=v["name"].as_str().unwrap();
@@ -84,6 +98,7 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     assert_eq!(req(&app,"POST","/api/system/backups/restore",Body::from(bytes.clone())).await.0,422);
     state.owner=2;let other=router(state.clone()).layer(Extension(runtime));
     assert_eq!(req(&other,"GET","/api/system/backups",Body::empty()).await.0,403);
+    assert_eq!(req(&other,"GET","/api/system/backups/jobs",Body::empty()).await.0,403);
     let(status,b)=req(&app,"POST","/api/system/backups/restore?confirm=replace&restore_config=true",Body::from(bytes)).await;
     assert_eq!(status,200,"{}",String::from_utf8_lossy(&b));
     let v:Value=serde_json::from_slice(&b).unwrap();assert_eq!(v["data_restored"],true);assert_eq!(v["config_restored"],true);

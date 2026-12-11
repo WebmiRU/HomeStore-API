@@ -1,6 +1,6 @@
 //! Administrator settings, local/remote storage and portable backups.
 use super::{App,ApiError,Config,auth::{self,Scoped},backup,item_write};
-use axum::{Extension,Json,Router,body::Body,extract::{Path as AxPath,Query},http::header,response::{Response,IntoResponse},routing::get};
+use axum::{Extension,Json,Router,body::Body,extract::{Path as AxPath,Query,State},http::{header,HeaderMap,StatusCode},response::{Response,IntoResponse},routing::get};
 use serde::Deserialize;
 use rusqlite::OptionalExtension;
 use serde_json::{json,Value};
@@ -9,9 +9,10 @@ use tokio_util::io::{ReaderStream,StreamReader};
 use futures_util::TryStreamExt;
 use tokio::io::AsyncReadExt;
 type Result<T>=std::result::Result<T,ApiError>;
+#[path="backup_jobs.rs"] mod jobs;
 #[derive(Clone)]
 pub(crate) struct Runtime(Arc<Inner>);
-struct Inner{config:PathBuf,db:PathBuf,postgres:Option<Value>,admin:i64,owner:i64,port:u16,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>}
+struct Inner{config:PathBuf,db:PathBuf,postgres:Option<Value>,admin:i64,owner:i64,port:u16,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>,jobs:jobs::Store}
 enum BackupTarget{Local(PathBuf),S3(Value)}
 fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 fn io_error(e:io::Error)->ApiError{eprintln!("system I/O: {e}");ApiError::Internal}
@@ -116,10 +117,12 @@ fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
 impl Runtime{
     pub(crate) fn new(path:&Path,db:&Path,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{
         let base=std::env::current_dir()?;
-        Ok(Self(Arc::new(Inner{config:base.join(path),db:db.canonicalize()?,postgres:None,admin,owner,port,images,remote_images:None,gate:Mutex::new(())})))
+        let config=base.join(path);let jobs=jobs::Store::new(config.with_extension("backup-jobs.json"));
+        Ok(Self(Arc::new(Inner{config,db:db.canonicalize()?,postgres:None,admin,owner,port,images,remote_images:None,gate:Mutex::new(()),jobs})))
     }
     pub(crate) fn new_postgres(path:&Path,profile:Value,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{
-        Ok(Self(Arc::new(Inner{config:std::env::current_dir()?.join(path),db:PathBuf::new(),postgres:Some(profile),admin,owner,port,images,remote_images:None,gate:Mutex::new(())})))
+        let config=std::env::current_dir()?.join(path);let jobs=jobs::Store::new(config.with_extension("backup-jobs.json"));
+        Ok(Self(Arc::new(Inner{config,db:PathBuf::new(),postgres:Some(profile),admin,owner,port,images,remote_images:None,gate:Mutex::new(()),jobs})))
     }
     pub(crate) fn set_remote_images(&mut self,profile:Value,cache:PathBuf){
         Arc::get_mut(&mut self.0).expect("runtime not shared before startup").remote_images=Some((profile,cache));
@@ -205,7 +208,7 @@ async fn access(Scoped(a):Scoped,r:Option<Extension<Runtime>>)->Result<Json<Valu
     Ok(Json(json!({"allowed":allowed})))
 }
 async fn settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>)->Result<Json<Value>>{
-    authorize(&a,&r).await?;let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;Ok(Json(r.response(r.load()?)))
+    authorize(&a,&r).await?;Ok(Json(r.response(r.load()?)))
 }
 async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
@@ -309,7 +312,7 @@ fn save_settings_common(r:&Runtime,a:Option<&App>,body:Value)->Result<Value>{
 impl Runtime{
     pub(crate) async fn pg_settings(&self)->Result<Value>{
         let r=self.clone();tokio::task::spawn_blocking(move||{
-            let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;Ok(r.response(r.load()?))
+            Ok(r.response(r.load()?))
         }).await.map_err(|_|ApiError::Internal)?
     }
     pub(crate) async fn pg_save_settings(&self,actor:i64,token:Option<String>,body:Value)->Result<Value>{
@@ -445,6 +448,63 @@ fn create_backup(source:BackupSource,r:Runtime,opt:backup::Options,report:&mut b
         Ok(json!({"name":name,"manifest":m}))
     })();
     let _=fs::remove_file(temp);result
+}
+// Job polling and cancellation must not wait on the SQLite snapshot's
+// application mutex. Authenticate against a separate read-only connection.
+async fn job_admin(mut a:App,r:&Runtime,h:&HeaderMap)->Result<App>{
+    let path=r.0.db.clone();let admin=r.0.admin;let local=a.owner;
+    let token=if local>0{None}else{Some(auth::token(h,false).ok_or(ApiError::Unauthorized)?)};
+    let t=token.clone();
+    let actor=tokio::task::spawn_blocking(move||->Result<i64>{
+        let db=rusqlite::Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(std::time::Duration::from_secs(3))?;
+        let actor=if local>0{local}else{auth::authenticated(&db,t.as_deref().ok_or(ApiError::Unauthorized)?)?};
+        if actor!=admin{return Err(ApiError::Forbidden)}
+        auth::check_actor(&db,actor,t.as_deref())?;Ok(actor)
+    }).await.map_err(|_|ApiError::Internal)??;
+    a.owner=actor;a.request_token=token;Ok(a)
+}
+fn launch_job(r:Runtime,source:BackupSource,opt:backup::Options,retry:Option<String>)->Result<Value>{
+    let job=r.0.jobs.create(opt.clone(),retry)?;
+    let id=job.id.clone();let worker=r.clone();
+    tokio::task::spawn_blocking(move||{
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+            create_backup(source,worker.clone(),opt,&mut |stage,done,total|worker.0.jobs.report(&id,stage,done,total))
+        })).unwrap_or(Err(ApiError::Internal));
+        if let Err(e)=worker.0.jobs.finish(&id,result){eprintln!("Failed to persist backup job terminal state: {e:?}");}
+    });
+    serde_json::to_value(job).map_err(|_|ApiError::Internal)
+}
+pub(crate) async fn list_jobs(r:Runtime)->Result<Json<Value>>{
+    let v=tokio::task::spawn_blocking(move||serde_json::to_value(r.0.jobs.list()?).map_err(|_|ApiError::Internal)).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(v))
+}
+pub(crate) async fn cancel_job(r:Runtime,id:String)->Result<Json<Value>>{
+    let v=tokio::task::spawn_blocking(move||serde_json::to_value(r.0.jobs.cancel(&id)?).map_err(|_|ApiError::Internal)).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(v))
+}
+async fn start_job(r:Runtime,source:BackupSource,opt:Option<backup::Options>,retry:Option<String>)->Result<(StatusCode,Json<Value>)>{
+    let v=tokio::task::spawn_blocking(move||{
+        let opt=match (opt,retry.as_deref()){(Some(o),None)=>o,(None,Some(id))=>r.0.jobs.retry_options(id)?,_=>return Err(ApiError::Internal)};
+        launch_job(r,source,opt,retry)
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok((StatusCode::ACCEPTED,Json(v)))
+}
+pub(crate) async fn pg_start_job(r:Runtime,actor:i64,token:Option<String>,opt:Option<backup::Options>,retry:Option<String>)->Result<(StatusCode,Json<Value>)>{
+    if !r.is_admin(actor){return Err(ApiError::Forbidden)}
+    start_job(r,BackupSource::Postgres{actor,token},opt,retry).await
+}
+async fn jobs_list(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;list_jobs(r).await
+}
+async fn jobs_create(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,Json(opt):Json<backup::Options>)->Result<(StatusCode,Json<Value>)>{
+    let a=job_admin(a,&r,&h).await?;start_job(r,BackupSource::Sqlite(a),Some(opt),None).await
+}
+async fn jobs_cancel(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,AxPath(id):AxPath<String>)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;cancel_job(r,id).await
+}
+async fn jobs_retry(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,AxPath(id):AxPath<String>)->Result<(StatusCode,Json<Value>)>{
+    let a=job_admin(a,&r,&h).await?;start_job(r,BackupSource::Sqlite(a),None,Some(id)).await
 }
 async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<backup::Options>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
@@ -730,7 +790,8 @@ pub(crate) async fn check_s3_profile(r:Runtime,id:String)->Result<Json<Value>>{
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
-        .route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress)).route("/system/backups/{name}",get(download))
+        .route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
+        .route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",axum::routing::post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",axum::routing::post(jobs_retry)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))
         .route("/system/postgres/check",axum::routing::post(check_postgres))
