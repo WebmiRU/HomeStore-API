@@ -13,6 +13,7 @@ import urllib.request
 import urllib.error
 import zipfile
 import io
+import os
 
 
 def main():
@@ -49,7 +50,7 @@ def main():
 
         log = root / "server.log"
         with log.open("wb") as stream:
-            proc = subprocess.Popen([str(executable), "--port", str(port)],
+            proc = subprocess.Popen([str(executable), "--port", str(port), "--console"],
                                     cwd=cwd, stdout=stream, stderr=subprocess.STDOUT)
             try:
                 for _ in range(120):

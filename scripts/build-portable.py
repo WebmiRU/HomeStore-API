@@ -90,7 +90,7 @@ def main():
         print("Updated data/frontend and data/fonts; user data unchanged.")
         return
     if not args.skip_build:
-        subprocess.run(["cargo", "build", "--release"], cwd=ROOT, check=True)
+        subprocess.run(["cargo", "build", "--release"] + (["--features", "desktop"] if os.name == "nt" else []), cwd=ROOT, check=True)
     binary = ROOT / "target" / "release" / ("homestore-rust.exe" if os.name == "nt" else "homestore-rust")
     dest = package(binary, args.output.resolve())
     with dest.open("rb") as stream:

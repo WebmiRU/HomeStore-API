@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows,feature="desktop",not(debug_assertions)),windows_subsystem="windows")]
 mod catalog;
 mod web;
 mod media;
@@ -23,6 +24,8 @@ mod system;
 mod users;
 mod access;
 mod trash;
+#[cfg(all(windows,feature="desktop"))]
+mod desktop;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -56,6 +59,15 @@ struct Args {
     port: Option<u16>,
     #[arg(long)]
     frontend: Option<PathBuf>,
+    /// Keep a normal terminal instead of the Windows tray.
+    #[arg(long, conflicts_with = "background")]
+    console: bool,
+    /// Start the tray without opening the browser.
+    #[arg(long)]
+    background: bool,
+    /// Gracefully stop this installation.
+    #[arg(long, conflicts_with_all = ["background","console"])]
+    quit: bool,
     /// Legacy compatibility flag; writes are always enabled.
     #[arg(long, hide = true)]
     write: bool,
@@ -475,9 +487,32 @@ fn bad_input(message: &str) -> io::Error {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
+async fn main() {
+    // Keep old Go installer's -quit and -background switches compatible.
+    let args=Args::parse_from(std::env::args_os().map(|arg|{
+        if arg=="-quit"{std::ffi::OsString::from("--quit")}
+        else if arg=="-background"{std::ffi::OsString::from("--background")}
+        else{arg}
+    }));
+    #[cfg(all(windows,feature="desktop"))]
+    if args.console||args.quit{desktop::attach_console();}
+    #[cfg(all(windows,feature="desktop"))]
+    let dialog=!args.console&&!args.quit;
+    if let Err(e)=run(args).await{
+        eprintln!("HomeStore: {e}");
+        #[cfg(all(windows,feature="desktop"))]
+        if dialog{desktop::show_error(&e.to_string());}
+        std::process::exit(1);
+    }
+}
+async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     let config_path=args.config.clone().unwrap_or_else(web::default_config_path);
+    #[cfg(all(windows,feature="desktop"))]
+    if args.quit{return desktop::quit(&config_path).map_err(Into::into)}
+    #[cfg(not(all(windows,feature="desktop")))]
+    if args.quit||args.background{return Err(bad_input("Desktop feature is not enabled").into())}
+    #[cfg(all(windows,feature="desktop"))]
+    let _instance=match desktop::acquire(&config_path,args.background)?{Some(i)=>i,None=>return Ok(())};
     let (mut config,new_config) = match fs::read(&config_path) {
         Ok(bytes) => (serde_json::from_slice::<Config>(&bytes)?,false),
         Err(e) if e.kind()==io::ErrorKind::NotFound && args.db.is_none() =>
@@ -540,7 +575,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else { None };
     let app = App { db: Arc::new(Mutex::new(db)), owner, port: port, frontend, image_root, request_token:None, login_limit:Default::default() };
     let runtime=system::Runtime::new(&config_path,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
-    axum::serve(listener, router(app).layer(axum::Extension(runtime))).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    let router=router(app).layer(axum::Extension(runtime));
+    #[cfg(all(windows,feature="desktop"))]
+    if !args.console{
+        let (_tray,stop)=desktop::start(&config_path,port,args.background)?;
+        axum::serve(listener,router).with_graceful_shutdown(async{let _=stop.await;}).await?;
+        return Ok(())
+    }
+    axum::serve(listener,router).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
 
