@@ -146,6 +146,8 @@ async fn frontend_reload_and_deep_links() {
     for (method,path,site,status) in [
         ("GET","/","cross-site",200),
         ("GET","/items/1","cross-site",200),
+        ("GET","/items/1?tab=images","cross-site",200),
+        ("GET","/items/1?tab=images","same-site",200),
         ("GET","/categories","same-site",200),
         ("GET","/_nuxt/app.js","cross-site",200),
         ("GET","/api/item/1","cross-site",403),
