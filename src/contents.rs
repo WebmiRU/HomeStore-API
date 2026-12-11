@@ -50,7 +50,6 @@ fn assemble(id:i64,nodes:&mut HashMap<i64,Node>,children:&HashMap<i64,Vec<i64>>,
     }
     Ok(Some(n))
 }
-fn contents(c:&Connection,o:i64,id:i64,warehouse:bool)->ApiResult{contents_scoped(c,o,id,warehouse,false)}
 fn contents_scoped(c:&Connection,o:i64,id:i64,warehouse:bool,shared:bool)->ApiResult{
     let kind=if warehouse{"warehouse"}else{"store"};let name=title(c,o,id,kind)?;
     let source=if warehouse{WAREHOUSE_TREE}else{STORE_TREE};
