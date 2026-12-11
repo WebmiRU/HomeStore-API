@@ -238,6 +238,7 @@ fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
         return Err(ApiError::Bad("Invalid code length"));
     }
     let (a, b, d) = candidates(code);
+    let shared=access::has_shares(c,owner)?;let tree=if shared{access::TREE}else{""};
     let query=format!(r#"{tree}SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id,
         CAST((SELECT max(o.created_at) FROM stock_operation_item r JOIN stock_operation o ON o.id=r.operation_id
           WHERE r.item_id=c.item_id AND o.direction='replenish' AND o.reversed_at IS NULL) AS TEXT)
@@ -248,7 +249,7 @@ fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
         AND (({item})
           OR ({store})
           OR (c.item_id IS NULL AND c.store_id IS NULL AND c.user_id=?1))
-        ORDER BY CASE WHEN c.user_id=?1 THEN 0 ELSE 1 END,c.id DESC"#,tree=access::TREE,item=access::predicate("item","i"),store=access::predicate("store","s"));
+        ORDER BY CASE WHEN c.user_id=?1 THEN 0 ELSE 1 END,c.id DESC"#,tree=tree,item=access::scope(shared,"item","i"),store=access::scope(shared,"store","s"));
     let mut stmt=c.prepare_cached(&query)?;
     let rows = stmt.query_map(params![owner, a, b, d], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?,
@@ -320,10 +321,11 @@ struct Page { page: Option<u32>, per_page: Option<u32>, category_id: Option<i64>
 fn items(c: &Connection, owner: i64, page: u32, limit: u32, filters: (Option<i64>,Option<i64>,Option<i64>)) -> ApiResult {
     let (category,vendor,store) = filters;
     let where_clause = " AND (?2 IS NULL OR i.category_id IN (WITH RECURSIVE tree(id) AS (SELECT id FROM category WHERE id=?2 AND user_id=?1 AND deleted_at IS NULL UNION SELECT c.id FROM category c JOIN tree t ON c.parent_id=t.id WHERE c.user_id=?1 AND c.deleted_at IS NULL) SELECT id FROM tree)) AND (?3 IS NULL OR i.vendor_id=?3) AND (?4 IS NULL OR i.store_id=?4)";
-    let visible=access::predicate("item","i");
-    let total: i64 = c.query_row(&format!("{}SELECT count(*) FROM item i WHERE {visible}{where_clause}",access::TREE), params![owner,category,vendor,store], |r| r.get(0))?;
+    let shared=access::has_shares(c,owner)?;let tree=if shared{access::TREE}else{""};
+    let visible=access::scope(shared,"item","i");
+    let total: i64 = c.query_row(&format!("{}SELECT count(*) FROM item i WHERE {visible}{where_clause}",tree), params![owner,category,vendor,store], |r| r.get(0))?;
     let item_query=ITEM.replace("i.user_id=?1 AND i.deleted_at IS NULL",&visible);
-    let mut stmt = c.prepare(&format!("{}{item_query}{where_clause} ORDER BY i.id DESC LIMIT ?5 OFFSET ?6",access::TREE))?;
+    let mut stmt = c.prepare(&format!("{}{item_query}{where_clause} ORDER BY i.id DESC LIMIT ?5 OFFSET ?6",tree))?;
     let offset = i64::from(page - 1) * i64::from(limit);
     let rows = stmt.query_map(params![owner,category,vendor,store,limit,offset], |r| r.get::<_,String>(0))?;
     let mut out = Vec::new();
@@ -340,8 +342,9 @@ fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
     let words=q.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).collect::<Vec<_>>();
     if words.is_empty() { return Ok(json!({"data":[]})); }
     let mut hits: Vec<(&str, i64, f64, f64)> = Vec::new();
+    let shared=access::has_shares(c,owner)?;let tree=if shared{access::TREE}else{""};
     for kind in ["item","store"] {
-        let sql=format!("{}SELECT e.id,e.title FROM {kind} e WHERE {}",access::TREE,access::predicate(kind,"e"));
+        let sql=format!("{}SELECT e.id,e.title FROM {kind} e WHERE {}",tree,access::scope(shared,kind,"e"));
         let mut stmt=c.prepare(&sql)?;
         let rows=stmt.query_map([owner],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?;
         for row in rows {

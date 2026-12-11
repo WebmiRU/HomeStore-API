@@ -17,6 +17,14 @@ pub(crate) const TREE:&str=r#"WITH RECURSIVE granted(owner_id,warehouse_id) AS (
     SELECT s.user_id,s.id FROM store s JOIN shared_store t ON t.id=s.parent_id AND t.owner_id=s.user_id WHERE s.deleted_at IS NULL
 ) "#;
 fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
+pub(crate) fn has_shares(c:&Connection,actor:i64)->Result<bool,ApiError>{
+    // Existing Go index begins with user_id,entity_type. Skip recursive
+    // queries entirely for private installations.
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM access_grant WHERE user_id=?1 AND entity_type='warehouse' AND owner_id<>?1 AND EXISTS(SELECT 1 FROM json_each(rights) WHERE value='view'))",[actor],|r|r.get(0))?)
+}
+pub(crate) fn scope(shared:bool,kind:&str,alias:&str)->String{
+    if shared{predicate(kind,alias)}else{format!("{alias}.user_id=?1 AND {alias}.deleted_at IS NULL")}
+}
 pub(crate) fn predicate(kind:&str,alias:&str)->String{
     let shared=match kind{
         "item"=>format!("EXISTS(SELECT 1 FROM shared_store ss WHERE ss.id={alias}.store_id AND ss.owner_id={alias}.user_id)"),
@@ -37,11 +45,13 @@ pub(crate) fn readonly(v:&mut Value){
     v["rights"]=json!(["view"]);v["is_owner"]=json!(false);v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);
 }
 pub(crate) fn shared(c:&Connection,actor:i64,kind:&str)->Result<Vec<(i64,i64)>,ApiError>{
+    if !has_shares(c,actor)?{return Ok(Vec::new())}
     let sql=match kind{"warehouse"=>format!("{TREE} SELECT owner_id,warehouse_id FROM granted ORDER BY owner_id,warehouse_id"),"store"=>format!("{TREE} SELECT owner_id,id FROM shared_store ORDER BY owner_id,id"),_=>return Ok(Vec::new())};
     let mut s=c.prepare(&sql)?;
     let rows=s.query_map([actor],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(rows)
 }
 pub(crate) fn image_read(c:&Connection,actor:i64,id:i64)->Result<bool,ApiError>{
+    if !has_shares(c,actor)?{return Ok(false)}
     for kind in ["item","store","warehouse"]{
         let q=format!("{TREE} SELECT EXISTS(SELECT 1 FROM image_m2m_{kind} p JOIN {kind} e ON e.id=p.{kind}_id WHERE p.image_id=?2 AND {})",predicate(kind,"e"));
         if c.query_row(&q,params![actor,id],|r|r.get::<_,bool>(0))?{return Ok(true)}
