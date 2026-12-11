@@ -18,6 +18,22 @@
           @click="create"
           >{{ busy ? t('system.busy') : t('system.create') }}</button
         >
+        <div v-if="progressVisible" class="backup-progress" role="status" aria-live="polite">
+          <div class="head">
+            <strong>{{ t('system.backup_progress') }}</strong>
+            <span>{{ completedSteps }} / {{ stages.length }}</span>
+          </div>
+          <progress :value="completedSteps" :max="stages.length" :aria-label="t('system.backup_progress')" />
+          <ol class="backup-stages">
+            <li v-for="stage in stages" :key="stage" :class="{ active: stage === currentStage, failed: stage === currentStage && progressFailed }">
+              <span class="stage-status" aria-hidden="true">{{ stageMark(stage) }}</span>
+              <span>{{ t('system.backup_stage_' + stage) }}</span>
+              <small v-if="progress[stage] && progress[stage]!.total > 1">{{ progress[stage]!.done }} / {{ progress[stage]!.total }}</small>
+              <small v-else-if="progress[stage]?.total === 0">{{ t('system.backup_skipped') }}</small>
+            </li>
+          </ol>
+          <progress v-if="currentStage && busy && progress[currentStage]?.total === 1 && progress[currentStage]?.done === 0" :aria-label="t('system.backup_stage_' + currentStage)" />
+        </div>
       </section>
       <section>
         <div class="head"
@@ -87,6 +103,23 @@ const options = reactive<BackupOptions>({
   include_db_credentials: false,
   include_s3_credentials: false,
 })
+const stages = ['prepare', 'database', 'images', 'config', 'archive', 'publish'] as const
+type Stage = (typeof stages)[number]
+type Progress = { done: number; total: number }
+const progress = ref<Partial<Record<Stage, Progress>>>({})
+const currentStage = ref<Stage | null>(null)
+const progressVisible = ref(false)
+const progressFailed = ref(false)
+const completedSteps = computed(() => stages.filter((s) => {
+  const p = progress.value[s]
+  return p !== undefined && p.done >= p.total
+}).length)
+function stageMark(s: Stage) {
+  const p = progress.value[s]
+  if (s === currentStage.value && progressFailed.value) return '×'
+  if (p && p.done >= p.total) return p.total === 0 ? '–' : '✓'
+  return s === currentStage.value ? '●' : '○'
+}
 const destination = computed(() => {
   const c = settings.value?.config
   return c?.backup.type === 's3'
@@ -136,13 +169,51 @@ async function create() {
   busy.value = true
   error.value = ''
   message.value = ''
+  progress.value = {}
+  currentStage.value = null
+  progressFailed.value = false
+  progressVisible.value = true
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
-    const r = await systemJSON<{ name: string }>('backups', jsonBody('POST', { ...options }))
-    message.value = t('system.backup_created') + ': ' + r.name
+    const response = await systemRequest('backups/progress', jsonBody('POST', { ...options }))
+    if (!response.body) throw new Error(t('system.backup_stream_lost'))
+    reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let pending = ''
+    let name = ''
+    const process = (line: string) => {
+      if (!line.trim()) return
+      const event = JSON.parse(line)
+      if (event.type === 'error') throw new Error(event.message || t('system.error'))
+      if (event.type === 'result' && typeof event.name === 'string') name = event.name
+      if (event.type === 'progress' && stages.includes(event.stage)) {
+        const stage = event.stage as Stage
+        progress.value[stage] = { done: event.done, total: event.total }
+        currentStage.value = stage
+      }
+    }
+    while (true) {
+      const { done, value } = await reader.read()
+      pending += decoder.decode(value, { stream: !done })
+      const lines = pending.split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) process(line)
+      if (pending.length > 65536) throw new Error(t('system.backup_stream_lost'))
+      if (done) break
+    }
+    process(pending)
+    if (!name) throw new Error(t('system.backup_stream_lost'))
+    currentStage.value = null
+    message.value = t('system.backup_created') + ': ' + name
     await list()
   } catch (e) {
+    progressFailed.value = true
     showError(e)
   } finally {
+    if (reader) {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
     busy.value = false
   }
 }
@@ -262,4 +333,35 @@ p {
 button {
   justify-self: start;
 }
+.backup-progress {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.backup-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.backup-stages {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.backup-stages li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.backup-stages li small {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+.stage-status { width: 20px; text-align: center; }
+.backup-stages .active { font-weight: 600; }
+.backup-stages .active .stage-status { color: var(--accent); }
+.backup-stages .failed .stage-status { color: var(--danger); }
 </style>

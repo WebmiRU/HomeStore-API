@@ -326,42 +326,86 @@ async fn list(Scoped(a):Scoped,Extension(r):Extension<Runtime>)->Result<Json<Val
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(v))
 }
+fn create_backup(a:App,r:Runtime,opt:backup::Options,report:&mut backup::Report<'_>)->Result<Value>{
+    let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+    report("prepare",0,1)?;
+    let cfg=r.load()?;r.validate_active(&cfg)?;
+    let target=r.backup_target(&cfg)?;
+    let dir=match &target{
+        BackupTarget::Local(dir)=>{fs::create_dir_all(dir).map_err(io_error)?;dir.clone()},
+        BackupTarget::S3(_)=>std::env::temp_dir(),
+    };
+    let temp=dir.join(format!(".backup-{}.tmp",item_write::fresh_code()?));
+    let result=(||->Result<Value>{
+        let mut opts=fs::OpenOptions::new();opts.read(true).write(true).create_new(true);
+        #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
+        let file=opts.open(&temp).map_err(io_error)?;
+        report("prepare",1,1)?;
+        // Write the consistent SQLite snapshot into the ZIP, then release
+        // the transaction and DB mutex BEFORE reading remote originals.
+        // The system gate still protects storage/config/restore operations.
+        let (name,pending)={
+            let db=a.db.lock().map_err(|_|ApiError::Internal)?;
+            let tx=db.unchecked_transaction()?;
+            auth::check_actor(&tx,a.owner,a.request_token.as_deref())?;
+            let time:String=tx.query_row("SELECT strftime('%Y%m%dT%H%M%SZ','now')",[],|row|row.get(0))?;
+            let name=format!("homestore-{time}-{}.zip",item_write::fresh_code()?);
+            let pending=backup::begin_archive(&tx,opt,file,report)?;
+            tx.commit()?;(name,pending)
+        };
+        let (m,file)=backup::finish_archive(pending,r.image_storage().as_ref(),cfg,report)?;
+        file.sync_all().map_err(io_error)?;
+        let size=file.metadata().map_err(io_error)?.len();
+        if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив слишком большой"))}
+        drop(file);
+        backup::validate_archive(fs::File::open(&temp).map_err(io_error)?)?;
+        report("archive",1,1)?;
+        report("publish",0,1)?;
+        match target{
+            BackupTarget::Local(dir)=>fs::rename(&temp,dir.join(&name)).map_err(io_error)?,
+            BackupTarget::S3(profile)=>crate::s3::S3::new(&profile)?.put(&format!("backups/{name}"),fs::File::open(&temp).map_err(io_error)?,size)?,
+        }
+        // Once published, a lost response must not turn a valid archive
+        // into an error or remove it. Reloading the list will find it.
+        let _=report("publish",1,1);
+        Ok(json!({"name":name,"manifest":m}))
+    })();
+    let _=fs::remove_file(temp);result
+}
 async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<backup::Options>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
-    let v=tokio::task::spawn_blocking(move||->Result<Value>{
-        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;let cfg=r.load()?;r.validate_active(&cfg)?;
-        let target=r.backup_target(&cfg)?;
-        let dir=match &target{
-            BackupTarget::Local(dir)=>{fs::create_dir_all(dir).map_err(io_error)?;dir.clone()},
-            BackupTarget::S3(_)=>std::env::temp_dir(),
+    let v=tokio::task::spawn_blocking(move||{
+        create_backup(a,r,opt,&mut |_,_,_|Ok(()))
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(v))
+}
+async fn create_progress(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<backup::Options>)->Result<Response>{
+    authorize(&a,&r).await?;
+    // The existing synchronous JSON route remains compatible with scripts.
+    // The new NDJSON stream delivers actual server-side progress without
+    // polling a locked SQLite connection or exposing a separate job token.
+    let (send,recv)=tokio::sync::mpsc::channel::<std::result::Result<axum::body::Bytes,std::convert::Infallible>>(32);
+    tokio::task::spawn_blocking(move||{
+        let event=|v:Value|->Result<()>{
+            send.blocking_send(Ok(axum::body::Bytes::from(format!("{v}\n")))).map_err(|_|invalid("backup","Соединение с клиентом закрыто"))
         };
-        let temp=dir.join(format!(".backup-{}.tmp",item_write::fresh_code()?));
-        let result=(||->Result<Value>{
-            // The archive is a consistent SQLite snapshot. Release both the
-            // transaction and mutex before waiting on a remote upload.
-            let (name,m,size)={
-                let db=a.db.lock().map_err(|_|ApiError::Internal)?;
-                let tx=db.unchecked_transaction()?;
-                auth::check_actor(&tx,a.owner,a.request_token.as_deref())?;
-                let time:String=tx.query_row("SELECT strftime('%Y%m%dT%H%M%SZ','now')",[],|row|row.get(0))?;
-                let name=format!("homestore-{time}-{}.zip",item_write::fresh_code()?);
-                let mut opts=fs::OpenOptions::new();opts.read(true).write(true).create_new(true);
-                #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
-                let mut file=opts.open(&temp).map_err(io_error)?;
-                let m=backup::create_with_storage(&tx,r.image_storage().as_ref(),cfg,opt,&mut file)?;
-                file.sync_all().map_err(io_error)?;
-                let size=file.metadata().map_err(io_error)?.len();
-                if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив слишком большой"))}
-                drop(file);tx.commit()?;
-                (name,m,size)
-            };
-            match target{
-                BackupTarget::Local(dir)=>fs::rename(&temp,dir.join(&name)).map_err(io_error)?,
-                BackupTarget::S3(profile)=>crate::s3::S3::new(&profile)?.put(&format!("backups/{name}"),fs::File::open(&temp).map_err(io_error)?,size)?,
+        let result=create_backup(a,r,opt,&mut |stage,done,total|event(json!({"type":"progress","stage":stage,"done":done,"total":total})));
+        let _=match result{
+            Ok(v)=>event(json!({"type":"result","name":v["name"]})),
+            Err(e)=>{
+                // Only safe public validation text is passed to the browser.
+                let message=match e{
+                    ApiError::Validation(_,s)=>s,
+                    ApiError::Unauthorized=>"Необходима авторизация".into(),
+                    ApiError::Forbidden=>"Доступ запрещён".into(),
+                    _=>"Не удалось создать резервную копию".into(),
+                };
+                event(json!({"type":"error","message":message}))
             }
-            Ok(json!({"name":name,"manifest":m}))
-        })();let _=fs::remove_file(temp);result
-    }).await.map_err(|_|ApiError::Internal)??;Ok(Json(v))
+        };
+    });
+    let stream=futures_util::stream::unfold(recv,|mut recv|async move{recv.recv().await.map(|v|(v,recv))});
+    Ok(([(header::CONTENT_TYPE,"application/x-ndjson"),(header::CACHE_CONTROL,"no-store"),(header::X_CONTENT_TYPE_OPTIONS,"nosniff")],Body::from_stream(stream)).into_response())
 }
 async fn download(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(name):AxPath<String>)->Result<Response>{
     authorize(&a,&r).await?;
@@ -546,7 +590,7 @@ async fn check_s3(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(id):Ax
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
-        .route("/system/backups",get(list).post(create)).route("/system/backups/{name}",get(download))
+        .route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))
         .route("/system/postgres/check",axum::routing::post(check_postgres))

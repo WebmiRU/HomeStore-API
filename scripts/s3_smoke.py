@@ -234,8 +234,15 @@ def exercise_s3(request, js, item_id, restart, install):
         for p in (install / "data/files/images/src").iterdir():
             if p.is_file():
                 objects["images/src/" + p.name] = p.read_bytes()
-        full = js("/api/system/backups", opts)
-        full_data = objects["backups/" + full["name"]]
+        status, stream, headers = request("/api/system/backups/progress", opts, "POST")
+        assert status == 200 and headers["Content-Type"].startswith("application/x-ndjson")
+        events = [json.loads(line) for line in stream.splitlines()]
+        assert events[-1]["type"] == "result", events[-1]
+        phases = {e["stage"]: (e["done"], e["total"]) for e in events if e["type"] == "progress"}
+        assert list(phases) == ["prepare", "database", "images", "config", "archive", "publish"], phases
+        assert all(done == total for done, total in phases.values()), phases
+        assert phases["images"][0] >= 2
+        full_data = objects["backups/" + events[-1]["name"]]
         with zipfile.ZipFile(io.BytesIO(full_data)) as z:
             assert z.read(image_key) == png
             assert json.loads(z.read("manifest.json"))["image_count"] >= 2

@@ -172,13 +172,27 @@ pub(crate) fn create<W:Write+Seek>(c:&Connection,root:Option<&Path>,cfg:Value,op
     let storage=root.map(|p|media::ImageStore::Local(p.to_owned()));
     create_with_storage(c,storage.as_ref(),cfg,opt,out)
 }
-pub(crate) fn create_with_storage<W:Write+Seek>(c:&Connection,storage:Option<&media::ImageStore>,cfg:Value,mut opt:Options,out:W)->Result<Manifest>{
+// Progress is a count of completed work units in the current stage, not
+// elapsed-time or byte-based estimates. A callback error stops the archive
+// before publication (for example a disconnected progress stream).
+pub(crate) type Report<'a>=dyn FnMut(&str,usize,usize)->Result<()>+'a;
+pub(crate) struct PendingArchive<W:Write+Seek>{
+    zip:ZipWriter<W>,manifest:Manifest,size:usize,originals:BTreeMap<String,String>
+}
+#[cfg(test)]
+fn create_with_storage<W:Write+Seek>(c:&Connection,storage:Option<&media::ImageStore>,cfg:Value,opt:Options,out:W)->Result<Manifest>{
+    let mut report=|_:&str,_:usize,_:usize|Ok(());
+    let pending=begin_archive(c,opt,out,&mut report)?;
+    Ok(finish_archive(pending,storage,cfg,&mut report)?.0)
+}
+pub(crate) fn begin_archive<W:Write+Seek>(c:&Connection,mut opt:Options,out:W,report:&mut Report<'_>)->Result<PendingArchive<W>>{
     if !opt.include_config{opt.include_db_credentials=false;opt.include_s3_credentials=false;}
     let tables=schema(c)?;
     let now:String=c.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')",[],|r|r.get(0))?;
     let mut m=Manifest{format:"homestore-backup-v1".into(),dialect:"sqlite".into(),created:now.clone(),options:opt,tables,sequences:BTreeMap::new(),image_count:0};
     let mut z=ZipWriter::new(out);let mut size=0;let mut originals=BTreeMap::new();
-    for t in &m.tables{
+    let total=m.tables.len();report("database",0,total)?;
+    for(i,t)in m.tables.iter().enumerate(){
         let v=read_table(c,t,&now)?;
         if t=="image"&&m.options.include_images{originals=keys(&v)?}
         let seq=c.query_row("SELECT seq FROM sqlite_sequence WHERE name=?1",[t],|r|r.get::<_,i64>(0)).optional()?.unwrap_or(0);
@@ -186,22 +200,36 @@ pub(crate) fn create_with_storage<W:Write+Seek>(c:&Connection,storage:Option<&me
         let encoded=json_bytes(&v)?;
         if encoded.len()>MAX_TABLE{return Err(bad("JSON таблицы слишком велик"))}
         add(&mut z,&format!("data/{t}.json"),&encoded,&mut size)?;
+        report("database",i+1,total)?;
     }
-    if m.tables.len()+originals.len()+usize::from(m.options.include_config)+1>100000{
-        return Err(bad("Слишком много файлов в архиве"))
-    }
+    if m.tables.len()+originals.len()+usize::from(m.options.include_config)+1>100000{return Err(bad("Слишком много файлов в архиве"))}
+    Ok(PendingArchive{zip:z,manifest:m,size,originals})
+}
+pub(crate) fn finish_archive<W:Write+Seek>(pending:PendingArchive<W>,storage:Option<&media::ImageStore>,cfg:Value,report:&mut Report<'_>)->Result<(Manifest,W)>{
+    let PendingArchive{zip:mut z,manifest:mut m,mut size,originals}=pending;
+    let total=originals.len();report("images",0,total)?;
     if m.options.include_images&&!originals.is_empty(){
         let images=Originals::open(storage)?;
-        for (k,h) in originals{add(&mut z,&k,&images.read(&k,&h)?,&mut size)?;m.image_count+=1;}
+        for (k,h) in originals{
+            add(&mut z,&k,&images.read(&k,&h)?,&mut size)?;
+            m.image_count+=1;report("images",m.image_count,total)?;
+        }
     }
+    let count=usize::from(m.options.include_config);report("config",0,count)?;
     if m.options.include_config{
         let config=json_bytes(&redact(cfg,&m.options))?;
         if config.len()>1024*1024{return Err(bad("Слишком большая конфигурация"))}
-        add(&mut z,"config.json",&config,&mut size)?;
+        add(&mut z,"config.json",&config,&mut size)?;report("config",1,1)?;
     }
+    report("archive",0,1)?;
     let manifest=json_bytes(&m)?;
     if manifest.len()>1024*1024{return Err(bad("Слишком большой манифест"))}
-    add(&mut z,"manifest.json",&manifest,&mut size)?;zip(z.finish())?;Ok(m)
+    add(&mut z,"manifest.json",&manifest,&mut size)?;
+    let out=zip(z.finish())?;Ok((m,out))
+}
+pub(crate) fn validate_archive<R:Read+Seek>(input:R)->Result<()>{
+    let mut z=zip(ZipArchive::new(input))?;
+    validate(&mut z)?;Ok(())
 }
 fn entry<R:Read+Seek>(z:&mut ZipArchive<R>,name:&str,limit:usize)->Result<Vec<u8>>{
     let f=zip(z.by_name(name))?;if f.size()>limit as u64{return Err(bad("Слишком большой файл в архиве"))}
