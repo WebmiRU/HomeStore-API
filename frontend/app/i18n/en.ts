@@ -1088,6 +1088,10 @@ export const en: Record<TranslationKey, string> = {
   },
 
   movements: {
+    partial_reversal_rows: 'Returned on {count} of {total} rows',
+    reverse_rows_count: 'Rows available for reversal: {count}.',
+    reverse_effect_mixed: 'Stock will change in the direction shown for each selected row.',
+    reverse_invalid_amount: 'Enter a positive quantity within the remaining amount available for reversal.',
     partial_returned: 'returned {amount}',
     partial_amount: 'Used up by property',
     title: 'Write-offs and replenishments',

@@ -217,13 +217,8 @@
           <button type="button" class="mv-reverse-btn" @click="openReverse(op)">
             {{ t('movements.reverse') }}
           </button>
-          <span v-if="totalRemaining(op) < totalQuantity(op)" class="mv-card__foot-hint">
-            {{
-              t('movements.already_returned', {
-                returned: totalQuantity(op) - totalRemaining(op),
-                total: totalQuantity(op),
-              })
-            }}
+          <span v-if="op.rows.some(row => row.is_returned)" class="mv-card__foot-hint">
+            {{ t('movements.partial_reversal_rows', { count: op.rows.filter(row => row.is_returned).length, total: op.rows.length }) }}
           </span>
         </footer>
       </article>
@@ -265,10 +260,7 @@
 
         <p class="modal__lead">
           {{
-            t('movements.on_quantity', {
-              direction: reversing.direction_label,
-              count: totalQuantity(reversing),
-            })
+            t('movements.reverse_rows_count', { count: reversibleRows.length })
           }}
           {{ reverseEffect }}
         </p>
@@ -283,7 +275,10 @@
                   :aria-label="t('movements.reverse_item', { title: row.item_title })"
                 />
               </td>
-              <td class="modal__row-title">{{ row.item_title }}</td>
+              <td class="modal__row-title">
+                {{ row.item_title }}
+                <span>({{ signOf(stockRowDirection(row, reversing.direction) === 'writeoff' ? 'replenish' : 'writeoff') }})</span>
+              </td>
               <td class="modal__row-qty">
                 <label :for="`rev-${row.id}`" class="modal__row-label">
                   <!--
@@ -482,17 +477,9 @@ function signOf(dir: StockDirectionValue): string {
   return dir === 'replenish' ? '+' : '−'
 }
 
-function totalQuantity(op: StockOperation): number {
-  return op.rows.reduce((sum, row) => sum + row.quantity, 0)
-}
-
-function totalRemaining(op: StockOperation): number {
-  return op.rows.reduce((sum, row) => sum + row.remaining, 0)
-}
-
-/** Откат доступен у обычной операции, у которой что-то ещё можно вернуть. */
+/** Do not add quantities and property amounts expressed in different units. */
 function canReverse(op: StockOperation): boolean {
-  return !op.is_reversal && totalRemaining(op) > 0
+  return !op.is_reversal && op.rows.some(row => row.remaining > 0)
 }
 
 const reversibleRows = computed(() =>
@@ -510,19 +497,26 @@ const selectedCount = computed(
   () => reversibleRows.value.filter((row) => selection[row.id]?.on).length,
 )
 
+const reverseDirections = computed(() => new Set(
+  reversibleRows.value.filter(row => selection[row.id]?.on).map(
+    row => stockRowDirection(row, reversing.value?.direction ?? 'writeoff'),
+  ),
+))
 const reverseCommentPlaceholder = computed(() =>
-  reversing.value?.direction === 'writeoff'
-    ? t('movements.reverse_hint_replenish')
-    : t('movements.reverse_hint_writeoff'),
+  reverseDirections.value.size !== 1 ? t('movements.comment')
+    : reverseDirections.value.has('writeoff')
+      ? t('movements.reverse_hint_replenish')
+      : t('movements.reverse_hint_writeoff'),
 )
 
 // Что произойдёт с остатком. Откат меняет направление на противоположное:
 // откат списания возвращает товар, откат пополнения — забирает его.
 // Раньше здесь стоял один текст на оба случая, и для пополнения он врал.
 const reverseEffect = computed(() =>
-  reversing.value?.direction === 'writeoff'
-    ? t('movements.reverse_effect_replenish')
-    : t('movements.reverse_effect_writeoff'),
+  reverseDirections.value.size !== 1 ? t('movements.reverse_effect_mixed')
+    : reverseDirections.value.has('writeoff')
+      ? t('movements.reverse_effect_replenish')
+      : t('movements.reverse_effect_writeoff'),
 )
 
 function openReverse(op: StockOperation) {
@@ -558,6 +552,15 @@ async function confirmReverse() {
     )
 
   if (rows.length === 0) return
+  const invalid = reversibleRows.value.some(row => {
+    if (!selection[row.id]?.on) return false
+    const n = Number(selection[row.id].quantity)
+    return !Number.isFinite(n) || n <= 0 || n > row.remaining || (!row.is_partial && !Number.isInteger(n))
+  })
+  if (invalid) {
+    reverseError.value = t('movements.reverse_invalid_amount')
+    return
+  }
 
   reversingBusy.value = true
   reverseError.value = null

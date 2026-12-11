@@ -91,17 +91,16 @@
                 номер возврата: возвращённое там дробное, и сумма по штукам
                 давала «возврат №0» — ни о чём не говорящую строку.
               -->
-              <span v-if="reversedPartial(op) !== null" class="mvlist__returned">
-                {{ t('movements.partial_returned', { amount: reversedPartial(op) ?? 0 }) }}
-                <span class="mvlist__returned-by"> ({{ returnedByTitle(op) }}) </span>
+              <span v-for="row in returnedPartials(op)" :key="'returned-'+row.id" class="mvlist__returned">
+                {{ row.property_title }}: {{ t('movements.partial_returned', { amount: row.reversed_amount }) }}
               </span>
-              <span v-else-if="op.rows.some((r) => r.is_returned)" class="mvlist__returned">
-                {{ t('item_movements.reversal_of', { id: reversalOf(op) }) }}
+              <span v-if="returnedOf(op) > 0" class="mvlist__returned">
+                {{ t('movements.partial_returned', { amount: returnedOf(op) }) }}
               </span>
             </td>
             <td class="mvlist__cell-balance">
-              <span v-if="partialsOf(op).length" class="mvlist__partial">
-                {{ t('item_movements.by_property') }}: {{ balanceOf(op) }}
+              <span v-for="row in partialsOf(op)" :key="'balance-'+row.id" class="mvlist__partial">
+                {{ row.property_title }}: {{ row.property_before ?? '—' }} → {{ row.property_after ?? '—' }}
               </span>
               <span v-else-if="balanceOf(op)">{{ balanceOf(op) }}</span>
               <span v-else>—</span>
@@ -216,33 +215,9 @@ function partialsOf(op: StockOperation) {
   return rowsOf(op).filter((row) => row.is_partial)
 }
 
-/** Возвращено по частичным строкам операции, либо null, если возврата не было. */
-function reversedPartial(op: StockOperation): number | null {
-  const sum = partialsOf(op).reduce((total, row) => total + (row.reversed_amount ?? 0), 0)
-
-  return sum > 0 ? Math.round(sum * 1000) / 1000 : null
-}
-
-/** Названия свойств, по которым был возврат: смешивать их в одну строку нельзя. */
-function returnedByTitle(op: StockOperation): string {
-  return partialsOf(op)
-    .filter((row) => (row.reversed_amount ?? 0) > 0)
-    .map((row) => row.property_title ?? String(row.property_id))
-    .join(', ')
-}
-
-/** Всего списано по частичным строкам операции. */
-function spentTotal(op: StockOperation): number {
-  const sum = partialsOf(op).reduce((total, row) => total + (row.amount ?? 0), 0)
-
-  return Math.round(sum * 1000) / 1000
-}
-
-/** Откуда эта строка — возврат: номер строки исходной операции. */
-function reversalOf(op: StockOperation): number {
-  const partial = partialsOf(op).find((row) => row.source_row_id)
-
-  return partial?.source_row_id ?? returnedOf(op)
+/** Do not sum unrelated property units or display a quantity as a reversal ID. */
+function returnedPartials(op: StockOperation) {
+  return partialsOf(op).filter(row => row.reversed_amount > 0)
 }
 
 function returnedOf(op: StockOperation): number {

@@ -71,12 +71,60 @@ def main():
                 assert html == (install / "data" / "frontend" / "index.html").read_bytes()
                 asset = re.search(rb'(?:src|href)="(/_nuxt/[^"]+\.(?:js|css))"', html)
                 assert asset and request(asset.group(1).decode())[1]
+                # The bundled font must be served from the installed SPA,
+                # not a Google endpoint at runtime.
+                status, font, headers = request("/fonts/UbuntuCondensed-Regular.ttf")
+                assert status == 200 and font[:4] == b"\x00\x01\x00\x00"
+                assert font == (install / "data/frontend/fonts/UbuntuCondensed-Regular.ttf").read_bytes()
+                assert "html" not in headers["Content-Type"]
+                assert (install / "data/frontend/fonts/UFL.txt").is_file()
                 assert request("/items/1?tab=images")[0] == 200
                 assert js("/api/system/session")["single_user_mode"] is True
                 item = js("/api/item", {"title": "Болт М6", "quantity": 3,
                                        "codes": ["0123456789012"]})
                 iid = item["data"]["payload"]["id"]
                 assert js("/api/code/search?q=0123456789012")["data"]["payload"]["id"] == iid
+                def balance():
+                    return js(f"/api/item/{iid}")["data"]["payload"]["quantity"]
+
+                def operation(kind, quantity):
+                    return js("/api/operation", {"type": "operation." + kind, "payload": [
+                        {"code": "0123456789012", "item_id": iid, "quantity": quantity}
+                    ]})["operation"]
+
+                original = operation("writeoff", 2)
+                assert balance() == 1
+                operation("replenish", 3)
+                assert balance() == 4
+                original_id = original["id"]
+                original_row = original["rows"][0]["id"]
+                js(f"/api/stock-operation/{original_id}/reverse", {"rows": [
+                    {"row_id": original_row, "quantity": 1}
+                ]})
+                assert balance() == 5
+                detail = js(f"/api/stock-operation/{original_id}")["data"]
+                assert detail["rows"][0]["remaining"] == 1
+                journal_path = f"/api/item/{iid}/movements"
+                before = js(journal_path)["meta"]["total"]
+                try:
+                    js("/api/operation", {"type": "operation.writeoff", "payload": [
+                        {"code": "0123456789012", "item_id": iid, "quantity": 3},
+                        {"code": "0123456789012", "item_id": iid, "quantity": 3}
+                    ]})
+                except urllib.error.HTTPError as error:
+                    assert error.code == 422, error.read()
+                else:
+                    raise AssertionError("Overdraw accepted")
+                assert balance() == 5 and js(journal_path)["meta"]["total"] == before
+                correction = js("/api/operation/correction", {"payload": [
+                    {"item_id": iid, "quantity": 7}
+                ]})["data"]
+                assert balance() == 7
+                js(f"/api/stock-operation/{correction['id']}/reverse", {"rows": [
+                    {"row_id": correction["rows"][0]["id"], "quantity": 2}
+                ]})
+                assert balance() == 5
+                journal_count = js(journal_path)["meta"]["total"]
                 _, pdf, h = request("/api/label/generate", {
                     "labels": [{"code": "0123456789012", "title": "Болт М6"}],
                     "options": {}
@@ -90,11 +138,14 @@ def main():
                     manifest = json.loads(z.read("manifest.json"))
                     assert manifest["format"] == "homestore-backup-v1"
                     assert "config.json" in z.namelist()
-                js(f"/api/item/{iid}", {"title": "Changed"}, "PUT")
+                js(f"/api/item/{iid}", {"title": "Changed", "quantity": 9}, "PUT")
+                assert balance() == 9
                 restored = js("/api/system/backups/restore?confirm=replace", archive, "POST")
                 assert restored["data_restored"]
                 assert js(f"/api/item/{iid}")["data"]["payload"]["title"] == "Болт М6"
-                print("Portable smoke: first launch, assets, item, PDF, backup/restore passed.")
+                assert balance() == 5
+                assert js(journal_path)["meta"]["total"] == journal_count
+                print("Portable smoke: first launch, local font, stock, reversal, PDF, backup/restore passed.")
             finally:
                 proc.terminate()
                 try:
