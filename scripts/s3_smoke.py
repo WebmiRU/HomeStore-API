@@ -67,6 +67,8 @@ def exercise_s3(request, js, item_id, restart, install):
     errors = []
     calls = []
     fail_put = False
+    transient_put = 0
+    transient_get = 0
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -82,7 +84,7 @@ def exercise_s3(request, js, item_id, restart, install):
             self.wfile.write(body)
 
         def handle_request(self):
-            nonlocal fail_put
+            nonlocal fail_put, transient_put, transient_get
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             try:
                 verify(self.command, self.path, self.headers, body)
@@ -93,6 +95,10 @@ def exercise_s3(request, js, item_id, restart, install):
             u = urlsplit(self.path)
             calls.append((self.command, u.path, u.query))
             if self.command == "PUT" and u.path.startswith((PREFIX + "/backups/", PREFIX + "/images/src/")):
+                if transient_put:
+                    transient_put -= 1
+                    self.reply(503)
+                    return
                 if fail_put:
                     self.reply(403)
                     return
@@ -115,6 +121,10 @@ def exercise_s3(request, js, item_id, restart, install):
                         body += f"<Contents><Key>{escape(key)}</Key><Size>{len(value)}</Size></Contents>"
                 self.reply(200, ('<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' + body + "</ListBucketResult>").encode())
             elif self.command == "GET" and u.path.startswith(PREFIX + "/"):
+                if transient_get and u.path.startswith(PREFIX + "/images/src/"):
+                    transient_get -= 1
+                    self.reply(503)
+                    return
                 value = objects.get(u.path[len(PREFIX) + 1:])
                 if value is None:
                     self.reply(404)
@@ -146,7 +156,9 @@ def exercise_s3(request, js, item_id, restart, install):
         opts = {"include_images": True, "include_config": True,
                 "include_db_credentials": False, "include_s3_credentials": False}
         before = js(f"/api/item/{item_id}")["data"]["payload"]["quantity"]
+        transient_put = 1
         archive = js("/api/system/backups", opts)
+        assert transient_put == 0
         key = "backups/" + archive["name"]
         assert key in objects
         data = request("/api/system/backups/" + archive["name"])[1]
@@ -200,7 +212,9 @@ def exercise_s3(request, js, item_id, restart, install):
         image_key = image_url.removeprefix("/files/")
         assert image_key == "images/src/" + digest(png) + ".png"
         assert objects[image_key] == png
+        transient_get = 1
         assert request(image_url)[1] == png
+        assert transient_get == 0
         assert not (install / "data/files" / image_key).exists()
         thumb_url = "/files/images/src/thumb/22x22_cover/" + digest(png)
         _, thumb, headers = request(thumb_url)

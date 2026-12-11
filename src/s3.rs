@@ -9,6 +9,27 @@ use std::{fs::File,io::{self,Read,Seek,SeekFrom,Write},time::Duration};
 
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(message:&str)->ApiError{ApiError::Validation("s3".into(),message.into())}
+// Retry only transient transport failures. No retries for credentials,
+// missing objects, corruption or other permanent validation errors.
+fn transient(e:&ApiError)->bool{
+    match e{
+        ApiError::Validation(field,msg) if field=="s3"=>{
+            matches!(msg.as_str(),"Не удалось подключиться к S3"|"Ошибка загрузки S3")||
+            msg.strip_prefix("S3 вернул HTTP ").and_then(|n|n.parse::<u16>().ok())
+                .is_some_and(|n|matches!(n,408|429|500|502|503|504))
+        }
+        _=>false,
+    }
+}
+fn retry<T>(mut f:impl FnMut()->Result<T>)->Result<T>{
+    for attempt in 0..3{
+        match f(){
+            Err(e) if attempt<2&&transient(&e)=>std::thread::sleep(Duration::from_millis(200u64<<attempt)),
+            result=>return result,
+        }
+    }
+    unreachable!()
+}
 fn hex(bytes:&[u8])->String{bytes.iter().map(|b|format!("{b:02x}")).collect()}
 fn sha(bytes:&[u8])->String{hex(&Sha256::digest(bytes))}
 fn mac(key:&[u8],data:&str)->Vec<u8>{
@@ -108,9 +129,14 @@ impl S3{
         let mut h=Sha256::new();
         let actual=io::copy(&mut (&mut file).take(size+1),&mut HashWriter(&mut h)).map_err(|_|bad("Ошибка чтения архива"))?;
         if actual!=size{return Err(bad("Размер архива изменился"))}
-        file.seek(SeekFrom::Start(0)).map_err(|_|bad("Ошибка чтения архива"))?;
-        self.request(reqwest::Method::PUT,Some(key),"",&hex(&h.finalize()),Some((Body::sized(file,size),"application/zip")))?;
-        Ok(())
+        let digest=hex(&h.finalize());
+        // Every attempt uses the same immutable object key, size and digest.
+        retry(||{
+            file.seek(SeekFrom::Start(0)).map_err(|_|bad("Ошибка чтения архива"))?;
+            let body=file.try_clone().map_err(|_|bad("Ошибка чтения архива"))?;
+            self.request(reqwest::Method::PUT,Some(key),"",&digest,Some((Body::sized(body,size),"application/zip")))?;
+            Ok(())
+        })
     }
     pub(crate) fn get(&self,key:&str,out:&mut impl Write,limit:u64)->Result<u64>{
         let mut response=self.request(reqwest::Method::GET,Some(key),"",&sha(b""),None)?;
@@ -125,9 +151,11 @@ impl S3{
     // a corrupt object. No bucket-wide access or deletion is needed.
     pub(crate) fn get_original(&self,key:&str)->Result<Vec<u8>>{
         let hash=original_hash(key)?;
-        let mut b=Vec::new();self.get(key,&mut b,20*1024*1024)?;
-        if sha(&b)!=hash{return Err(bad("Контрольная сумма изображения S3 не совпадает"))}
-        Ok(b)
+        retry(||{
+            let mut b=Vec::new();self.get(key,&mut b,20*1024*1024)?;
+            if sha(&b)!=hash{return Err(bad("Контрольная сумма изображения S3 не совпадает"))}
+            Ok(b)
+        })
     }
     pub(crate) fn put_original(&self,key:&str,data:&[u8],mime:&str)->Result<()>{
         let hash=original_hash(key)?;
@@ -138,8 +166,10 @@ impl S3{
             Err(ApiError::Missing)=>{},
             Err(e)=>return Err(e),
         }
-        self.request(reqwest::Method::PUT,Some(key),"",hash,Some((Body::from(data.to_vec()),mime)))?;
-        Ok(())
+        retry(||{
+            self.request(reqwest::Method::PUT,Some(key),"",hash,Some((Body::from(data.to_vec()),mime)))?;
+            Ok(())
+        })
     }
     pub(crate) fn list_backups(&self)->Result<Vec<Object>>{
         let mut out=Vec::new();let mut token=String::new();let mut tokens=std::collections::BTreeSet::new();
@@ -147,7 +177,7 @@ impl S3{
             let mut params=vec![("list-type","2"),("max-keys","1000"),("prefix","backups/")];
             if !token.is_empty(){params.push(("continuation-token",&token));}
             let q=query(&params);
-            let mut response=self.request(reqwest::Method::GET,None,&q,&sha(b""),None)?;
+            let mut response=retry(||self.request(reqwest::Method::GET,None,&q,&sha(b""),None))?;
             let mut xml=String::new();
             if (&mut response).take(4*1024*1024+1).read_to_string(&mut xml).map_err(|_|bad("Некорректный ответ S3"))?>4*1024*1024{
                 return Err(bad("Слишком большой список S3"))
