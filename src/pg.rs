@@ -843,6 +843,8 @@ mod tests{
         assert_eq!(status,201,"{disposable}");let did=disposable["data"]["payload"]["id"].as_i64().unwrap();
         assert_eq!(req(&app,"DELETE",&format!("/api/item/{did}"),Some(other_token),Value::Null).await.0,403);
         assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","delete"]})).await.0,200);
+        let(status,visible)=req(&app,"GET",&format!("/api/item/{did}"),Some(other_token),Value::Null).await;
+        assert_eq!(status,200,"{visible}");assert_eq!(visible["data"]["can_delete"],true);assert_eq!(visible["data"]["can_stock"],false);assert_eq!(visible["data"]["can_edit"],false);
         assert_eq!(req(&app,"DELETE","/api/store/301",Some(other_token),Value::Null).await.0,422);
         assert_eq!(req(&app,"DELETE",&format!("/api/item/{did}"),Some(other_token),Value::Null).await.0,204);
         let row=client.query_one("SELECT actor_id,owner_id FROM public.audit_log WHERE item_id=$1 AND action='item.deleted' ORDER BY id DESC LIMIT 1",&[&did]).await.unwrap();

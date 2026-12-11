@@ -922,6 +922,7 @@ export const en: Record<TranslationKey, string> = {
 
   access_rights: {
     view: 'View',
+    stock: 'Stock operations',
     edit: 'Edit',
     delete: 'Delete',
     create: 'Create',

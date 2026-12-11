@@ -111,7 +111,7 @@ pub(super) async fn visible_records(c:&impl GenericClient,actor:i64,kind:&str)->
                 if access_pg::owner(c,actor,"warehouse",id).await.is_err(){v["warehouse"]=Value::Null}
             }
             if let Some(parents)=v["parents"].as_array_mut(){parents.retain(|p|p["id"].as_i64().is_some_and(|id|ids.contains(&id)));}
-            crate::access::readonly(&mut v);v["can_stock"]=json!(false);list.push(v);
+            let id=v["id"].as_i64().ok_or(ApiError::Internal)?;access_pg::capabilities(c,actor,kind,id,&mut v).await?;list.push(v);
         }
     }
     Ok(list)
@@ -181,7 +181,7 @@ pub(super) async fn item_detail(c:&impl GenericClient,o:i64,id:i64)->Result<Valu
     let codes=c.query("SELECT code FROM public.code WHERE item_id=$1 ORDER BY sort,id",&[&id]).await.map_err(db_error)?.into_iter().map(|r|r.get::<_,String>(0)).collect::<Vec<_>>();
     let mut r=item_resource(c,o,item).await?;
     r["properties"]=json!(item_properties(c,o,id).await?);r["code"]=json!(codes.first());r["codes"]=json!(codes);
-    if actor!=o{crate::access::readonly(&mut r);r["can_stock"]=json!(access_pg::can_stock(c,actor,id).await?);}
+    if actor!=o{access_pg::capabilities(c,actor,"item",id,&mut r).await?;}
     Ok(json!({"data":r}))
 }
 pub(super) async fn items(c:&impl GenericClient,o:i64,page:u32,limit:u32,category:Option<i64>,vendor:Option<i64>,store:Option<i64>)->Result<Value>{
@@ -194,7 +194,7 @@ pub(super) async fn items(c:&impl GenericClient,o:i64,page:u32,limit:u32,categor
     let mut out=Vec::new();for row in rows{
         let owner=row["user_id"].as_i64().ok_or(ApiError::Internal)?;
         let mut v=item_resource(c,owner,row).await?;
-        if owner!=o{crate::access::readonly(&mut v);let id=v["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;v["can_stock"]=json!(access_pg::can_stock(c,o,id).await?);}
+        if owner!=o{let id=v["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;access_pg::capabilities(c,o,"item",id,&mut v).await?;}
         out.push(v);
     }
     Ok(catalog::pagination(out,page,limit,total))
@@ -223,7 +223,7 @@ pub(super) async fn search(c:&impl GenericClient,o:i64,q:&str)->Result<Value>{
         p["images"]=json!(images(c,actual,&kind,id).await?);p["code"]=json!(primary_code(c,&kind,id).await?);
         p["rights"]=json!(["view","edit","delete"]);p["is_owner"]=json!(true);p["can_edit"]=json!(true);p["can_delete"]=json!(true);
         if kind=="item"{p["can_stock"]=json!(true);}
-        if actual!=o{crate::access::readonly(&mut p);p["can_stock"]=json!(kind=="item"&&access_pg::can_stock(c,o,id).await?);}
+        if actual!=o{access_pg::capabilities(c,o,&kind,id,&mut p).await?;}
         out.push(json!({"type":kind,"rank":row.get::<_,f64>(2),"sim":row.get::<_,f64>(3),"payload":p}));
     }
     Ok(json!({"data":out}))
@@ -252,7 +252,7 @@ pub(super) async fn lookup(c:&impl GenericClient,owner:i64,code:&str)->Result<Va
             let actual=access_pg::owner(c,owner,"store",id).await?;
             let mut p=payload(c,actual,"store",id).await?;
             p["images"]=json!(images(c,actual,"store",id).await?);scan_rights(&mut p,"store");
-            if actual!=owner{crate::access::readonly(&mut p);p["can_stock"]=json!(false);}
+            if actual!=owner{access_pg::capabilities(c,owner,"store",id,&mut p).await?;}
             return Ok(json!({"data":{"code":matched,"user_id":user,"type":"store","payload":p}}))
         }
         if let Some(id)=item{
@@ -262,7 +262,7 @@ pub(super) async fn lookup(c:&impl GenericClient,owner:i64,code:&str)->Result<Va
                 p["images"]=json!(images(c,actual,"item",id).await?);
                 p["partial"]=json!(partial(c,actual,id,p["quantity"].as_i64().unwrap_or(1)).await?);
                 scan_rights(&mut p,"item");
-                if actual!=owner{crate::access::readonly(&mut p);p["can_stock"]=json!(access_pg::can_stock(c,owner,id).await?);}
+                if actual!=owner{access_pg::capabilities(c,owner,"item",id,&mut p).await?;}
                 matches.push((last,json!({"code":matched,"user_id":user,"type":"item","payload":p})));
             }
         }else if blank.is_none(){blank=Some(label);}

@@ -49,6 +49,15 @@ pub(super) async fn delete_owner(tx:&Transaction<'_>,actor:i64,k:&str,id:i64)->R
     if authorize(tx,actor,k,id,"delete").await?!=o{return Err(ApiError::Forbidden)}
     Ok(o)
 }
+pub(super) async fn capabilities(c:&impl GenericClient,actor:i64,k:&str,id:i64,v:&mut Value)->Result<()>{
+    crate::access::readonly(v);
+    match authorize(c,actor,k,id,"delete").await{
+        Ok(_)=>{v["rights"]=json!(["view","delete"]);v["can_delete"]=json!(true);},
+        Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e),
+    }
+    if k=="item"{v["can_stock"]=json!(can_stock(c,actor,id).await?);}
+    Ok(())
+}
 pub(super) async fn can_stock(c:&impl GenericClient,actor:i64,id:i64)->Result<bool>{
     let o=owner(c,actor,"item",id).await?;
     if o==actor{return Ok(true)}

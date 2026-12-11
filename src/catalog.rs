@@ -123,7 +123,7 @@ fn visible_records(c:&Connection,actor:i64,kind:&str)->Result<Vec<Value>,ApiErro
         for(o,ids)in owners{
             for mut v in records(c,o,kind)?{
                 if v["id"].as_i64().is_some_and(|id|ids.contains(&id)){
-                    crate::access::readonly(&mut v);result.push(v)
+                    let id=v["id"].as_i64().ok_or(ApiError::Internal)?;crate::access::capabilities(c,actor,kind,id,&mut v);result.push(v)
                 }
             }
         }

@@ -416,7 +416,7 @@ fn items(c: &Connection, owner: i64, page: u32, limit: u32, filters: (Option<i64
     let mut out = Vec::new();
     for row in rows {
         let p=parse_json(row?)?;let actual=p["user_id"].as_i64().ok_or(ApiError::Internal)?;
-        let mut r=catalog::item_resource(c,actual,p)?;if actual!=owner{access::readonly(&mut r)}out.push(r);
+        let mut r=catalog::item_resource(c,actual,p)?;if actual!=owner{let id=r["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;access::capabilities(c,owner,"item",id,&mut r);}out.push(r);
     }
     Ok(catalog::pagination(out, page, limit, total))
 }
@@ -458,16 +458,16 @@ fn scan_rights(c:&Connection,v:&mut Value,owner:i64,kind:&str){
     if kind=="item"{v["can_stock"]=json!(v["id"].as_i64().is_some_and(|id|access::authorize(c,owner,"item",id,"edit").is_ok()));}
     if v["user_id"].as_i64()==Some(owner){
         v["rights"]=json!(["view","edit","delete"]);v["can_edit"]=json!(true);v["can_delete"]=json!(true);v["is_owner"]=json!(true);
-    }else{access::readonly(v)}
+    }else if let Some(id)=v["id"].as_i64(){access::capabilities(c,owner,kind,id,v)}else{access::readonly(v)}
 }
 async fn code_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| {let mut r=lookup(c,owner,&q.q)?;if let Some(data)=r.get_mut("data"){let kind=data["type"].as_str().unwrap_or("").to_owned();if let Some(v)=data.get_mut("payload"){scan_rights(c,v,owner,&kind)}};if let Some(rows)=r["matches"].as_array_mut(){for v in rows{let kind=v["type"].as_str().unwrap_or("").to_owned();scan_rights(c,&mut v["payload"],owner,&kind)}}Ok(r)}).await
 }
 async fn detail_api(auth::Scoped(app): auth::Scoped, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| {let actual=access::owner(c,owner,"item",id)?;let mut r=item_detail(c,actual,id)?;if actual==owner{item_write::capability(c,owner,&mut r["data"])?;}else{access::readonly(&mut r["data"]);}Ok(r)}).await
+    app.read(move |c, owner| {let actual=access::owner(c,owner,"item",id)?;let mut r=item_detail(c,actual,id)?;if actual==owner{item_write::capability(c,owner,&mut r["data"])?;}else{access::capabilities(c,owner,"item",id,&mut r["data"]);}Ok(r)}).await
 }
 async fn list_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Page>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| {let mut r=items(c,owner,q.page.unwrap_or(1).max(1),q.per_page.unwrap_or(10).clamp(1,100),(q.category_id,q.vendor_id,q.store_id))?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{if v["payload"]["user_id"].as_i64()==Some(owner){item_write::capability(c,owner,v)?;}else{access::readonly(v)}}}Ok(r)}).await
+    app.read(move |c, owner| {let mut r=items(c,owner,q.page.unwrap_or(1).max(1),q.per_page.unwrap_or(10).clamp(1,100),(q.category_id,q.vendor_id,q.store_id))?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{if v["payload"]["user_id"].as_i64()==Some(owner){item_write::capability(c,owner,v)?;}else{let id=v["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;access::capabilities(c,owner,"item",id,v)}}}Ok(r)}).await
 }
 async fn search_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| {let mut r=search(c,owner,&q.q)?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{let kind=v["type"].as_str().unwrap_or("").to_owned();scan_rights(c,&mut v["payload"],owner,&kind);}}Ok(r)}).await

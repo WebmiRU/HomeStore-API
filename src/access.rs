@@ -55,6 +55,11 @@ pub(crate) fn authorize(c:&Connection,actor:i64,kind:&str,id:i64,right:&str)->Re
 pub(crate) fn readonly(v:&mut Value){
     v["rights"]=json!(["view"]);v["is_owner"]=json!(false);v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);
 }
+pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value){
+    readonly(v);
+    if authorize(c,actor,kind,id,"delete").is_ok(){v["rights"]=json!(["view","delete"]);v["can_delete"]=json!(true);}
+    if kind=="item"{v["can_stock"]=json!(authorize(c,actor,kind,id,"edit").is_ok());}
+}
 pub(crate) fn shared(c:&Connection,actor:i64,kind:&str)->Result<Vec<(i64,i64)>,ApiError>{
     if !has_shares(c,actor)?{return Ok(Vec::new())}
     let sql=match kind{"warehouse"=>format!("{TREE} SELECT owner_id,warehouse_id FROM granted ORDER BY owner_id,warehouse_id"),"store"=>format!("{TREE} SELECT owner_id,id FROM shared_store ORDER BY owner_id,id"),_=>return Ok(Vec::new())};

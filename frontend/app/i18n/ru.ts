@@ -932,6 +932,7 @@ export const ru = {
 
   access_rights: {
     view: 'Просмотр',
+    stock: 'Складские операции',
     edit: 'Редактирование',
     delete: 'Удаление',
     create: 'Создание',

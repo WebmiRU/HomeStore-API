@@ -53,6 +53,8 @@ async fn http_shared_reads_never_enable_mutations(){
         let c=state.db.lock().unwrap();
         save(&c,1,Some(id),json!({"rights":["view","delete"]}),"test").unwrap();
     }
+    let(_,v)=req(&app,"GET","/api/item/1",Value::Null).await;
+    assert_eq!(v["data"]["can_delete"],true);assert_eq!(v["data"]["can_stock"],false);assert_eq!(v["data"]["can_edit"],false);
     assert_eq!(req(&app,"DELETE","/api/store/1",Value::Null).await.0,422);
     assert_eq!(req(&app,"DELETE","/api/item/1",Value::Null).await.0,204);
     assert_eq!(state.db.lock().unwrap().query_row("SELECT actor_id,owner_id FROM audit_log WHERE action='item.deleted' ORDER BY id DESC LIMIT 1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(2,1));
