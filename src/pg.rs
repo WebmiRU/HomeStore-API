@@ -438,5 +438,25 @@ mod tests{
         assert_eq!(res["rows"][0]["after"],1);
         assert!(res["rows"][0]["released_code_id"].is_number());
         assert!(native::scan_batch(&mut client,1,&[coded()],true,None,"test").await.is_err());
+        let op=res["id"].as_i64().unwrap();let rid=res["rows"][0]["id"].as_i64().unwrap();
+        let ret=||native::ReturnLine{row_id:rid,quantity:1,amount:None};
+        let returned=native::reverse(&mut client,1,op,&[ret()],None,"test").await.unwrap();
+        assert_eq!(returned["rows"][0]["after"],2);
+        assert!(native::reverse(&mut client,1,op,&[ret()],None,"test").await.is_err());
+        assert_eq!(client.query_one("SELECT count(*) FROM public.code WHERE item_id=201",&[]).await.unwrap().get::<_,i64>(0),2);
+        let correction=native::correct(&mut client,1,&[
+            native::Correction{id:200,quantity:Some(8),actual:vec![]},
+            native::Correction{id:41,quantity:None,actual:vec![(61,crate::operations::dec("2.9").unwrap())]}
+        ],None,"test").await.unwrap();
+        assert_eq!(correction["rows"][0]["after"],8);
+        assert_eq!(correction["rows"][1]["after"],10);
+        let op=correction["id"].as_i64().unwrap();
+        let rid=correction["rows"][1]["id"].as_i64().unwrap();
+        let ret=||native::ReturnLine{row_id:rid,quantity:1,amount:Some(crate::operations::dec("0.3").unwrap())};
+        let left=[ret()];let right=[ret()];
+        let (a,b)=tokio::join!(native::reverse(&mut client,1,op,&left,None,"test"),native::reverse(&mut client2,1,op,&right,None,"test"));
+        assert_ne!(a.is_ok(),b.is_ok());
+        assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=41",&[]).await.unwrap().get::<_,i64>(0),11);
+        assert_eq!(client.query_one("SELECT reversed_amount FROM public.stock_operation_item WHERE id=$1",&[&rid]).await.unwrap().get::<_,f64>(0),0.3);
     }
 }

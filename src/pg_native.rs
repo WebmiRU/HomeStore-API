@@ -183,3 +183,147 @@ pub(super) async fn scan_batch(c:&mut Client,owner:i64,lines:&[ScanLine],writeof
     let result=record(&tx,owner,if writeoff{"writeoff"}else{"replenish"},comment,None,entries,agent).await?;
     tx.commit().await.map_err(db_error)?;Ok(result)
 }
+
+fn direction(entries:&[Entry])->Result<&'static str>{
+    let mut net=Decimal::ZERO;
+    for e in entries{
+        let delta=if let Some((_,_,_,b,a))=e.part{sub(dec(&a.to_string())?,dec(&b.to_string())?)?}else{Decimal::from(e.after-e.before)};
+        net=add(net,delta)?;
+    }
+    Ok(if net<Decimal::ZERO{"writeoff"}else{"replenish"})
+}
+pub(super) struct Correction{pub id:i64,pub quantity:Option<i64>,pub actual:Vec<(i64,Decimal)>}
+pub(super) async fn correct(c:&mut Client,owner:i64,lines:&[Correction],comment:Option<&str>,agent:&str)->Result<Value>{
+    if lines.is_empty()||lines.len()>50||comment.is_some_and(|s|s.chars().count()>1000)||lines.iter().any(|l|l.id<=0||l.actual.len()>100){
+        return Err(bad("Некорректная корректировка"))
+    }
+    let ids=lines.iter().map(|l|l.id).collect::<BTreeSet<_>>();
+    if ids.len()!=lines.len(){return Err(bad("Предмет указан дважды"))}
+    let tx=begin(c,owner).await?;
+    let stock=lock_stock(&tx,owner,ids.into_iter().collect()).await?;
+    let mut entries=Vec::new();
+    for l in lines{
+        let item=&stock[&l.id];let before=item.quantity;
+        if before<0||item.coded{return Err(bad("Некорректный остаток или индивидуальные коды"))}
+        let cfg=settings(&tx,owner,l.id).await?;
+        if cfg.is_empty(){
+            if item.partial||!l.actual.is_empty(){return Err(bad("Не настроено частичное списание"))}
+            let Some(after)=l.quantity else{continue};
+            if after<0{return Err(bad("Отрицательный остаток"))}
+            if before==after{continue}
+            update(&tx,owner,l.id,after).await?;
+            entries.push(Entry{id:l.id,title:item.title.clone(),code:String::new(),before,after,quantity:after.abs_diff(before) as i64,released:None,part:None,source:None});
+        }else{
+            let mut amounts=HashMap::new();let mut order=Vec::new();let mut seen=BTreeSet::new();
+            for(pid,actual)in &l.actual{
+                if *actual<Decimal::ZERO||!seen.insert(*pid){return Err(bad("Некорректное или повторное свойство"))}
+                let s=cfg.iter().find(|s|s.pid==*pid).ok_or_else(||bad("Неизвестное свойство"))?;
+                let delta=sub(*actual,total(before,s)?)?;
+                if !delta.is_zero(){amounts.insert(*pid,delta);order.push(*pid);}
+            }
+            if amounts.is_empty(){continue}
+            let(after,rem)=calculate(before,&cfg,&amounts)?;
+            persist_parts(&tx,owner,l.id,after,rem).await?;
+            for(i,pid)in order.iter().enumerate(){
+                let s=cfg.iter().find(|s|s.pid==*pid).ok_or(ApiError::Internal)?;
+                let b=total(before,s)?;let delta=amounts[pid];let a=add(b,delta)?;
+                entries.push(Entry{id:l.id,title:item.title.clone(),code:String::new(),before,after,quantity:if i+1==order.len(){after.abs_diff(before) as i64}else{0},released:None,part:Some((*pid,s.title.clone(),real(delta.abs())?,real(b)?,real(a)?)),source:None});
+            }
+        }
+    }
+    let dir=direction(&entries)?;
+    let label=match comment.map(str::trim).filter(|s|!s.is_empty()){Some(s)=>format!("Корректировка: {s}"),None=>"Корректировка".into()};
+    let result=record(&tx,owner,dir,Some(&label),None,entries,agent).await?;
+    tx.commit().await.map_err(db_error)?;Ok(result)
+}
+
+pub(super) struct ReturnLine{pub row_id:i64,pub quantity:i64,pub amount:Option<Decimal>}
+struct Selected{rid:i64,id:i64,title:String,quantity:i64,amount:Option<Decimal>,pid:Option<i64>,released:Option<i64>,writeoff:bool,done:Decimal}
+pub(super) async fn reverse(c:&mut Client,owner:i64,op:i64,lines:&[ReturnLine],comment:Option<&str>,agent:&str)->Result<Value>{
+    if op<=0||lines.is_empty()||lines.len()>1000||comment.is_some_and(|s|s.chars().count()>1000)||
+        lines.iter().any(|l|l.row_id<=0||l.quantity<=0){return Err(bad("Некорректный возврат"))}
+    let ids=lines.iter().map(|l|l.row_id).collect::<BTreeSet<_>>();
+    if ids.len()!=lines.len(){return Err(bad("Строка указана дважды"))}
+    let tx=begin(c,owner).await?;
+    // Serialize all returns of the same original, before reading its row limits.
+    let header=tx.query_opt("SELECT direction,reversed_operation_id FROM public.stock_operation o WHERE id=$1
+        AND EXISTS(SELECT 1 FROM public.stock_operation_item r WHERE r.operation_id=o.id AND r.owner_id=$2) FOR UPDATE",&[&op,&owner]).await.map_err(db_error)?.ok_or(ApiError::Missing)?;
+    if header.get::<_,Option<i64>>(1).is_some(){return Err(bad("Возврат нельзя отменить"))}
+    let original:String=header.get(0);
+    let ids=ids.into_iter().collect::<Vec<_>>();
+    let rows=tx.query("SELECT id,item_id,item_title,quantity,reversed_quantity,amount,reversed_amount,property_id,released_code_id,before,after,property_before,property_after
+        FROM public.stock_operation_item WHERE operation_id=$1 AND owner_id=$2 AND id=ANY($3) ORDER BY id FOR UPDATE",&[&op,&owner,&ids]).await.map_err(db_error)?;
+    if rows.len()!=ids.len(){return Err(ApiError::Missing)}
+    let mut by_id=rows.into_iter().map(|r|(r.get::<_,i64>(0),r)).collect::<BTreeMap<_,_>>();
+    let mut selected=Vec::new();
+    for l in lines{
+        let r=by_id.remove(&l.row_id).ok_or(ApiError::Missing)?;
+        let id=r.get::<_,Option<i64>>(1).ok_or(ApiError::Missing)?;
+        let (amount,done,writeoff)=if let Some(raw)=r.get::<_,Option<f64>>(5){
+            let amount=l.amount.unwrap_or(Decimal::from(l.quantity));
+            let done=dec(&r.get::<_,f64>(6).to_string())?;
+            if amount<=Decimal::ZERO||amount>sub(dec(&raw.to_string())?,done)?{return Err(bad("Превышен остаток возврата"))}
+            let writeoff=match(r.get::<_,Option<f64>>(11),r.get::<_,Option<f64>>(12)){(Some(b),Some(a))if b!=a=>a>b,_=>original=="replenish"};
+            (Some(amount),done,writeoff)
+        }else{
+            if l.amount.is_some()||l.quantity>r.get::<_,i64>(3)-r.get::<_,i64>(4){return Err(bad("Превышен остаток возврата"))}
+            let writeoff=match(r.get::<_,Option<i64>>(9),r.get::<_,Option<i64>>(10)){(Some(b),Some(a))if b!=a=>a>b,_=>original=="replenish"};
+            (None,Decimal::ZERO,writeoff)
+        };
+        selected.push(Selected{rid:l.row_id,id,title:r.get(2),quantity:l.quantity,amount,pid:r.get(7),released:r.get(8),writeoff,done});
+    }
+    let mut stock=lock_stock(&tx,owner,selected.iter().map(|r|r.id).collect()).await?;
+    let mut entries=Vec::new();let mut processed=BTreeSet::new();
+    for r in &selected{
+        if !processed.insert(r.rid){continue}
+        let item=stock.get_mut(&r.id).ok_or(ApiError::Internal)?;
+        let before=item.quantity;let cfg=settings(&tx,owner,r.id).await?;
+        if before<0{return Err(bad("Некорректный остаток"))}
+        let after;
+        if r.amount.is_some(){
+            if cfg.is_empty()||item.coded{return Err(bad("Режим учёта изменён"))}
+            let group=selected.iter().filter(|x|x.id==r.id&&x.amount.is_some()).collect::<Vec<_>>();
+            let mut amounts=HashMap::new();
+            for g in &group{
+                processed.insert(g.rid);
+                let pid=g.pid.ok_or_else(||bad("Свойство удалено"))?;let amount=g.amount.ok_or(ApiError::Internal)?;
+                let old=amounts.get(&pid).copied().unwrap_or(Decimal::ZERO);
+                amounts.insert(pid,add(old,if g.writeoff{-amount}else{amount})?);
+            }
+            let(next,rem)=calculate(before,&cfg,&amounts)?;after=next;
+            persist_parts(&tx,owner,r.id,after,rem).await?;
+            let mut progress=HashMap::new();let count=group.len();
+            for(i,g)in group.into_iter().enumerate(){
+                let pid=g.pid.ok_or(ApiError::Internal)?;let amount=g.amount.ok_or(ApiError::Internal)?;
+                let s=cfg.iter().find(|s|s.pid==pid).ok_or_else(||bad("Свойство удалено"))?;
+                let b=progress.get(&pid).copied().unwrap_or(total(before,s)?);
+                let a=add(b,if g.writeoff{-amount}else{amount})?;progress.insert(pid,a);
+                entries.push(Entry{id:r.id,title:g.title.clone(),code:String::new(),before,after,quantity:if i+1==count{after.abs_diff(before) as i64}else{0},released:None,part:Some((pid,s.title.clone(),real(amount)?,real(b)?,real(a)?)),source:Some(g.rid)});
+                let done=real(add(g.done,amount)?)?;
+                tx.execute("UPDATE public.stock_operation_item SET reversed_amount=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND owner_id=$3",&[&done,&g.rid,&owner]).await.map_err(db_error)?;
+            }
+        }else{
+            if !cfg.is_empty()||item.partial{return Err(bad("Режим учёта изменён"))}
+            after=ordinary_after(before,r.quantity,r.writeoff)?;
+            if item.coded&&r.writeoff{return Err(bad("Необходимо выбрать конкретные коды"))}
+            if item.coded||r.released.is_some(){
+                let cid=r.released.filter(|_|r.quantity==1&&!r.writeoff).ok_or_else(||bad("Нужен свободный исходный код"))?;
+                if tx.execute("UPDATE public.code SET item_id=$1,sort=(SELECT COALESCE(max(sort),0)+1 FROM public.code WHERE item_id=$1),updated_at=CURRENT_TIMESTAMP
+                    WHERE id=$2 AND user_id=$3 AND item_id IS NULL AND store_id IS NULL",&[&r.id,&cid,&owner]).await.map_err(db_error)?!=1{return Err(bad("Исходный код уже занят или удалён"))}
+                if item.coded{
+                    let n:i64=tx.query_one("SELECT count(*) FROM public.code WHERE item_id=$1",&[&r.id]).await.map_err(db_error)?.get(0);
+                    if n!=after{return Err(bad("Количество не совпадает с числом кодов"))}
+                }
+            }
+            update(&tx,owner,r.id,after).await?;
+            entries.push(Entry{id:r.id,title:r.title.clone(),code:String::new(),before,after,quantity:r.quantity,released:None,part:None,source:Some(r.rid)});
+            tx.execute("UPDATE public.stock_operation_item SET reversed_quantity=reversed_quantity+$1,released_code_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND owner_id=$3",&[&r.quantity,&r.rid,&owner]).await.map_err(db_error)?;
+        }
+        item.quantity=after;
+    }
+    let dir=direction(&entries)?;let fallback=format!("Возврат операции №{op}");
+    let label=comment.map(str::trim).filter(|s|!s.is_empty()).unwrap_or(&fallback);
+    let result=record(&tx,owner,dir,Some(label),Some(op),entries,agent).await?;
+    tx.execute("UPDATE public.stock_operation SET reversed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1",&[&op]).await.map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;Ok(result)
+}
