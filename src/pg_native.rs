@@ -68,6 +68,7 @@ async fn begin<'a>(c:&'a mut Client,owner:i64,token:Option<&str>)->Result<Transa
     let tx=c.transaction().await.map_err(db_error)?;
     tx.batch_execute("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='30s'").await.map_err(db_error)?;
     super::session::check_actor(&tx,owner,token).await?;
+    super::write_pg::catalog_lock(&tx,owner,false).await?;
     Ok(tx)
 }
 async fn lock_stock(tx:&Transaction<'_>,owner:i64,ids:Vec<i64>)->Result<BTreeMap<i64,Stock>>{

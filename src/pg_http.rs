@@ -241,6 +241,36 @@ async fn option_put(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)-
     let v=super::options_pg::save(&tx,o,body,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
+async fn create_entity(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::write_pg::save(&tx,o,&kind,None,body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((StatusCode::CREATED,Json(v)))
+}
+async fn update_entity(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String,i64)>,Json(body):Json<Value>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::write_pg::save(&tx,o,&kind,Some(id),body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn delete_entity(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String,i64)>)->Result<StatusCode>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::write_pg::delete(&tx,o,&kind,id,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
+}
+async fn create_value(State(s):State<PgState>,h:HeaderMap,Path(dict):Path<i64>,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::write_pg::dictionary_value(&tx,o,dict,None,&body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((StatusCode::CREATED,Json(v)))
+}
+async fn update_value(State(s):State<PgState>,h:HeaderMap,Path((dict,id)):Path<(i64,i64)>,Json(body):Json<Value>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::write_pg::dictionary_value(&tx,o,dict,Some(id),&body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn delete_value(State(s):State<PgState>,h:HeaderMap,Path((dict,id)):Path<(i64,i64)>)->Result<StatusCode>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::write_pg::delete_value(&tx,o,dict,id,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
+}
 pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8))};
     let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
@@ -251,9 +281,10 @@ pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{
         .route("/code/search",get(lookup)).route("/code",get(uuid)).route("/code/uuid",get(uuid))
         .route("/code/orphans",get(orphans).delete(delete_orphans)).route("/code/conflicts",get(conflicts))
         .route("/font/all",get(fonts)).route("/font",get(fonts))
-        .route("/category/{id}/properties",get(category_properties)).route("/dictionary/{id}/values",get(dictionary_values))
+        .route("/category/{id}/properties",get(category_properties)).route("/dictionary/{id}/values",get(dictionary_values).post(create_value))
+        .route("/dictionary/{dict}/values/{id}",axum::routing::put(update_value).delete(delete_value))
         .route("/store/{id}/contents",get(store_contents)).route("/store/{id}/contents/items",get(store_items)).route("/warehouse/{id}/contents",get(warehouse_contents))
-        .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing)).route("/{kind}/{id}",get(detail))
+        .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
         .with_state(state);
     Router::new().nest("/api",api)
 }

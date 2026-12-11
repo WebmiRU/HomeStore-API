@@ -4,11 +4,11 @@ use axum::{extract::Path,http::{HeaderMap,StatusCode},response::{IntoResponse,Re
 use rusqlite::{params,Connection,OptionalExtension,TransactionBehavior,types::Value as SqlValue};
 use serde_json::{json,Value};
 
-fn table(kind:&str)->Result<&'static str,ApiError>{
+pub(crate) fn table(kind:&str)->Result<&'static str,ApiError>{
     match kind{"property"=>Ok("property"),"store"=>Ok("store"),"category"=>Ok("category"),"dictionary"=>Ok("dictionary"),"warehouse"=>Ok("warehouse"),"vendor"=>Ok("vendor"),"unit"=>Ok("unit"),"property-group"=>Ok("property_group"),_=>Err(ApiError::NotImplemented)}
 }
 fn validation(field:&str,msg:&str)->ApiError{ApiError::Validation(field.into(),msg.into())}
-fn fields(t:&str)->&'static [(&'static str,usize,bool)]{
+pub(crate) fn fields(t:&str)->&'static [(&'static str,usize,bool)]{
     match t{"vendor"=>&[("title",500,false),("description",10000,true)],"unit"=>&[("title_short",16,false),("title_full",255,false)],_=>&[("title",500,false)]}
 }
 fn snapshot(c:&Connection,t:&str,o:i64,id:i64)->ApiResult{

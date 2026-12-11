@@ -26,6 +26,9 @@ mod contents_pg;
 #[allow(dead_code)]
 #[path="pg_options.rs"]
 mod options_pg;
+#[allow(dead_code)]
+#[path="pg_write.rs"]
+mod write_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -567,6 +570,23 @@ mod tests{
         let(status,tree)=req(&app,"GET","/api/warehouse/300/contents",Some(token),Value::Null).await;
         assert_eq!(status,200,"{tree}");assert_eq!(tree["data"]["items_total"],1);
         assert_eq!(req(&app,"GET","/api/store/301/contents/items",Some(token),Value::Null).await.1["data"][0]["id"],200);
+        let(status,cat)=req(&app,"POST","/api/category",Some(token),json!({"title":"New branch"})).await;
+        assert_eq!(status,201,"{cat}");let cat=cat["data"]["id"].as_i64().unwrap();
+        let(status,child)=req(&app,"POST","/api/category",Some(token),json!({"title":"New child","parent_id":cat})).await;
+        assert_eq!(status,201,"{child}");let child=child["data"]["id"].as_i64().unwrap();
+        assert_eq!(req(&app,"PUT",&format!("/api/category/{cat}"),Some(token),json!({"parent_id":child})).await.0,422);
+        assert_eq!(req(&app,"DELETE",&format!("/api/category/{cat}"),Some(token),Value::Null).await.0,204);
+        assert_eq!(req(&app,"GET",&format!("/api/category/{child}"),Some(token),Value::Null).await.0,404);
+        let(status,wh)=req(&app,"POST","/api/warehouse",Some(token),json!({"title":"New warehouse"})).await;
+        assert_eq!(status,201,"{wh}");let wh=wh["data"]["id"].as_i64().unwrap();
+        let(status,store)=req(&app,"POST","/api/store",Some(token),json!({"title":"New store","warehouse_id":wh})).await;
+        assert_eq!(status,201,"{store}");assert_eq!(store["data"]["warehouse_root_id"],wh);
+        assert_eq!(req(&app,"DELETE",&format!("/api/warehouse/{wh}"),Some(token),Value::Null).await.0,422);
+        let(status,dict)=req(&app,"POST","/api/dictionary",Some(token),json!({"title":"Colors","values":["Red","Blue"]})).await;
+        assert_eq!(status,201,"{dict}");assert_eq!(dict["data"]["values_count"],2);let dict=dict["data"]["id"].as_i64().unwrap();
+        assert_eq!(req(&app,"POST",&format!("/api/dictionary/{dict}/values"),Some(token),json!({"title":"Red"})).await.0,422);
+        assert_eq!(req(&app,"POST",&format!("/api/dictionary/{dict}/values"),Some(token),json!({"title":"Green"})).await.0,201);
+        assert_eq!(req(&app,"DELETE","/api/property/61",Some(token),Value::Null).await.0,422);
         assert_eq!(req(&app,"POST","/api/logout",Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET","/api/item/41",Some(token),Value::Null).await.0,401);
         // Missing write routes are deliberately not forwarded to a SQLite DB.

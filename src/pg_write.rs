@@ -1,0 +1,199 @@
+//! Native catalog mutations. The per-owner advisory lock serializes
+//! structure changes while allowing independent stock transactions in parallel.
+use super::{Result,catalog_pg,session};
+use crate::{ApiError,writes,item_write::{number,text,fresh_code}};
+use serde_json::{json,Value};
+use tokio_postgres::{Client,Transaction,GenericClient,types::ToSql};
+fn err(e:tokio_postgres::Error)->ApiError{
+    eprintln!("PostgreSQL write SQLSTATE {}",e.code().map(|c|c.code()).unwrap_or("unknown"));ApiError::Internal
+}
+fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
+pub(super) async fn catalog_lock(tx:&Transaction<'_>,o:i64,exclusive:bool)->Result<()>{
+    let sql=if exclusive{"SELECT pg_advisory_xact_lock(72019,hashtext($1::bigint::text))"}else{"SELECT pg_advisory_xact_lock_shared(72019,hashtext($1::bigint::text))"};
+    tx.query_one(sql,&[&o]).await.map_err(err)?;Ok(())
+}
+pub(super) async fn begin<'a>(c:&'a mut Client,o:i64,token:Option<&str>)->Result<Transaction<'a>>{
+    let tx=c.transaction().await.map_err(err)?;
+    session::check_actor(&tx,o,token).await?;catalog_lock(&tx,o,true).await?;Ok(tx)
+}
+pub(super) async fn reference(c:&impl GenericClient,o:i64,t:&str,id:Option<i64>)->Result<()>{
+    if !matches!(t,"item"|"store"|"category"|"warehouse"|"vendor"|"unit"|"property"|"property_group"|"dictionary"){return Err(ApiError::Internal)}
+    if let Some(id)=id{
+        if c.query_opt(&format!("SELECT id FROM public.{t} WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL"),&[&id,&o]).await.map_err(err)?.is_none(){return Err(bad(&format!("{t}_id"),"Invalid reference"))}
+    }Ok(())
+}
+pub(super) async fn audit(c:&impl GenericClient,t:&str,o:i64,id:i64,action:&str,mut data:Value,agent:&str)->Result<()>{
+    if !matches!(t,"item"|"store"|"category"|"warehouse"|"vendor"|"unit"|"property"|"property_group"|"dictionary"|"dictionary_value"|"label_list"|"label_preset"|"access_grant"){return Err(ApiError::Internal)}
+    data["entity_type"]=json!(t);data["entity_id"]=json!(id);
+    c.execute(&format!("INSERT INTO public.audit_log(actor_id,owner_id,{t}_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$1,$2,$3,$4::text::jsonb,'127.0.0.1',$5,CURRENT_TIMESTAMP)"),&[&o,&id,&format!("{t}.{action}"),&data.to_string(),&agent]).await.map_err(err)?;
+    Ok(())
+}
+async fn snapshot(c:&impl GenericClient,t:&str,o:i64,id:i64)->Result<Value>{
+    let columns=writes::fields(t).iter().map(|(k,_,_)|format!(",'{k}',{k}")).collect::<String>();
+    let extra=match t{"category"=>",'parent_id',parent_id","vendor"=>",'logo_id',logo_id","store"=>",'title_print',title_print,'parent_id',parent_id,'warehouse_id',warehouse_id,'warehouse_root_id',warehouse_root_id","property"=>",'type',type,'group_id',group_id,'unit_id',unit_id,'dictionary_id',dictionary_id",_=>""};
+    let row=c.query_opt(&format!("SELECT jsonb_build_object('id',id,'user_id',user_id,'created_at',created_at::text,'updated_at',updated_at::text,'deleted_at',deleted_at::text{columns}{extra})::text FROM public.{t} WHERE user_id=$1 AND id=$2"),&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+    crate::parse_json(row.get(0))
+}
+fn image_input(body:&Value)->Result<()>{
+    if body.get("images").is_some_and(|v|!v.is_null()&&v.as_array().is_none_or(|a|!a.is_empty())){
+        return Err(bad("images","Прикрепление изображений PostgreSQL пока не перенесено"))
+    }Ok(())
+}
+async fn bind_store(c:&Transaction<'_>,o:i64,id:i64,code:&str)->Result<()>{
+    let code=code.trim();if !(8..=256).contains(&code.len()){return Err(bad("code","Invalid code length"))}
+    let(a,b,d)=crate::candidates(code);
+    let collision:bool=c.query_one("SELECT EXISTS(SELECT 1 FROM public.code x LEFT JOIN public.item i ON i.id=x.item_id LEFT JOIN public.store s ON s.id=x.store_id WHERE x.code IN($2,$3,$4) AND ((i.user_id=$1 AND i.deleted_at IS NULL) OR (s.user_id=$1 AND s.id<>$5 AND s.deleted_at IS NULL) OR (x.user_id=$1 AND x.item_id IS NOT NULL)))",&[&o,&a,&b,&d,&id]).await.map_err(err)?.get(0);
+    if collision{return Err(bad("code","Код уже используется"))}
+    let existing=c.query_opt("SELECT id FROM public.code WHERE store_id=$1 AND code=$2 ORDER BY id LIMIT 1 FOR UPDATE",&[&id,&code]).await.map_err(err)?;
+    let keep:i64=if let Some(row)=existing{row.get(0)}else if let Some(row)=c.query_opt("SELECT id FROM public.code WHERE user_id=$1 AND code=$2 AND item_id IS NULL AND store_id IS NULL ORDER BY id DESC LIMIT 1 FOR UPDATE",&[&o,&code]).await.map_err(err)?{
+        let cid:i64=row.get(0);
+        c.execute("UPDATE public.code SET store_id=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2",&[&id,&cid]).await.map_err(err)?;cid
+    }else{
+        c.query_one("INSERT INTO public.code(code,user_id,store_id,sort,created_at,updated_at) VALUES($1,$2,$3,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&code,&o,&id]).await.map_err(err)?.get(0)
+    };
+    c.execute("UPDATE public.code SET store_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE store_id=$1 AND id<>$2 AND label_list_id IS NOT NULL",&[&id,&keep]).await.map_err(err)?;
+    c.execute("DELETE FROM public.code WHERE store_id=$1 AND id<>$2",&[&id,&keep]).await.map_err(err)?;
+    Ok(())
+}
+async fn save_store(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Value,before:&Value)->Result<i64>{
+    let field=|k:&str|body.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
+    let title=text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
+    let print=text(field("title_print"),"title_print",false)?;
+    let parent=number(field("parent_id"),"parent_id",1)?;
+    let warehouse=number(field("warehouse_id"),"warehouse_id",1)?;
+    if parent.is_some()&&warehouse.is_some(){return Err(bad("parent_id","Выберите склад или родительское хранилище"))}
+    reference(c,o,"store",parent).await?;reference(c,o,"warehouse",warehouse).await?;
+    let mut descendants=Vec::new();
+    if let Some(id)=id{
+        let rows=c.query("WITH RECURSIVE tree(id) AS (SELECT $1::bigint UNION SELECT x.id FROM public.store x JOIN tree t ON t.id=x.parent_id) SELECT s.id,s.user_id FROM public.store s JOIN tree t ON t.id=s.id",&[&id]).await.map_err(err)?;
+        for row in rows{if row.get::<_,Option<i64>>(1)!=Some(o){return Err(ApiError::Forbidden)}descendants.push(row.get::<_,i64>(0));}
+        if parent.is_some_and(|p|descendants.contains(&p)){return Err(bad("parent_id","Цикл хранилищ"))}
+    }
+    let root=if let Some(p)=parent{c.query_one("SELECT COALESCE(warehouse_root_id,warehouse_id) FROM public.store WHERE id=$1",&[&p]).await.map_err(err)?.get(0)}else{warehouse};
+    reference(c,o,"warehouse",root).await?;
+    let next=if let Some(id)=id{
+        c.execute("UPDATE public.store SET title=$1,title_print=$2,parent_id=$3,warehouse_id=$4,warehouse_root_id=$5,updated_at=CURRENT_TIMESTAMP WHERE id=$6 AND user_id=$7",&[&title,&print,&parent,&warehouse,&root,&id,&o]).await.map_err(err)?;
+        c.execute("UPDATE public.store SET warehouse_root_id=$1 WHERE id=ANY($2) AND user_id=$3",&[&root,&descendants,&o]).await.map_err(err)?;id
+    }else{
+        c.query_one("INSERT INTO public.store(user_id,title,title_print,parent_id,warehouse_id,warehouse_root_id,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&title,&print,&parent,&warehouse,&root]).await.map_err(err)?.get(0)
+    };
+    if let Some(v)=body.get("code"){
+        if v.is_null()||v.as_str()==Some(""){
+            c.execute("UPDATE public.code SET store_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE store_id=$1 AND label_list_id IS NOT NULL",&[&next]).await.map_err(err)?;
+            c.execute("DELETE FROM public.code WHERE store_id=$1",&[&next]).await.map_err(err)?;
+        }else{bind_store(c,o,next,v.as_str().ok_or_else(||bad("code","Invalid code"))?).await?}
+    }else if id.is_none(){bind_store(c,o,next,&fresh_code()?).await?}
+    Ok(next)
+}
+async fn save_property(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Value,before:&Value)->Result<i64>{
+    let field=|k:&str|body.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
+    let title=text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
+    let kind=field("type").as_str().filter(|k|matches!(*k,"string"|"int"|"float"|"bool"|"dictionary")).ok_or_else(||bad("type","Invalid property type"))?;
+    let group=number(field("group_id"),"group_id",1)?;let mut unit=number(field("unit_id"),"unit_id",1)?;let mut dictionary=number(field("dictionary_id"),"dictionary_id",1)?;
+    if kind=="dictionary"{unit=None;if dictionary.is_none(){return Err(bad("dictionary_id","Выберите справочник"))}}else{dictionary=None}
+    reference(c,o,"property_group",group).await?;reference(c,o,"unit",unit).await?;reference(c,o,"dictionary",dictionary).await?;
+    if c.query_one("SELECT EXISTS(SELECT 1 FROM public.property WHERE user_id=$1 AND title=$2 AND id<>$3 AND deleted_at IS NULL)",&[&o,&title,&id.unwrap_or(0)]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("title","Такое свойство уже существует"))}
+    if let Some(id)=id{
+        if (before["type"]!=kind||before["unit_id"].as_i64()!=unit)&&c.query_one("SELECT EXISTS(SELECT 1 FROM public.item_partial_property WHERE property_id=$1)",&[&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("type","Свойство используется для частичного списания"))}
+        c.execute("UPDATE public.property SET title=$1,type=$2,group_id=$3,unit_id=$4,dictionary_id=$5,updated_at=CURRENT_TIMESTAMP WHERE id=$6 AND user_id=$7",&[&title,&kind,&group,&unit,&dictionary,&id,&o]).await.map_err(err)?;Ok(id)
+    }else{
+        Ok(c.query_one("INSERT INTO public.property(user_id,title,type,group_id,unit_id,dictionary_id,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&title,&kind,&group,&unit,&dictionary]).await.map_err(err)?.get(0))
+    }
+}
+async fn save_simple(c:&Transaction<'_>,o:i64,t:&str,id:Option<i64>,body:&Value,before:&Value)->Result<i64>{
+    let mut values=Vec::<Option<String>>::new();let mut names=Vec::new();
+    for &(key,max,nullable) in writes::fields(t){
+        let v=body.get(key).or_else(||before.get(key)).unwrap_or(&Value::Null);
+        let value=if v.is_null()&&nullable{None}else{
+            let s=v.as_str().ok_or_else(||bad(key,"Expected a string"))?.trim();
+            if s.is_empty()&&!nullable{return Err(bad(key,"The field is required"))}
+            if s.chars().count()>max{return Err(bad(key,"Value too long"))}
+            if nullable&&s.is_empty(){None}else{Some(s.to_owned())}
+        };
+        names.push(key);values.push(value);
+    }
+    let parent=if t=="category"{
+        let p=number(body.get("parent_id").unwrap_or(&before["parent_id"]),"parent_id",1)?;
+        reference(c,o,"category",p).await?;
+        if let(Some(id),Some(p))=(id,p){
+            if c.query_one("WITH RECURSIVE tree(id) AS (SELECT $1::bigint UNION SELECT x.parent_id FROM public.category x JOIN tree t ON t.id=x.id WHERE x.user_id=$2 AND x.parent_id IS NOT NULL) SELECT EXISTS(SELECT 1 FROM tree WHERE id=$3)",&[&p,&o,&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("parent_id","Нельзя создать цикл категорий"))}
+        }Some(p)
+    }else{None};
+    if t=="dictionary"&&id.is_some()&&body.get("values").is_some(){return Err(bad("values","Редактируйте значения отдельными запросами"))}
+    let key=names[0];let old_id=id.unwrap_or(0);
+    let duplicate=if let Some(p)=parent{
+        c.query_one("SELECT EXISTS(SELECT 1 FROM public.category WHERE user_id=$1 AND title=$2 AND id<>$3 AND deleted_at IS NULL AND parent_id IS NOT DISTINCT FROM $4)",&[&o,&values[0],&old_id,&p]).await.map_err(err)?.get::<_,bool>(0)
+    }else{c.query_one(&format!("SELECT EXISTS(SELECT 1 FROM public.{t} WHERE user_id=$1 AND {key}=$2 AND id<>$3 AND deleted_at IS NULL)"),&[&o,&values[0],&old_id]).await.map_err(err)?.get::<_,bool>(0)};
+    if duplicate{return Err(bad(key,"Такое название уже существует"))}
+    let mut args:Vec<&(dyn ToSql+Sync)>=values.iter().map(|v|v as &(dyn ToSql+Sync)).collect();
+    if let Some(ref p)=parent{names.push("parent_id");args.push(p);}
+    let n=args.len();args.push(&o);
+    let next=if let Some(ref id)=id{
+        args.push(id);let assign=names.iter().enumerate().map(|(i,k)|format!("{k}=${}",i+1)).collect::<Vec<_>>().join(",");
+        let sql=format!("UPDATE public.{t} SET {assign},updated_at=CURRENT_TIMESTAMP WHERE user_id=${} AND id=${} AND deleted_at IS NULL",n+1,n+2);
+        if c.execute(&sql,&args).await.map_err(err)?!=1{return Err(ApiError::Missing)}*id
+    }else{
+        let bind=(1..=n+1).map(|i|format!("${i}")).collect::<Vec<_>>().join(",");
+        c.query_one(&format!("INSERT INTO public.{t}({},user_id,created_at,updated_at) VALUES({bind},CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",names.join(",")),&args).await.map_err(err)?.get(0)
+    };
+    Ok(next)
+}
+pub(super) async fn save(c:&Transaction<'_>,o:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
+    let t=writes::table(kind)?;body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
+    image_input(&body)?;
+    let before=if let Some(id)=id{let x=snapshot(c,t,o,id).await?;if !x["deleted_at"].is_null(){return Err(ApiError::Missing)}x}else{Value::Null};
+    let next=match t{"store"=>save_store(c,o,id,&body,&before).await?,"property"=>save_property(c,o,id,&body,&before).await?,_=>save_simple(c,o,t,id,&body,&before).await?};
+    let after=snapshot(c,t,o,next).await?;
+    audit(c,t,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent).await?;
+    if t=="dictionary"{if let Some(values)=body.get("values"){
+        let rows=values.as_array().filter(|v|v.len()<=1000).ok_or_else(||bad("values","Invalid values"))?;
+        for v in rows{dictionary_value(c,o,next,None,&json!({"title":v}),agent).await?;}
+    }}
+    let result=catalog_pg::records(c,o,kind).await?.into_iter().find(|x|x["id"].as_i64()==Some(next)).ok_or(ApiError::Internal)?;
+    Ok(json!({"data":result}))
+}
+async fn value_row(c:&impl GenericClient,o:i64,dict:i64,id:i64)->Result<Value>{
+    let r=c.query_opt("SELECT jsonb_build_object('id',v.id,'dictionary_id',v.dictionary_id,'title',v.title,'created_at',v.created_at::text,'updated_at',v.updated_at::text)::text FROM public.dictionary_value v JOIN public.dictionary d ON d.id=v.dictionary_id WHERE d.user_id=$1 AND d.id=$2 AND v.id=$3 AND d.deleted_at IS NULL AND v.deleted_at IS NULL",&[&o,&dict,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+    crate::parse_json(r.get(0))
+}
+pub(super) async fn dictionary_value(c:&Transaction<'_>,o:i64,dict:i64,id:Option<i64>,body:&Value,agent:&str)->Result<Value>{
+    reference(c,o,"dictionary",Some(dict)).await?;
+    let before=if let Some(id)=id{value_row(c,o,dict,id).await?}else{Value::Null};
+    let title=text(body.get("title").unwrap_or(&before["title"]),"title",true)?.ok_or(ApiError::Internal)?;
+    if c.query_one("SELECT EXISTS(SELECT 1 FROM public.dictionary_value WHERE dictionary_id=$1 AND title=$2 AND id<>$3 AND deleted_at IS NULL)",&[&dict,&title,&id.unwrap_or(0)]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("title","Такое значение уже существует"))}
+    let next=if let Some(id)=id{c.execute("UPDATE public.dictionary_value SET title=$1,updated_at=CURRENT_TIMESTAMP WHERE dictionary_id=$2 AND id=$3",&[&title,&dict,&id]).await.map_err(err)?;id}
+    else{c.query_one("INSERT INTO public.dictionary_value(dictionary_id,title,created_at,updated_at) VALUES($1,$2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&dict,&title]).await.map_err(err)?.get(0)};
+    let after=value_row(c,o,dict,next).await?;
+    audit(c,"dictionary_value",o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent).await?;
+    Ok(json!({"data":after}))
+}
+pub(super) async fn delete_value(c:&Transaction<'_>,o:i64,dict:i64,id:i64,agent:&str)->Result<()>{
+    let before=value_row(c,o,dict,id).await?;
+    c.execute("UPDATE public.dictionary_value SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND dictionary_id=$2",&[&id,&dict]).await.map_err(err)?;
+    audit(c,"dictionary_value",o,id,"deleted",json!({"snapshot":before}),agent).await
+}
+pub(super) async fn delete(c:&Transaction<'_>,o:i64,kind:&str,id:i64,agent:&str)->Result<()>{
+    let t=writes::table(kind)?;let before=snapshot(c,t,o,id).await?;
+    if !before["deleted_at"].is_null(){return Err(ApiError::Missing)}
+    if t=="dictionary"{
+        let rows=c.query("SELECT id FROM public.dictionary_value WHERE dictionary_id=$1 AND deleted_at IS NULL",&[&id]).await.map_err(err)?;
+        for row in rows{delete_value(c,o,id,row.get(0),agent).await?;}
+    }
+    if t=="category"{
+        let rows=c.query("WITH RECURSIVE tree(id) AS (SELECT $1::bigint UNION SELECT x.id FROM public.category x JOIN tree t ON t.id=x.parent_id WHERE x.user_id=$2 AND x.deleted_at IS NULL) SELECT id FROM tree",&[&id,&o]).await.map_err(err)?;
+        for row in rows{
+            let child:i64=row.get(0);let before=snapshot(c,t,o,child).await?;
+            c.execute("UPDATE public.category SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2",&[&child,&o]).await.map_err(err)?;
+            audit(c,t,o,child,"deleted",json!({"snapshot":before}),agent).await?;
+        }return Ok(())
+    }
+    let guard=match t{
+        "warehouse"=>Some(("SELECT EXISTS(SELECT 1 FROM public.store WHERE (warehouse_id=$1 OR warehouse_root_id=$1) AND deleted_at IS NULL)","Сначала переместите хранилища")),
+        "store"=>Some(("SELECT EXISTS(SELECT 1 FROM public.store WHERE parent_id=$1 AND deleted_at IS NULL) OR EXISTS(SELECT 1 FROM public.item WHERE store_id=$1 AND deleted_at IS NULL)","Сначала переместите содержимое хранилища")),
+        "property"=>Some(("SELECT EXISTS(SELECT 1 FROM public.item_partial_property WHERE property_id=$1)","Свойство используется для частичного списания")),_=>None
+    };
+    if let Some((sql,msg))=guard{if c.query_one(sql,&[&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad(t,msg))}}
+    if c.execute(&format!("UPDATE public.{t} SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL"),&[&id,&o]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
+    let after=if matches!(t,"property"|"store"){before}else{snapshot(c,t,o,id).await?};
+    audit(c,t,o,id,"deleted",json!({"snapshot":after}),agent).await
+}
