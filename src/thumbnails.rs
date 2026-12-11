@@ -40,6 +40,28 @@ fn cached_mime(b:&[u8])->Option<&'static str>{
         _=>None,
     }
 }
+// Rust writes lossless WebP. Reject truncated files, wrong formats and
+// dimensions before serving the cache. Reading the header is much cheaper
+// than decoding and resizing the original again.
+fn rust_cached(root:&FsPath,key:&str,w:u32,h:u32,cover:bool)->Option<Vec<u8>>{
+    let b=read(root,key).ok()?;
+    if b.len()<12||&b[..4]!=b"RIFF"||&b[8..12]!=b"WEBP"{return None}
+    let length=u32::from_le_bytes(b[4..8].try_into().ok()?) as u64+8;
+    if length!=b.len() as u64{return None}
+    let (x,y)=image::ImageReader::with_format(Cursor::new(&b),image::ImageFormat::WebP).into_dimensions().ok()?;
+    if x==0||y==0||x>w||y>h||(cover&&(x!=w||y!=h)){return None}
+    Some(b)
+}
+// Only remove the derived cache entry, never an original or a path whose
+// parent resolves outside the configured image directory.
+fn discard_cache(root:&FsPath,key:&str){
+    let p=root.join(key);
+    let Some(parent)=p.parent().and_then(|p|p.canonicalize().ok())else{return};
+    if !parent.starts_with(root){return}
+    if let Some(name)=p.file_name(){
+        let _=fs::remove_file(parent.join(name));
+    }
+}
 pub(crate) async fn get(Scoped(a):Scoped,Path((key,hash)):Path<(String,String)>)->Result<Response,ApiError>{
     if !valid_key(&key,&hash){return Err(ApiError::Missing)}
     let root=a.image_root.clone().ok_or(ApiError::Missing)?;
@@ -68,13 +90,17 @@ pub(crate) async fn get(Scoped(a):Scoped,Path((key,hash)):Path<(String,String)>)
             return Err(ApiError::Missing)
         }
         let cache=format!("images/rust-thumbnails/{key}/{hash}.webp");
-        if let Ok(b)=read(&root,&cache){return Ok((b,"image/webp".into()))}
-        let _guard=RENDER.lock().map_err(|_|ApiError::Internal)?;
-        if let Ok(b)=read(&root,&cache){return Ok((b,"image/webp".into()))}
-        let b=read(&root,path)?;
         let w=v["w"].as_u64().ok_or(ApiError::Internal)? as u32;let h=v["h"].as_u64().ok_or(ApiError::Internal)? as u32;
-        let thumb=render(&b,w,h,v["crop"]=="cover")?;
-        image_write::store_file(&root,&cache,&thumb)?;
+        let cover=v["crop"]=="cover";
+        if let Some(b)=rust_cached(&root,&cache,w,h,cover){return Ok((b,"image/webp".into()))}
+        let _guard=RENDER.lock().map_err(|_|ApiError::Internal)?;
+        if let Some(b)=rust_cached(&root,&cache,w,h,cover){return Ok((b,"image/webp".into()))}
+        let b=read(&root,path)?;
+        let thumb=render(&b,w,h,cover)?;
+        discard_cache(&root,&cache);
+        // A read-only or broken cache should not prevent viewing a valid
+        // original. The next request can attempt to cache it again.
+        if image_write::store_file(&root,&cache,&thumb).is_err(){warnln!("Could not cache thumbnail: {key}");}
         Ok((thumb,"image/webp".into()))
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(([(header::CONTENT_TYPE,data.1),(header::X_CONTENT_TYPE_OPTIONS,"nosniff".into()),(header::CONTENT_SECURITY_POLICY,"sandbox; default-src 'none'; style-src 'unsafe-inline'".into())],data.0).into_response())

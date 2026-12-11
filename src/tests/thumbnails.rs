@@ -49,6 +49,18 @@ async fn http_thumbnail_and_original_are_distinct(){
     assert_eq!(r.status(),307);assert_eq!(r.headers()["location"].to_str().unwrap(),url);
     let r=req(&app,&url).await;
     assert_eq!(to_bytes(r.into_body(),1024*1024).await.unwrap(),bytes);
+    let cache=root.join(format!("images/rust-thumbnails/22x22_cover/{hash}.webp"));
+    fs::write(&cache,b"broken cache").unwrap();
+    let r=req(&app,&url).await;
+    assert_eq!(r.status(),200);
+    assert_eq!(to_bytes(r.into_body(),1024*1024).await.unwrap(),bytes);
+    assert_eq!(fs::read(&cache).unwrap().as_slice(),bytes.as_ref());
+    let mut truncated=bytes.to_vec();truncated.pop();
+    fs::write(&cache,truncated).unwrap();
+    let r=req(&app,&url).await;
+    assert_eq!(r.status(),200);
+    assert_eq!(to_bytes(r.into_body(),1024*1024).await.unwrap(),bytes);
+    assert_eq!(fs::read(root.join(&path)).unwrap(),png);
     state.owner=2;
     assert_eq!(req(&router(state),&url).await.status(),404);
     fs::remove_dir_all(dir).unwrap();

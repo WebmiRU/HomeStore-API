@@ -67,3 +67,34 @@ fn mini_capacity_and_invalid_layouts(){
         assert!(Options::read(&v).is_err(),"{v}");
     }
 }
+
+
+#[test]
+fn print_job_selects_primary_all_and_blank_codes_without_foreign_items(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO label_list(id,user_id,title,label_preset_id,print_all_codes) VALUES(10,1,'Print',1,0);
+        INSERT INTO label_list_m2m_item(label_list_id,item_id) VALUES(10,1),(10,3),(10,4);
+        INSERT INTO label_list_m2m_store(label_list_id,store_id) VALUES(10,1);
+        UPDATE item SET title_print='Print bolt' WHERE id=1;
+        UPDATE store SET title_print='Print shelf' WHERE id=1;
+        UPDATE code SET sort=10 WHERE item_id=1;
+        UPDATE code SET sort=0 WHERE id=3;
+        UPDATE code SET label_list_id=10 WHERE id IN (5,9);").unwrap();
+    let job=set_job(&c,1,10).unwrap();
+    assert_eq!(job["labels"],json!([
+        {"code":"duplicate","title":"Print bolt"},
+        {"code":"store000","title":"Print shelf"},
+        {"code":"blank000","title":""}
+    ]));
+    c.execute("UPDATE label_list SET print_all_codes=1 WHERE id=10",[]).unwrap();
+    let job=set_job(&c,1,10).unwrap();
+    let rows=job["labels"].as_array().unwrap();
+    assert_eq!(rows.len(),6);
+    assert_eq!(rows[0]["code"],"duplicate");
+    assert_eq!(rows[1]["code"],"0123456789012");
+    assert_eq!(rows[2]["code"],"0123456789012");
+    assert_eq!(rows[3]["code"],"abcdef12-3456-7890-abcd-ef1234567890");
+    assert_eq!(rows[4]["code"],"store000");
+    assert_eq!(rows[5]["code"],"blank000");
+    assert!(set_job(&c,2,10).is_err());
+}
