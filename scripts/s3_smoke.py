@@ -174,7 +174,7 @@ def exercise_s3(request, js, item_id, restart, install):
         assert any("continuation-token=a%2Bb%2F%3D" in q for _, _, q in calls)
         print("S3 smoke: signed list, pagination, upload, download, restore, redaction and rejected PUT passed.")
 
-        # Full backups of remote originals are deferred to phase 8.
+        # Remote originals are included only when explicitly selected. Switching storage does not migrate files.
         fail_put = False
         cfg = js("/api/system/settings")["config"]
         cfg["images"]["type"] = "s3"
@@ -228,7 +228,32 @@ def exercise_s3(request, js, item_id, restart, install):
         except urllib.error.HTTPError as error:
             assert error.code == 422, error.read()
         else:
-            raise AssertionError("Incomplete full backup reported success")
+            raise AssertionError("Missing remote original reported as successful backup")
+        # Simulate explicitly transferring the pre-existing local originals.
+        # Switching a profile alone must never silently move user files.
+        for p in (install / "data/files/images/src").iterdir():
+            if p.is_file():
+                objects["images/src/" + p.name] = p.read_bytes()
+        full = js("/api/system/backups", opts)
+        full_data = objects["backups/" + full["name"]]
+        with zipfile.ZipFile(io.BytesIO(full_data)) as z:
+            assert z.read(image_key) == png
+            assert json.loads(z.read("manifest.json"))["image_count"] >= 2
+        # A corrupt destination must fail rather than overwrite existing data.
+        js(f"/api/item/{item_id}", {"quantity": before + 1}, "PUT")
+        objects[image_key] = b"corrupt"
+        try:
+            js("/api/system/backups/restore?confirm=replace", full_data, "POST")
+        except urllib.error.HTTPError as error:
+            assert error.code == 422, error.read()
+        else:
+            raise AssertionError("Corrupt destination overwritten")
+        assert objects[image_key] == b"corrupt"
+        assert js(f"/api/item/{item_id}")["data"]["payload"]["quantity"] == before + 1
+        del objects[image_key]
+        assert js("/api/system/backups/restore?confirm=replace", full_data, "POST")["data_restored"]
+        assert objects[image_key] == png
+        assert js(f"/api/item/{item_id}")["data"]["payload"]["quantity"] == before
         data_only = js("/api/system/backups", {**opts, "include_images": False})
         with zipfile.ZipFile(io.BytesIO(objects["backups/" + data_only["name"]])) as z:
             manifest = json.loads(z.read("manifest.json"))
@@ -237,7 +262,7 @@ def exercise_s3(request, js, item_id, restart, install):
             assert "data/image.json" in z.namelist()
         assert request(image_url)[1] == png
         assert not errors, errors
-        print("S3 media smoke: restart, upload, read, local thumbnail cache, dedup, corruption refusal and explicit data-only backup passed.")
+        print("S3 media smoke: restart, upload, read, local thumbnail cache, dedup, corruption refusal, full remote-original backup/restore and data-only backup passed.")
     finally:
         server.shutdown()
         server.server_close()

@@ -12,10 +12,9 @@
       <section>
         <h4>{{ t('system.create') }}</h4
         ><p class="hint">{{ t('system.configured_destination') }}: {{ destination }}</p>
-        <p v-if="remoteImages" class="warning">{{ t('system.s3_image_backup_pending') }}</p>
         <BackupOptionsFields :options="options" :disabled="busy" /><button
           class="btn-confirm"
-          :disabled="busy || (remoteImages && options.include_images)"
+          :disabled="busy"
           @click="create"
           >{{ busy ? t('system.busy') : t('system.create') }}</button
         >
@@ -88,7 +87,6 @@ const options = reactive<BackupOptions>({
   include_db_credentials: false,
   include_s3_credentials: false,
 })
-const remoteImages = computed(() => settings.value?.config.images.type === 's3')
 const destination = computed(() => {
   const c = settings.value?.config
   return c?.backup.type === 's3'

@@ -181,7 +181,6 @@
             class="hint"
             >{{ t('system.image_hint') }}</p
           >
-          <p v-if="config.images.type === 's3'" class="hint">{{ t('system.s3_image_backup_pending') }}</p>
         </template>
         <template v-else-if="section === 'backup'">
           <h4>{{ t('system.configured_destination') }}</h4

@@ -330,7 +330,6 @@ async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<
     authorize(&a,&r).await?;
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;let cfg=r.load()?;r.validate_active(&cfg)?;
-        if r.0.remote_images.is_some()&&opt.include_images{return Err(invalid("include_images","Резервное копирование оригиналов S3 пока не реализовано; снимите отметку включения изображений или сохраните их отдельно"))}
         let target=r.backup_target(&cfg)?;
         let dir=match &target{
             BackupTarget::Local(dir)=>{fs::create_dir_all(dir).map_err(io_error)?;dir.clone()},
@@ -349,7 +348,7 @@ async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<
                 let mut opts=fs::OpenOptions::new();opts.read(true).write(true).create_new(true);
                 #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
                 let mut file=opts.open(&temp).map_err(io_error)?;
-                let m=backup::create(&tx,r.0.images.as_deref(),cfg,opt,&mut file)?;
+                let m=backup::create_with_storage(&tx,r.image_storage().as_ref(),cfg,opt,&mut file)?;
                 file.sync_all().map_err(io_error)?;
                 let size=file.metadata().map_err(io_error)?.len();
                 if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив слишком большой"))}
@@ -445,7 +444,7 @@ async fn restore(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Query(q):Query
             backup::archived_config(fs::File::open(&staged.0).map_err(io_error)?)?.map(|v|restored_preferences(&r,&cfg,v)).transpose()?
         }else{None};
         let mut db=a.db.lock().map_err(|_|ApiError::Internal)?;auth::check_actor(&db,a.owner,a.request_token.as_deref())?;
-        backup::restore(&mut db,r.0.images.as_deref(),fs::File::open(&staged.0).map_err(io_error)?,r.0.admin,r.0.owner==0)?;
+        backup::restore_with_storage(&mut db,r.image_storage().as_ref(),fs::File::open(&staged.0).map_err(io_error)?,r.0.admin,r.0.owner==0)?;
         let mut saved=true;let mut pending=false;let mut restored=false;
         if let Some((next,port))=desired{
             saved=r.save(&next).is_ok();

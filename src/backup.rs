@@ -147,7 +147,32 @@ pub(crate) fn redact(mut cfg:Value,opt:&Options)->Value{
     if !opt.include_s3_credentials{if let Some(rows)=cfg["s3"].as_array_mut(){for v in rows{v["access_key"]=Value::String(String::new());v["secret_key"]=Value::String(String::new());}}}
     cfg
 }
-pub(crate) fn create<W:Write+Seek>(c:&Connection,root:Option<&Path>,cfg:Value,mut opt:Options,out:W)->Result<Manifest>{
+// Construct one remote client per archive, not one per image.
+enum Originals<'a>{Local(&'a Path),Remote(crate::s3::S3)}
+impl<'a> Originals<'a>{
+    fn open(storage:Option<&'a media::ImageStore>)->Result<Self>{
+        match storage.ok_or_else(||bad("Хранилище изображений недоступно"))?{
+            media::ImageStore::Local(root)=>Ok(Self::Local(root)),
+            media::ImageStore::Remote{profile,..}=>Ok(Self::Remote(crate::s3::S3::new(profile)?))
+        }
+    }
+    fn read(&self,key:&str,hash:&str)->Result<Vec<u8>>{
+        let b=match self{Self::Local(root)=>read_image(root,key,hash)?,Self::Remote(client)=>client.get_original(key).map_err(|_|bad("Не удалось прочитать оригинал S3 или его контрольная сумма не совпадает"))?};
+        check_image(&b,hash)?;Ok(b)
+    }
+    fn put(&self,key:&str,b:&[u8],mime:&str)->Result<()>{
+        match self{
+            Self::Local(root)=>image_write::store_file(root,key,b),
+            Self::Remote(client)=>client.put_original(key,b,mime).map_err(|_|bad("Не удалось восстановить оригинал S3; проверьте доступ и контрольную сумму"))
+        }
+    }
+}
+#[cfg(test)]
+pub(crate) fn create<W:Write+Seek>(c:&Connection,root:Option<&Path>,cfg:Value,opt:Options,out:W)->Result<Manifest>{
+    let storage=root.map(|p|media::ImageStore::Local(p.to_owned()));
+    create_with_storage(c,storage.as_ref(),cfg,opt,out)
+}
+pub(crate) fn create_with_storage<W:Write+Seek>(c:&Connection,storage:Option<&media::ImageStore>,cfg:Value,mut opt:Options,out:W)->Result<Manifest>{
     if !opt.include_config{opt.include_db_credentials=false;opt.include_s3_credentials=false;}
     let tables=schema(c)?;
     let now:String=c.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')",[],|r|r.get(0))?;
@@ -166,8 +191,8 @@ pub(crate) fn create<W:Write+Seek>(c:&Connection,root:Option<&Path>,cfg:Value,mu
         return Err(bad("Слишком много файлов в архиве"))
     }
     if m.options.include_images&&!originals.is_empty(){
-        let root=root.ok_or_else(||bad("Хранилище изображений недоступно"))?;
-        for (k,h) in originals{add(&mut z,&k,&read_image(root,&k,&h)?,&mut size)?;m.image_count+=1;}
+        let images=Originals::open(storage)?;
+        for (k,h) in originals{add(&mut z,&k,&images.read(&k,&h)?,&mut size)?;m.image_count+=1;}
     }
     if m.options.include_config{
         let config=json_bytes(&redact(cfg,&m.options))?;
@@ -221,7 +246,12 @@ pub(crate) fn archived_config<R:Read+Seek>(input:R)->Result<Option<Value>>{
     if m.format!="homestore-backup-v1"{return Err(bad("Неизвестный формат архива"))}
     if m.options.include_config{Ok(Some(from_json(&entry(&mut z,"config.json",1024*1024)?)?))}else{Ok(None)}
 }
+#[cfg(test)]
 pub(crate) fn restore<R:Read+Seek>(c:&mut Connection,root:Option<&Path>,input:R,admin:i64,require_password:bool)->Result<()>{
+    let storage=root.map(|p|media::ImageStore::Local(p.to_owned()));
+    restore_with_storage(c,storage.as_ref(),input,admin,require_password)
+}
+pub(crate) fn restore_with_storage<R:Read+Seek>(c:&mut Connection,storage:Option<&media::ImageStore>,input:R,admin:i64,require_password:bool)->Result<()>{
     let mut z=zip(ZipArchive::new(input))?;let archive=validate(&mut z)?;
     let dest=schema(c)?;
     if dest.iter().collect::<BTreeSet<_>>()!=archive.tables.keys().collect::<BTreeSet<_>>(){return Err(bad("Набор таблиц отличается от текущей базы"))}
@@ -262,8 +292,13 @@ pub(crate) fn restore<R:Read+Seek>(c:&mut Connection,root:Option<&Path>,input:R,
     // Images are immutable content-addressed objects. A failed restore can
     // leave unused files, but will not overwrite a different existing image.
     if !archive.originals.is_empty(){
-        let root=root.ok_or_else(||bad("Локальное хранилище изображений недоступно"))?;
-        for(k,h)in &archive.originals{let bytes=entry(&mut z,k,MAX_IMAGE)?;check_image(&bytes,h)?;image_write::store_file(root,k,&bytes)?;}
+        let images=Originals::open(storage)?;
+        for(k,h)in &archive.originals{
+            let bytes=entry(&mut z,k,MAX_IMAGE)?;check_image(&bytes,h)?;
+            let mime:String=tx.query_row("SELECT mime FROM image WHERE path=?1",[k],|r|r.get(0))?;
+            if !media::image_mime(&mime){return Err(bad("Некорректный MIME оригинала"))}
+            images.put(k,&bytes,&mime)?;
+        }
     }
     tx.commit()?;Ok(())
 }
