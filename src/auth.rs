@@ -61,23 +61,30 @@ fn audit(c:&Connection,id:i64,action:&str,agent:&str)->Result<(),ApiError>{
 }
 #[derive(Deserialize)]
 struct Credentials{email:String,password:String}
-fn invalid()->ApiError{ApiError::Validation("email".into(),"Неверный e-mail или пароль".into())}
+pub(crate) fn invalid()->ApiError{ApiError::Validation("email".into(),"Неверный e-mail или пароль".into())}
 pub(crate) fn valid_password_hash(s:&str)->bool{
     s.len()==60&&matches!(s.get(..4),Some("$2a$"|"$2b$"|"$2y$"))
         &&s.as_bytes().get(6)==Some(&b'$')
         &&s.get(4..6).and_then(|n|n.parse::<u32>().ok()).is_some_and(|n|(4..=16).contains(&n))
         &&s.as_bytes()[7..].iter().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'/'))
 }
+pub(crate) fn verify_password(password:&str,encoded:&str)->bool{
+    if password.len()>72||!valid_password_hash(encoded){return false}
+    let normalized=if encoded.starts_with("$2y$"){encoded.replacen("$2y$","$2b$",1)}else{encoded.to_owned()};
+    bcrypt::verify(password,&normalized).unwrap_or(false)
+}
+pub(crate) const DUMMY_HASH:&str="$2y$12$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.";
+pub(crate) fn random_token()->Result<String,ApiError>{
+    let mut bytes=[0u8;64];getrandom::getrandom(&mut bytes).map_err(|_|ApiError::Internal)?;
+    Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
+}
 fn issue(c:&mut Connection,creds:Credentials,agent:&str)->Result<Value,ApiError>{
     let row=c.query_row("SELECT id,password FROM \"user\" WHERE email=?1 AND deleted_at IS NULL",[creds.email.trim()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
-    let encoded=row.as_ref().and_then(|(_,p)|p.as_deref()).unwrap_or("$2y$12$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.");
-    if creds.password.len()>72||!valid_password_hash(encoded){return Err(invalid())}
-    let normalized=if encoded.starts_with("$2y$"){encoded.replacen("$2y$","$2b$",1)}else{encoded.to_owned()};
-    let verified=bcrypt::verify(&creds.password,&normalized).unwrap_or(false);
+    let encoded=row.as_ref().and_then(|(_,p)|p.as_deref()).unwrap_or(DUMMY_HASH);
+    let verified=verify_password(&creds.password,encoded);
     let Some((id,Some(hash)))=row else{return Err(invalid())};
     if !verified{return Err(invalid())}
-    let mut bytes=[0u8;64];getrandom::getrandom(&mut bytes).map_err(|_|ApiError::Internal)?;
-    let t:String=bytes.iter().map(|b|format!("{b:02x}")).collect();
+    let t=random_token()?;
     let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let count=tx.execute("INSERT INTO user_token(user_id,name,token,expires_at,created_at,updated_at) SELECT id,'rust-web',?1,datetime('now','+7 days'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM \"user\" WHERE id=?2 AND password=?3 AND deleted_at IS NULL",params![t,id,hash])?;
     if count!=1{return Err(invalid())}

@@ -8,6 +8,9 @@ use tokio_postgres::{Config,config::SslMode};
 #[allow(dead_code)]
 #[path="pg_native.rs"]
 mod native;
+#[allow(dead_code)]
+#[path="pg_auth.rs"]
+mod session;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -458,5 +461,28 @@ mod tests{
         assert_ne!(a.is_ok(),b.is_ok());
         assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=41",&[]).await.unwrap().get::<_,i64>(0),11);
         assert_eq!(client.query_one("SELECT reversed_amount FROM public.stock_operation_item WHERE id=$1",&[&rid]).await.unwrap().get::<_,f64>(0),0.3);
+
+        let hash=bcrypt::hash("test-password",4).unwrap();
+        client.execute("UPDATE public.\"user\" SET email='pg-test@example.test',password=$1 WHERE id=1",&[&hash]).await.unwrap();
+        assert!(session::issue(&mut client,"pg-test@example.test","wrong","test").await.is_err());
+        let login=session::issue(&mut client,"pg-test@example.test","test-password","test").await.unwrap();
+        let token=login["token"].as_str().unwrap();
+        assert_eq!(token.len(),128);
+        assert_eq!(login["user"]["id"],1);
+        assert!(login["user"].get("password").is_none());
+        assert_eq!(session::authenticated(&client,token).await.unwrap(),1);
+        let tx=client.transaction().await.unwrap();
+        session::check_actor(&tx,1,Some(token)).await.unwrap();
+        assert!(session::check_actor(&tx,999,Some(token)).await.is_err());
+        tx.commit().await.unwrap();
+        session::logout(&mut client,1,token,"test").await.unwrap();
+        assert!(session::authenticated(&client,token).await.is_err());
+        let tx=client.transaction().await.unwrap();
+        assert!(session::check_actor(&tx,1,Some(token)).await.is_err());
+        tx.rollback().await.unwrap();
+        let login=session::issue(&mut client,"pg-test@example.test","test-password","test").await.unwrap();
+        let token=login["token"].as_str().unwrap();
+        client.execute("UPDATE public.user_token SET expires_at=CURRENT_TIMESTAMP-interval '1 second' WHERE token=$1",&[&token]).await.unwrap();
+        assert!(session::authenticated(&client,token).await.is_err());
     }
 }

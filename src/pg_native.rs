@@ -67,7 +67,7 @@ async fn begin(c:&mut Client,owner:i64)->Result<Transaction<'_>>{
     if owner<=0{return Err(ApiError::Forbidden)}
     let tx=c.transaction().await.map_err(db_error)?;
     tx.batch_execute("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='30s'").await.map_err(db_error)?;
-    if tx.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL FOR SHARE",&[&owner]).await.map_err(db_error)?.is_none(){return Err(ApiError::Forbidden)}
+    super::session::check_actor(&tx,owner,None).await?;
     Ok(tx)
 }
 async fn lock_stock(tx:&Transaction<'_>,owner:i64,ids:Vec<i64>)->Result<BTreeMap<i64,Stock>>{
