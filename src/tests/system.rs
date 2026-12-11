@@ -51,6 +51,18 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["console_colors"],false);
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":"false"}"#)).await.0,422);
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":true}"#)).await.0,200);
+    let profile=json!({"id":"a","name":"Archive","endpoint":"https://storage.example.test","region":"us-east-1","bucket":"homestore-backups","path_style":true,"access_key":"EXAMPLEKEY","secret_key":"example-secret"});
+    let(status,b)=req(&app,"PUT","/api/system/settings",Body::from(json!({"s3":[profile]}).to_string())).await;
+    assert_eq!(status,200,"{}",String::from_utf8_lossy(&b));
+    let exposed:Value=serde_json::from_slice(&b).unwrap();
+    assert_eq!(exposed["config"]["s3"][0]["access_key"],"");
+    assert_eq!(exposed["config"]["s3"][0]["secret_key"],"");
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["s3"][0]["secret_key"],"example-secret");
+    let mut edited=exposed["config"]["s3"].clone();edited[0]["name"]=json!("Renamed");
+    assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"s3":edited}).to_string())).await.0,200);
+    edited[0]["endpoint"]=json!("https://other.example.test");
+    assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"s3":edited}).to_string())).await.0,422);
+    assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"backup":{"type":"s3","s3_id":"a"}}).to_string())).await.0,422);
     let (status,v)=req(&app,"POST","/api/system/backups",Body::from(json!({"include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false}).to_string())).await;
     assert_eq!(status,200,"{}",String::from_utf8_lossy(&v));
     let v:Value=serde_json::from_slice(&v).unwrap();let name=v["name"].as_str().unwrap();
@@ -65,4 +77,27 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     let v:Value=serde_json::from_slice(&b).unwrap();assert_eq!(v["data_restored"],true);assert_eq!(v["config_restored"],true);
     assert_eq!(state.db.lock().unwrap().query_row("SELECT title FROM item",[],|row|row.get::<_,String>(0)).unwrap(),"Original");
     drop(other);drop(app);drop(state);fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn s3_profile_edits_do_not_reuse_keys_for_another_destination(){
+    let original=json!([{"id":"a","name":"Archive","endpoint":"https://storage.example.test:9000","region":"us-east-1",
+        "bucket":"homestore-backups","path_style":true,"access_key":"EXAMPLEKEY","secret_key":"example-secret"}]);
+    let saved=merge_s3_profiles(&original,&json!([])).unwrap();
+    let mut edit=original.clone();
+    edit[0]["access_key"]=json!("");edit[0]["secret_key"]=json!("");
+    edit[0]["name"]=json!("Renamed");
+    let v=merge_s3_profiles(&edit,&saved).unwrap();
+    assert_eq!(v[0]["access_key"],"EXAMPLEKEY");assert_eq!(v[0]["secret_key"],"example-secret");
+    for (field,value) in [("endpoint",json!("https://other.example.test")),("bucket",json!("other-bucket")),("region",json!("eu-west-1")),("path_style",json!(false)),("access_key",json!("NEWKEY"))]{
+        let mut changed=edit.clone();changed[0][field]=value;
+        assert!(merge_s3_profiles(&changed,&saved).is_err(),"{field}");
+    }
+    let mut changed=original.clone();changed[0]["endpoint"]=json!("https://user:pass@storage.example.test");
+    assert!(merge_s3_profiles(&changed,&saved).is_err());
+    changed[0]["endpoint"]=json!("https://storage.example.test/?a=1");
+    assert!(merge_s3_profiles(&changed,&saved).is_err());
+    let mut duplicate=original.clone();duplicate.as_array_mut().unwrap().push(original[0].clone());
+    assert!(merge_s3_profiles(&duplicate,&saved).is_err());
+    assert_eq!(merge_s3_profiles(&json!([]),&saved).unwrap(),json!([]));
 }

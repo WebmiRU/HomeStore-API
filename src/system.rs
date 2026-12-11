@@ -51,6 +51,59 @@ fn local_port(v:&Value)->Result<u16>{
     if !matches!(host,"127.0.0.1"|"localhost"){return Err(invalid("listen","Rust пока слушает только 127.0.0.1"))}
     p.parse::<u16>().ok().filter(|p|*p>0).ok_or_else(||invalid("listen","Порт от 1 до 65535"))
 }
+// Store profiles independently of the active storage driver. The browser
+// never receives saved keys. Only reuse a redacted credential for the exact
+// same destination and, for the secret key, the same access key.
+fn merge_s3_profiles(input:&Value,old:&Value)->Result<Value>{
+    let rows=input.as_array().ok_or_else(||invalid("s3","Ожидается список хранилищ"))?;
+    let previous=old.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut ids=std::collections::BTreeSet::new();
+    let mut out=Vec::new();
+    for row in rows{
+        if !row.is_object(){return Err(invalid("s3","Некорректный профиль S3"))}
+        let field=|k:&str,limit:usize|->Result<&str>{
+            row[k].as_str().filter(|v|!v.trim().is_empty()&&v.len()<=limit&&!v.chars().any(char::is_control))
+                .ok_or_else(||invalid("s3","Заполните корректные параметры профиля S3"))
+        };
+        let id=field("id",128)?;
+        if !ids.insert(id){return Err(invalid("s3","Повторяющийся ID хранилища"))}
+        let name=field("name",256)?.trim();
+        let endpoint=field("endpoint",2048)?;
+        let region=field("region",128)?;
+        let bucket=field("bucket",63)?;
+        let path_style=row["path_style"].as_bool().ok_or_else(||invalid("s3","Некорректный режим адресации S3"))?;
+        let uri=endpoint.parse::<axum::http::Uri>().map_err(|_|invalid("s3","Некорректный URL S3"))?;
+        if !matches!(uri.scheme_str(),Some("http"|"https"))||uri.host().is_none_or(str::is_empty)
+            ||uri.authority().is_none_or(|a|a.as_str().contains('@'))
+            ||uri.query().is_some()||endpoint.contains('#')
+            ||!uri.path().bytes().all(|b|b.is_ascii_alphanumeric()||b"_./-".contains(&b))
+            ||uri.path().split('/').any(|p|matches!(p,"."|"..")){
+            return Err(invalid("s3","Некорректный URL S3"))
+        }
+        let dns=|b:u8|b.is_ascii_lowercase()||b.is_ascii_digit();
+        if bucket.len()<3||!dns(bucket.as_bytes()[0])||!dns(*bucket.as_bytes().last().unwrap())
+            ||!bucket.bytes().all(|b|dns(b)||b==b'-'||b==b'.')||bucket.contains("..")
+            ||!region.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){
+            return Err(invalid("s3","Некорректное имя bucket или региона S3"))
+        }
+        let same=previous.iter().find(|p|p["id"]==id&&p["endpoint"]==endpoint
+            &&p["region"]==region&&p["bucket"]==bucket&&p["path_style"]==path_style);
+        let mut access=row["access_key"].as_str().ok_or_else(||invalid("s3","Некорректный ключ S3"))?;
+        let mut secret=row["secret_key"].as_str().ok_or_else(||invalid("s3","Некорректный ключ S3"))?;
+        if let Some(p)=same{
+            if access.is_empty(){access=p["access_key"].as_str().unwrap_or("");}
+            if secret.is_empty()&&p["access_key"]==access{secret=p["secret_key"].as_str().unwrap_or("");}
+        }
+        if access.is_empty()||secret.is_empty()||access.len()>1024||secret.len()>1024
+            ||!access.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-".contains(&b))
+            ||secret.chars().any(char::is_control){
+            return Err(invalid("s3","Укажите оба ключа для нового или изменённого хранилища"))
+        }
+        out.push(json!({"id":id,"name":name,"endpoint":endpoint,"region":region,"bucket":bucket,
+            "path_style":path_style,"access_key":access,"secret_key":secret}));
+    }
+    Ok(json!(out))
+}
 fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
     let h=c.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL",[id],|r|r.get::<_,Option<String>>(0)).optional()?;
     Ok(h.flatten().is_some_and(|s|auth::valid_password_hash(&s)))
@@ -85,6 +138,7 @@ impl Runtime{
     }
     fn save(&self,c:&Value)->Result<()>{
         let data=serde_json::to_vec_pretty(c).map_err(|_|ApiError::Internal)?;
+        if data.len()>1024*1024{return Err(invalid("config","Слишком большая конфигурация"))}
         let name=format!(".config-{}.tmp",item_write::fresh_code()?);
         let p=self.base().join(name);
         let result=(||->io::Result<()>{
@@ -122,8 +176,11 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
         {let db=a.db.lock().map_err(|_|ApiError::Internal)?;auth::check_actor(&db,a.owner,a.request_token.as_deref())?;}
         let mut old=r.load()?;let exposed=r.response(old.clone())["config"].clone();
-        for k in ["version","admin_user_id","s3"]{
+        for k in ["version","admin_user_id"]{
             if body.get(k).is_some_and(|v|v!=&exposed[k]){return Err(invalid(k,"Эта настройка пока не перенесена в Rust"))}
+        }
+        if let Some(v)=body.get("s3"){
+            if v!=&exposed["s3"]{old["s3"]=merge_s3_profiles(v,&old["s3"])?;}
         }
         if let Some(v)=body.get("console_colors"){
             old["console_colors"]=json!(v.as_bool().ok_or_else(||invalid("console_colors","Ожидается логическое значение"))?);

@@ -98,6 +98,7 @@
         </template>
         <template v-else-if="section === 's3'">
           <h4>{{ t('system.s3') }}</h4>
+          <p class="hint">{{ t('system.s3_profiles_only') }}</p>
           <div v-for="(profile, i) in config.s3" :key="profile.id" class="profile">
             <div class="head"
               ><strong>{{ profile.name || 'S3' }}</strong
