@@ -1,0 +1,175 @@
+//! S3-compatible backup transport. No SDK, redirects or unbounded responses.
+//! Use the original Go keys and AWS SigV4 with a signed payload.
+use crate::ApiError;
+use hmac::{Hmac,Mac};
+use reqwest::{blocking::{Body,Client as Http,Response},Url};
+use serde_json::Value;
+use sha2::{Digest,Sha256};
+use std::{fs::File,io::{self,Read,Seek,SeekFrom,Write},time::Duration};
+
+type Result<T>=std::result::Result<T,ApiError>;
+fn bad(message:&str)->ApiError{ApiError::Validation("s3".into(),message.into())}
+fn hex(bytes:&[u8])->String{bytes.iter().map(|b|format!("{b:02x}")).collect()}
+fn sha(bytes:&[u8])->String{hex(&Sha256::digest(bytes))}
+fn mac(key:&[u8],data:&str)->Vec<u8>{
+    let mut m=Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
+    m.update(data.as_bytes());m.finalize().into_bytes().to_vec()
+}
+// AWS query parameters require RFC3986 encoding and sorting, not form encoding.
+fn encode(s:&str)->String{
+    let mut out=String::new();
+    for b in s.bytes(){
+        if b.is_ascii_alphanumeric()||b"-._~".contains(&b){out.push(b as char)}
+        else{out.push_str(&format!("%{b:02X}"))}
+    }
+    out
+}
+fn query(pairs:&[(&str,&str)])->String{
+    let mut pairs=pairs.iter().map(|(k,v)|(encode(k),encode(v))).collect::<Vec<_>>();
+    pairs.sort();
+    pairs.into_iter().map(|(k,v)|format!("{k}={v}")).collect::<Vec<_>>().join("&")
+}
+fn valid_key(k:&str)->bool{
+    !k.is_empty()&&k.len()<=1024&&k.bytes().all(|b|b.is_ascii_alphanumeric()||b"_./-".contains(&b))
+        &&k.split('/').all(|p|!matches!(p,""|"."|".."))
+}
+fn host(u:&Url)->Result<String>{
+    let h=u.host_str().ok_or_else(||bad("Некорректный адрес S3"))?;
+    Ok(if let Some(p)=u.port(){format!("{h}:{p}")}else{h.into()})
+}
+struct Signature<'a>{method:&'a str,path:&'a str,query:&'a str,host:&'a str,payload:&'a str,date:&'a str,region:&'a str,access:&'a str,secret:&'a str}
+fn authorization(s:Signature<'_>)->String{
+    let day=&s.date[..8];
+    let signed="host;x-amz-content-sha256;x-amz-date";
+    let canonical=format!("{}\n{}\n{}\nhost:{}\nx-amz-content-sha256:{}\nx-amz-date:{}\n\n{signed}\n{}",s.method,s.path,s.query,s.host,s.payload,s.date,s.payload);
+    let scope=format!("{day}/{}/s3/aws4_request",s.region);
+    let msg=format!("AWS4-HMAC-SHA256\n{}\n{scope}\n{}",s.date,sha(canonical.as_bytes()));
+    let k=mac(format!("AWS4{}",s.secret).as_bytes(),day);
+    let k=mac(&k,s.region);let k=mac(&k,"s3");let k=mac(&k,"aws4_request");
+    format!("AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={}",s.access,hex(&mac(&k,&msg)))
+}
+pub(crate) struct Object{pub key:String,pub size:u64}
+pub(crate) struct S3{url:Url,base:String,region:String,access:String,secret:String,http:Http}
+impl S3{
+    pub(crate) fn new(profile:&Value)->Result<Self>{
+        let row=crate::system::merge_s3_profiles(&serde_json::json!([profile]),&serde_json::json!([]))?;
+        let p=&row[0];
+        let field=|k:&str|p[k].as_str().unwrap_or("").to_owned();
+        let mut url=Url::parse(&field("endpoint")).map_err(|_|bad("Некорректный адрес S3"))?;
+        if !url.username().is_empty()||url.password().is_some()||url.query().is_some()||url.fragment().is_some(){
+            return Err(bad("Некорректный адрес S3"))
+        }
+        let prefix=url.path().trim_end_matches('/').to_owned();
+        let bucket=field("bucket");
+        let base=if p["path_style"]==true{format!("{prefix}/{bucket}")}
+        else{
+            let domain=url.host_str().ok_or_else(||bad("Некорректный адрес S3"))?;
+            if domain.starts_with('[')||domain.parse::<std::net::IpAddr>().is_ok(){
+                return Err(bad("Для IP-адреса S3 используйте Path-style"))
+            }
+            url.set_host(Some(&format!("{bucket}.{domain}"))).map_err(|_|bad("Некорректный адрес S3"))?;
+            prefix
+        };
+        let http=Http::builder().redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(1200))
+            .build().map_err(|_|bad("Не удалось создать клиент S3"))?;
+        Ok(Self{url,base,region:field("region"),access:field("access_key"),secret:field("secret_key"),http})
+    }
+    fn address(&self,key:Option<&str>,q:&str)->Result<Url>{
+        let path=match key{
+            Some(k) if valid_key(k)=>format!("{}/{k}",self.base),
+            Some(_)=>return Err(bad("Некорректный ключ объекта S3")),
+            None if self.base.is_empty()=>"/".to_owned(),
+            None=>self.base.clone(),
+        };
+        let mut u=self.url.clone();u.set_path(&path);u.set_query(if q.is_empty(){None}else{Some(q)});
+        if u.path()!=path||u.query().unwrap_or("")!=q{return Err(bad("Некорректный путь S3"))}
+        Ok(u)
+    }
+    fn request(&self,method:reqwest::Method,key:Option<&str>,q:&str,payload:&str,body:Option<(File,u64)>)->Result<Response>{
+        let u=self.address(key,q)?;
+        let h=host(&u)?;
+        let date=chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let auth=authorization(Signature{method:method.as_str(),path:u.path(),query:q,host:&h,payload,date:&date,region:&self.region,access:&self.access,secret:&self.secret});
+        let mut request=self.http.request(method,u).header("host",h).header("x-amz-date",date)
+            .header("x-amz-content-sha256",payload).header("authorization",auth);
+        if let Some((file,len))=body{
+            request=request.header("content-type","application/zip").body(Body::sized(file,len));
+        }
+        let response=request.send().map_err(|_|bad("Не удалось подключиться к S3"))?;
+        if response.status().is_success(){return Ok(response)}
+        if response.status()==reqwest::StatusCode::NOT_FOUND{return Err(ApiError::Missing)}
+        Err(bad(&format!("S3 вернул HTTP {}",response.status().as_u16())))
+    }
+    pub(crate) fn put(&self,key:&str,mut file:File,size:u64)->Result<()>{
+        if size==0||size>crate::backup::MAX_ARCHIVE as u64{return Err(bad("Некорректный размер архива"))}
+        let mut h=Sha256::new();
+        let actual=io::copy(&mut (&mut file).take(size+1),&mut HashWriter(&mut h)).map_err(|_|bad("Ошибка чтения архива"))?;
+        if actual!=size{return Err(bad("Размер архива изменился"))}
+        file.seek(SeekFrom::Start(0)).map_err(|_|bad("Ошибка чтения архива"))?;
+        self.request(reqwest::Method::PUT,Some(key),"",&hex(&h.finalize()),Some((file,size)))?;
+        Ok(())
+    }
+    pub(crate) fn get(&self,key:&str,out:&mut impl Write,limit:u64)->Result<u64>{
+        let mut response=self.request(reqwest::Method::GET,Some(key),"",&sha(b""),None)?;
+        let expected=response.content_length();
+        if expected.is_some_and(|n|n>limit){return Err(bad("Объект S3 слишком большой"))}
+        let n=io::copy(&mut (&mut response).take(limit+1),out).map_err(|_|bad("Ошибка загрузки S3"))?;
+        if n==0||n>limit||expected.is_some_and(|e|e!=n){return Err(bad("Некорректный размер объекта S3"))}
+        Ok(n)
+    }
+    pub(crate) fn list_backups(&self)->Result<Vec<Object>>{
+        let mut out=Vec::new();let mut token=String::new();let mut tokens=std::collections::BTreeSet::new();
+        for _ in 0..100{
+            let mut params=vec![("list-type","2"),("max-keys","1000"),("prefix","backups/")];
+            if !token.is_empty(){params.push(("continuation-token",&token));}
+            let q=query(&params);
+            let mut response=self.request(reqwest::Method::GET,None,&q,&sha(b""),None)?;
+            let mut xml=String::new();
+            if (&mut response).take(4*1024*1024+1).read_to_string(&mut xml).map_err(|_|bad("Некорректный ответ S3"))?>4*1024*1024{
+                return Err(bad("Слишком большой список S3"))
+            }
+            let doc=roxmltree::Document::parse(&xml).map_err(|_|bad("Некорректный XML S3"))?;
+            let root=doc.root_element();
+            if root.tag_name().name()!="ListBucketResult"{return Err(bad("Некорректный список S3"))}
+            let child=|n:roxmltree::Node<'_, '_>,name:&str|->Option<String>{
+                n.children().find(|c|c.has_tag_name(name)).and_then(|c|c.text()).map(str::to_owned)
+                .or_else(||n.children().find(|c|c.is_element()&&c.tag_name().name()==name).and_then(|c|c.text()).map(str::to_owned))
+            };
+            for n in root.children().filter(|n|n.is_element()&&n.tag_name().name()=="Contents"){
+                let key=child(n,"Key").ok_or_else(||bad("Нет ключа объекта S3"))?;
+                let size=child(n,"Size").and_then(|x|x.parse().ok()).ok_or_else(||bad("Нет размера объекта S3"))?;
+                out.push(Object{key,size});
+                if out.len()>100000{return Err(bad("Слишком много объектов S3"))}
+            }
+            match child(root,"IsTruncated").as_deref(){
+                Some("false")=>return Ok(out),
+                Some("true")=>{},
+                _=>return Err(bad("Некорректная пагинация S3"))
+            }
+            token=child(root,"NextContinuationToken").filter(|s|!s.is_empty()&&s.len()<=8192).ok_or_else(||bad("Некорректная пагинация S3"))?;
+            if !tokens.insert(token.clone()){return Err(bad("Повторяющийся токен S3"))}
+        }
+        Err(bad("Слишком много страниц S3"))
+    }
+}
+struct HashWriter<'a>(&'a mut Sha256);
+impl Write for HashWriter<'_>{
+    fn write(&mut self,b:&[u8])->io::Result<usize>{self.0.update(b);Ok(b.len())}
+    fn flush(&mut self)->io::Result<()>{Ok(())}
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn canonical_query_and_safe_paths(){
+        assert_eq!(query(&[("prefix","backups/"),("continuation-token","a+b/="),("list-type","2")]),"continuation-token=a%2Bb%2F%3D&list-type=2&prefix=backups%2F");
+        assert!(valid_key("backups/homestore-20261211T000000Z.zip"));
+        for k in ["","/a","a//b","a/../b","a/./b","a?b","a%2fb"]{assert!(!valid_key(k));}
+    }
+    #[test]
+    fn hmac_matches_rfc4231(){
+        assert_eq!(hex(&mac(&[0x0b;20],"Hi There")),"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+    }
+}

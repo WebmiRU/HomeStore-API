@@ -62,7 +62,7 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"s3":edited}).to_string())).await.0,200);
     edited[0]["endpoint"]=json!("https://other.example.test");
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"s3":edited}).to_string())).await.0,422);
-    assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"backup":{"type":"s3","s3_id":"a"}}).to_string())).await.0,422);
+    assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"backup":{"type":"s3","s3_id":"missing"}}).to_string())).await.0,422);
     let (status,v)=req(&app,"POST","/api/system/backups",Body::from(json!({"include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false}).to_string())).await;
     assert_eq!(status,200,"{}",String::from_utf8_lossy(&v));
     let v:Value=serde_json::from_slice(&v).unwrap();let name=v["name"].as_str().unwrap();

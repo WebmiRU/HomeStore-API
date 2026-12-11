@@ -13,6 +13,7 @@ type Result<T>=std::result::Result<T,ApiError>;
 #[derive(Clone)]
 pub(crate) struct Runtime(Arc<Inner>);
 struct Inner{config:PathBuf,db:PathBuf,admin:i64,owner:i64,port:u16,images:Option<PathBuf>,gate:Mutex<()>}
+enum BackupTarget{Local(PathBuf),S3(Value)}
 fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 fn io_error(e:io::Error)->ApiError{eprintln!("system I/O: {e}");ApiError::Internal}
 fn defaults(port:u16)->Value{json!({
@@ -54,7 +55,7 @@ fn local_port(v:&Value)->Result<u16>{
 // Store profiles independently of the active storage driver. The browser
 // never receives saved keys. Only reuse a redacted credential for the exact
 // same destination and, for the secret key, the same access key.
-fn merge_s3_profiles(input:&Value,old:&Value)->Result<Value>{
+pub(crate) fn merge_s3_profiles(input:&Value,old:&Value)->Result<Value>{
     let rows=input.as_array().ok_or_else(||invalid("s3","Ожидается список хранилищ"))?;
     let previous=old.as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut ids=std::collections::BTreeSet::new();
@@ -123,10 +124,20 @@ impl Runtime{
         overlay(&mut v,patch);Ok(v)
     }
     fn base(&self)->&Path{self.0.config.parent().unwrap_or(Path::new("."))}
-    fn backup_dir(&self,cfg:&Value)->Result<PathBuf>{
-        if cfg["backup"]["type"]!="local"{return Err(invalid("backup","S3 пока не реализован"))}
-        let p=cfg["backup"]["path"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=4096).ok_or_else(||invalid("backup.path","Укажите путь к архивам"))?;
-        Ok(self.base().join(p))
+    fn backup_target(&self,cfg:&Value)->Result<BackupTarget>{
+        match cfg["backup"]["type"].as_str(){
+            Some("local")=>{
+                let p=cfg["backup"]["path"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=4096).ok_or_else(||invalid("backup.path","Укажите путь к архивам"))?;
+                Ok(BackupTarget::Local(self.base().join(p)))
+            }
+            Some("s3")=>{
+                let id=cfg["backup"]["s3_id"].as_str().filter(|s|!s.is_empty()).ok_or_else(||invalid("backup.s3_id","Выберите хранилище S3"))?;
+                let p=cfg["s3"].as_array().and_then(|a|a.iter().find(|p|p["id"]==id)).ok_or_else(||invalid("backup.s3_id","Хранилище S3 не найдено"))?;
+                let checked=merge_s3_profiles(&json!([p]),&json!([]))?;
+                Ok(BackupTarget::S3(checked[0].clone()))
+            }
+            _=>Err(invalid("backup.type","Некорректный тип хранилища"))
+        }
     }
     fn response(&self,mut c:Value)->Value{
         c["database"]["postgres"]["password"]=json!("");
@@ -227,11 +238,12 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
             old["single_user_mode"]=json!(single);
         }
         if let Some(v)=body.get("backup"){
-            if v["type"]!="local"{return Err(invalid("backup.type","S3 пока не реализован"))}
             let mut next=old["backup"].clone();overlay(&mut next,v.clone());
             let _:backup::Options=options(&next)?;
-            old["backup"]=next;r.backup_dir(&old)?;
+            old["backup"]=next;
         }
+        // Reject removal of an actively selected backup profile.
+        r.backup_target(&old)?;
         r.save(&old)?;
         crate::consolelog::set_colors(old["console_colors"].as_bool().unwrap_or(true));
         if let Some(port)=new_port{fs::write(port_marker(&r.0.config),format!("{port}\n")).map_err(io_error)?;}
@@ -250,19 +262,33 @@ fn valid_name(s:&str)->bool{
     let b=s.as_bytes();b[8]==b'T'&&b[15]==b'Z'&&b[16]==b'-'&&b[..8].iter().chain(b[9..15].iter()).all(u8::is_ascii_digit)
         &&b[17..].iter().enumerate().all(|(i,x)|if matches!(i,8|13|18|23){*x==b'-'}else{x.is_ascii_hexdigit()})
 }
+fn backup_entry(name:&str,size:u64)->Value{
+    let s=&name[10..26];let modified=format!("{}-{}-{}T{}:{}:{}Z",&s[..4],&s[4..6],&s[6..8],&s[9..11],&s[11..13],&s[13..15]);
+    json!({"name":name,"size":size,"modified":modified})
+}
 async fn list(Scoped(a):Scoped,Extension(r):Extension<Runtime>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
-        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;let dir=r.backup_dir(&r.load()?)?;
+        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
         let mut result=Vec::new();
+        let dir=match r.backup_target(&r.load()?)?{
+            BackupTarget::Local(dir)=>dir,
+            BackupTarget::S3(profile)=>{
+                for obj in crate::s3::S3::new(&profile)?.list_backups()?{
+                    if let Some(name)=obj.key.strip_prefix("backups/").filter(|n|valid_name(n)){
+                        result.push(backup_entry(name,obj.size));
+                    }
+                }
+                result.sort_by(|a,b|b["name"].as_str().cmp(&a["name"].as_str()));
+                return Ok(json!(result))
+            }
+        };
         let rows=match fs::read_dir(dir){Ok(rows)=>rows,Err(e)if e.kind()==io::ErrorKind::NotFound=>return Ok(json!([])),Err(e)=>return Err(io_error(e))};
         for row in rows{
             let row=row.map_err(io_error)?;let name=row.file_name().to_string_lossy().to_string();
             if !valid_name(&name)||!row.file_type().map_err(io_error)?.is_file(){continue}
             let m=row.metadata().map_err(io_error)?;
-            // Names have a UTC timestamp (also on existing Go backups).
-            let s=&name[10..26];let modified=format!("{}-{}-{}T{}:{}:{}Z",&s[..4],&s[4..6],&s[6..8],&s[9..11],&s[11..13],&s[13..15]);
-            result.push(json!({"name":name,"size":m.len(),"modified":modified}));
+            result.push(backup_entry(&name,m.len()));
         }
         result.sort_by(|a,b|b["name"].as_str().cmp(&a["name"].as_str()));Ok(json!(result))
     }).await.map_err(|_|ApiError::Internal)??;
@@ -272,7 +298,11 @@ async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<
     authorize(&a,&r).await?;
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;let cfg=r.load()?;r.validate_active(&cfg)?;
-        let dir=r.backup_dir(&cfg)?;fs::create_dir_all(&dir).map_err(io_error)?;
+        let target=r.backup_target(&cfg)?;
+        let dir=match &target{
+            BackupTarget::Local(dir)=>{fs::create_dir_all(dir).map_err(io_error)?;dir.clone()},
+            BackupTarget::S3(_)=>std::env::temp_dir(),
+        };
         let db=a.db.lock().map_err(|_|ApiError::Internal)?;let tx=db.unchecked_transaction()?;
         auth::check_actor(&tx,a.owner,a.request_token.as_deref())?;
         let time:String=tx.query_row("SELECT strftime('%Y%m%dT%H%M%SZ','now')",[],|row|row.get(0))?;
@@ -285,8 +315,12 @@ async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<
             let m=backup::create(&tx,r.0.images.as_deref(),cfg,opt,&mut file)?;
             file.sync_all().map_err(io_error)?;
             if file.metadata().map_err(io_error)?.len()>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив слишком большой"))}
-            drop(file);tx.commit()?;
-            fs::rename(&temp,dir.join(&name)).map_err(io_error)?;
+            let size=file.metadata().map_err(io_error)?.len();
+            drop(file);tx.commit()?;drop(db);
+            match target{
+                BackupTarget::Local(dir)=>fs::rename(&temp,dir.join(&name)).map_err(io_error)?,
+                BackupTarget::S3(profile)=>crate::s3::S3::new(&profile)?.put(&format!("backups/{name}"),fs::File::open(&temp).map_err(io_error)?,size)?,
+            }
             Ok(json!({"name":name,"manifest":m}))
         })();let _=fs::remove_file(temp);result
     }).await.map_err(|_|ApiError::Internal)??;Ok(Json(v))
@@ -294,21 +328,42 @@ async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<
 async fn download(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(name):AxPath<String>)->Result<Response>{
     authorize(&a,&r).await?;
     if !valid_name(&name){return Err(ApiError::Missing)}
-    let dir=r.backup_dir(&r.load()?)?.canonicalize().map_err(|_|ApiError::Missing)?;
-    let p=dir.join(&name);let meta=fs::symlink_metadata(&p).map_err(|_|ApiError::Missing)?;
-    if !meta.is_file()||!p.canonicalize().map_err(|_|ApiError::Missing)?.starts_with(&dir){return Err(ApiError::Missing)}
-    let file=tokio::fs::File::open(p).await.map_err(io_error)?;
-    let size=file.metadata().await.map_err(io_error)?.len();
-    Ok(([(header::CONTENT_TYPE,"application/zip".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{name}\"")),(header::CONTENT_LENGTH,size.to_string())],Body::from_stream(ReaderStream::new(file))).into_response())
+    let target=r.backup_target(&r.load()?)?;
+    let download_name=name.clone();
+    let (file,size,staged)=tokio::task::spawn_blocking(move||->Result<_>{
+        match target{
+            BackupTarget::Local(dir)=>{
+                let dir=dir.canonicalize().map_err(|_|ApiError::Missing)?;
+                let p=dir.join(&name);let meta=fs::symlink_metadata(&p).map_err(|_|ApiError::Missing)?;
+                if !meta.is_file()||!p.canonicalize().map_err(|_|ApiError::Missing)?.starts_with(&dir){return Err(ApiError::Missing)}
+                let file=fs::File::open(p).map_err(io_error)?;let size=file.metadata().map_err(io_error)?.len();
+                Ok((file,size,None))
+            }
+            BackupTarget::S3(profile)=>{
+                let (stage,mut file)=temporary("s3-download")?;
+                let size=crate::s3::S3::new(&profile)?.get(&format!("backups/{name}"),&mut file,backup::MAX_ARCHIVE as u64)?;
+                use std::io::{Seek,SeekFrom};file.seek(SeekFrom::Start(0)).map_err(io_error)?;
+                Ok((file,size,Some(stage)))
+            }
+        }
+    }).await.map_err(|_|ApiError::Internal)??;
+    // The guard remains alive until the response stream is dropped.
+    use futures_util::StreamExt;
+    let stream=ReaderStream::new(tokio::fs::File::from_std(file)).map(move|v|{let _=&staged;v});
+    Ok(([(header::CONTENT_TYPE,"application/zip".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{download_name}\"")),(header::CONTENT_LENGTH,size.to_string())],Body::from_stream(stream)).into_response())
 }
 #[derive(Deserialize)]struct Restore{confirm:Option<String>,restore_config:Option<bool>}
 struct Staged(PathBuf);
 impl Drop for Staged{fn drop(&mut self){let _=fs::remove_file(&self.0);}}
-async fn stage(body:Body)->Result<Staged>{
-    let p=std::env::temp_dir().join(format!("homestore-restore-{}.tmp",item_write::fresh_code()?));
-    let mut opts=fs::OpenOptions::new();opts.write(true).create_new(true);
+fn temporary(kind:&str)->Result<(Staged,fs::File)>{
+    let p=std::env::temp_dir().join(format!("homestore-{kind}-{}.tmp",item_write::fresh_code()?));
+    let mut opts=fs::OpenOptions::new();opts.read(true).write(true).create_new(true);
     #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
-    let file=opts.open(&p).map_err(io_error)?;let staged=Staged(p);
+    let file=opts.open(&p).map_err(io_error)?;
+    Ok((Staged(p),file))
+}
+async fn stage(body:Body)->Result<Staged>{
+    let (staged,file)=temporary("restore")?;
     let mut file=tokio::fs::File::from_std(file);
     let stream=body.into_data_stream().map_err(|e|io::Error::other(e.to_string()));
     let mut reader=StreamReader::new(stream).take(backup::MAX_ARCHIVE as u64+1);
@@ -322,9 +377,16 @@ fn restored_preferences(r:&Runtime,old:&Value,archive:Value)->Result<(Value,Opti
     if !archive.is_object()||archive["version"]!=1{return Err(invalid("restore_config","Неподдерживаемая конфигурация архива"))}
     let mut next=old.clone();
     if let Some(b)=archive.get("backup"){
-        if b["type"]!="local"{return Err(invalid("restore_config","Архив использует S3; восстановите только данные"))}
-        let mut merged=old["backup"].clone();overlay(&mut merged,b.clone());options(&merged)?;
-        next["backup"]=merged;r.backup_dir(&next)?;
+        let mut merged=old["backup"].clone();
+        if b["type"]=="local"{overlay(&mut merged,b.clone());}
+        else if b["type"]=="s3"{
+            // Never adopt a remote destination or its secrets from an archive.
+            for k in ["include_images","include_config","include_db_credentials","include_s3_credentials"]{
+                if let Some(v)=b.get(k){merged[k]=v.clone();}
+            }
+        }else{return Err(invalid("restore_config","Некорректное хранилище в архиве"))}
+        options(&merged)?;
+        next["backup"]=merged;r.backup_target(&next)?;
     }
     let port=if let Some(v)=archive.get("listen"){
         // Retain loopback host even if archive came from a LAN installation.
@@ -356,10 +418,22 @@ async fn restore(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Query(q):Query
     }).await.map_err(|_|ApiError::Internal)??;Ok(Json(v))
 }
 
+async fn check_s3(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(id):AxPath<String>)->Result<Json<Value>>{
+    authorize(&a,&r).await?;
+    let v=tokio::task::spawn_blocking(move||->Result<Value>{
+        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+        let cfg=r.load()?;
+        let profile=cfg["s3"].as_array().and_then(|a|a.iter().find(|p|p["id"]==id)).ok_or(ApiError::Missing)?;
+        let objects=crate::s3::S3::new(profile)?.list_backups()?;
+        Ok(json!({"ok":true,"objects":objects.len()}))
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(v))
+}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
         .route("/system/backups",get(list).post(create)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
+        .route("/system/s3/{id}/check",axum::routing::post(check_s3))
 }
 #[cfg(test)]
 #[path="tests/system.rs"]

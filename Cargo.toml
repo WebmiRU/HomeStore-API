@@ -18,6 +18,9 @@ clap = { version = "4.5", features = ["derive"] }
 
 mime_guess = "2"
 sha2 = "0.10"
+hmac = "0.12"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 roxmltree = "0.20"
 image = { version = "0.25", default-features = false, features = ["png","jpeg","webp","gif"] }
 bcrypt = "0.17"

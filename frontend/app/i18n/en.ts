@@ -22,7 +22,7 @@ export const en: Record<TranslationKey, string> = {
     server: 'Web server',
     database: 'Database',
     s3: 'S3 storage',
-    s3_profiles_only: 'Profiles can be saved. S3 image and backup storage are not implemented yet.',
+    s3_profiles_only: 'Profiles can be used for backups. S3 image storage is not implemented yet.',
     images: 'Image storage',
     port: 'Web server port',
     console_colors: 'Colored console output',

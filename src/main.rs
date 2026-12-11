@@ -85,6 +85,7 @@ mod options;
 mod audit;
 mod backup;
 mod system;
+mod s3;
 mod users;
 mod access;
 mod trash;
