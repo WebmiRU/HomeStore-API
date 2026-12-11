@@ -28,16 +28,16 @@ fn audit(c:&Connection,actor:i64,target:i64,action:&str,mut v:Value,agent:&str)-
 }
 #[derive(Default,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Patch{name:Option<String>,email:Option<String>,password:Option<String>}
-fn text(s:&str,k:&str)->Result<String,ApiError>{
+pub(crate) struct Patch{pub(crate) name:Option<String>,pub(crate) email:Option<String>,pub(crate) password:Option<String>}
+pub(crate) fn text(s:&str,k:&str)->Result<String,ApiError>{
     let s=s.trim();if s.is_empty()||s.chars().count()>255||s.chars().any(char::is_control){return Err(bad(k,"Некорректное значение"))}Ok(s.to_owned())
 }
-fn email(s:&str)->Result<String,ApiError>{
+pub(crate) fn email(s:&str)->Result<String,ApiError>{
     let s=text(s,"email")?;
     let valid=s.split_once('@').is_some_and(|(a,b)|!a.is_empty()&&!b.is_empty()&&!b.contains('@')&&b.contains('.')&&!s.chars().any(char::is_whitespace));
     if !valid{return Err(bad("email","Некорректный e-mail"))}Ok(s)
 }
-fn hash(p:&str)->Result<String,ApiError>{
+pub(crate) fn hash(p:&str)->Result<String,ApiError>{
     if p.chars().count()<6||p.len()>72||p.trim().is_empty(){return Err(bad("password","Пароль должен содержать не менее 6 символов и не более 72 байт"))}
     bcrypt::hash(p,12).map_err(|_|ApiError::Internal)
 }

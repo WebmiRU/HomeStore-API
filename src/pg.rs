@@ -41,6 +41,9 @@ mod labels_pg;
 #[allow(dead_code)]
 #[path="pg_trash.rs"]
 mod trash_pg;
+#[allow(dead_code)]
+#[path="pg_users.rs"]
+mod users_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -705,6 +708,18 @@ mod tests{
         let(status,purged)=req(&app,"POST","/api/trash/category/purge",Some(token),json!({"ids":[cat]})).await;
         assert_eq!(status,200,"{purged}");assert_eq!(purged["purged"],1);
         assert_eq!(req(&app,"POST","/api/trash/user/purge",Some(token),json!({"ids":[other]})).await.0,403);
+        let(status,user)=req(&app,"POST","/api/user",Some(token),json!({"name":"PG account","email":"pg-account@example.test","password":"fixture-password"})).await;
+        assert_eq!(status,201,"{user}");let uid=user["data"]["id"].as_i64().unwrap();
+        assert!(user["data"].get("password").is_none());
+        let(status,new_login)=req(&app,"POST","/api/login",None,json!({"email":"pg-account@example.test","password":"fixture-password"})).await;
+        assert_eq!(status,200,"{new_login}");let other_token=new_login["token"].as_str().unwrap();
+        assert_eq!(req(&app,"PUT","/api/user/1",Some(other_token),json!({"name":"Denied"})).await.0,403);
+        assert_eq!(req(&app,"PUT",&format!("/api/user/{uid}"),Some(other_token),json!({"name":"Own account"})).await.0,200);
+        assert_eq!(req(&app,"PUT",&format!("/api/user/{uid}"),Some(token),json!({"password":"new-password"})).await.0,200);
+        assert_eq!(req(&app,"GET","/api/user/all",Some(other_token),Value::Null).await.0,401);
+        assert_eq!(req(&app,"DELETE","/api/user/1",Some(token),Value::Null).await.0,403);
+        assert_eq!(req(&app,"DELETE",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,204);
+        assert_eq!(req(&app,"GET",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,404);
         assert_eq!(req(&app,"POST","/api/logout",Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET","/api/item/41",Some(token),Value::Null).await.0,401);
         assert_eq!(req(&app,"POST","/api/item",Some(token),json!({"title":"Unauthorized"})).await.0,401);

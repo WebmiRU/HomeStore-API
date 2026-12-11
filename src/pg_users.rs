@@ -1,0 +1,82 @@
+//! PostgreSQL account CRUD. No password hashes in responses or audit snapshots.
+use super::{Result,session,media_pg};
+use crate::{ApiError,users::{Patch,text,email,hash},writes,catalog,media::ImageStore};
+use serde_json::{json,Value};
+use tokio_postgres::{Client,GenericClient,Transaction};
+
+fn err(e:tokio_postgres::Error)->ApiError{
+    eprintln!("PostgreSQL user SQLSTATE {}",e.code().map(|c|c.code()).unwrap_or("unknown"));ApiError::Internal
+}
+fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
+pub(super) async fn listing(c:&impl GenericClient,page:Option<u32>)->Result<Value>{
+    let sql=format!("{} ORDER BY u.id",session::PROFILE);
+    let rows=if let Some(p)=page{c.query(&format!("{sql} LIMIT 15 OFFSET $1"),&[&(i64::from(p.max(1)-1)*15)]).await.map_err(err)?}else{c.query(&sql,&[]).await.map_err(err)?};
+    let data=rows.into_iter().map(|r|crate::parse_json(r.get(0))).collect::<Result<Vec<_>>>()?;
+    if let Some(p)=page{
+        let total=c.query_one("SELECT count(*) FROM public.\"user\" WHERE deleted_at IS NULL",&[]).await.map_err(err)?.get::<_,i64>(0);
+        Ok(catalog::pagination(data,p.max(1),15,total))
+    }else{Ok(json!({"data":data}))}
+}
+pub(super) async fn encoded(p:&Patch)->Result<Option<String>>{
+    let password=p.password.as_ref().filter(|s|!s.is_empty()).cloned();
+    tokio::task::spawn_blocking(move||password.as_deref().map(hash).transpose()).await.map_err(|_|ApiError::Internal)?
+}
+pub(super) async fn begin<'a>(c:&'a mut Client,actor:i64,token:Option<&str>)->Result<Transaction<'a>>{
+    let tx=c.transaction().await.map_err(err)?;
+    // Serialize account edits (including uniqueness checks and admin resets)
+    // before acquiring user/token row locks. Login and stock use user->token.
+    tx.query_one("SELECT pg_advisory_xact_lock(72019, -1)",&[]).await.map_err(err)?;
+    session::check_actor(&tx,actor,token).await?;
+    Ok(tx)
+}
+async fn audit(c:&impl GenericClient,actor:i64,target:i64,action:&str,mut v:Value,agent:&str)->Result<()>{
+    v["entity_type"]=json!("user");v["entity_id"]=json!(target);
+    let payload=v.to_string();let action=format!("user.{action}");
+    for owner in if actor==target{vec![actor]}else{vec![actor,target]}{
+        c.execute("INSERT INTO public.audit_log(actor_id,owner_id,target_user_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$2,$3,$4,$5::text::jsonb,'127.0.0.1',$6,CURRENT_TIMESTAMP)",&[&actor,&owner,&target,&action,&payload,&agent]).await.map_err(err)?;
+    }
+    Ok(())
+}
+pub(super) fn allowed(actor:i64,admin:i64,id:Option<i64>)->Result<()>{
+    if actor!=admin&&id!=Some(actor){Err(ApiError::Forbidden)}else{Ok(())}
+}
+pub(super) async fn save(c:&Transaction<'_>,actor:i64,admin:i64,id:Option<i64>,p:Patch,encoded:Option<String>,token:Option<&str>,agent:&str)->Result<Value>{
+    allowed(actor,admin,id)?;
+    let before=if let Some(id)=id{session::profile(c,id).await?}else{Value::Null};
+    let name=if let Some(s)=p.name{text(&s,"name")?}else{before["name"].as_str().ok_or_else(||bad("name","Укажите имя"))?.to_owned()};
+    let email=if let Some(s)=p.email{email(&s)?}else{before["email"].as_str().ok_or_else(||bad("email","Укажите e-mail"))?.to_owned()};
+    if c.query_one("SELECT EXISTS(SELECT 1 FROM public.\"user\" WHERE lower(email)=lower($1) AND id<>$2)",&[&email,&id.unwrap_or(0)]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("email","Этот e-mail уже используется"))}
+    let id=if let Some(id)=id{
+        if c.execute("UPDATE public.\"user\" SET name=$1,email=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND deleted_at IS NULL",&[&name,&email,&id]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
+        if let Some(h)=encoded.as_ref(){
+            c.execute("UPDATE public.\"user\" SET password=$1 WHERE id=$2",&[&h,&id]).await.map_err(err)?;
+            let keep=if id==actor{token.map(str::to_ascii_lowercase)}else{None};
+            c.execute("UPDATE public.user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND revoked_at IS NULL AND ($2::text IS NULL OR token<>$2)",&[&id,&keep]).await.map_err(err)?;
+        }id
+    }else{
+        let h=encoded.as_ref().ok_or_else(||bad("password","Укажите пароль"))?;
+        c.query_one("INSERT INTO public.\"user\"(name,email,password,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&name,&email,&h]).await.map_err(err)?.get(0)
+    };
+    let after=session::profile(c,id).await?;
+    let mut data=if before.is_null(){json!({"snapshot":after})}else{json!({"changes":writes::changes(&before,&after)})};
+    if encoded.is_some(){data["password_changed"]=json!(true);}
+    audit(c,actor,id,if before.is_null(){"created"}else{"updated"},data,agent).await?;
+    Ok(json!({"data":after}))
+}
+pub(super) async fn remove(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,agent:&str)->Result<()>{
+    if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    let before=session::profile(c,id).await?;
+    c.execute("UPDATE public.\"user\" SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1",&[&id]).await.map_err(err)?;
+    c.execute("UPDATE public.user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND revoked_at IS NULL",&[&id]).await.map_err(err)?;
+    audit(c,actor,id,"deleted",json!({"snapshot":before}),agent).await
+}
+pub(super) async fn avatar(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,storage:ImageStore,name:String,bytes:Vec<u8>,agent:&str)->Result<Value>{
+    allowed(actor,admin,Some(id))?;
+    let before=session::profile(c,id).await?;
+    let img=media_pg::persist(c,actor,storage,name,bytes).await?;
+    let iid=img["id"].as_i64().ok_or(ApiError::Internal)?;
+    if c.execute("UPDATE public.\"user\" SET avatar_id=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND deleted_at IS NULL",&[&iid,&id]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
+    let after=session::profile(c,id).await?;
+    audit(c,actor,id,"updated",json!({"changes":writes::changes(&before,&after),"avatar_changed":true}),agent).await?;
+    Ok(json!({"data":after}))
+}

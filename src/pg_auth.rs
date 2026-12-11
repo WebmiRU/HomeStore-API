@@ -9,7 +9,7 @@ fn db_error(e:tokio_postgres::Error)->ApiError{
     eprintln!("PostgreSQL auth SQLSTATE {}",e.code().map(|c|c.code()).unwrap_or("unknown"));
     ApiError::Internal
 }
-const PROFILE:&str=r#"SELECT jsonb_build_object(
+pub(super) const PROFILE:&str=r#"SELECT jsonb_build_object(
     'id',u.id,'name',u.name,'email',u.email,
     'avatar_url','/files/'||i.path,'avatar_sha',i.sha256,'avatar_width',i.width,'avatar_height',i.height,
     'avatar_thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0
