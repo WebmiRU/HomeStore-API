@@ -126,7 +126,7 @@ unsafe fn refresh_log(){
     SetWindowTextW(edit,wide("").as_ptr());
     for (level,line) in lines{
         use crate::consolelog::Level;
-        let color=match level{Level::Info=>rgb(23,91,155),Level::Warn=>rgb(153,89,0),Level::Error=>rgb(179,27,42)};
+        let color=if crate::consolelog::colors(){match level{Level::Info=>rgb(23,91,155),Level::Warn=>rgb(153,89,0),Level::Error=>rgb(179,27,42)}}else{rgb(0,0,0)};
         let mut fmt:CharFormat=std::mem::zeroed();
         fmt.size=std::mem::size_of::<CharFormat>() as u32;fmt.mask=0x40000000;fmt.color=color;
         SendMessageW(edit,SET_SEL,0x7fffffff,0x7fffffff);

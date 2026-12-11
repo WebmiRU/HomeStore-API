@@ -92,6 +92,9 @@ async fn http_contract() {
     let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:None,image_root:None,request_token:None,login_limit:Default::default()});
     for (method,path,status) in [
         ("GET","/api/code/search?q=0123456789012",200),
+        ("GET","/api/code",200),
+        ("GET","/api/code/uuid",200),
+        ("GET","/api/image/22x22_cover/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",307),
         ("GET","/api/system/session",200),
         ("GET","/api/store/all",200),
         ("GET","/api/item/1",200),
@@ -104,7 +107,11 @@ async fn http_contract() {
     ] {
         let r=app.clone().oneshot(Request::builder().method(method).uri(path).header("host","127.0.0.1:8082").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(r.status().as_u16(),status,"{method} {path}");
-        if path=="/api/code/search?q=0123456789012"{
+        if path=="/api/code"||path=="/api/code/uuid"{
+            let b=to_bytes(r.into_body(),1024).await.unwrap();
+            let code=std::str::from_utf8(&b).unwrap();
+            assert_eq!(code.len(),36);assert_eq!(&code[14..15],"7");
+        }else if path=="/api/code/search?q=0123456789012"{
             let b=to_bytes(r.into_body(),1024*1024).await.unwrap();
             let v:Value=serde_json::from_slice(&b).unwrap();
             assert_eq!(v["data"]["payload"]["id"],1);

@@ -122,8 +122,11 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
         {let db=a.db.lock().map_err(|_|ApiError::Internal)?;auth::check_actor(&db,a.owner,a.request_token.as_deref())?;}
         let mut old=r.load()?;let exposed=r.response(old.clone())["config"].clone();
-        for k in ["version","console_colors","admin_user_id","s3"]{
+        for k in ["version","admin_user_id","s3"]{
             if body.get(k).is_some_and(|v|v!=&exposed[k]){return Err(invalid(k,"Эта настройка пока не перенесена в Rust"))}
+        }
+        if let Some(v)=body.get("console_colors"){
+            old["console_colors"]=json!(v.as_bool().ok_or_else(||invalid("console_colors","Ожидается логическое значение"))?);
         }
         let mut new_port=None;
         if let Some(v)=body.get("listen"){
@@ -173,6 +176,7 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
             old["backup"]=next;r.backup_dir(&old)?;
         }
         r.save(&old)?;
+        crate::consolelog::set_colors(old["console_colors"].as_bool().unwrap_or(true));
         if let Some(port)=new_port{fs::write(port_marker(&r.0.config),format!("{port}\n")).map_err(io_error)?;}
         Ok(r.response(old))
     }).await.map_err(|_|ApiError::Internal)??;
@@ -287,6 +291,7 @@ async fn restore(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Query(q):Query
         let mut saved=true;let mut pending=false;let mut restored=false;
         if let Some((next,port))=desired{
             saved=r.save(&next).is_ok();
+            if saved{crate::consolelog::set_colors(next["console_colors"].as_bool().unwrap_or(true));}
             if saved{if let Some(port)=port{saved=fs::write(port_marker(&r.0.config),format!("{port}\n")).is_ok();}}
             restored=saved;pending=port.is_some_and(|p|p!=r.0.port);
         }

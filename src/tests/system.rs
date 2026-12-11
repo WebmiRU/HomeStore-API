@@ -45,6 +45,12 @@ async fn http_local_backup_roundtrip_and_confirmation(){
         let res=app.clone().oneshot(Request::builder().method(method).uri(url).header("host","127.0.0.1:8082").header("content-type",if url.contains("restore"){"application/zip"}else{"application/json"}).body(b).unwrap()).await.unwrap();
         (res.status().as_u16(),to_bytes(res.into_body(),8*1024*1024).await.unwrap().to_vec())
     }
+    let (status,body)=req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":false}"#)).await;
+    assert_eq!(status,200,"{}",String::from_utf8_lossy(&body));
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["config"]["console_colors"],false);
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["console_colors"],false);
+    assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":"false"}"#)).await.0,422);
+    assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":true}"#)).await.0,200);
     let (status,v)=req(&app,"POST","/api/system/backups",Body::from(json!({"include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false}).to_string())).await;
     assert_eq!(status,200,"{}",String::from_utf8_lossy(&v));
     let v:Value=serde_json::from_slice(&v).unwrap();let name=v["name"].as_str().unwrap();

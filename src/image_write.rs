@@ -203,7 +203,7 @@ async fn remove_logo(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<St
     let agent=auth::agent(&h);writes::run(a,move|c,o|set_logo(c,o,id,None,&agent)).await?;Ok(StatusCode::NO_CONTENT)
 }
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/vendor/{id}/logo",post(logo).delete(remove_logo)).route("/image",post(upload)).route("/image/{kind}/{id}",post(upload_link))
+    Router::new().route("/vendor/{id}/logo",post(logo).delete(remove_logo)).route("/image",post(upload)).route("/image/{kind}/{id}",post(upload_link).get(crate::thumbnails::legacy_redirect))
       .route("/image/{kind}/{id}/image/{image}/alt",patch(edit))
       .route("/image/{kind}/{id}/image/{image}",delete(remove))
       .route("/image/{kind}/{id}/image/reorder",post(reorder))

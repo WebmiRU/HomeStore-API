@@ -7,6 +7,13 @@ mod consolelog {
     #[derive(Default)]
     struct Buffer { lines: VecDeque<(Level, String)>, bytes: usize, revision: u64 }
     static LOG: OnceLock<Mutex<Buffer>> = OnceLock::new();
+    static COLORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    pub(crate) fn colors() -> bool { COLORS.load(std::sync::atomic::Ordering::Relaxed) }
+    pub(crate) fn set_colors(enabled:bool) {
+        if COLORS.swap(enabled,std::sync::atomic::Ordering::Relaxed)!=enabled {
+            if let Some(log)=LOG.get(){if let Ok(mut b)=log.lock(){b.revision=b.revision.wrapping_add(1);}}
+        }
+    }
     #[cfg(all(windows, feature = "desktop"))]
     pub(crate) fn enable() { LOG.get_or_init(|| Mutex::new(Buffer::default())); }
     pub(crate) fn write(level: Level, args: fmt::Arguments<'_>) {
@@ -18,7 +25,7 @@ mod consolelog {
             Level::Warn => ("WARN", "\x1b[33m"),
             Level::Error => ("ERROR", "\x1b[31m"),
         };
-        let plain = std::env::var_os("NO_COLOR").is_some();
+        let plain = !colors() || std::env::var_os("NO_COLOR").is_some();
         if level == Level::Info {
             let mut out = std::io::stdout().lock();
             if !plain && out.is_terminal() { let _ = writeln!(out, "{color}[{tag}]\x1b[0m {message}"); }
@@ -134,6 +141,8 @@ struct Args {
 #[serde(default)]
 struct Config {
     single_user_mode: bool,
+    #[serde(skip_serializing_if="Option::is_none")]
+    console_colors: Option<bool>,
     admin_user_id: i64,
     listen: Option<String>,
     database: Database,
@@ -581,6 +590,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
             (Config::default(),false),
         Err(e) => return Err(e.into()),
     };
+    consolelog::set_colors(config.console_colors.unwrap_or(true));
     let port=match args.port {Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&config_path,config.listen.as_deref())?};
     let path=match args.db.as_ref(){
         Some(p)=>p.clone(),

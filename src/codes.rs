@@ -53,7 +53,7 @@ async fn fonts(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,_|{
 }).await}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/code/conflicts",get(list)).route("/code/orphans",get(orphans).delete(delete_orphans))
-        .route("/code/uuid",get(uuid)).route("/font/all",get(fonts)).route("/font",get(fonts))
+        .route("/code",get(uuid)).route("/code/uuid",get(uuid)).route("/font/all",get(fonts)).route("/font",get(fonts))
 }
 #[cfg(test)]
 #[path="tests/codes.rs"]
