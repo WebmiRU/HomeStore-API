@@ -27,3 +27,67 @@ fn reject_unknown_schema_without_changes(){
     let mut c=Connection::open_in_memory().unwrap();c.execute_batch("CREATE TABLE unrelated(id INTEGER)").unwrap();
     assert!(apply(&mut c).is_err());assert!(!marker(&c).unwrap());
 }
+
+
+#[test]
+fn upgrade_populated_go_v16_keeps_stock_history_and_custom_presets(){
+    let mut c=Connection::open_in_memory().unwrap();
+    c.execute_batch("PRAGMA foreign_keys=ON;CREATE TABLE homestore_go_migrations(version INTEGER PRIMARY KEY,applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)").unwrap();
+    for n in 1..=15{
+        c.execute_batch(SQL[n-1]).unwrap();
+        c.execute("INSERT INTO homestore_go_migrations(version) VALUES(?1)",[n as i64]).unwrap();
+    }
+    c.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    c.execute_batch(SQL[15]).unwrap();
+    c.execute_batch("INSERT INTO homestore_go_migrations(version) VALUES(16);PRAGMA foreign_keys=ON").unwrap();
+    c.execute_batch(r#"
+        INSERT INTO "user"(id,name,email,deleted_at) VALUES
+        (11,'Owner','owner@test.invalid',NULL),(22,'Other','other@test.invalid',NULL),(33,'Deleted','deleted@test.invalid','2026-01-01');
+        INSERT INTO warehouse(id,user_id,title) VALUES(40,11,'Warehouse');
+        INSERT INTO store(id,user_id,title,warehouse_id,warehouse_root_id) VALUES(41,11,'Shelf',40,40);
+        INSERT INTO category(id,user_id,title) VALUES(50,11,'Hardware');
+        INSERT INTO category(id,user_id,title,parent_id) VALUES(51,11,'Bolts',50);
+        INSERT INTO item(id,user_id,title,store_id,category_id,quantity,deleted_at) VALUES
+        (60,11,'Bolt',41,51,2,NULL),(61,11,'Empty stock',41,50,0,NULL),(62,11,'Deleted item',41,51,1,'2026-01-01'),(63,22,'Private',NULL,NULL,9,NULL);
+        INSERT INTO code(id,user_id,item_id,code) VALUES(70,11,60,'0000123456789');
+        INSERT INTO image(id,path,sha256,mime) VALUES(80,'images/src/test.svg','legacy-test-hash','image/svg+xml');
+        INSERT INTO image_m2m_item(item_id,image_id,alt,weight) VALUES(60,80,'Original',0);
+        INSERT INTO stock_operation(id,user_id,direction,comment,created_at) VALUES
+        (90,11,'replenish','Initial','2026-01-01'),(91,11,'writeoff','Used','2026-01-02');
+        INSERT INTO stock_operation_item(id,operation_id,item_id,owner_id,item_title,quantity,before,after,reversed_quantity) VALUES
+        (100,90,60,11,'Bolt',3,0,3,0),(101,91,60,11,'Bolt',1,3,2,0);
+        INSERT INTO label_preset(id,user_id,title,cell_width,show_text) VALUES(110,11,'Лоток 1л',70,0);
+        INSERT INTO label_list(id,user_id,title,label_preset_id) VALUES(120,11,'Existing set',110);
+        INSERT INTO label_list_m2m_item(label_list_id,item_id) VALUES(120,60);
+    "#).unwrap();
+    // Snapshot everything that must not change during the version upgrade.
+    let snapshot=|c:&Connection|{
+        let mut result=Vec::new();
+        for table in ["item","code","category","store","warehouse","image","image_m2m_item","stock_operation","stock_operation_item","label_list","label_list_m2m_item"]{
+            let mut s=c.prepare(&format!("SELECT * FROM {table} ORDER BY id")).or_else(|_|c.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))).unwrap();
+            let columns=s.column_count();
+            let rows=s.query_map([],|r|(0..columns).map(|i|r.get::<_,rusqlite::types::Value>(i)).collect::<rusqlite::Result<Vec<_>>>()).unwrap();
+            result.push(rows.collect::<rusqlite::Result<Vec<_>>>().unwrap());
+        }
+        result
+    };
+    let before=snapshot(&c);
+    apply(&mut c).unwrap();
+    apply(&mut c).unwrap();
+    assert_eq!(version(&c).unwrap(),17);
+    assert_eq!(snapshot(&c),before);
+    assert!(clean(&c).unwrap());
+    assert_eq!(c.query_row("SELECT cell_width FROM label_preset WHERE id=110",[],|r|r.get::<_,f64>(0)).unwrap(),70.);
+    for (owner,count) in [(11,2),(22,2),(33,0)]{
+        assert_eq!(c.query_row("SELECT count(*) FROM label_preset WHERE user_id=?1 AND deleted_at IS NULL",[owner],|r|r.get::<_,i64>(0)).unwrap(),count);
+    }
+    let category=crate::catalog::records(&c,11,"category").unwrap();
+    let root=category.iter().find(|r|r["id"]==50).unwrap();
+    assert_eq!(root["items_count"],1);
+    assert_eq!(root["items_total"],2);
+    assert_eq!(crate::journal::detail(&c,11,91).unwrap()["rows"][0]["remaining"],1);
+    assert!(crate::journal::detail(&c,22,91).is_err());
+    let p=crate::labels::preset(&c,11,110,false).unwrap();
+    assert_eq!(p["cell_width"],70.);
+    assert_eq!(p["labels_per_sheet"],24);
+}
