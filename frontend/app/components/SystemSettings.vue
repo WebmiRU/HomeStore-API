@@ -100,6 +100,12 @@
               <button type="button" class="btn-plain" :disabled="busy" @click="checkPostgres">{{ t('system.pg_check') }}</button>
               <button type="button" class="btn-plain" :disabled="busy" @click="savePostgres">{{ t('system.pg_save_profile') }}</button>
             </div>
+            <div class="head">
+              <button type="button" class="btn-plain" :disabled="busy || !pgProfileReady" @click="copyPostgres">{{ t('system.pg_copy') }}</button>
+              <button type="button" class="btn-plain" :disabled="busy || !pgProfileReady" @click="exportPostgres">{{ t('system.pg_export') }}</button>
+            </div>
+            <p class="hint">{{ t('system.pg_transfer_hint') }}</p>
+            <p v-if="pgTransferMessage" class="notice" role="status">{{ pgTransferMessage }}</p>
             <p v-if="pgCheck" role="status" class="hint">
               PostgreSQL {{ pgCheck.version }} — {{ pgCheck.columns_match ? t('system.pg_columns_match') : t('system.pg_columns_differ') }}
             </p>
@@ -191,7 +197,7 @@
         }}</p>
         <p v-if="restartRequired" class="notice">{{ t('system.restart_required') }}</p
         ><p v-else-if="saved" class="notice">{{ t('system.saved') }}</p>
-        <button type="submit" class="btn-confirm save">{{
+        <button type="submit" class="btn-confirm save" :disabled="section === 'database' && config.database.driver === 'postgres' && activeDriver !== 'postgres'">{{
           busy ? t('system.busy') : t('system.save')
         }}</button>
       </fieldset>
@@ -200,7 +206,7 @@
 </template>
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { systemJSON, jsonBody, type SettingsResponse, type SystemConfig } from '~/utils/systemApi'
+import { systemJSON, systemRequest, jsonBody, type SettingsResponse, type SystemConfig } from '~/utils/systemApi'
 defineProps<{ section: string }>()
 const { t } = useI18n()
 const { currentUserId } = useCurrentUser()
@@ -216,6 +222,12 @@ const storedProfiles = ref<Record<string, string>>({})
 const checkedProfile = ref('')
 const checkMessage = ref('')
 const pgCheck = ref<{ version: string; columns_match: boolean; missing_tables: string[]; missing_columns: string[]; extra_columns: string[] } | null>(null)
+const storedPostgres = ref('')
+const pgTransferMessage = ref('')
+const pgProfileReady = computed(() => {
+  const p = config.value?.database.postgres
+  return !!p && !!p.host && !!p.database && !!p.user && JSON.stringify(p) === storedPostgres.value
+})
 const sslModes = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']
 const listenIP = computed({
   get: () => {
@@ -239,6 +251,9 @@ const port = computed({
 })
 function apply(response: SettingsResponse) {
   config.value = response.config
+  storedPostgres.value = JSON.stringify(response.config.database.postgres)
+  pgCheck.value = null
+  pgTransferMessage.value = ''
   storedProfiles.value = Object.fromEntries(response.config.s3.map(profile => [profile.id, JSON.stringify(profile)]))
   checkedProfile.value = ''
   checkMessage.value = ''
@@ -294,7 +309,46 @@ async function savePostgres() {
   saved.value = false
   try {
     apply(await systemJSON<SettingsResponse>('postgres/profile', jsonBody('POST', config.value.database.postgres)))
+    // Stay on the profile editor; this is not a switch of the active database.
+    if (config.value) config.value.database.driver = 'postgres'
     saved.value = true
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('system.error')
+  } finally { busy.value = false }
+}
+async function copyPostgres() {
+  const p = config.value?.database.postgres
+  if (!p || !pgProfileReady.value) return
+  const destination = p.user + '@' + p.host + ':' + p.port + '/' + p.database
+  if (!window.confirm(t('system.pg_copy_confirm') + '\n\n' + destination)) return
+  busy.value = true
+  error.value = ''
+  pgTransferMessage.value = ''
+  try {
+    const result = await systemJSON<{ rows: number }>('postgres/copy', jsonBody('POST', { confirm: 'copy-to-empty', target: p }))
+    pgTransferMessage.value = t('system.pg_copy_ok') + ': ' + result.rows
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('system.error')
+  } finally { busy.value = false }
+}
+async function exportPostgres() {
+  const p = config.value?.database.postgres
+  if (!p || !pgProfileReady.value) return
+  busy.value = true
+  error.value = ''
+  pgTransferMessage.value = ''
+  try {
+    const response = await systemRequest('postgres/export', jsonBody('POST', { confirm: 'export-data', target: p }))
+    const url = URL.createObjectURL(await response.blob())
+    try {
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'homestore-postgres-' + new Date().toISOString().replace(/[:.]/g, '-') + '.zip'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+    } finally { setTimeout(() => URL.revokeObjectURL(url), 1000) }
+    pgTransferMessage.value = t('system.pg_export_ok')
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('system.error')
   } finally { busy.value = false }

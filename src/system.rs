@@ -484,7 +484,12 @@ async fn copy_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
     let profile={
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
         let cfg=r.load()?;r.validate_active(&cfg)?;
-        crate::pg::merge_profile(&cfg["database"]["postgres"],&json!({}))?
+        let profile=crate::pg::merge_profile(&cfg["database"]["postgres"],&json!({}))?;
+        let target=&body["target"];
+        for key in ["host","port","database","user","ssl_mode"]{
+            if target[key]!=profile[key]{return Err(invalid("database.postgres","Профиль PostgreSQL изменился; обновите настройки и подтвердите операцию снова"))}
+        }
+        profile
     };
     let tables=tokio::task::spawn_blocking(move||->Result<_>{
         let db=a.db.lock().map_err(|_|ApiError::Internal)?;
@@ -501,7 +506,12 @@ async fn export_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(b
     let profile={
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
         let cfg=r.load()?;r.validate_active(&cfg)?;
-        crate::pg::merge_profile(&cfg["database"]["postgres"],&json!({}))?
+        let profile=crate::pg::merge_profile(&cfg["database"]["postgres"],&json!({}))?;
+        let target=&body["target"];
+        for key in ["host","port","database","user","ssl_mode"]{
+            if target[key]!=profile[key]{return Err(invalid("database.postgres","Профиль PostgreSQL изменился; обновите настройки и подтвердите операцию снова"))}
+        }
+        profile
     };
     let expected=tokio::task::spawn_blocking(move||->Result<Value>{
         let db=a.db.lock().map_err(|_|ApiError::Internal)?;

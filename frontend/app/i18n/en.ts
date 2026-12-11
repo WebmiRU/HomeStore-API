@@ -41,6 +41,12 @@ export const en: Record<TranslationKey, string> = {
     sqlite_hint:
       'Relative paths are resolved beside config.json. A missing database is initialized at startup.',
     pg_preflight_hint: 'Save connection settings or run a read-only check. SQLite remains the active database. Check modes: disable, prefer, require, verify-full; require validates the certificate and hostname.',
+    pg_copy: 'Copy SQLite to empty PostgreSQL',
+    pg_export: 'Download PostgreSQL JSON archive',
+    pg_transfer_hint: 'Save the profile first. Copying requires an empty public schema and does not change the active SQLite database. ZIP contains database data and image metadata, but not image files or configuration.',
+    pg_copy_confirm: 'Copy the active SQLite database to the specified empty PostgreSQL database? The source database will not change.',
+    pg_copy_ok: 'Copy complete. Rows written',
+    pg_export_ok: 'PostgreSQL JSON archive downloaded. Restore it from the Backups page.',
     pg_check: 'Check connection and schema',
     pg_save_profile: 'Save settings without switching database',
     pg_columns_match: 'Column names match. This does not establish full backend compatibility.',
