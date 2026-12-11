@@ -372,7 +372,8 @@ pub(crate) async fn list_archives(r:Runtime)->Result<Json<Value>>{
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(v))
 }
-fn create_backup(a:App,r:Runtime,opt:backup::Options,report:&mut backup::Report<'_>)->Result<Value>{
+enum BackupSource{Sqlite(App),Postgres{actor:i64,token:Option<String>}}
+fn create_backup(source:BackupSource,r:Runtime,opt:backup::Options,report:&mut backup::Report<'_>)->Result<Value>{
     let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
     report("prepare",0,1)?;
     let cfg=r.load()?;r.validate_active(&cfg)?;
@@ -390,7 +391,8 @@ fn create_backup(a:App,r:Runtime,opt:backup::Options,report:&mut backup::Report<
         // Write the consistent SQLite snapshot into the ZIP, then release
         // the transaction and DB mutex BEFORE reading remote originals.
         // The system gate still protects storage/config/restore operations.
-        let (name,pending)={
+        let (name,pending)=match source{
+          BackupSource::Sqlite(a)=>{
             let db=a.db.lock().map_err(|_|ApiError::Internal)?;
             let tx=db.unchecked_transaction()?;
             auth::check_actor(&tx,a.owner,a.request_token.as_deref())?;
@@ -398,6 +400,19 @@ fn create_backup(a:App,r:Runtime,opt:backup::Options,report:&mut backup::Report<
             let name=format!("homestore-{time}-{}.zip",item_write::fresh_code()?);
             let pending=backup::begin_archive(&tx,opt,file,report)?;
             tx.commit()?;(name,pending)
+          },
+          BackupSource::Postgres{actor,token}=>{
+            if actor!=r.0.admin{return Err(ApiError::Forbidden)}
+            let profile=r.0.postgres.clone().ok_or(ApiError::Internal)?;
+            let expected=crate::pg::expected_schema()?;
+            let total=expected.as_object().ok_or(ApiError::Internal)?.len();
+            report("database",0,total)?;
+            let tables=tokio::runtime::Handle::current().block_on(crate::pg::export_authorized(profile,expected,Some((actor,token))))?;
+            let now=chrono::Utc::now();
+            let name=format!("homestore-{}-{}.zip",now.format("%Y%m%dT%H%M%SZ"),item_write::fresh_code()?);
+            let pending=backup::begin_pg_archive(tables,file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),opt,report)?;
+            (name,pending)
+          }
         };
         let (m,file)=backup::finish_archive(pending,r.image_storage().as_ref(),cfg,report)?;
         file.sync_all().map_err(io_error)?;
@@ -421,12 +436,15 @@ fn create_backup(a:App,r:Runtime,opt:backup::Options,report:&mut backup::Report<
 async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<backup::Options>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
     let v=tokio::task::spawn_blocking(move||{
-        create_backup(a,r,opt,&mut |_,_,_|Ok(()))
+        create_backup(BackupSource::Sqlite(a),r,opt,&mut |_,_,_|Ok(()))
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(v))
 }
 async fn create_progress(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<backup::Options>)->Result<Response>{
     authorize(&a,&r).await?;
+    Ok(backup_progress(BackupSource::Sqlite(a),r,opt))
+}
+fn backup_progress(source:BackupSource,r:Runtime,opt:backup::Options)->Response{
     // The existing synchronous JSON route remains compatible with scripts.
     // The new NDJSON stream delivers actual server-side progress without
     // polling a locked SQLite connection or exposing a separate job token.
@@ -435,7 +453,7 @@ async fn create_progress(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(o
         let event=|v:Value|->Result<()>{
             send.blocking_send(Ok(axum::body::Bytes::from(format!("{v}\n")))).map_err(|_|invalid("backup","Соединение с клиентом закрыто"))
         };
-        let result=create_backup(a,r,opt,&mut |stage,done,total|event(json!({"type":"progress","stage":stage,"done":done,"total":total})));
+        let result=create_backup(source,r,opt,&mut |stage,done,total|event(json!({"type":"progress","stage":stage,"done":done,"total":total})));
         let _=match result{
             Ok(v)=>event(json!({"type":"result","name":v["name"]})),
             Err(e)=>{
@@ -451,7 +469,13 @@ async fn create_progress(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(o
         };
     });
     let stream=futures_util::stream::unfold(recv,|mut recv|async move{recv.recv().await.map(|v|(v,recv))});
-    Ok(([(header::CONTENT_TYPE,"application/x-ndjson"),(header::CACHE_CONTROL,"no-store"),(header::X_CONTENT_TYPE_OPTIONS,"nosniff")],Body::from_stream(stream)).into_response())
+    ([(header::CONTENT_TYPE,"application/x-ndjson"),(header::CACHE_CONTROL,"no-store"),(header::X_CONTENT_TYPE_OPTIONS,"nosniff")],Body::from_stream(stream)).into_response()
+}
+pub(crate) async fn pg_create_backup(r:Runtime,actor:i64,token:Option<String>,opt:backup::Options)->Result<Json<Value>>{
+    let v=tokio::task::spawn_blocking(move||create_backup(BackupSource::Postgres{actor,token},r,opt,&mut |_,_,_|Ok(()))).await.map_err(|_|ApiError::Internal)??;Ok(Json(v))
+}
+pub(crate) fn pg_backup_progress(r:Runtime,actor:i64,token:Option<String>,opt:backup::Options)->Response{
+    backup_progress(BackupSource::Postgres{actor,token},r,opt)
 }
 async fn download(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(name):AxPath<String>)->Result<Response>{
     authorize(&a,&r).await?;
@@ -483,7 +507,7 @@ pub(crate) async fn download_archive(r:Runtime,name:String)->Result<Response>{
     let stream=ReaderStream::new(tokio::fs::File::from_std(file)).map(move|v|{let _=&staged;v});
     Ok(([(header::CONTENT_TYPE,"application/zip".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{download_name}\"")),(header::CONTENT_LENGTH,size.to_string())],Body::from_stream(stream)).into_response())
 }
-#[derive(Deserialize)]struct Restore{confirm:Option<String>,restore_config:Option<bool>}
+#[derive(Deserialize)]pub(crate) struct Restore{confirm:Option<String>,restore_config:Option<bool>}
 struct Staged(PathBuf);
 impl Drop for Staged{fn drop(&mut self){let _=fs::remove_file(&self.0);}}
 fn temporary(kind:&str)->Result<(Staged,fs::File)>{
@@ -547,6 +571,56 @@ async fn restore(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Query(q):Query
         }
         Ok(json!({"data_restored":true,"config_saved":saved,"config_restored":restored,"reauthenticate":r.0.owner==0,"restart_required":pending}))
     }).await.map_err(|_|ApiError::Internal)??;Ok(Json(v))
+}
+
+
+pub(crate) async fn pg_restore(r:Runtime,actor:i64,token:Option<String>,q:Restore,body:Body)->Result<Json<Value>>{
+    if actor!=r.0.admin{return Err(ApiError::Forbidden)}
+    if q.confirm.as_deref()!=Some("replace"){return Err(invalid("confirm","Подтвердите замену данных"))}
+    let staged=stage(body).await?;
+    let v=tokio::task::spawn_blocking(move||->Result<Value>{
+        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+        let cfg=r.load()?;r.validate_active(&cfg)?;
+        let desired=if q.restore_config==Some(true){
+            backup::archived_config(fs::File::open(&staged.0).map_err(io_error)?)?.map(|v|restored_preferences(&r,&cfg,v)).transpose()?
+        }else{None};
+        let profile=r.0.postgres.clone().ok_or(ApiError::Internal)?;
+        let schema=crate::pg::expected_schema()?;
+        let tables=backup::pg_restore_tables(fs::File::open(&staged.0).map_err(io_error)?,r.image_storage().as_ref(),&schema,r.0.admin,r.0.owner==0)?;
+        tokio::runtime::Handle::current().block_on(crate::pg::restore_snapshot(profile,tables,r.0.admin,r.0.owner,actor,token.as_deref()))?;
+        let mut saved=true;let mut pending=false;let mut restored=false;
+        if let Some((next,port))=desired{
+            saved=r.save(&next).is_ok();
+            if saved{crate::consolelog::set_colors(next["console_colors"].as_bool().unwrap_or(true));}
+            if saved{if let Some(port)=port{saved=fs::write(port_marker(&r.0.config),format!("{port}\n")).is_ok();}}
+            restored=saved;pending=port.is_some_and(|p|p!=r.0.port);
+        }
+        Ok(json!({"data_restored":true,"config_saved":saved,"config_restored":restored,"reauthenticate":r.0.owner==0,"restart_required":pending}))
+    }).await.map_err(|_|ApiError::Internal)??;Ok(Json(v))
+}
+pub(crate) async fn pg_export(r:Runtime,actor:i64,token:Option<String>,body:Value)->Result<Response>{
+    if actor!=r.0.admin{return Err(ApiError::Forbidden)}
+    if body["confirm"]!="export-data"{return Err(invalid("confirm","Подтвердите экспорт данных PostgreSQL"))}
+    let profile=r.0.postgres.clone().ok_or(ApiError::Internal)?;
+    for key in ["host","port","database","user","ssl_mode"]{
+        if body["target"][key]!=profile[key]{return Err(invalid("database.postgres","Профиль PostgreSQL не соответствует активному"))}
+    }
+    let expected=tokio::task::spawn_blocking(crate::pg::expected_schema).await.map_err(|_|ApiError::Internal)??;
+    let tables=crate::pg::export_authorized(profile,expected,Some((actor,token))).await?;
+    let (staged,file,size,name)=tokio::task::spawn_blocking(move||->Result<_>{
+        use std::io::{Seek,SeekFrom};
+        let (staged,mut file)=temporary("postgres-export")?;
+        let now=chrono::Utc::now();
+        backup::write_postgres_archive(tables,&mut file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string())?;
+        file.sync_all().map_err(io_error)?;
+        let size=file.metadata().map_err(io_error)?.len();
+        if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив превышает 256 МБ"))}
+        file.seek(SeekFrom::Start(0)).map_err(io_error)?;
+        Ok((staged,file,size,format!("homestore-postgres-{}.zip",now.format("%Y%m%d-%H%M%S"))))
+    }).await.map_err(|_|ApiError::Internal)??;
+    use futures_util::StreamExt;
+    let stream=ReaderStream::new(tokio::fs::File::from_std(file)).map(move|v|{let _=&staged;v});
+    Ok(([(header::CONTENT_TYPE,"application/zip".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{name}\"")),(header::CONTENT_LENGTH,size.to_string())],Body::from_stream(stream)).into_response())
 }
 
 async fn check_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Json<Value>>{

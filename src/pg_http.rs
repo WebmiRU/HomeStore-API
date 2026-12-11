@@ -507,6 +507,23 @@ async fn settings(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{Ok(J
 async fn save_settings(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_save_settings(v).await?))}
 async fn check_profile(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_profile(v,false).await?))}
 async fn save_profile(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_profile(v,true).await?))}
+async fn admin_session(s:&PgState,h:&HeaderMap)->Result<(crate::system::Runtime,i64,Option<String>)>{
+    let(_c,actor,token)=s.scoped(h).await?;
+    if actor!=s.admin{return Err(ApiError::Forbidden)}
+    Ok((s.runtime.clone().ok_or(ApiError::Missing)?,actor,token))
+}
+async fn backup_create(State(s):State<PgState>,h:HeaderMap,Json(opt):Json<crate::backup::Options>)->Result<Json<Value>>{
+    let(r,o,t)=admin_session(&s,&h).await?;crate::system::pg_create_backup(r,o,t,opt).await
+}
+async fn backup_progress(State(s):State<PgState>,h:HeaderMap,Json(opt):Json<crate::backup::Options>)->Result<Response>{
+    let(r,o,t)=admin_session(&s,&h).await?;Ok(crate::system::pg_backup_progress(r,o,t,opt))
+}
+async fn backup_restore(State(s):State<PgState>,h:HeaderMap,Query(q):Query<crate::system::Restore>,body:axum::body::Body)->Result<Json<Value>>{
+    let(r,o,t)=admin_session(&s,&h).await?;crate::system::pg_restore(r,o,t,q,body).await
+}
+async fn export_pg(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Response>{
+    let(r,o,t)=admin_session(&s,&h).await?;crate::system::pg_export(r,o,t,v).await
+}
 async fn backup_list(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{crate::system::list_archives(admin_runtime(&s,&h).await?).await}
 async fn backup_download(State(s):State<PgState>,h:HeaderMap,Path(name):Path<String>)->Result<Response>{crate::system::download_archive(admin_runtime(&s,&h).await?,name).await}
 async fn check_s3(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>>{crate::system::check_s3_profile(admin_runtime(&s,&h).await?,id).await}
@@ -517,7 +534,7 @@ pub(crate) fn production(profile:Value,owner:i64,admin:i64,runtime:crate::system
 fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>,runtime:Option<crate::system::Runtime>,production:Option<(Option<std::path::PathBuf>,u16)>)->Router{
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage,runtime};
     let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
-        .route("/system/access",get(system_access)).route("/system/settings",get(settings).put(save_settings)).route("/system/postgres/check",post(check_profile)).route("/system/postgres/profile",post(save_profile)).route("/system/backups",get(backup_list)).route("/system/backups/{name}",get(backup_download)).route("/system/s3/{id}/check",post(check_s3))
+        .route("/system/access",get(system_access)).route("/system/settings",get(settings).put(save_settings)).route("/system/postgres/check",post(check_profile)).route("/system/postgres/profile",post(save_profile)).route("/system/backups",get(backup_list).post(backup_create)).route("/system/backups/progress",post(backup_progress)).route("/system/backups/restore",post(backup_restore)).route("/system/backups/{name}",get(backup_download)).route("/system/postgres/export",post(export_pg)).route("/system/s3/{id}/check",post(check_s3))
         .route("/system/session",get(session_info)).route("/item",get(items).post(create_item)).route("/item/{id}",get(item).put(update_item).delete(delete_item)).route("/search",get(search))
         .route("/operation",post(apply)).route("/operation/correction",post(correct)).route("/stock-operation/{id}/reverse",post(reverse))
         .route("/stock-operation",get(stock_list)).route("/stock-operation/summary",get(stock_summary)).route("/stock-operation/{id}",get(stock_detail))
