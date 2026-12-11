@@ -1,0 +1,123 @@
+//! Account CRUD: authenticated user directory; only the administrator can
+//! create or remove accounts. Password hashes never leave this module.
+use super::{App,ApiError,ApiResult,auth::{self,Scoped},catalog,image_write,parse_json,system::Runtime,writes};
+use axum::{Extension,Json,Router,extract::{Path,Query,Multipart,DefaultBodyLimit},http::{HeaderMap,StatusCode},routing::{get,post}};
+use rusqlite::{Connection,OptionalExtension,params};
+use serde::Deserialize;
+use serde_json::{json,Value};
+const SELECT:&str=r#"SELECT json_object('id',u.id,'name',u.name,'email',u.email,'avatar_url','/files/'||i.path,'avatar_sha',i.sha256,'avatar_width',i.width,'avatar_height',i.height,'avatar_thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0 THEN json_object('cover',min(i.width,i.height),'contain',max(i.width,i.height)) ELSE NULL END,'created_at',CAST(u.created_at AS TEXT),'updated_at',CAST(u.updated_at AS TEXT)) FROM "user" u LEFT JOIN image i ON i.id=u.avatar_id WHERE u.deleted_at IS NULL"#;
+fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
+pub(crate) fn profile(c:&Connection,id:i64)->ApiResult{
+    c.query_row(&format!("{SELECT} AND u.id=?1"),[id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
+}
+fn listing(c:&Connection,page:Option<u32>)->ApiResult{
+    let total:i64=c.query_row("SELECT count(*) FROM \"user\" WHERE deleted_at IS NULL",[],|r|r.get(0))?;
+    let sql=format!("{SELECT} ORDER BY u.id{}",if page.is_some(){" LIMIT 15 OFFSET ?1"}else{""});
+    let mut s=c.prepare(&sql)?;
+    let args=page.map(|p|vec![i64::from(p.max(1)-1)*15]).unwrap_or_default();
+    let rows=s.query_map(rusqlite::params_from_iter(args),|r|r.get::<_,String>(0))?;
+    let data=rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok(if let Some(p)=page{catalog::pagination(data,p.max(1),15,total)}else{json!({"data":data})})
+}
+fn audit(c:&Connection,actor:i64,target:i64,action:&str,mut v:Value,agent:&str)->Result<(),ApiError>{
+    v["entity_type"]=json!("user");v["entity_id"]=json!(target);
+    // The target also sees changes to their own account.
+    for owner in if actor==target{vec![actor]}else{vec![actor,target]}{
+        c.execute("INSERT INTO audit_log(actor_id,owner_id,target_user_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,?5,'127.0.0.1',?6,CURRENT_TIMESTAMP)",params![actor,owner,target,format!("user.{action}"),v.to_string(),agent])?;
+    }Ok(())
+}
+#[derive(Default,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch{name:Option<String>,email:Option<String>,password:Option<String>}
+fn text(s:&str,k:&str)->Result<String,ApiError>{
+    let s=s.trim();if s.is_empty()||s.chars().count()>255||s.chars().any(char::is_control){return Err(bad(k,"Некорректное значение"))}Ok(s.to_owned())
+}
+fn email(s:&str)->Result<String,ApiError>{
+    let s=text(s,"email")?;
+    let valid=s.split_once('@').is_some_and(|(a,b)|!a.is_empty()&&!b.is_empty()&&!b.contains('@')&&b.contains('.')&&!s.chars().any(char::is_whitespace));
+    if !valid{return Err(bad("email","Некорректный e-mail"))}Ok(s)
+}
+fn hash(p:&str)->Result<String,ApiError>{
+    if p.chars().count()<6||p.len()>72||p.trim().is_empty(){return Err(bad("password","Пароль должен содержать не менее 6 символов и не более 72 байт"))}
+    bcrypt::hash(p,12).map_err(|_|ApiError::Internal)
+}
+fn save(c:&Connection,actor:i64,id:Option<i64>,p:Patch,encoded:Option<String>,admin:bool,token:Option<&str>,agent:&str)->ApiResult{
+    if id.is_none()&&!admin||id.is_some_and(|id|id!=actor&&!admin){return Err(ApiError::Forbidden)}
+    let before=if let Some(id)=id{profile(c,id)?}else{Value::Null};
+    let name=if let Some(s)=p.name{text(&s,"name")?}else{before["name"].as_str().ok_or_else(||bad("name","Укажите имя"))?.to_owned()};
+    let email=if let Some(s)=p.email{email(&s)?}else{before["email"].as_str().ok_or_else(||bad("email","Укажите e-mail"))?.to_owned()};
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE lower(email)=lower(?1) AND id<>?2)",params![email,id.unwrap_or(0)],|r|r.get::<_,bool>(0))?{return Err(bad("email","Этот e-mail уже используется"))}
+    let id=if let Some(id)=id{
+        c.execute("UPDATE \"user\" SET name=?1,email=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3 AND deleted_at IS NULL",params![name,email,id])?;
+        if let Some(h)=encoded.as_ref(){
+            c.execute("UPDATE \"user\" SET password=?1 WHERE id=?2",params![h,id])?;
+            // Keep the initiating session only for a self-service password change.
+            c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1 AND revoked_at IS NULL AND (?2 IS NULL OR token<>?2)",params![id,if id==actor{token}else{None}])?;
+        }id
+    }else{
+        let h=encoded.as_ref().ok_or_else(||bad("password","Укажите пароль"))?;
+        c.execute("INSERT INTO \"user\"(name,email,password,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![name,email,h])?;c.last_insert_rowid()
+    };
+    let after=profile(c,id)?;
+    let mut data=if before.is_null(){json!({"snapshot":after})}else{json!({"changes":writes::changes(&before,&after)})};
+    if encoded.is_some(){data["password_changed"]=json!(true);}
+    audit(c,actor,id,if before.is_null(){"created"}else{"updated"},data,agent)?;
+    Ok(json!({"data":after}))
+}
+fn remove(c:&Connection,actor:i64,id:i64,admin_id:i64,agent:&str)->ApiResult{
+    if actor!=admin_id||id==admin_id{return Err(ApiError::Forbidden)}
+    let before=profile(c,id)?;
+    c.execute("UPDATE \"user\" SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1",[id])?;
+    c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1 AND revoked_at IS NULL",[id])?;
+    audit(c,actor,id,"deleted",json!({"snapshot":before}),agent)?;Ok(Value::Null)
+}
+fn is_admin(a:&App,r:&Option<Extension<Runtime>>)->bool{r.as_ref().is_some_and(|r|r.0.is_admin(a.owner))}
+#[derive(Deserialize)]struct Page{page:Option<u32>}
+async fn list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,_|listing(c,Some(p.page.unwrap_or(1)))).await}
+async fn all(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,_|listing(c,None)).await}
+async fn detail(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,_|Ok(json!({"data":profile(c,id)?}))).await}
+async fn save_body(a:App,r:Option<Extension<Runtime>>,id:Option<i64>,h:HeaderMap,p:Patch)->Result<Json<Value>,ApiError>{
+    let admin=is_admin(&a,&r);
+    if id.is_none()&&!admin||id.is_some_and(|id|id!=a.owner&&!admin){return Err(ApiError::Forbidden)}
+    let password=p.password.as_ref().filter(|s|!s.is_empty()).cloned();
+    let encoded=tokio::task::spawn_blocking(move||password.as_deref().map(hash).transpose()).await.map_err(|_|ApiError::Internal)??;
+    let token=a.request_token.clone();let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|save(c,o,id,p,encoded,admin,token.as_deref(),&agent)).await?))
+}
+async fn create(Scoped(a):Scoped,r:Option<Extension<Runtime>>,h:HeaderMap,Json(p):Json<Patch>)->Result<(StatusCode,Json<Value>),ApiError>{Ok((StatusCode::CREATED,save_body(a,r,None,h,p).await?))}
+async fn update(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap,Json(p):Json<Patch>)->Result<Json<Value>,ApiError>{save_body(a,r,Some(id),h,p).await}
+async fn delete(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    let agent=auth::agent(&h);let admin=a.owner;
+    writes::run(a,move|c,o|remove(c,o,id,admin,&agent)).await?;Ok(StatusCode::NO_CONTENT)
+}
+async fn avatar(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap,mut m:Multipart)->Result<Json<Value>,ApiError>{
+    if id!=a.owner&&!is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    let root=a.image_root.clone().ok_or_else(||bad("file","Локальное хранилище не настроено"))?;
+    let mut file=None;
+    while let Some(field)=m.next_field().await.map_err(|_|bad("file","Ошибка загрузки"))?{
+        if field.name()==Some("file"){
+            if file.is_some(){return Err(bad("file","Требуется один файл"))}
+            let name=field.file_name().unwrap_or("avatar").to_owned();
+            file=Some((name,field.bytes().await.map_err(|_|bad("file","Ошибка загрузки"))?));
+        }
+    }
+    let(name,bytes)=file.ok_or_else(||bad("file","Файл не выбран"))?;
+    let meta=tokio::task::spawn_blocking({let b=bytes.clone();move||image_write::inspect(&b)}).await.map_err(|_|ApiError::Internal)??;
+    let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|{
+        let before=profile(c,id)?;let img=image_write::persist(c,o,&root,&name,&bytes,meta)?;
+        let iid=img["id"].as_i64().ok_or(ApiError::Internal)?;
+        c.execute("UPDATE \"user\" SET avatar_id=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2",params![iid,id])?;
+        let after=profile(c,id)?;audit(c,o,id,"updated",json!({"changes":writes::changes(&before,&after),"avatar_changed":true}),&agent)?;
+        Ok(json!({"data":after}))
+    }).await?))
+}
+pub(crate) fn routes()->Router<App>{
+    Router::new().route("/user",get(list).post(create)).route("/user/all",get(all))
+        .route("/user/{id}",get(detail).put(update).delete(delete))
+        .route("/user/{id}/avatar",post(avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
+}
+#[cfg(test)]
+#[path="tests/users.rs"]
+mod tests;

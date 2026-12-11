@@ -17,11 +17,12 @@ fn target(c:&Connection,o:i64,k:&str,id:i64)->Result<(),ApiError>{
 }
 pub(crate) fn visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
     if c.query_row("SELECT EXISTS(SELECT 1 FROM rust_image_upload WHERE user_id=?1 AND image_id=?2)",params![o,id],|r|r.get::<_,bool>(0))?{return Ok(true)}
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE avatar_id=?1 AND deleted_at IS NULL)",[id],|r|r.get::<_,bool>(0))?{return Ok(true)}
     for k in ["item","store","category","warehouse"]{
         if c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM image_m2m_{k} p JOIN {k} e ON e.id=p.{k}_id WHERE p.image_id=?1 AND e.user_id=?2 AND e.deleted_at IS NULL)"),params![id,o],|r|r.get::<_,bool>(0))?{return Ok(true)}
     }Ok(false)
 }
-struct Meta{mime:&'static str,ext:&'static str,w:Option<u32>,h:Option<u32>}
+pub(crate) struct Meta{mime:&'static str,ext:&'static str,w:Option<u32>,h:Option<u32>}
 fn safe_svg(data:&[u8])->Result<(),ApiError>{
     let invalid=||bad("file","Недопустимый или небезопасный SVG");
     let s=std::str::from_utf8(data).map_err(|_|invalid())?;
@@ -39,7 +40,7 @@ fn safe_svg(data:&[u8])->Result<(),ApiError>{
         }
     }Ok(())
 }
-fn inspect(data:&[u8])->Result<Meta,ApiError>{
+pub(crate) fn inspect(data:&[u8])->Result<Meta,ApiError>{
     if data.is_empty()||data.len()>MAX{return Err(bad("file","Размер изображения не должен превышать 20 МБ"))}
     if let Ok(format)=image::guess_format(data){
         let(mime,ext)=match format{image::ImageFormat::Png=>("image/png","png"),image::ImageFormat::Jpeg=>("image/jpeg","jpg"),image::ImageFormat::Gif=>("image/gif","gif"),image::ImageFormat::WebP=>("image/webp","webp"),_=>return Err(bad("file","Неподдерживаемый формат изображения"))};
@@ -102,7 +103,7 @@ pub(crate) fn attach_input(c:&Connection,o:i64,k:&str,id:i64,v:&Value,agent:&str
         if seen.insert(img){attach(c,o,k,id,img,alt(&row["alt"])?,agent)?;}
     }Ok(())
 }
-fn persist(c:&Connection,o:i64,root:&FsPath,name:&str,data:&[u8],meta:Meta)->ApiResult{
+pub(crate) fn persist(c:&Connection,o:i64,root:&FsPath,name:&str,data:&[u8],meta:Meta)->ApiResult{
     let hash=format!("{:x}",Sha256::digest(data));let key=format!("images/src/{}.{}",hash,meta.ext);
     let name=name.rsplit(['\\','/']).next().unwrap_or("image").chars().filter(|c|!c.is_control()).take(255).collect::<String>();
     c.execute("INSERT INTO image(path,sha256,mime,width,height,original_name,size,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(sha256) DO NOTHING",params![key,hash,meta.mime,meta.w,meta.h,name,data.len() as i64])?;

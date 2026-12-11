@@ -20,6 +20,7 @@ mod options;
 mod audit;
 mod backup;
 mod system;
+mod users;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -430,6 +431,7 @@ fn router(app: App) -> Router {
         .merge(options::routes())
         .merge(audit::routes())
         .merge(system::routes())
+        .merge(users::routes())
         .merge(label_pdf::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)

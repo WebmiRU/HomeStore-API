@@ -7,7 +7,7 @@ pub(crate) fn fixture() -> Connection {
     CREATE TABLE category(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,parent_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
     CREATE TABLE vendor(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,description TEXT,logo_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
     CREATE TABLE warehouse(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
-    CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,password TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+    CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,password TEXT,avatar_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
     INSERT INTO "user"(id,name,email,password) VALUES(1,'Test','test@example.test','$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2'),(2,'Other','other@example.test',NULL);
     CREATE TABLE user_token(id INTEGER PRIMARY KEY,user_id INTEGER,name TEXT,token TEXT UNIQUE,expires_at TEXT,revoked_at TEXT,created_at TEXT,updated_at TEXT);
     CREATE TABLE audit_log(id INTEGER PRIMARY KEY,actor_id INTEGER,owner_id INTEGER,target_user_id INTEGER,unit_id INTEGER,vendor_id INTEGER,property_group_id INTEGER,item_id INTEGER,category_id INTEGER,dictionary_id INTEGER,warehouse_id INTEGER,store_id INTEGER,property_id INTEGER,dictionary_value_id INTEGER,label_list_id INTEGER,label_preset_id INTEGER,access_grant_id INTEGER,action TEXT,payload TEXT,client_ip TEXT,user_agent TEXT,created_at TEXT);
