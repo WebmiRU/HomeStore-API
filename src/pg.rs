@@ -350,6 +350,15 @@ pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::Tra
     if owner>0&&owner!=admin&&tx.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL",&[&owner]).await.map_err(|_|ApiError::Internal)?.is_none(){return Err(bad("В архиве отсутствует локальный пользователь"))}
     tx.commit().await.map_err(|_|bad("Не удалось подтвердить восстановление PostgreSQL"))?;Ok(())
 }
+pub(crate) async fn check_active_actor(profile:Value,actor:i64,token:Option<&str>)->Result<()>{
+    let cfg=config(&profile)?;
+    let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
+    let(c,connection)=tokio::time::timeout(Duration::from_secs(12),cfg.connect(tls)).await.map_err(|_|ApiError::Internal)?.map_err(|_|ApiError::Internal)?;
+    let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+    require_version(&c).await?;
+    if let Some(t)=token{if session::authenticated(&c,t).await?!=actor{return Err(ApiError::Unauthorized)}}
+    session::profile(&c,actor).await?;Ok(())
+}
 fn sqlite_template()->Result<rusqlite::Connection>{
     let mut c=rusqlite::Connection::open_in_memory()?;
     c.execute_batch("PRAGMA foreign_keys=ON")?;

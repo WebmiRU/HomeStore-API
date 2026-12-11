@@ -312,17 +312,30 @@ impl Runtime{
             let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;Ok(r.response(r.load()?))
         }).await.map_err(|_|ApiError::Internal)?
     }
-    pub(crate) async fn pg_save_settings(&self,body:Value)->Result<Value>{
+    pub(crate) async fn pg_save_settings(&self,actor:i64,token:Option<String>,body:Value)->Result<Value>{
         let r=self.clone();tokio::task::spawn_blocking(move||{
-            let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;save_settings_common(&r,None,body)
+            let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+            r.check_pg_admin(actor,token.as_deref())?;
+            save_settings_common(&r,None,body)
         }).await.map_err(|_|ApiError::Internal)?
     }
-    pub(crate) async fn pg_profile(&self,body:Value,save:bool)->Result<Value>{
+    fn check_pg_admin(&self,actor:i64,token:Option<&str>)->Result<()>{
+        if actor!=self.0.admin{return Err(ApiError::Forbidden)}
+        let profile=self.0.postgres.clone().ok_or(ApiError::Internal)?;
+        tokio::runtime::Handle::current().block_on(crate::pg::check_active_actor(profile,actor,token))
+    }
+    pub(crate) async fn pg_profile(&self,actor:i64,token:Option<String>,body:Value,save:bool)->Result<Value>{
         let r=self.clone();let profile=tokio::task::spawn_blocking(move||->Result<Value>{
             let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
             let mut cfg=r.load()?;
+            r.check_pg_admin(actor,token.as_deref())?;
             let profile=crate::pg::merge_profile(&body,&cfg["database"]["postgres"])?;
-            if save{cfg["database"]["postgres"]=profile;r.save(&cfg)?;Ok(r.response(cfg))}else{Ok(profile)}
+            if save{
+                if cfg["database"]["driver"]=="postgres"&&r.0.postgres.as_ref()!=Some(&profile){
+                    tokio::runtime::Handle::current().block_on(crate::pg::prepare(profile.clone(),r.0.admin,r.0.owner,false))?;
+                }
+                cfg["database"]["postgres"]=profile;r.save(&cfg)?;Ok(r.response(cfg))
+            }else{Ok(profile)}
         }).await.map_err(|_|ApiError::Internal)??;
         if save{Ok(profile)}else{crate::pg::probe(profile,tokio::task::spawn_blocking(crate::pg::expected_schema).await.map_err(|_|ApiError::Internal)??).await}
     }
@@ -585,6 +598,7 @@ pub(crate) async fn pg_restore(r:Runtime,actor:i64,token:Option<String>,q:Restor
             backup::archived_config(fs::File::open(&staged.0).map_err(io_error)?)?.map(|v|restored_preferences(&r,&cfg,v)).transpose()?
         }else{None};
         let profile=r.0.postgres.clone().ok_or(ApiError::Internal)?;
+        r.check_pg_admin(actor,token.as_deref())?;
         let schema=crate::pg::expected_schema()?;
         let tables=backup::pg_restore_tables(fs::File::open(&staged.0).map_err(io_error)?,r.image_storage().as_ref(),&schema,r.0.admin,r.0.owner==0)?;
         tokio::runtime::Handle::current().block_on(crate::pg::restore_snapshot(profile,tables,r.0.admin,r.0.owner,actor,token.as_deref()))?;

@@ -644,6 +644,8 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     db.prepare("SELECT code,item_id,store_id,label_list_id FROM code LIMIT 0")?;
 
     }else{
+        config.database.postgres=pg::merge_profile(&config.database.postgres,&json!({}))
+            .map_err(|_|bad_input("Invalid PostgreSQL connection profile"))?;
         pg::prepare(config.database.postgres.clone(),config.admin_user_id,owner,true).await
             .map_err(|e|bad_input(&match e{ApiError::Validation(_,s)=>s,_=>"PostgreSQL startup validation failed".into()}))?;
         println!("PostgreSQL 19 schema ready");

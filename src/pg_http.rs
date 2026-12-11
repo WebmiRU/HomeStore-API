@@ -60,11 +60,11 @@ async fn health(State(s):State<PgState>)->Result<Json<Value>>{
     let _c=s.connect().await?;Ok(Json(json!({"status":"ok","version":"0.1.0","backend":"rust","database":"postgres","read_only":false})))
 }
 async fn session_info(State(s):State<PgState>)->Result<Json<Value>>{
-    if s.owner==0{return Ok(Json(json!({"single_user_mode":false,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":false,"thumbnails_available":s.storage.is_some()})))}
+    if s.owner==0{return Ok(Json(json!({"single_user_mode":false,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":false,"thumbnails_available":s.storage.is_some(),"thumbnail_prefix":"/files/images/src/thumb"})))}
     let mut c=s.connect().await?;let tx=read(&mut c.client,s.owner,None).await?;
     let u=session::profile(&tx,s.owner).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;
-    Ok(Json(json!({"single_user_mode":true,"user":u,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":s.admin==s.owner,"thumbnails_available":s.storage.is_some()})))
+    Ok(Json(json!({"single_user_mode":true,"user":u,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":s.admin==s.owner,"thumbnails_available":s.storage.is_some(),"thumbnail_prefix":"/files/images/src/thumb"})))
 }
 #[derive(Deserialize)]struct Page{page:Option<u32>,per_page:Option<u32>,category_id:Option<i64>,vendor_id:Option<i64>,store_id:Option<i64>}
 #[derive(Deserialize)]struct Search{q:String}
@@ -504,9 +504,9 @@ async fn system_access(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>
     let(_c,o,_)=s.scoped(&h).await?;Ok(Json(json!({"allowed":o==s.admin&&s.runtime.is_some()})))
 }
 async fn settings(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_settings().await?))}
-async fn save_settings(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_save_settings(v).await?))}
-async fn check_profile(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_profile(v,false).await?))}
-async fn save_profile(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_profile(v,true).await?))}
+async fn save_settings(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{let(r,o,t)=admin_session(&s,&h).await?;Ok(Json(r.pg_save_settings(o,t,v).await?))}
+async fn check_profile(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{let(r,o,t)=admin_session(&s,&h).await?;Ok(Json(r.pg_profile(o,t,v,false).await?))}
+async fn save_profile(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{let(r,o,t)=admin_session(&s,&h).await?;Ok(Json(r.pg_profile(o,t,v,true).await?))}
 async fn admin_session(s:&PgState,h:&HeaderMap)->Result<(crate::system::Runtime,i64,Option<String>)>{
     let(_c,actor,token)=s.scoped(h).await?;
     if actor!=s.admin{return Err(ApiError::Forbidden)}

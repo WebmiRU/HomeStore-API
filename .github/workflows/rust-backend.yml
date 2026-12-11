@@ -94,3 +94,10 @@ jobs:
         env:
           HOMESTORE_TEST_POSTGRES: '1'
         run: cargo +stable test pg::tests -- --nocapture
+      - name: Build production binary for PostgreSQL runtime smoke
+        run: cargo +stable build
+      - name: Exercise engine switching, initialization and full PostgreSQL backup/restore
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U homestore homestore_runtime
+          docker exec ${{ job.services.postgres.id }} createdb -U homestore homestore_runtime_empty
+          python scripts/smoke-postgres.py target/debug/homestore-rust
