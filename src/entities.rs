@@ -88,7 +88,9 @@ pub(crate) fn save(c:&Connection,o:i64,t:&str,id:Option<i64>,body:Value,agent:&s
     catalog::entity_rights(&mut result,t);
     Ok(json!({"data":result}))
 }
-pub(crate) fn delete(c:&Connection,o:i64,t:&str,id:i64,agent:&str)->ApiResult{
+#[allow(dead_code)]
+pub(crate) fn delete(c:&Connection,o:i64,t:&str,id:i64,agent:&str)->ApiResult{delete_as(c,o,o,t,id,agent)}
+pub(crate) fn delete_as(c:&Connection,actor:i64,o:i64,t:&str,id:i64,agent:&str)->ApiResult{
     let before=row(c,o,t,id)?;
     if t=="property"{
         let used:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM item_partial_property WHERE property_id=?1)",[id],|r|r.get(0))?;
@@ -98,7 +100,7 @@ pub(crate) fn delete(c:&Connection,o:i64,t:&str,id:i64,agent:&str)->ApiResult{
         if used{return Err(invalid("store","Сначала переместите содержимое хранилища"))}
     }
     c.execute(&format!("UPDATE {t} SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2"),params![id,o])?;
-    writes::audit(c,t,o,id,"deleted",json!({"snapshot":before}),agent)?;Ok(Value::Null)
+    writes::audit_as(c,t,actor,o,id,"deleted",json!({"snapshot":before}),agent)?;Ok(Value::Null)
 }
 fn value_row(c:&Connection,o:i64,dict:i64,id:i64)->ApiResult{
     c.query_row("SELECT json_object('id',v.id,'dictionary_id',v.dictionary_id,'title',v.title,'created_at',CAST(v.created_at AS TEXT),'updated_at',CAST(v.updated_at AS TEXT)) FROM dictionary_value v JOIN dictionary d ON d.id=v.dictionary_id WHERE d.user_id=?1 AND d.id=?2 AND v.id=?3 AND d.deleted_at IS NULL AND v.deleted_at IS NULL",params![o,dict,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)

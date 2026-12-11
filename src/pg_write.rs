@@ -22,10 +22,11 @@ pub(super) async fn reference(c:&impl GenericClient,o:i64,t:&str,id:Option<i64>)
         if c.query_opt(&format!("SELECT id FROM public.{t} WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL"),&[&id,&o]).await.map_err(err)?.is_none(){return Err(bad(&format!("{t}_id"),"Invalid reference"))}
     }Ok(())
 }
-pub(super) async fn audit(c:&impl GenericClient,t:&str,o:i64,id:i64,action:&str,mut data:Value,agent:&str)->Result<()>{
+pub(super) async fn audit(c:&impl GenericClient,t:&str,o:i64,id:i64,action:&str,data:Value,agent:&str)->Result<()>{audit_as(c,t,o,o,id,action,data,agent).await}
+pub(super) async fn audit_as(c:&impl GenericClient,t:&str,actor:i64,o:i64,id:i64,action:&str,mut data:Value,agent:&str)->Result<()>{
     if !matches!(t,"item"|"store"|"category"|"warehouse"|"vendor"|"unit"|"property"|"property_group"|"dictionary"|"dictionary_value"|"label_list"|"label_preset"|"access_grant"){return Err(ApiError::Internal)}
     data["entity_type"]=json!(t);data["entity_id"]=json!(id);
-    c.execute(&format!("INSERT INTO public.audit_log(actor_id,owner_id,{t}_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$1,$2,$3,$4::text::jsonb,'127.0.0.1',$5,CURRENT_TIMESTAMP)"),&[&o,&id,&format!("{t}.{action}"),&data.to_string(),&agent]).await.map_err(err)?;
+    c.execute(&format!("INSERT INTO public.audit_log(actor_id,owner_id,{t}_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$2,$3,$4,$5::text::jsonb,'127.0.0.1',$6,CURRENT_TIMESTAMP)"),&[&actor,&o,&id,&format!("{t}.{action}"),&data.to_string(),&agent]).await.map_err(err)?;
     Ok(())
 }
 async fn snapshot(c:&impl GenericClient,t:&str,o:i64,id:i64)->Result<Value>{
@@ -194,8 +195,10 @@ pub(super) async fn delete_value(c:&Transaction<'_>,o:i64,dict:i64,id:i64,agent:
     c.execute("UPDATE public.dictionary_value SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND dictionary_id=$2",&[&id,&dict]).await.map_err(err)?;
     audit(c,"dictionary_value",o,id,"deleted",json!({"snapshot":before}),agent).await
 }
-pub(super) async fn delete(c:&Transaction<'_>,o:i64,kind:&str,id:i64,agent:&str)->Result<()>{
-    let t=writes::table(kind)?;let before=snapshot(c,t,o,id).await?;
+pub(super) async fn delete(c:&Transaction<'_>,actor:i64,kind:&str,id:i64,agent:&str)->Result<()>{
+    let t=writes::table(kind)?;
+    let o=if matches!(t,"store"|"warehouse"){super::access_pg::delete_owner(c,actor,t,id).await?}else{catalog_lock(c,actor,true).await?;actor};
+    let before=snapshot(c,t,o,id).await?;
     if !before["deleted_at"].is_null(){return Err(ApiError::Missing)}
     if t=="dictionary"{
         let rows=c.query("SELECT id FROM public.dictionary_value WHERE dictionary_id=$1 AND deleted_at IS NULL",&[&id]).await.map_err(err)?;
@@ -217,5 +220,5 @@ pub(super) async fn delete(c:&Transaction<'_>,o:i64,kind:&str,id:i64,agent:&str)
     if let Some((sql,msg))=guard{if c.query_one(sql,&[&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad(t,msg))}}
     if c.execute(&format!("UPDATE public.{t} SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL"),&[&id,&o]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
     let after=if matches!(t,"property"|"store"){before}else{snapshot(c,t,o,id).await?};
-    audit(c,t,o,id,"deleted",json!({"snapshot":after}),agent).await
+    audit_as(c,t,actor,o,id,"deleted",json!({"snapshot":after}),agent).await
 }

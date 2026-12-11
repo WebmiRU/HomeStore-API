@@ -35,6 +35,20 @@ pub(super) async fn owner(c:&impl GenericClient,actor:i64,k:&str,id:i64)->Result
     if actual==actor{return Ok(actual)}
     Ok(c.query_opt(&format!("{TREE} SELECT e.user_id FROM public.{k} e WHERE e.id=$2 AND {}",predicate(k,"e")),&[&actor,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?.get(0))
 }
+pub(super) async fn authorize(c:&impl GenericClient,actor:i64,k:&str,id:i64,right:&str)->Result<i64>{
+    let o=owner(c,actor,k,id).await?;
+    if o==actor||right=="view"{return Ok(o)}
+    if !matches!(right,"edit"|"delete"){return Err(ApiError::Forbidden)}
+    let tree=TREE.replace("g.rights @> '[\"view\"]'::jsonb","g.rights @> '[\"view\"]'::jsonb AND g.rights @> jsonb_build_array($3::text)");
+    let sql=format!("{tree} SELECT EXISTS(SELECT 1 FROM public.{k} e WHERE e.id=$2 AND {})",predicate(k,"e"));
+    if c.query_one(&sql,&[&actor,&id,&right]).await.map_err(err)?.get::<_,bool>(0){Ok(o)}else{Err(ApiError::Forbidden)}
+}
+pub(super) async fn delete_owner(tx:&Transaction<'_>,actor:i64,k:&str,id:i64)->Result<i64>{
+    let o=owner(tx,actor,k,id).await?;
+    write_pg::catalog_lock(tx,o,true).await?;
+    if authorize(tx,actor,k,id,"delete").await?!=o{return Err(ApiError::Forbidden)}
+    Ok(o)
+}
 pub(super) async fn can_stock(c:&impl GenericClient,actor:i64,id:i64)->Result<bool>{
     let o=owner(c,actor,"item",id).await?;
     if o==actor{return Ok(true)}

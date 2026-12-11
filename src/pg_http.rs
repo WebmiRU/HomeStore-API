@@ -272,7 +272,7 @@ async fn update_entity(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 async fn delete_entity(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String,i64)>)->Result<StatusCode>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     super::write_pg::delete(&tx,o,&kind,id,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
 }
@@ -302,7 +302,7 @@ async fn update_item(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 async fn delete_item(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<StatusCode>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     super::item_pg::delete(&tx,o,id,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
 }

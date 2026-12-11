@@ -144,10 +144,11 @@ fn save(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     r["data"]["conflicts"]=conflicts(c,o,item_id)?;
     Ok(r)
 }
-fn delete(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
+fn delete(c:&Connection,actor:i64,id:i64,agent:&str)->ApiResult{
+    let o=crate::access::authorize(c,actor,"item",id,"delete")?;
     let before=payload(c,o,"item",id)?;
     if c.execute("UPDATE item SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o])?!=1{return Err(ApiError::Missing)}
-    writes::audit(c,"item",o,id,"deleted",json!({"snapshot":before}),agent)?;
+    writes::audit_as(c,"item",actor,o,id,"deleted",json!({"snapshot":before}),agent)?;
     Ok(Value::Null)
 }
 pub(crate) async fn create(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<Response,ApiError>{

@@ -181,8 +181,9 @@ pub(super) async fn save(c:&Transaction<'_>,o:i64,id:Option<i64>,body:Value,agen
     result["data"]["conflicts"]=conflicts(c,o,item_id).await?;
     Ok(result)
 }
-pub(super) async fn delete(c:&Transaction<'_>,o:i64,id:i64,agent:&str)->Result<()>{
+pub(super) async fn delete(c:&Transaction<'_>,actor:i64,id:i64,agent:&str)->Result<()>{
+    let o=super::access_pg::delete_owner(c,actor,"item",id).await?;
     let before=catalog_pg::payload(c,o,"item",id).await?;
     if c.execute("UPDATE public.item SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",&[&id,&o]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
-    write_pg::audit(c,"item",o,id,"deleted",json!({"snapshot":before}),agent).await
+    write_pg::audit_as(c,"item",actor,o,id,"deleted",json!({"snapshot":before}),agent).await
 }

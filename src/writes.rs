@@ -76,9 +76,10 @@ pub(crate) fn changes(before:&Value,after:&Value)->Value{
     if let Some(fields)=after.as_object(){for(k,v)in fields{if before[k]!=*v{out.insert(k.clone(),json!([before[k],v]));}}}
     Value::Object(out)
 }
-fn delete(c:&Connection,o:i64,kind:&str,id:i64,agent:&str)->ApiResult{
+fn delete(c:&Connection,actor:i64,kind:&str,id:i64,agent:&str)->ApiResult{
     let t=table(kind)?;
-    if t=="store"||t=="property"{return crate::entities::delete(c,o,t,id,agent)}
+    let o=if matches!(t,"store"|"warehouse"){crate::access::authorize(c,actor,t,id,"delete")?}else{actor};
+    if t=="store"||t=="property"{return crate::entities::delete_as(c,actor,o,t,id,agent)}
     let before=snapshot(c,t,o,id)?;
     if !before["deleted_at"].is_null(){return Err(ApiError::Missing)}
     if t=="dictionary"{
@@ -102,12 +103,15 @@ fn delete(c:&Connection,o:i64,kind:&str,id:i64,agent:&str)->ApiResult{
     }
     if c.execute(&format!("UPDATE {t} SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL"),params![id,o])?!=1{return Err(ApiError::Missing)}
     let after=snapshot(c,t,o,id)?;
-    audit(c,t,o,id,"deleted",json!({"snapshot":after}),agent)?;
+    audit_as(c,t,actor,o,id,"deleted",json!({"snapshot":after}),agent)?;
     Ok(Value::Null)
 }
-pub(crate) fn audit(c:&Connection,t:&str,o:i64,id:i64,action:&str,mut data:Value,agent:&str)->Result<(),ApiError>{
+pub(crate) fn audit(c:&Connection,t:&str,o:i64,id:i64,action:&str,data:Value,agent:&str)->Result<(),ApiError>{
+    audit_as(c,t,o,o,id,action,data,agent)
+}
+pub(crate) fn audit_as(c:&Connection,t:&str,actor:i64,o:i64,id:i64,action:&str,mut data:Value,agent:&str)->Result<(),ApiError>{
     data["entity_type"]=json!(t);data["entity_id"]=json!(id);
-    c.execute(&format!("INSERT INTO audit_log(actor_id,owner_id,{t}_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)"),params![o,id,format!("{t}.{action}"),data.to_string(),agent])?;
+    c.execute(&format!("INSERT INTO audit_log(actor_id,owner_id,{t}_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,?5,'127.0.0.1',?6,CURRENT_TIMESTAMP)"),params![actor,o,id,format!("{t}.{action}"),data.to_string(),agent])?;
     Ok(())
 }
 pub(crate) async fn run<F>(a:App,f:F)->ApiResult where F:FnOnce(&Connection,i64)->ApiResult+Send+'static{

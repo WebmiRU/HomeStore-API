@@ -80,8 +80,8 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
 }
 pub(crate) fn rights(v:&Value)->Result<String,ApiError>{
     let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=4).ok_or_else(||bad("rights","Выберите права доступа"))?;
-    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"))){return Err(bad("rights","Сейчас доступны просмотр и складские операции (edit)"))}
-    Ok(if a.iter().any(|x|x.as_str()==Some("edit")){"[\"view\",\"edit\"]"}else{"[\"view\"]"}.into())
+    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"|"delete"))){return Err(bad("rights","Сейчас доступны просмотр, складские операции и удаление"))}
+    Ok(json!(["view","edit","delete"].into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
     let rights=rights(&v["rights"])?;
