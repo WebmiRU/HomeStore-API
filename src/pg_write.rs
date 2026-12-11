@@ -50,7 +50,7 @@ pub(super) async fn attach(c:&Transaction<'_>,o:i64,k:&str,id:i64,img:i64,alt:Op
     if !image_visible(c,o,img).await?{return Err(bad("images","Изображение недоступно"))}
     if c.query_one(&format!("SELECT EXISTS(SELECT 1 FROM public.image_m2m_{k} WHERE {k}_id=$1 AND image_id=$2)"),&[&id,&img]).await.map_err(err)?.get::<_,bool>(0){return Ok(false)}
     c.execute(&format!("INSERT INTO public.image_m2m_{k}({k}_id,image_id,alt,weight,created_at,updated_at) VALUES($1,$2,$3,(SELECT COALESCE(max(weight),-1)+1 FROM public.image_m2m_{k} WHERE {k}_id=$1),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"),&[&id,&img,&alt]).await.map_err(err)?;
-    audit(c,k,o,id,"image.attached",json!({"image_id":img}),agent).await?;Ok(true)
+    super::media_pg::audit(c,o,k,id,"image.attached",json!({"image_id":img}),agent).await?;Ok(true)
 }
 pub(super) async fn attach_input(c:&Transaction<'_>,o:i64,k:&str,id:i64,v:&Value,agent:&str)->Result<()>{
     if v.is_null(){return Ok(())}

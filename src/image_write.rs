@@ -26,7 +26,7 @@ pub(crate) fn visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
 pub(crate) fn read_visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
     Ok(visible(c,o,id)?||c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE avatar_id=?1 AND deleted_at IS NULL)",[id],|r|r.get::<_,bool>(0))?||crate::access::image_read(c,o,id)?)
 }
-pub(crate) struct Meta{mime:&'static str,ext:&'static str,w:Option<u32>,h:Option<u32>}
+pub(crate) struct Meta{pub mime:&'static str,pub ext:&'static str,pub w:Option<u32>,pub h:Option<u32>}
 fn safe_svg(data:&[u8])->Result<(),ApiError>{
     let invalid=||bad("file","Недопустимый или небезопасный SVG");
     let s=std::str::from_utf8(data).map_err(|_|invalid())?;

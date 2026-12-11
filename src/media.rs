@@ -17,7 +17,7 @@ pub(crate) fn valid_filename(s:&str)->bool{
     let Some((hash,ext))=s.split_once('.')else{return false};
     hash.len()==64&&hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))&&!ext.is_empty()&&ext.len()<=10&&ext.bytes().all(|b|b.is_ascii_alphanumeric())
 }
-fn image_mime(s:&str)->bool{
+pub(crate) fn image_mime(s:&str)->bool{
     matches!(s,"image/jpeg"|"image/png"|"image/gif"|"image/webp"|"image/avif"|"image/svg+xml"|"image/bmp"|"image/x-icon"|"image/vnd.microsoft.icon")
 }
 #[derive(Clone)]

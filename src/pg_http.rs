@@ -2,14 +2,14 @@
 //! Not mounted by the production binary until all required routes are ready.
 use super::{config,tls,require_version,Driver,Result,native,session,catalog_pg,journal};
 use crate::{ApiError,auth,item_write,operations};
-use axum::{Router,Json,extract::{State,Path,Query},http::{HeaderMap,StatusCode,header},response::{Response,IntoResponse},routing::{get,post}};
+use axum::{Router,Json,extract::{State,Path,Query,Multipart,DefaultBodyLimit},http::{HeaderMap,StatusCode,header},response::{Response,IntoResponse},routing::{get,post}};
 use serde::Deserialize;
 use serde_json::{json,Value};
 use std::{sync::{Arc,Mutex},time::Duration};
 use tokio::sync::{Semaphore,OwnedSemaphorePermit};
 use tokio_postgres::{Client,Transaction};
 #[derive(Clone)]
-struct PgState{profile:Arc<Value>,owner:i64,admin:i64,limit:Arc<Mutex<auth::LoginLimit>>,connections:Arc<Semaphore>}
+struct PgState{profile:Arc<Value>,owner:i64,admin:i64,limit:Arc<Mutex<auth::LoginLimit>>,connections:Arc<Semaphore>,storage:Option<crate::media::ImageStore>}
 struct Connection{client:Client,_driver:Driver,_permit:OwnedSemaphorePermit}
 impl PgState{
     async fn connect(&self)->Result<Connection>{
@@ -23,9 +23,12 @@ impl PgState{
         Ok(Connection{client,_driver:driver,_permit:permit})
     }
     async fn scoped(&self,h:&HeaderMap)->Result<(Connection,i64,Option<String>)>{
+        self.scoped_impl(h,false).await
+    }
+    async fn scoped_impl(&self,h:&HeaderMap,media:bool)->Result<(Connection,i64,Option<String>)>{
         let mut c=self.connect().await?;
         let (id,token)=if self.owner>0{(self.owner,None)}else{
-            let t=auth::token(h,false).ok_or(ApiError::Unauthorized)?;
+            let t=auth::token(h,media).ok_or(ApiError::Unauthorized)?;
             let id=session::authenticated(&c.client,&t).await?;(id,Some(t))
         };
         // Even single-user mode must have an active user.
@@ -286,8 +289,61 @@ async fn delete_item(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Re
     super::item_pg::delete(&tx,o,id,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
 }
-pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{
-    let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8))};
+async fn upload_body(s:PgState,h:HeaderMap,m:Multipart,entity:Option<(String,i64)>)->Result<(StatusCode,Json<Value>)>{
+    let storage=s.storage.clone().ok_or(ApiError::Missing)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let(name,b)=super::media_pg::multipart(m).await?;
+    let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::media_pg::upload(&tx,o,storage,name,b,entity.as_ref().map(|(k,id)|(k.as_str(),*id)),&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((if v["attached"]==false{StatusCode::OK}else{StatusCode::CREATED},Json(v)))
+}
+async fn upload(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>)>{upload_body(s,h,m,None).await}
+async fn upload_link(State(s):State<PgState>,Path((k,id)):Path<(String,i64)>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>)>{upload_body(s,h,m,Some((k,id))).await}
+async fn image_edit(State(s):State<PgState>,Path((k,id,img)):Path<(String,i64,i64)>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::media_pg::edit(&tx,o,&k,id,img,body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn image_remove(State(s):State<PgState>,Path((k,id,img)):Path<(String,i64,i64)>,h:HeaderMap)->Result<StatusCode>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::media_pg::remove(&tx,o,&k,id,img,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
+}
+async fn image_reorder(State(s):State<PgState>,Path((k,id)):Path<(String,i64)>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::media_pg::reorder(&tx,o,&k,id,body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn vendor_logo(State(s):State<PgState>,Path(id):Path<i64>,h:HeaderMap,m:Multipart)->Result<Json<Value>>{
+    let storage=s.storage.clone().ok_or(ApiError::Missing)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let(name,b)=super::media_pg::multipart(m).await?;
+    let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::write_pg::reference(&tx,o,"vendor",Some(id)).await?;
+    let img=super::media_pg::persist(&tx,o,storage,name,b).await?;
+    let v=super::media_pg::logo(&tx,o,id,Some(img["id"].as_i64().ok_or(ApiError::Internal)?),&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn vendor_logo_remove(State(s):State<PgState>,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::media_pg::logo(&tx,o,id,None,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
+}
+async fn original(State(s):State<PgState>,Path(filename):Path<String>,h:HeaderMap)->Result<Response>{
+    let storage=s.storage.clone().ok_or(ApiError::Missing)?;
+    let(mut c,o,t)=s.scoped_impl(&h,true).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let mime=super::media_pg::original_mime(&tx,o,&filename).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
+    super::media_pg::original(storage,filename,mime).await
+}
+async fn thumb(State(s):State<PgState>,Path((key,hash)):Path<(String,String)>,h:HeaderMap)->Result<Response>{
+    let storage=s.storage.clone().ok_or(ApiError::Missing)?;
+    let(mut c,o,t)=s.scoped_impl(&h,true).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::media_pg::thumb_info(&tx,o,&key,&hash).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
+    crate::thumbnails::preview(storage,key,hash,v).await
+}
+pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{router_with_storage(profile,owner,admin,None)}
+pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>)->Router{
+    let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage};
     let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
         .route("/system/session",get(session_info)).route("/item",get(items).post(create_item)).route("/item/{id}",get(item).put(update_item).delete(delete_item)).route("/search",get(search))
         .route("/operation",post(apply)).route("/operation/correction",post(correct)).route("/stock-operation/{id}/reverse",post(reverse))
@@ -299,7 +355,13 @@ pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{
         .route("/category/{id}/properties",get(category_properties)).route("/dictionary/{id}/values",get(dictionary_values).post(create_value))
         .route("/dictionary/{dict}/values/{id}",axum::routing::put(update_value).delete(delete_value))
         .route("/store/{id}/contents",get(store_contents)).route("/store/{id}/contents/items",get(store_items)).route("/warehouse/{id}/contents",get(warehouse_contents))
+        .route("/image",post(upload).layer(DefaultBodyLimit::max(21*1024*1024)))
+        .route("/image/{kind}/{id}",post(upload_link).get(crate::thumbnails::legacy_redirect).layer(DefaultBodyLimit::max(21*1024*1024)))
+        .route("/image/{kind}/{id}/image/{image}/alt",axum::routing::patch(image_edit))
+        .route("/image/{kind}/{id}/image/{image}",axum::routing::delete(image_remove))
+        .route("/image/{kind}/{id}/image/reorder",post(image_reorder))
+        .route("/vendor/{id}/logo",post(vendor_logo).delete(vendor_logo_remove).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
-        .with_state(state);
-    Router::new().nest("/api",api)
+        .with_state(state.clone());
+    Router::new().nest("/api",api).route("/files/images/src/{filename}",get(original)).route("/files/images/src/thumb/{key}/{hash}",get(thumb)).with_state(state)
 }

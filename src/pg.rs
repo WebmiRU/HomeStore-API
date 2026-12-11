@@ -32,6 +32,9 @@ mod write_pg;
 #[allow(dead_code)]
 #[path="pg_item.rs"]
 mod item_pg;
+#[allow(dead_code)]
+#[path="pg_media.rs"]
+mod media_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -537,7 +540,10 @@ mod tests{
         assert!(catalog_pg::search(&client,999,"болт").await.unwrap()["data"].as_array().unwrap().is_empty());
         use axum::{body::{Body,to_bytes},http::Request};
         use tower::ServiceExt;
-        let app=http::router(p.clone(),0,1);
+        let media_root=std::env::temp_dir().join(format!("homestore-pg-media-{}",crate::item_write::fresh_code().unwrap()));
+        std::fs::create_dir_all(&media_root).unwrap();
+        let media_root=media_root.canonicalize().unwrap();
+        let app=http::router_with_storage(p.clone(),0,1,Some(crate::media::ImageStore::Local(media_root.clone())));
         async fn req(app:&axum::Router,method:&str,path:&str,token:Option<&str>,body:Value)->(u16,Value){
             let mut req=Request::builder().method(method).uri(path).header("content-type","application/json");
             if let Some(t)=token{req=req.header("authorization",format!("Bearer {t}"));}
@@ -605,6 +611,20 @@ mod tests{
         assert_eq!(changed["data"]["partial"][0]["total"],20.0);
         let(status,coded)=req(&app,"POST","/api/item",Some(token),json!({"title":"Individual","release_code_on_writeoff":true,"codes":["freshcoded1","freshcoded2"]})).await;
         assert_eq!(status,201,"{coded}");assert_eq!(coded["data"]["payload"]["quantity"],2);
+        let svg=r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 1L15 15"/></svg>"#;
+        let payload=format!("--pgboundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.svg\"\r\nContent-Type: image/svg+xml\r\n\r\n{svg}\r\n--pgboundary--\r\n");
+        let upload=||Request::builder().method("POST").uri(format!("/api/image/item/{fresh}")).header("authorization",format!("Bearer {token}")).header("content-type","multipart/form-data; boundary=pgboundary").body(Body::from(payload.clone())).unwrap();
+        let res=app.clone().oneshot(upload()).await.unwrap();assert_eq!(res.status().as_u16(),201);
+        let img:Value=serde_json::from_slice(&to_bytes(res.into_body(),1024*1024).await.unwrap()).unwrap();
+        let iid=img["data"]["id"].as_i64().unwrap();let url=img["data"]["url"].as_str().unwrap();
+        let res=app.clone().oneshot(upload()).await.unwrap();assert_eq!(res.status().as_u16(),200);
+        let res=app.clone().oneshot(Request::builder().uri(url).header("cookie",format!("homestore_rust_media={token}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status().as_u16(),200);assert_eq!(&to_bytes(res.into_body(),1024*1024).await.unwrap()[..],svg.as_bytes());
+        assert_eq!(req(&app,"GET",url,None,Value::Null).await.0,401);
+        let(status,alt)=req(&app,"PATCH",&format!("/api/image/item/{fresh}/image/{iid}/alt"),Some(token),json!({"alt":"Icon"})).await;
+        assert_eq!(status,200,"{alt}");assert_eq!(alt["data"]["alt"],"Icon");
+        assert_eq!(req(&app,"DELETE",&format!("/api/image/item/{fresh}/image/{iid}"),Some(token),Value::Null).await.0,204);
+        std::fs::remove_dir_all(&media_root).unwrap();
         assert_eq!(req(&app,"DELETE",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,404);
         assert_eq!(req(&app,"POST","/api/logout",Some(token),Value::Null).await.0,204);

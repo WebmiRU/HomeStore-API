@@ -1,6 +1,6 @@
 //! Native item CRUD, using shared type validation and norm transition planner.
 use super::{Result,catalog_pg,native,write_pg};
-use crate::{ApiError,item_write::{number,text,fresh_code},operations::{self,Setting,decimal,real,total,sub},properties,norms,writes};
+use crate::{ApiError,item_write::{number,text,fresh_code},operations::{Setting,decimal,real,total,sub},properties,norms,writes};
 use rust_decimal::Decimal;
 use serde_json::{json,Value};
 use std::collections::{BTreeMap,HashMap,HashSet};

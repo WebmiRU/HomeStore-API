@@ -24,7 +24,7 @@ fn render(b:&[u8],w:u32,h:u32,cover:bool)->Result<Vec<u8>,ApiError>{
     thumb.write_to(&mut out,image::ImageFormat::WebP).map_err(|_|ApiError::Internal)?;
     Ok(out.into_inner())
 }
-fn valid_key(key:&str,hash:&str)->bool{
+pub(crate) fn valid_key(key:&str,hash:&str)->bool{
     hash.len()==64&&hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))&&!key.is_empty()&&key.len()<=40&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')
 }
 pub(crate) async fn legacy_redirect(Path((key,hash)):Path<(String,String)>)->Result<axum::response::Redirect,ApiError>{
@@ -75,6 +75,9 @@ pub(crate) async fn get(Scoped(a):Scoped,r:Option<Extension<crate::system::Runti
         if w==0||h==0||w>1600||h>1600||!matches!(crop.as_str(),"cover"|"contain"){return Err(ApiError::Missing)}
         Ok(json!({"path":path,"mime":mime,"w":w,"h":h,"crop":crop}))
     }).await?.0;
+    preview(storage,key,hash,v).await
+}
+pub(crate) async fn preview(storage:media::ImageStore,key:String,hash:String,v:serde_json::Value)->Result<Response,ApiError>{
     let data=tokio::task::spawn_blocking(move||{
         let root=storage.cache();
         let path=v["path"].as_str().ok_or(ApiError::Internal)?;
