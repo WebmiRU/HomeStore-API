@@ -1,0 +1,105 @@
+//! SQLite migrations shared with the Go schema. No implicit destructive changes
+//! to unversioned imported databases.
+use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
+use std::io;
+const VERSION:i64=16;
+const SQL:&[&str]=&[
+    include_str!("../migrations/sqlite/001.sql"),
+    include_str!("../migrations/sqlite/002.sql"),
+    include_str!("../migrations/sqlite/003.sql"),
+    include_str!("../migrations/sqlite/004.sql"),
+    include_str!("../migrations/sqlite/005.sql"),
+    include_str!("../migrations/sqlite/006.sql"),
+    include_str!("../migrations/sqlite/007.sql"),
+    include_str!("../migrations/sqlite/008.sql"),
+    include_str!("../migrations/sqlite/009.sql"),
+    include_str!("../migrations/sqlite/010.sql"),
+    include_str!("../migrations/sqlite/011.sql"),
+    include_str!("../migrations/sqlite/012.sql"),
+    include_str!("../migrations/sqlite/013.sql"),
+    include_str!("../migrations/sqlite/014.sql"),
+    include_str!("../migrations/sqlite/015.sql"),
+    include_str!("../migrations/sqlite/016.sql"),
+];
+type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
+fn invalid(s:impl Into<String>)->Box<dyn std::error::Error>{io::Error::new(io::ErrorKind::InvalidData,s.into()).into()}
+fn marker(c:&Connection)->rusqlite::Result<bool>{
+    c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='homestore_go_migrations')",[],|r|r.get(0))
+}
+fn version(c:&Connection)->rusqlite::Result<i64>{
+    c.query_row("SELECT COALESCE(max(version),0) FROM homestore_go_migrations",[],|r|r.get(0))
+}
+fn clean(c:&Connection)->rusqlite::Result<bool>{
+    c.query_row("PRAGMA foreign_key_check",[],|_|Ok(false)).optional().map(|r|r.unwrap_or(true))
+}
+pub(crate) fn apply(c:&mut Connection)->Result<()>{
+    let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !marker(&tx)?{
+        let tables:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
+        if tables>0{
+            // The import utility can produce a complete schema without the Go marker.
+            // Verify required columns, leave existing tables and version metadata alone.
+            for sql in [
+                "SELECT id,name,email,password,deleted_at FROM \"user\" LIMIT 0",
+                "SELECT id,user_id,title,title_print,quantity,partial_writeoff,release_code_on_writeoff FROM item LIMIT 0",
+                "SELECT id,user_id,item_id,store_id,label_list_id,sort FROM code LIMIT 0",
+                "SELECT id,source_row_id,reversed_quantity,reversed_amount FROM stock_operation_item LIMIT 0",
+                "SELECT item_id,property_id,remaining FROM item_partial_remaining LIMIT 0",
+                "SELECT id,path,sha256,mime FROM image LIMIT 0",
+                "SELECT id,key,width,height,crop,format FROM thumbnail LIMIT 0",
+                "SELECT id,label_preset_id,print_all_codes FROM label_list LIMIT 0",
+                "SELECT id,font_id,barcode_size FROM label_preset LIMIT 0",
+                "SELECT id,name,key FROM font LIMIT 0"
+            ]{tx.prepare(sql).map_err(|e|invalid(format!("Unversioned SQLite schema is incompatible: {e}; use the import utility")))?;}
+            eprintln!("Using compatible unversioned SQLite import without rewriting its schema");
+            tx.commit()?;return Ok(())
+        }
+        tx.execute_batch("CREATE TABLE homestore_go_migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")?;
+    }
+    let v=version(&tx)?;
+    if !(0..=VERSION).contains(&v){return Err(invalid(format!("Unsupported SQLite schema version {v}")))}
+    // Ensure the ledger has no gaps; prevent accidentally applying changes to
+    // a manually altered or partly imported schema.
+    let count:i64=tx.query_row("SELECT count(*) FROM homestore_go_migrations WHERE version BETWEEN 1 AND ?1",[v],|r|r.get(0))?;
+    if count!=v{return Err(invalid("SQLite migration ledger has gaps"))}
+    for n in v+1..=15{
+        tx.execute_batch(SQL[(n-1) as usize])?;
+        tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(?1)",[n])?;
+    }
+    tx.commit()?;
+    if v<16{
+        // Rebuild referenced image table on the same connection, with FK checks
+        // disabled only during this migration. Validate before committing.
+        c.execute_batch("PRAGMA foreign_keys=OFF")?;
+        let result=(||->Result<()>{
+            let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            match version(&tx)?{
+                16=>{},
+                15=>{
+                    tx.execute_batch(SQL[15])?;
+                    if !clean(&tx)?{return Err(invalid("Image migration would leave broken foreign keys"))}
+                    tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(16)",[])?;
+                },
+                _=>return Err(invalid("Unexpected version before image migration")),
+            }
+            tx.commit()?;Ok(())
+        })();
+        let restore=c.execute_batch("PRAGMA foreign_keys=ON");
+        restore?;result?;
+    }
+    Ok(())
+}
+pub(crate) fn seed_local(c:&mut Connection)->Result<i64>{
+    let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let existing=tx.query_row("SELECT id FROM \"user\" WHERE deleted_at IS NULL ORDER BY id LIMIT 1",[],|r|r.get::<_,i64>(0)).optional()?;
+    if let Some(id)=existing{tx.commit()?;return Ok(id)}
+    let count:i64=tx.query_row("SELECT count(*) FROM \"user\"",[],|r|r.get(0))?;
+    if count>0{return Err(invalid("Database contains only deleted users; restore an account"))}
+    tx.execute("INSERT INTO \"user\"(name,email,password,created_at,updated_at) VALUES('Пользователь','local@homestore.invalid',NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",[])?;
+    let id=tx.last_insert_rowid();
+    tx.execute("INSERT INTO audit_log(owner_id,target_user_id,action,payload,user_agent,created_at) VALUES(?1,?1,'user.created',?2,'local seed',CURRENT_TIMESTAMP)",params![id,serde_json::json!({"snapshot":{"id":id,"name":"Пользователь","email":"local@homestore.invalid"}}).to_string()])?;
+    tx.commit()?;Ok(id)
+}
+#[cfg(test)]
+#[path="tests/migrations.rs"]
+mod tests;

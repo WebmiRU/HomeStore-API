@@ -15,6 +15,7 @@ mod thumbnails;
 mod labels;
 mod codes;
 mod label_pdf;
+mod migrations;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -26,7 +27,7 @@ use axum::{
 };
 use clap::Parser;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
-use serde::Deserialize;
+use serde::{Deserialize,Serialize};
 use serde_json::{json, Value};
 use std::{
     fs, io,
@@ -53,7 +54,7 @@ struct Args {
     write: bool,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Config {
     single_user_mode: bool,
@@ -62,7 +63,7 @@ struct Config {
     images: ImageConfig,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default)]
 struct Database {
     driver: String,
@@ -78,7 +79,7 @@ impl Default for Database {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(default)]
 struct ImageConfig { #[serde(rename="type")] kind: String, path: PathBuf }
 impl Default for ImageConfig {
@@ -163,7 +164,7 @@ impl App {
 }
 
 fn open_db(path: &FsPath) -> rusqlite::Result<Connection> {
-    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA foreign_keys=ON;")?;
     Ok(c)
@@ -448,25 +449,37 @@ fn bad_input(message: &str) -> io::Error {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
-    let config: Config = match fs::read(&args.config) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound && args.db.is_some() && args.owner.is_some() => Config::default(),
+    let (mut config,new_config) = match fs::read(&args.config) {
+        Ok(bytes) => (serde_json::from_slice::<Config>(&bytes)?,false),
+        Err(e) if e.kind()==io::ErrorKind::NotFound && args.db.is_none() =>
+            (Config{single_user_mode:true,admin_user_id:1,..Config::default()},true),
+        Err(e) if e.kind()==io::ErrorKind::NotFound && args.db.is_some() && args.owner.is_some() =>
+            (Config::default(),false),
         Err(e) => return Err(e.into()),
     };
-    let owner = if let Some(id)=args.owner {
-        if id<=0 {return Err(bad_input("Invalid owner").into())}
-        id
-    } else if config.single_user_mode {
-        if config.admin_user_id<=0 {return Err(bad_input("Set admin_user_id or --owner").into())}
-        config.admin_user_id
-    } else {0};
-    let path = match args.db {
-        Some(p) => p,
-        None if config.database.driver == "sqlite" => args.config.parent().unwrap_or(FsPath::new(".")).join(config.database.sqlite_path),
-        None => return Err(bad_input("SQLite only; specify --db with a SQLite copy").into()),
+    let path=match args.db.as_ref(){
+        Some(p)=>p.clone(),
+        None if config.database.driver=="sqlite"=>args.config.parent().unwrap_or(FsPath::new(".")).join(&config.database.sqlite_path),
+        None=>return Err(bad_input("PostgreSQL support is not implemented yet").into()),
     };
-    let db = open_db(&path)?;
+    if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
+    let mut db=open_db(&path)?;
+    migrations::apply(&mut db)?;
     image_write::init(&db)?;
+    if new_config{
+        config.admin_user_id=migrations::seed_local(&mut db)?;
+    }else if config.single_user_mode && args.owner.is_none(){
+        let n:i64=db.query_row("SELECT count(*) FROM \"user\"",[],|r|r.get(0))?;
+        if n==0{
+            let id=migrations::seed_local(&mut db)?;
+            if config.admin_user_id!=id{return Err(bad_input("New database created; set admin_user_id to the new local user ID").into())}
+        }
+    }
+    let owner=if let Some(id)=args.owner{
+        if id<=0{return Err(bad_input("Invalid owner").into())}id
+    }else if config.single_user_mode{
+        if config.admin_user_id<=0{return Err(bad_input("Set admin_user_id or --owner").into())}config.admin_user_id
+    }else{0};
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)", [owner], |r| r.get(0))?;
     if owner>0 && !exists { return Err(bad_input("Owner does not exist in this database").into()); }
     // Fail early on an incompatible schema rather than silently creating tables.
@@ -475,6 +488,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.port == 0 { return Err(bad_input("Port must be nonzero").into()); }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await?;
     println!("HomeStore Rust: http://127.0.0.1:{} (SQLite read-write, {})", args.port,if owner>0{"local single-user"}else{"password login"});
+    if new_config{
+        use std::io::Write;
+        if let Some(parent)=args.config.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
+        let data=serde_json::to_vec_pretty(&config)?;
+        // Publish only a fully written file, do not overwrite existing config.
+        let temp=args.config.with_extension(format!("json.{}.tmp",std::process::id()));
+        let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
+        file.write_all(&data)?;file.sync_all()?;drop(file);
+        let result=fs::hard_link(&temp,&args.config);let _=fs::remove_file(&temp);result?;
+        println!("Created config: {}",args.config.display());
+    }
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
     else { println!("Nuxt not built; using built-in scanner"); }
