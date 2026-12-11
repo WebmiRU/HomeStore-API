@@ -35,7 +35,7 @@ impl ImageStore{
             Self::Remote{profile,..}=>crate::s3::S3::new(profile)?.get_original(key),
             Self::Local(root)=>{
                 let p=root.join(key).canonicalize().map_err(|_|ApiError::Missing)?;
-                if !p.starts_with(root){return Err(ApiError::Forbidden)}
+                if !p.starts_with(root){return Err(ApiError::Missing)}
                 let file=std::fs::File::open(p).map_err(|_|ApiError::Missing)?;
                 let meta=file.metadata().map_err(|_|ApiError::Missing)?;
                 if !meta.is_file()||meta.len()>20*1024*1024{return Err(ApiError::Missing)}
