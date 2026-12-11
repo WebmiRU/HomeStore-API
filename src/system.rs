@@ -478,6 +478,23 @@ async fn save_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(v))
 }
+async fn copy_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Json<Value>>{
+    authorize(&a,&r).await?;
+    if body["confirm"]!="copy-to-empty"{return Err(invalid("confirm","Подтвердите копирование в пустую PostgreSQL"))}
+    let profile={
+        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+        let cfg=r.load()?;r.validate_active(&cfg)?;
+        crate::pg::merge_profile(&cfg["database"]["postgres"],&json!({}))?
+    };
+    let tables=tokio::task::spawn_blocking(move||->Result<_>{
+        let db=a.db.lock().map_err(|_|ApiError::Internal)?;
+        let tx=db.unchecked_transaction()?;
+        auth::check_actor(&tx,a.owner,a.request_token.as_deref())?;
+        let tables=backup::transfer_snapshot(&tx)?;
+        tx.commit()?;Ok(tables)
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(crate::pg::copy_to_empty(profile,tables).await?))
+}
 async fn check_s3(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(id):AxPath<String>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
@@ -496,6 +513,7 @@ pub(crate) fn routes()->Router<App>{
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))
         .route("/system/postgres/check",axum::routing::post(check_postgres))
         .route("/system/postgres/profile",axum::routing::post(save_postgres))
+        .route("/system/postgres/copy",axum::routing::post(copy_postgres))
 }
 #[cfg(test)]
 #[path="tests/system.rs"]

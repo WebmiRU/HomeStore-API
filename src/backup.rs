@@ -69,6 +69,25 @@ fn read_table(c:&Connection,t:&str,now:&str)->Result<Table>{
         if t=="user_token"{revoke(&result,&mut row,now)?;}result.rows.push(row);
     }Ok(result)
 }
+// The same logical values and token revocation as a portable backup, without
+// a physical SQLite dump. The caller must take a consistent snapshot.
+#[derive(Clone)]
+pub(crate) struct TransferTable{
+    pub name:String,pub columns:Vec<String>,pub rows:Vec<Vec<Option<String>>>,pub sequence:i64
+}
+pub(crate) fn transfer_snapshot(c:&Connection)->Result<Vec<TransferTable>>{
+    let now:String=c.query_row("SELECT strftime('%Y-%m-%d %H:%M:%S','now')",[],|r|r.get(0))?;
+    let mut out=Vec::new();let mut size=0usize;
+    for name in schema(c)?{
+        let table=read_table(c,&name,&now)?;
+        let bytes=json_bytes(&table)?.len();
+        size=size.saturating_add(bytes);
+        if bytes>MAX_TABLE||size>MAX_ARCHIVE{return Err(bad("Данные превышают лимит переноса 256 МБ"))}
+        let sequence=c.query_row("SELECT seq FROM sqlite_sequence WHERE name=?1",[&name],|r|r.get::<_,i64>(0)).optional()?.unwrap_or(0);
+        out.push(TransferTable{name,columns:table.columns,rows:table.rows,sequence});
+    }
+    Ok(out)
+}
 fn keys(t:&Table)->Result<BTreeMap<String,String>>{
     let p=t.columns.iter().position(|x|x=="path").ok_or_else(||bad("Нет пути изображения"))?;
     let h=t.columns.iter().position(|x|x=="sha256").ok_or_else(||bad("Нет хеша изображения"))?;

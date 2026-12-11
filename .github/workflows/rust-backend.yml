@@ -93,4 +93,4 @@ jobs:
       - name: Test real PostgreSQL connection and schema probe
         env:
           HOMESTORE_TEST_POSTGRES: '1'
-        run: cargo +stable test pg::tests::probe_real_postgres_fixture -- --nocapture
+        run: cargo +stable test pg::tests -- --nocapture

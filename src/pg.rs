@@ -98,6 +98,92 @@ pub(crate) async fn probe(profile:Value,expected:Value)->Result<Value>{
     drop(client);driver.abort();
     result.map_err(|_|bad("Истекло время проверки PostgreSQL"))?
 }
+// An explicit one-way transfer to an empty database. DDL, rows, deferred
+// foreign keys and identity resets are one transaction; no existing tables
+// are removed, and the active SQLite configuration is never changed.
+const SCHEMA:&str=include_str!("../migrations/postgres/001.sql");
+struct Driver(tokio::task::JoinHandle<()>);
+impl Drop for Driver{fn drop(&mut self){self.0.abort();}}
+fn qi(s:&str)->String{format!("\"{}\"",s.replace('"',"\"\""))}
+fn pg_type(t:&str)->Result<&str>{
+    match t{
+        "bigint"|"text"|"boolean"|"double precision"|"timestamp without time zone"|"jsonb"=>Ok(t),
+        _=>Err(bad("Неподдерживаемый тип столбца для переноса"))
+    }
+}
+async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::backup::TransferTable>)->Result<Value>{
+    use tokio_postgres::types::ToSql;
+    let tx=client.transaction().await.map_err(|_|bad("Не удалось начать транзакцию PostgreSQL"))?;
+    tx.batch_execute("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='30s'").await.map_err(|_|bad("Не удалось настроить транзакцию PostgreSQL"))?;
+    tx.query_one("SELECT pg_catalog.pg_advisory_xact_lock(70461217::bigint)",&[]).await.map_err(|_|bad("Другая операция подготовки PostgreSQL"))?;
+    let count:i64=tx.query_one("SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'",&[]).await.map_err(|_|bad("Не удалось проверить пустую схему PostgreSQL"))?.get(0);
+    if count!=0{return Err(bad("Для переноса требуется пустая схема public; существующие данные не изменены"))}
+    // pg_catalog remains implicitly searched before public; CREATE targets public.
+    tx.batch_execute("SET LOCAL search_path=public").await.map_err(|_|bad("Не удалось выбрать схему public"))?;
+    tx.batch_execute(SCHEMA).await.map_err(|e|{eprintln!("PostgreSQL schema initialization failed: {}",e.code().map(|c|c.code()).unwrap_or("unknown"));bad("Не удалось создать схему PostgreSQL")})?;
+    tx.batch_execute("SET CONSTRAINTS ALL DEFERRED").await.map_err(|_|bad("Не удалось отложить проверку связей PostgreSQL"))?;
+    let mut types=BTreeMap::<String,BTreeMap<String,String>>::new();
+    for row in tx.query("SELECT c.table_name::text,c.column_name::text,c.data_type::text FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name WHERE c.table_schema='public' AND t.table_type='BASE TABLE'",&[]).await.map_err(|_|bad("Не удалось проверить созданную схему PostgreSQL"))?{
+        types.entry(row.get(0)).or_default().insert(row.get(1),row.get(2));
+    }
+    types.remove("rust_image_upload");types.remove("homestore_rust_pg_migrations");
+    let source=tables.iter().map(|t|t.name.as_str()).collect::<BTreeSet<_>>();
+    let dest=types.keys().map(String::as_str).collect::<BTreeSet<_>>();
+    if source!=dest{return Err(bad("Набор таблиц отличается от схемы PostgreSQL; перенос отменён"))}
+    for t in &tables{
+        if t.columns.iter().map(String::as_str).collect::<BTreeSet<_>>()!=types[&t.name].keys().map(String::as_str).collect(){
+            return Err(bad(&format!("Столбцы таблицы {} отличаются от схемы PostgreSQL",t.name)))
+        }
+    }
+    let mut counts=serde_json::Map::new();let mut total=0usize;
+    let mut identity_resets=Vec::new();
+    for t in tables{
+        let name=format!("public.{}",qi(&t.name));
+        let columns=t.columns.iter().map(|c|qi(c)).collect::<Vec<_>>().join(",");
+        let casts=t.columns.iter().map(|c|pg_type(&types[&t.name][c])).collect::<Result<Vec<_>>>()?;
+        let n=casts.len();
+        let id=t.columns.iter().position(|c|c=="id").ok_or_else(||bad("Отсутствует ID таблицы"))?;
+        let mut max_id=t.sequence.max(0);
+        for chunk in t.rows.chunks(128){
+            let mut values=Vec::new();
+            for(i,row)in chunk.iter().enumerate(){
+                if row.len()!=n{return Err(bad("Некорректная строка переноса"))}
+                let id_value=row[id].as_deref().and_then(|v|v.parse::<i64>().ok()).ok_or_else(||bad("Некорректный ID строки"))?;
+                max_id=max_id.max(id_value);
+                values.push(format!("({})",casts.iter().enumerate().map(|(j,kind)|format!("{}{}::text::{kind}",'$',i*n+j+1)).collect::<Vec<_>>().join(",")));
+            }
+            let sql=format!("INSERT INTO {name}({columns}) VALUES {}",values.join(","));
+            let params:Vec<&(dyn ToSql+Sync)>=chunk.iter().flatten().map(|v|v as &(dyn ToSql+Sync)).collect();
+            let inserted=tx.execute(&sql,&params).await.map_err(|e|{
+                eprintln!("PostgreSQL transfer table {}: SQLSTATE {}",t.name,e.code().map(|c|c.code()).unwrap_or("unknown"));
+                bad(&format!("Не удалось перенести таблицу {}; данные назначения не изменены",t.name))
+            })?;
+            if inserted!=chunk.len() as u64{return Err(bad("Неполная запись таблицы PostgreSQL"))}
+        }
+        let count:i64=tx.query_one(&format!("SELECT count(*) FROM {name}"),&[]).await.map_err(|_|bad("Не удалось проверить число строк PostgreSQL"))?.get(0);
+        if count!=t.rows.len() as i64{return Err(bad("Число строк после переноса отличается"))}
+        let next=max_id.checked_add(1).ok_or_else(||bad("Исчерпан диапазон ID"))?;
+        identity_resets.push(format!("ALTER TABLE {name} ALTER COLUMN id RESTART WITH {next}"));
+        total+=t.rows.len();counts.insert(t.name,json!(count));
+    }
+    // Drain deferred triggers before ALTER TABLE, which refuses pending trigger events.
+    tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE").await.map_err(|_|bad("Нарушены связи PostgreSQL; перенос отменён"))?;
+    for sql in identity_resets{tx.batch_execute(&sql).await.map_err(|_|bad("Не удалось установить следующее значение ID"))?;}
+    tx.execute("INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(1)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
+    tx.commit().await.map_err(|_|bad("Не удалось подтвердить перенос PostgreSQL"))?;
+    Ok(json!({"ok":true,"rows":total,"tables":counts,"active_driver":"sqlite"}))
+}
+pub(crate) async fn copy_to_empty(profile:Value,tables:Vec<crate::backup::TransferTable>)->Result<Value>{
+    let mut c=config(&profile)?;
+    c.options("-c default_transaction_read_only=off -c statement_timeout=30000 -c search_path=pg_catalog,public");
+    let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
+    let(mut client,connection)=tokio::time::timeout(Duration::from_secs(12),c.connect(tls)).await
+        .map_err(|_|bad("Истекло время подключения к PostgreSQL"))?
+        .map_err(|_|bad("Не удалось подключиться к PostgreSQL"))?;
+    let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+    tokio::time::timeout(Duration::from_secs(1200),transfer_inner(&mut client,tables)).await
+        .map_err(|_|bad("Истекло время переноса PostgreSQL"))?
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -132,5 +218,58 @@ mod tests{
         assert!(probe(wrong,json!({})).await.is_err());
         let result=probe(p,json!({"probe_fixture":["id","missing"]})).await.unwrap();
         assert_eq!(result["columns_match"],false);assert_eq!(result["missing_columns"],json!(["probe_fixture.missing"]));
+    }
+
+    #[tokio::test]
+    async fn transfer_real_postgres_fixture(){
+        if std::env::var("HOMESTORE_TEST_POSTGRES").as_deref()!=Ok("1"){return}
+        let mut setup=config(&profile()).unwrap();setup.options("-c default_transaction_read_only=off");
+        let(admin,connection)=setup.connect(tokio_postgres::NoTls).await.unwrap();
+        let _admin_driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+        // Dedicated CI-only database, not the probe fixture or a user's DB.
+        admin.batch_execute("CREATE DATABASE homestore_transfer").await.unwrap();
+        let mut p=profile();p["database"]=json!("homestore_transfer");
+        let mut sqlite=rusqlite::Connection::open_in_memory().unwrap();
+        sqlite.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        crate::migrations::apply(&mut sqlite).unwrap();
+        crate::image_write::init(&sqlite).unwrap();
+        crate::migrations::seed_local(&mut sqlite).unwrap();
+        sqlite.execute_batch(r#"
+            INSERT INTO category(id,user_id,title) VALUES(30,1,'Root');
+            INSERT INTO category(id,user_id,title,parent_id) VALUES(31,1,'Child',30);
+            INSERT INTO item(id,user_id,title,quantity,category_id,partial_writeoff) VALUES(41,1,'Болт М6',12,31,1);
+            INSERT INTO code(id,user_id,item_id,code) VALUES(51,1,41,'0000123456789');
+            INSERT INTO property(id,user_id,title,type) VALUES(61,1,'Объём','float');
+            INSERT INTO item_property(item_id,property_id,value) VALUES(41,61,'0.3');
+            INSERT INTO item_partial_property(item_id,property_id,step) VALUES(41,61,0.1);
+            INSERT INTO item_partial_remaining(item_id,property_id,remaining) VALUES(41,61,0.2);
+            INSERT INTO user_token(user_id,token) VALUES(1,'old-token');
+            INSERT INTO stock_operation(id,user_id,direction) VALUES(71,1,'writeoff');
+            INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,property_id,amount,property_before,property_after) VALUES(71,41,1,'Болт М6',0,12,12,61,0.1,0.3,0.2);
+            UPDATE sqlite_sequence SET seq=100 WHERE name='item';
+        "#).unwrap();
+        let tables=crate::backup::transfer_snapshot(&sqlite).unwrap();
+        let mut broken=tables.clone();
+        let t=broken.iter_mut().find(|t|t.name=="item").unwrap();
+        let i=t.columns.iter().position(|c|c=="category_id").unwrap();t.rows[0][i]=Some("999999".into());
+        assert!(copy_to_empty(p.clone(),broken).await.is_err());
+        let result=copy_to_empty(p.clone(),tables.clone()).await.unwrap();
+        assert_eq!(result["tables"]["item"],1);
+        assert!(copy_to_empty(p.clone(),tables).await.is_err());
+        let expected=crate::backup::compatibility_schema(&sqlite).unwrap();
+        assert_eq!(probe(p.clone(),expected).await.unwrap()["columns_match"],true);
+        let mut cfg=config(&p).unwrap();cfg.options("-c default_transaction_read_only=off");
+        let(client,connection)=cfg.connect(tokio_postgres::NoTls).await.unwrap();
+        let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+        let row=client.query_one("SELECT title,quantity,partial_writeoff FROM public.item WHERE id=41",&[]).await.unwrap();
+        assert_eq!(row.get::<_,String>(0),"Болт М6");assert_eq!(row.get::<_,i64>(1),12);assert!(row.get::<_,bool>(2));
+        let row=client.query_one("SELECT code FROM public.code WHERE id=51",&[]).await.unwrap();
+        assert_eq!(row.get::<_,String>(0),"0000123456789");
+        let row=client.query_one("SELECT token,revoked_at IS NOT NULL FROM public.user_token",&[]).await.unwrap();
+        assert_ne!(row.get::<_,String>(0),"old-token");assert!(row.get::<_,bool>(1));
+        let row=client.query_one("SELECT remaining FROM public.item_partial_remaining WHERE item_id=41",&[]).await.unwrap();
+        assert_eq!(row.get::<_,f64>(0),0.2);
+        let id:i64=client.query_one("INSERT INTO public.item(user_id,title) VALUES(1,'Next') RETURNING id",&[]).await.unwrap().get(0);
+        assert_eq!(id,101);
     }
 }
