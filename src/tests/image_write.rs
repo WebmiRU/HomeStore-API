@@ -17,3 +17,17 @@ fn svg_validation_and_dedup(){
     assert_eq!(media::images(&c,1,"item",1).unwrap().len(),1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn vendor_logo_read_and_write_scopes(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO vendor(id,user_id,title) VALUES(10,1,'Maker'),(11,2,'Other');INSERT INTO image(id,path,sha256,mime,width,height) VALUES(50,'images/src/logo.png','logo','image/png',80,40);INSERT INTO rust_image_upload(user_id,image_id) VALUES(1,50);").unwrap();
+    let v=set_logo(&c,1,10,Some(50),"test").unwrap();
+    assert_eq!(v["data"]["logo_url"],"/files/images/src/logo.png");
+    assert_eq!(v["data"]["logo_thumbs"]["cover"],40);
+    c.execute("DELETE FROM rust_image_upload",[]).unwrap();
+    assert!(read_visible(&c,1,50).unwrap());assert!(!read_visible(&c,2,50).unwrap());
+    assert!(set_logo(&c,2,10,None,"test").is_err());
+    assert!(set_logo(&c,2,11,Some(50),"test").is_err());
+    assert_eq!(set_logo(&c,1,10,None,"test").unwrap()["data"]["logo_id"],Value::Null);
+}

@@ -17,13 +17,14 @@ fn target(c:&Connection,o:i64,k:&str,id:i64)->Result<(),ApiError>{
 }
 pub(crate) fn visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
     if c.query_row("SELECT EXISTS(SELECT 1 FROM rust_image_upload WHERE user_id=?1 AND image_id=?2)",params![o,id],|r|r.get::<_,bool>(0))?{return Ok(true)}
-    if c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE avatar_id=?1 AND deleted_at IS NULL)",[id],|r|r.get::<_,bool>(0))?{return Ok(true)}
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?2 AND avatar_id=?1 AND deleted_at IS NULL)",params![id,o],|r|r.get::<_,bool>(0))?{return Ok(true)}
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM vendor WHERE user_id=?2 AND logo_id=?1 AND deleted_at IS NULL)",params![id,o],|r|r.get::<_,bool>(0))?{return Ok(true)}
     for k in ["item","store","category","warehouse"]{
         if c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM image_m2m_{k} p JOIN {k} e ON e.id=p.{k}_id WHERE p.image_id=?1 AND e.user_id=?2 AND e.deleted_at IS NULL)"),params![id,o],|r|r.get::<_,bool>(0))?{return Ok(true)}
     }Ok(false)
 }
 pub(crate) fn read_visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
-    Ok(visible(c,o,id)?||crate::access::image_read(c,o,id)?)
+    Ok(visible(c,o,id)?||c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE avatar_id=?1 AND deleted_at IS NULL)",[id],|r|r.get::<_,bool>(0))?||crate::access::image_read(c,o,id)?)
 }
 pub(crate) struct Meta{mime:&'static str,ext:&'static str,w:Option<u32>,h:Option<u32>}
 fn safe_svg(data:&[u8])->Result<(),ApiError>{
@@ -171,8 +172,38 @@ async fn reorder(Scoped(a):Scoped,Path((k,id)):Path<(String,i64)>,h:HeaderMap,Js
         audit(c,o,&k,id,"image.reordered",json!({"ids":order}),&agent)?;Ok(json!({"ids":order}))
     }).await?))
 }
+fn set_logo(c:&Connection,o:i64,id:i64,logo:Option<i64>,agent:&str)->ApiResult{
+    let before=c.query_row("SELECT logo_id FROM vendor WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o],|r|r.get::<_,Option<i64>>(0)).optional()?.ok_or(ApiError::Missing)?;
+    if let Some(img)=logo{if !visible(c,o,img)?{return Err(ApiError::Missing)}}
+    c.execute("UPDATE vendor SET logo_id=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND user_id=?3",params![logo,id,o])?;
+    if before!=logo{writes::audit(c,"vendor",o,id,"updated",json!({"changes":{"logo_id":[before,logo]}}),agent)?;}
+    let v=crate::catalog::records(c,o,"vendor")?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+    Ok(json!({"data":v}))
+}
+async fn logo(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,mut m:Multipart)->Result<Json<Value>,ApiError>{
+    let root=a.image_root.clone().ok_or_else(||bad("file","Локальное хранилище не настроено"))?;
+    let mut file=None;
+    while let Some(field)=m.next_field().await.map_err(|_|bad("file","Ошибка загрузки"))?{
+        if field.name()==Some("file"){
+            if file.is_some(){return Err(bad("file","Требуется один файл"))}
+            let name=field.file_name().unwrap_or("logo").to_owned();
+            file=Some((name,field.bytes().await.map_err(|_|bad("file","Ошибка загрузки"))?));
+        }
+    }
+    let(name,bytes)=file.ok_or_else(||bad("file","Файл не выбран"))?;
+    let meta=tokio::task::spawn_blocking({let b=bytes.clone();move||inspect(&b)}).await.map_err(|_|ApiError::Internal)??;
+    let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|{
+        crate::item_write::reference(c,o,"vendor",Some(id))?;
+        let img=persist(c,o,&root,&name,&bytes,meta)?;
+        set_logo(c,o,id,Some(img["id"].as_i64().ok_or(ApiError::Internal)?),&agent)
+    }).await?))
+}
+async fn remove_logo(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{
+    let agent=auth::agent(&h);writes::run(a,move|c,o|set_logo(c,o,id,None,&agent)).await?;Ok(StatusCode::NO_CONTENT)
+}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/image",post(upload)).route("/image/{kind}/{id}",post(upload_link))
+    Router::new().route("/vendor/{id}/logo",post(logo).delete(remove_logo)).route("/image",post(upload)).route("/image/{kind}/{id}",post(upload_link))
       .route("/image/{kind}/{id}/image/{image}/alt",patch(edit))
       .route("/image/{kind}/{id}/image/{image}",delete(remove))
       .route("/image/{kind}/{id}/image/reorder",post(reorder))
