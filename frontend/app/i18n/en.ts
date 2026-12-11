@@ -923,6 +923,9 @@ export const en: Record<TranslationKey, string> = {
   access_rights: {
     view: 'View',
     stock: 'Stock operations',
+    catalog: 'Owner reference data (read)',
+    catalog_unavailable: 'The owner has not granted access to their reference data.',
+    catalog_reset: 'Categories, vendors or properties incompatible with the selected storage were cleared.',
     edit: 'Edit',
     delete: 'Delete',
     create: 'Create',

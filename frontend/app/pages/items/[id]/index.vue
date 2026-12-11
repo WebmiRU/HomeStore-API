@@ -53,7 +53,7 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.vendor') }}</span>
-            <select v-model="form.vendor_id" class="field-select" :disabled="!fullEdit">
+            <select v-model="form.vendor_id" class="field-select" :disabled="!canEditRefs">
               <option :value="null">{{ t('placeholders.none') }}</option>
               <option v-if="deletedVendor" :value="deletedVendor.id" disabled>
                 {{ deletedVendor.label }}
@@ -87,7 +87,7 @@
             <select
               v-model="form.category_id"
               class="field-select"
-              :disabled="!fullEdit"
+              :disabled="!canEditRefs"
               @change="onCategoryChange"
             >
               <option :value="null">{{ t('placeholders.none') }}</option>
@@ -176,7 +176,7 @@
             :availableProperties="allProperties"
             :dictionaries="dictionaries"
             :resetKey="propertiesKey"
-            :readonly="!fullEdit"
+            :readonly="!canEditProps"
           />
 
           <!--
@@ -189,7 +189,7 @@
             <ItemPartialWriteoffEditor
               v-model="partialProperties"
               :properties="partialCandidates"
-              :readonly="!fullEdit"
+              :readonly="!canEditNorms"
               :blocked="releaseCodeOnWriteoff"
             />
           </div>
@@ -290,6 +290,9 @@ const itemEntity = ref<ItemResponse | null>(null)
 const canEdit = computed(() => itemEntity.value?.rights?.includes('edit') ?? false)
 const fullEdit = computed(() => canEdit.value && itemEntity.value?.is_owner !== false)
 const canCorrect = computed(() => itemEntity.value?.can_stock ?? fullEdit.value)
+const canEditRefs = computed(() => fullEdit.value || (canEdit.value && itemEntity.value?.can_catalog === true))
+const canEditProps = computed(() => canEditRefs.value && (fullEdit.value || !itemEntity.value?.payload?.partial_writeoff || canCorrect.value))
+const canEditNorms = computed(() => fullEdit.value || (canEditRefs.value && canCorrect.value))
 const canEditCodes = computed(() => canEdit.value && (fullEdit.value || !itemEntity.value?.payload?.release_code_on_writeoff || canCorrect.value))
 
 const tabs = computed(() => [
@@ -536,7 +539,7 @@ function toPropertyInputs(rows: ItemResponse['properties']): ItemPropertyInput[]
 async function loadProperties(categoryId: number | null) {
   propertiesLoading.value = true
   try {
-    categoryProperties.value = categoryId === null ? [] : await $api.category.properties(categoryId)
+    categoryProperties.value = categoryId === null || itemEntity.value?.is_owner === false ? [] : await $api.category.properties(categoryId)
     propertiesKey.value = String(categoryId)
   } catch (err: any) {
     categoryProperties.value = []
@@ -577,6 +580,15 @@ async function load() {
     dictionaries.value = dicts
     allProperties.value = props
     itemEntity.value = item
+    if (item.is_owner === false) {
+      const shared = item.can_catalog && item.payload.store_id != null
+        ? await $api.access.catalog(item.payload.store_id)
+        : { categories: [], vendors: [], properties: [], dictionaries: [] }
+      categories.value = shared.categories
+      vendors.value = shared.vendors
+      dictionaries.value = shared.dictionaries
+      allProperties.value = shared.properties
+    }
     form.title = item.payload.title
     form.title_print = item.payload.title_print ?? ''
     form.store_id = item.payload.store_id
@@ -648,12 +660,24 @@ async function save(
     if (qty !== '') {
       payload.quantity = Number(qty)
     }
-    const saved = await $api.item.update(Number(id), fullEdit.value ? payload : {
+    const previous = itemEntity.value
+    const sharedPayload: typeof payload = {
       title: form.title,
       title_print: form.title_print || null,
       store_id: form.store_id,
       ...(canEditCodes.value && codesChanged.value ? { codes: filledCodes() } : {}),
-    })
+    }
+    if (canEditRefs.value && previous) {
+      if (form.category_id !== previous.payload.category_id) sharedPayload.category_id = form.category_id
+      if (form.vendor_id !== (previous.payload.vendor_id ?? null)) sharedPayload.vendor_id = form.vendor_id
+      if (canEditProps.value && JSON.stringify(properties.value) !== JSON.stringify(toPropertyInputs(previous.properties))) sharedPayload.properties = properties.value
+      const oldPartial = (previous.partial ?? []).map(row => ({ property_id: row.property_id, step: row.step, is_full_reason: row.is_full_reason, sort: row.sort }))
+      if (canEditNorms.value && JSON.stringify(partialProperties.value) !== JSON.stringify(oldPartial)) sharedPayload.partial_properties = partialProperties.value
+      if (canEditNorms.value && Object.keys($normDecisions).length) sharedPayload.partial_norms = $normDecisions
+      if (canEditNorms.value && $normActual) sharedPayload.partial_actual = $normActual
+    }
+    const saved = await $api.item.update(Number(id), fullEdit.value ? payload : sharedPayload)
+    itemEntity.value = saved
     $notify.add(t('form.saved', { title: t('items.one') }), { type: 'success' })
     notifyCodeConflicts(saved)
 
@@ -668,7 +692,7 @@ async function save(
     // 10 000 мл, а сервер вывел из факта 200 и записал именно это. Без
     // обновления форма показывала бы введённое, и человек решил бы, что
     // норма не применилась.
-    if (saved.properties && saved.properties.length > 0) {
+    if (saved.properties) {
       properties.value = toPropertyInputs(saved.properties)
 
       // Редактор значений перечитывает буфер только по resetKey: без смены
@@ -679,10 +703,8 @@ async function save(
     }
 
     const savedCodes = saved.codes ?? []
-    if (savedCodes.length > 0) {
-      codes.value = [...savedCodes]
-      originalCodes.value = [...savedCodes]
-    }
+    codes.value = savedCodes.length ? [...savedCodes] : ['']
+    originalCodes.value = [...codes.value]
 
     const savedQuantity = saved.payload?.quantity
     quantityInput.value = savedQuantity != null ? String(savedQuantity) : ''

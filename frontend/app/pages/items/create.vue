@@ -21,7 +21,7 @@
 
         <label class="field">
           <span class="field-label">{{ t('form.vendor') }}</span>
-          <select v-model="form.vendor_id" class="field-select">
+          <select v-model="form.vendor_id" class="field-select" :disabled="!catalogAllowed || catalogBusy">
             <option :value="null">{{ t('placeholders.none') }}</option>
             <option v-for="option in vendorOptions" :key="option.id" :value="option.id">
               {{ option.title }}
@@ -32,7 +32,7 @@
 
         <label class="field">
           <span class="field-label">{{ t('form.store') }}</span>
-          <select v-model.number="form.store_id" class="field-select">
+          <select v-model.number="form.store_id" class="field-select" @change="refreshCatalog">
             <option :value="null">{{ t('placeholders.none') }}</option>
             <optgroup v-for="group in storeGroups" :key="group.label" :label="group.label">
               <option v-for="opt in group.options" :key="opt.id" :value="opt.id"
@@ -42,11 +42,12 @@
             </optgroup>
           </select>
           <span class="field-hint">{{ t('items.own_storage_hint') }}</span>
+          <span v-if="!catalogAllowed" class="field-hint">{{ t('access_rights.catalog_unavailable') }}</span>
         </label>
 
         <label class="field">
           <span class="field-label">{{ t('form.category') }}</span>
-          <select v-model="form.category_id" class="field-select" @change="onCategoryChange">
+          <select v-model="form.category_id" class="field-select" :disabled="!catalogAllowed || catalogBusy" @change="onCategoryChange">
             <option :value="null">{{ t('placeholders.none') }}</option>
             <option v-for="option in categoryOptions" :key="option.id" :value="option.id">
               {{ '—'.repeat(option.depth) }}{{ option.depth > 0 ? ' ' : '' }}{{ option.title }}
@@ -95,6 +96,7 @@
           :availableProperties="allProperties"
           :dictionaries="dictionaries"
           :resetKey="propertiesKey"
+          :readonly="!catalogAllowed || catalogBusy"
         />
 
         <!--
@@ -109,6 +111,7 @@
             v-model="partialProperties"
             :properties="partialCandidates"
             :blocked="releaseCodeOnWriteoff"
+            :readonly="!catalogAllowed || catalogBusy"
           />
         </div>
       </section>
@@ -125,8 +128,8 @@
       </section>
 
       <div class="form-actions">
-        <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
-        <button type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving">{{
+        <button type="submit" class="btn-save" :disabled="saving || catalogBusy">{{ t('form.save') }}</button>
+        <button type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving || catalogBusy">{{
           t('form.save_and_clone')
         }}</button>
         <NuxtLink to="/items" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
@@ -137,6 +140,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
+import type { CatalogChoices } from '~/repository/modules/access'
 import type { StoreResponse } from '~/repository/modules/store'
 import type { CategoryResponse } from '~/repository/modules/category'
 import type { VendorResponse } from '~/repository/modules/vendor'
@@ -339,6 +343,12 @@ const categories = ref<CategoryResponse[]>([])
 const vendors = ref<VendorResponse[]>([])
 const dictionaries = ref<DictionaryResponse[]>([])
 const allProperties = ref<PropertyResponse[]>([])
+const ownCatalog = ref<CatalogChoices>({ categories: [], vendors: [], properties: [], dictionaries: [] })
+const targetStore = computed(() => stores.value.find(s => s.id === form.store_id))
+const sharedTarget = computed(() => targetStore.value?.is_owner === false)
+const catalogAllowed = computed(() => !sharedTarget.value || targetStore.value?.can_catalog === true)
+const catalogBusy = ref(false)
+let catalogRequest = 0
 
 /** Свойства, которые редактор расхода может предложить: заполненные и числовые. */
 /**
@@ -391,13 +401,8 @@ async function load() {
       $api.vendor.all(),
     ])
     stores.value = list
-    categories.value = all
-    vendors.value = vendorList
-    dictionaries.value = dicts
-    allProperties.value = props
-    if (form.category_id !== null) {
-      await loadProperties(form.category_id)
-    }
+    ownCatalog.value = { categories: all, vendors: vendorList, dictionaries: dicts, properties: props }
+    await refreshCatalog()
   } catch (err: any) {
     loadError.value = err?.data?.error || err?.message || String(err)
   } finally {
@@ -405,10 +410,42 @@ async function load() {
   }
 }
 
+async function refreshCatalog() {
+  const request = ++catalogRequest
+  catalogBusy.value = true
+  try {
+    const data = sharedTarget.value
+      ? (catalogAllowed.value && targetStore.value ? await $api.access.catalog(targetStore.value.id) : { categories: [], vendors: [], properties: [], dictionaries: [] })
+      : ownCatalog.value
+    if (request !== catalogRequest) return
+    categories.value = data.categories
+    vendors.value = data.vendors
+    allProperties.value = data.properties
+    dictionaries.value = data.dictionaries
+    const before = JSON.stringify([form.category_id, form.vendor_id, properties.value, partialProperties.value])
+    if (!data.categories.some(c => c.id === form.category_id)) form.category_id = null
+    if (!data.vendors.some(v => v.id === form.vendor_id)) form.vendor_id = null
+    const valid = new Set(data.properties.map(p => p.id))
+    properties.value = properties.value.filter(p => valid.has(p.property_id))
+    partialProperties.value = partialProperties.value.filter(p => valid.has(p.property_id))
+    if (before !== JSON.stringify([form.category_id, form.vendor_id, properties.value, partialProperties.value])) {
+      $notify.add(t('access_rights.catalog_reset'), { type: 'warning' })
+    }
+    await loadProperties(form.category_id)
+    propertiesKey.value = `catalog-${request}`
+  } catch (err: any) {
+    if (request === catalogRequest) {
+      loadError.value = formatApiError(err, t('categories.properties_load_failed'))
+    }
+  } finally {
+    if (request === catalogRequest) catalogBusy.value = false
+  }
+}
+
 async function loadProperties(categoryId: number | null) {
   propertiesLoading.value = true
   try {
-    categoryProperties.value = categoryId === null ? [] : await $api.category.properties(categoryId)
+    categoryProperties.value = categoryId === null || sharedTarget.value ? [] : await $api.category.properties(categoryId)
     propertiesKey.value = String(categoryId)
   } catch (err: any) {
     categoryProperties.value = []

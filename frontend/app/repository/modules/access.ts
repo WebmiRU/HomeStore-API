@@ -1,8 +1,13 @@
 import FetchFactory from '../factory'
 import type { $Fetch } from 'ofetch'
 import type { UserBrief } from '~/composables/useCurrentUser'
+import type { CategoryResponse } from './category'
+import type { VendorResponse } from './vendor'
+import type { PropertyResponse } from './property'
+import type { DictionaryResponse } from './dictionary'
+export type CatalogChoices = { categories: CategoryResponse[]; vendors: VendorResponse[]; properties: PropertyResponse[]; dictionaries: DictionaryResponse[] }
 
-export type AccessRight = 'view' | 'create' | 'edit' | 'delete' | 'modify'
+export type AccessRight = 'view' | 'create' | 'edit' | 'delete' | 'modify' | 'catalog'
 
 export type AccessGrantResponse = {
   id: number
@@ -25,6 +30,11 @@ class AccessModule extends FetchFactory<any> {
   async list(): Promise<AccessGrantResponse[]> {
     const result = await this.call('GET', this.baseUrl)
     return (result as any)?.data ?? result
+  }
+
+  async catalog(storeId: number): Promise<CatalogChoices> {
+    const result = await this.call('GET', `${this.baseUrl}/catalog/${storeId}`)
+    return ((result as any)?.data ?? result) as CatalogChoices
   }
 
   async forWarehouse(warehouseId: number): Promise<AccessGrantResponse[]> {

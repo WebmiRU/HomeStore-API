@@ -153,6 +153,7 @@ const rightOptions: { key: AccessRight; label: string }[] = [
   { key: 'create', label: t('access_rights.create') },
   { key: 'edit', label: t('access_rights.stock') },
   { key: 'modify', label: t('access_rights.edit') },
+  { key: 'catalog', label: t('access_rights.catalog') },
   { key: 'delete', label: t('access_rights.delete') },
 ]
 
