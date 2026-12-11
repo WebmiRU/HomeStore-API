@@ -43,11 +43,17 @@ pub(super) async fn authorize(c:&impl GenericClient,actor:i64,k:&str,id:i64,righ
     let sql=format!("{tree} SELECT EXISTS(SELECT 1 FROM public.{k} e WHERE e.id=$2 AND {})",predicate(k,"e"));
     if c.query_one(&sql,&[&actor,&id,&right]).await.map_err(err)?.get::<_,bool>(0){Ok(o)}else{Err(ApiError::Forbidden)}
 }
+async fn rename_snapshot(tx:&Transaction<'_>,o:i64,k:&str,id:i64)->Result<Value>{
+    if k=="warehouse"{
+        let row=tx.query_opt("SELECT jsonb_build_object('id',id,'title',title,'user_id',user_id)::text FROM public.warehouse WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",&[&id,&o]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+        crate::parse_json(row.get(0))
+    }else{super::catalog_pg::payload(tx,o,k,id).await}
+}
 pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Value,agent:&str)->Result<Value>{
     let o=owner(tx,actor,k,id).await?;
     write_pg::catalog_lock(tx,o,true).await?;
     if authorize(tx,actor,k,id,"modify").await?!=o{return Err(ApiError::Forbidden)}
-    let before=super::catalog_pg::payload(tx,o,k,id).await?;
+    let before=rename_snapshot(tx,o,k,id).await?;
     let(title,print)=crate::access::metadata_fields(k,body,&before)?;
     if k=="warehouse"{
         if tx.query_one("SELECT EXISTS(SELECT 1 FROM public.warehouse WHERE user_id=$1 AND title=$2 AND id<>$3 AND deleted_at IS NULL)",&[&o,&title,&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("title","Такое название уже существует"))}
@@ -55,7 +61,7 @@ pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Val
     }else{
         tx.execute(&format!("UPDATE public.{k} SET title=$1,title_print=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND user_id=$4 AND deleted_at IS NULL"),&[&title,&print,&id,&o]).await.map_err(err)?;
     }
-    let after=super::catalog_pg::payload(tx,o,k,id).await?;
+    let after=rename_snapshot(tx,o,k,id).await?;
     write_pg::audit_as(tx,k,actor,o,id,"updated",json!({"changes":writes::changes(&before,&after)}),agent).await?;
     if k=="item"{super::catalog_pg::item_detail(tx,actor,id).await}
     else{let mut v=super::catalog_pg::records(tx,o,k).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Internal)?;capabilities(tx,actor,k,id,&mut v).await?;Ok(json!({"data":v}))}

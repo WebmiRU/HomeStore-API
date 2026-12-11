@@ -28,7 +28,7 @@
               v-model.number="form.user_id"
               class="field-select"
               required
-              :disabled="!canEdit"
+              :disabled="!fullEdit"
             >
               <option v-for="u in users" :key="u.id" :value="u.id"
                 >{{ u.name }} ({{ u.email }})</option
@@ -53,7 +53,7 @@
             v-model="images"
             entity="warehouse"
             :entity-id="Number(id)"
-            :readonly="!canEdit"
+            :readonly="!fullEdit"
           />
         </section>
 
@@ -110,6 +110,7 @@ const tabs = computed(() => {
 })
 
 const canEdit = computed(() => warehouse.value?.rights?.includes('edit') ?? false)
+const fullEdit = computed(() => canEdit.value && warehouse.value?.is_owner !== false)
 
 const activeTab = computed(() => {
   const q = route.query.tab
@@ -144,7 +145,7 @@ async function save() {
   try {
     await $api.warehouse.update(Number(id), {
       title: form.title,
-      user_id: form.user_id ?? undefined,
+      ...(fullEdit.value ? { user_id: form.user_id ?? undefined } : {}),
     })
     $notify.add(t('form.saved', { title: t('warehouses.one') }), { type: 'success' })
   } catch (err: any) {

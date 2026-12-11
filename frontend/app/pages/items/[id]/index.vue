@@ -53,7 +53,7 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.vendor') }}</span>
-            <select v-model="form.vendor_id" class="field-select" :disabled="!canEdit">
+            <select v-model="form.vendor_id" class="field-select" :disabled="!fullEdit">
               <option :value="null">{{ t('placeholders.none') }}</option>
               <option v-if="deletedVendor" :value="deletedVendor.id" disabled>
                 {{ deletedVendor.label }}
@@ -67,7 +67,7 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.store') }}</span>
-            <select v-model.number="form.store_id" class="field-select" :disabled="!canEdit">
+            <select v-model.number="form.store_id" class="field-select" :disabled="!fullEdit">
               <option :value="null">{{ t('placeholders.none') }}</option>
               <option v-if="deletedStore" :value="deletedStore.id" disabled>
                 {{ deletedStore.label }}
@@ -87,7 +87,7 @@
             <select
               v-model="form.category_id"
               class="field-select"
-              :disabled="!canEdit"
+              :disabled="!fullEdit"
               @change="onCategoryChange"
             >
               <option :value="null">{{ t('placeholders.none') }}</option>
@@ -107,10 +107,10 @@
               v-model="codes"
               v-model:release-code-on-writeoff="releaseCodeOnWriteoff"
               :release-blocked="partialEnabled"
-              :readonly="!canEdit"
+              :readonly="!fullEdit"
             />
             <button
-              v-if="codesChanged && canEdit"
+              v-if="codesChanged && fullEdit"
               type="button"
               class="btn-reset-code"
               @click="resetCodes"
@@ -139,7 +139,7 @@
                 class="field-input quantity-row__control"
                 step="1"
                 :placeholder="t('items.quantity_placeholder')"
-                :readonly="!canEdit || releaseCodeOnWriteoff || partialEnabled"
+                :readonly="!fullEdit || releaseCodeOnWriteoff || partialEnabled"
               />
               <!--
                 У предмета, который живёт по кодам, кнопки нет: количество равно
@@ -148,7 +148,7 @@
                 перезапишет.
               -->
               <button
-                v-if="canEdit && !releaseCodeOnWriteoff"
+                v-if="canCorrect && !releaseCodeOnWriteoff"
                 type="button"
                 class="quantity-row__btn"
                 :title="t('correction.title')"
@@ -175,7 +175,7 @@
             :availableProperties="allProperties"
             :dictionaries="dictionaries"
             :resetKey="propertiesKey"
-            :readonly="!canEdit"
+            :readonly="!fullEdit"
           />
 
           <!--
@@ -188,7 +188,7 @@
             <ItemPartialWriteoffEditor
               v-model="partialProperties"
               :properties="partialCandidates"
-              :readonly="!canEdit"
+              :readonly="!fullEdit"
               :blocked="releaseCodeOnWriteoff"
             />
           </div>
@@ -199,7 +199,7 @@
             v-model="images"
             entity="item"
             :entity-id="Number(id)"
-            :readonly="!canEdit"
+            :readonly="!fullEdit"
           />
         </section>
 
@@ -287,6 +287,8 @@ const images = ref<ImageResponse[]>([])
 const itemEntity = ref<ItemResponse | null>(null)
 
 const canEdit = computed(() => itemEntity.value?.rights?.includes('edit') ?? false)
+const fullEdit = computed(() => canEdit.value && itemEntity.value?.is_owner !== false)
+const canCorrect = computed(() => itemEntity.value?.can_stock ?? fullEdit.value)
 
 const tabs = computed(() => [
   { key: 'main', label: t('items.main_tab') },
@@ -641,7 +643,10 @@ async function save(
     if (qty !== '') {
       payload.quantity = Number(qty)
     }
-    const saved = await $api.item.update(Number(id), payload)
+    const saved = await $api.item.update(Number(id), fullEdit.value ? payload : {
+      title: form.title,
+      title_print: form.title_print || null,
+    })
     $notify.add(t('form.saved', { title: t('items.one') }), { type: 'success' })
     notifyCodeConflicts(saved)
 

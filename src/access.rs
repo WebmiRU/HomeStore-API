@@ -81,7 +81,13 @@ pub(crate) fn metadata_fields(kind:&str,body:&Value,before:&Value)->Result<(Stri
 }
 pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:&str)->ApiResult{
     let o=authorize(c,actor,kind,id,"modify")?;
-    let before=crate::payload(c,o,kind,id)?;
+    let snapshot=||->ApiResult{
+        if kind=="warehouse"{
+            let raw:String=c.query_row("SELECT json_object('id',id,'title',title,'user_id',user_id) FROM warehouse WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o],|r|r.get(0))?;
+            parse_json(raw)
+        }else{crate::payload(c,o,kind,id)}
+    };
+    let before=snapshot()?;
     let (title,print)=metadata_fields(kind,body,&before)?;
     if kind=="warehouse"{
         if c.query_row("SELECT EXISTS(SELECT 1 FROM warehouse WHERE user_id=?1 AND title=?2 AND id<>?3 AND deleted_at IS NULL)",params![o,title,id],|r|r.get::<_,bool>(0))?{return Err(bad("title","Такое название уже существует"))}
@@ -89,7 +95,7 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
     }else{
         c.execute(&format!("UPDATE {kind} SET title=?1,title_print=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3 AND user_id=?4 AND deleted_at IS NULL"),params![title,print,id,o])?;
     }
-    let after=crate::payload(c,o,kind,id)?;
+    let after=snapshot()?;
     writes::audit_as(c,kind,actor,o,id,"updated",json!({"changes":writes::changes(&before,&after)}),agent)?;
     if kind=="item"{let mut v=crate::item_detail(c,o,id)?;capabilities(c,actor,kind,id,&mut v["data"]);Ok(v)}
     else{let mut v=crate::catalog::records(c,o,kind)?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Internal)?;capabilities(c,actor,kind,id,&mut v);Ok(json!({"data":v}))}

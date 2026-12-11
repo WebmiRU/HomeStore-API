@@ -109,6 +109,7 @@ export type ItemResponse = {
   rights?: AccessRight[]
   is_owner?: boolean
   can_edit?: boolean
+  can_stock?: boolean
   can_delete?: boolean
   /** Главный код: первый в codes, он же печатается на этикетку по умолчанию. */
   code: string | null
