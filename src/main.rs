@@ -16,6 +16,7 @@ mod labels;
 mod codes;
 mod label_pdf;
 mod migrations;
+mod options;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -423,6 +424,7 @@ fn router(app: App) -> Router {
         .merge(image_write::routes())
         .merge(labels::routes())
         .merge(codes::routes())
+        .merge(options::routes())
         .merge(label_pdf::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)
@@ -467,7 +469,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     migrations::apply(&mut db)?;
     image_write::init(&db)?;
     if new_config{
-        config.admin_user_id=migrations::seed_local(&mut db)?;
+        let count:i64=db.query_row("SELECT count(*) FROM \"user\"",[],|r|r.get(0))?;
+        if count>0 && args.owner.is_none(){return Err(bad_input("Existing database has users but config.json is missing; restore config.json or explicitly supply --owner").into())}
+        config.admin_user_id=if let Some(id)=args.owner{id}else{migrations::seed_local(&mut db)?};
     }else if config.single_user_mode && args.owner.is_none(){
         let n:i64=db.query_row("SELECT count(*) FROM \"user\"",[],|r|r.get(0))?;
         if n==0{

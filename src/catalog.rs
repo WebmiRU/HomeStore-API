@@ -26,16 +26,6 @@ async fn access() -> Json<Value> { Json(json!({"allowed":false})) }
 async fn profile(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>) -> Result<Json<Value>,ApiError> {
     a.read(move |c,o| if id==o {Ok(json!({"data":user(c,o)?}))} else {Err(ApiError::Missing)}).await
 }
-async fn options(auth::Scoped(a):auth::Scoped) -> Result<Json<Value>,ApiError> {
-    a.read(|c,o| {
-        let v = c.query_row("SELECT json_object('menu_order',json(menu_order),'menu_hidden',json(menu_hidden),'locale',locale,'link_click',link_click,'theme',theme,'accent',accent) FROM option WHERE user_id=?1",[o],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?;
-        let mut v=v.unwrap_or_else(||json!({"menu_order":[],"menu_hidden":[],"locale":"ru","link_click":"navigate","theme":"system","accent":"blue"}));
-        // Start the scanner in search mode until saved options are implemented.
-        v["operation_mode"]=json!("search");
-        v["remember_operation_mode"]=json!(false);
-        Ok(json!({"data":v}))
-    }).await
-}
 
 const STORES: &str = "SELECT json_object('id',id,'user_id',user_id,'title',title,'title_print',title_print,'parent_id',parent_id,'warehouse_id',warehouse_id,'warehouse_root_id',warehouse_root_id,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',CAST(deleted_at AS TEXT)) FROM store WHERE user_id=?1 ORDER BY id";
 const WAREHOUSES: &str = "SELECT json_object('id',id,'user_id',user_id,'title',title,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',CAST(deleted_at AS TEXT)) FROM warehouse WHERE user_id=?1 ORDER BY id";
@@ -162,7 +152,7 @@ async fn values(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>)->Result<Json<Va
 pub(crate) fn routes()->Router<App>{
     Router::new()
         .route("/system/session",get(session)).route("/system/access",get(access))
-        .route("/user/{id}",get(profile)).route("/option",get(options))
+        .route("/user/{id}",get(profile))
         .route("/category/{id}/properties",get(category_properties))
         .route("/dictionary/{id}/values",get(values).post(crate::entities::create_value))
         .route("/dictionary/{id}/values/{value}",axum::routing::put(crate::entities::update_value).delete(crate::entities::remove_value))
