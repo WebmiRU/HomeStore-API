@@ -56,7 +56,7 @@ fn restore_guard(c:&Connection,o:i64,k:&str,id:i64)->Result<Option<&'static str>
     Ok(if exists(c,q,o,id)?{Some("Сначала восстановите родительскую запись")}else{None})
 }
 fn audit(c:&Connection,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->Result<(),ApiError>{
-    let kind=k.replace('-','_');
+    let kind=k.replace('-',"_");
     c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,'127.0.0.1',?4,CURRENT_TIMESTAMP)",params![o,format!("{kind}.{action}"),json!({"entity_type":kind,"entity_id":id,"snapshot":{"id":id,"title":title}}).to_string(),agent])?;Ok(())
 }
 fn restore(c:&Connection,o:i64,admin:bool,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
