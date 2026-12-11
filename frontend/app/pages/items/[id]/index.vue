@@ -67,8 +67,8 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.store') }}</span>
-            <select v-model.number="form.store_id" class="field-select" :disabled="!fullEdit">
-              <option :value="null">{{ t('placeholders.none') }}</option>
+            <select v-model.number="form.store_id" class="field-select" :disabled="!canEdit">
+              <option v-if="fullEdit" :value="null">{{ t('placeholders.none') }}</option>
               <option v-if="deletedStore" :value="deletedStore.id" disabled>
                 {{ deletedStore.label }}
               </option>
@@ -314,7 +314,10 @@ const dictionaries = ref<DictionaryResponse[]>([])
 const allProperties = ref<PropertyResponse[]>([])
 
 const storeGroups = computed<StoreSelectGroup[]>(() =>
-  useStoreSelectOptions(stores.value, itemEntity.value?.payload?.store_id ?? null),
+  useStoreSelectOptions(
+    fullEdit.value || !itemEntity.value ? stores.value : stores.value.filter(s => s.user_id === itemEntity.value?.payload?.user_id).map(s => ({ ...s, can_create: s.can_edit ?? false })),
+    itemEntity.value?.payload?.store_id ?? null,
+  ),
 )
 
 const categoryOptions = computed(() => categorySelectOptions(categories.value))
@@ -646,6 +649,7 @@ async function save(
     const saved = await $api.item.update(Number(id), fullEdit.value ? payload : {
       title: form.title,
       title_print: form.title_print || null,
+      store_id: form.store_id,
     })
     $notify.add(t('form.saved', { title: t('items.one') }), { type: 'success' })
     notifyCodeConflicts(saved)

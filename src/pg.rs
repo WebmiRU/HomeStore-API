@@ -868,6 +868,11 @@ mod tests{
         let(status,v)=req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"title":"Renamed shared"})).await;
         assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["title"],"Renamed shared");assert_eq!(v["data"]["can_edit"],true);assert_eq!(v["data"]["can_stock"],false);
         assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"quantity":999})).await.0,422);
+        let(status,moved)=req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"store_id":root})).await;
+        assert_eq!(status,200,"{moved}");assert_eq!(moved["data"]["payload"]["store_id"],root);assert_eq!(moved["data"]["payload"]["quantity"],2);
+        assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"store_id":null})).await.0,403);
+        assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"store_id":999999})).await.0,404);
+        assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=$1",&[&new]).await.unwrap().get::<_,i64>(0),2);
         assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),Some(other_token),json!({"title":"Renamed storage"})).await.0,200);
         assert_eq!(req(&app,"PUT","/api/warehouse/300",Some(other_token),json!({"title":"Renamed warehouse"})).await.0,200);
         assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),Some(other_token),json!({"warehouse_id":999})).await.0,422);

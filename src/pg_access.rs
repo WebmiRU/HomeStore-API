@@ -58,6 +58,13 @@ pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Val
     if k=="warehouse"{
         if tx.query_one("SELECT EXISTS(SELECT 1 FROM public.warehouse WHERE user_id=$1 AND title=$2 AND id<>$3 AND deleted_at IS NULL)",&[&o,&title,&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("title","Такое название уже существует"))}
         tx.execute("UPDATE public.warehouse SET title=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND user_id=$3 AND deleted_at IS NULL",&[&title,&id,&o]).await.map_err(err)?;
+    }else if k=="item"{
+        let store=if let Some(v)=body.get("store_id"){
+            let dest=number(v,"store_id",1)?.ok_or(ApiError::Forbidden)?;
+            if authorize(tx,actor,"store",dest,"modify").await?!=o{return Err(ApiError::Forbidden)}
+            Some(dest)
+        }else{before["store_id"].as_i64()};
+        tx.execute("UPDATE public.item SET title=$1,title_print=$2,store_id=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4 AND user_id=$5 AND deleted_at IS NULL",&[&title,&print,&store,&id,&o]).await.map_err(err)?;
     }else{
         tx.execute(&format!("UPDATE public.{k} SET title=$1,title_print=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND user_id=$4 AND deleted_at IS NULL"),&[&title,&print,&id,&o]).await.map_err(err)?;
     }

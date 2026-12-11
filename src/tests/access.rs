@@ -82,6 +82,11 @@ async fn http_shared_reads_never_enable_mutations(){
     let(status,v)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"title":"Renamed shared"})).await;
     assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["title"],"Renamed shared");assert_eq!(v["data"]["can_edit"],true);assert_eq!(v["data"]["can_stock"],false);
     assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"quantity":999})).await.0,422);
+    let(status,moved)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":root})).await;
+    assert_eq!(status,200,"{moved}");assert_eq!(moved["data"]["payload"]["store_id"],root);assert_eq!(moved["data"]["payload"]["quantity"],2);
+    assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":null})).await.0,403);
+    assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":999999})).await.0,404);
+    assert_eq!(state.db.lock().unwrap().query_row("SELECT quantity FROM item WHERE id=?1",[new],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),json!({"title":"Renamed storage"})).await.0,200);
     assert_eq!(req(&app,"PUT","/api/warehouse/10",json!({"title":"Renamed warehouse"})).await.0,200);
     assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),json!({"warehouse_id":999})).await.0,422);

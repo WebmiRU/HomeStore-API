@@ -71,8 +71,8 @@ pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value
 // upgrading never silently widens an existing user's privileges.
 pub(crate) fn metadata_fields(kind:&str,body:&Value,before:&Value)->Result<(String,Option<String>),ApiError>{
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
-    if map.keys().any(|k|k!="title"&&(k!="title_print"||kind=="warehouse")){
-        return Err(bad("payload","Совместное редактирование пока разрешает название и название для печати; остальные поля не изменены"))
+    if map.keys().any(|k|k!="title"&&(k!="title_print"||kind=="warehouse")&&(k!="store_id"||kind!="item")){
+        return Err(bad("payload","Совместное редактирование допускает названия и перемещение карточки в разрешённое хранилище; остальные поля не изменены"))
     }
     let field=|k:&str|map.get(k).unwrap_or(&before[k]);
     let title=crate::item_write::text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
@@ -92,6 +92,13 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
     if kind=="warehouse"{
         if c.query_row("SELECT EXISTS(SELECT 1 FROM warehouse WHERE user_id=?1 AND title=?2 AND id<>?3 AND deleted_at IS NULL)",params![o,title,id],|r|r.get::<_,bool>(0))?{return Err(bad("title","Такое название уже существует"))}
         c.execute("UPDATE warehouse SET title=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND user_id=?3 AND deleted_at IS NULL",params![title,id,o])?;
+    }else if kind=="item"{
+        let store=if let Some(v)=body.get("store_id"){
+            let dest=crate::item_write::number(v,"store_id",1)?.ok_or(ApiError::Forbidden)?;
+            if authorize(c,actor,"store",dest,"modify")?!=o{return Err(ApiError::Forbidden)}
+            Some(dest)
+        }else{before["store_id"].as_i64()};
+        c.execute("UPDATE item SET title=?1,title_print=?2,store_id=?3,updated_at=CURRENT_TIMESTAMP WHERE id=?4 AND user_id=?5 AND deleted_at IS NULL",params![title,print,store,id,o])?;
     }else{
         c.execute(&format!("UPDATE {kind} SET title=?1,title_print=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3 AND user_id=?4 AND deleted_at IS NULL"),params![title,print,id,o])?;
     }
