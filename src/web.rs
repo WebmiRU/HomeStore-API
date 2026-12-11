@@ -4,7 +4,7 @@ use serde_json::json;
 use std::{io,path::{Component,Path,PathBuf}};
 
 pub(crate) async fn not_implemented()->Response{
-    (StatusCode::NOT_IMPLEMENTED,Json(json!({"message":"Rust endpoint not yet migrated (read-only prototype)"}))).into_response()
+    (StatusCode::NOT_IMPLEMENTED,Json(json!({"message":"Rust endpoint not yet migrated"}))).into_response()
 }
 pub(crate) fn find_frontend(explicit:Option<PathBuf>)->io::Result<Option<PathBuf>>{
     if let Some(p)=explicit{

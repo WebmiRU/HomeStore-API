@@ -367,30 +367,39 @@ async fn health() -> Json<Value> {
 }
 
 // No remote access, CORS or browser cross-origin embedding for this prototype.
+// Static UI pages must be reloadable irrespective of navigation provenance.
+// Keep DNS-rebinding protection and reject cross-origin access to data/mutations.
 async fn local_only(State(app): State<App>, req: Request, next: Next) -> Response {
-    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if host != format!("127.0.0.1:{}", app.port) && host != format!("localhost:{}", app.port) {
-        return StatusCode::FORBIDDEN.into_response();
+    use axum::http::Method;
+    let host=req.headers().get(header::HOST).and_then(|v|v.to_str().ok()).unwrap_or("");
+    if !host.eq_ignore_ascii_case(&format!("127.0.0.1:{}",app.port)) &&
+       !host.eq_ignore_ascii_case(&format!("localhost:{}",app.port)) {
+        return (StatusCode::FORBIDDEN,"HomeStore: invalid Host header; use localhost or 127.0.0.1").into_response();
     }
-    if let Some(site) = req.headers().get("sec-fetch-site") {
-        // A link opened from another website is a normal top-level navigation.
-        // Allow only the static entry documents, never cross-origin API calls.
-        let entry_navigation = req.method() == axum::http::Method::GET
-            && matches!(req.uri().path(), "/" | "/scanner")
-            && req.headers().get("sec-fetch-mode").is_some_and(|v| v == "navigate")
-            && req.headers().get("sec-fetch-dest").is_some_and(|v| v == "document")
-            && !req.headers().contains_key(header::ORIGIN);
-        if site != "same-origin" && site != "none" && !entry_navigation {
-            return StatusCode::FORBIDDEN.into_response();
+    let path=req.uri().path();
+    let safe=matches!(*req.method(),Method::GET|Method::HEAD);
+    // Without Nuxt, API aliases are also mounted at the root; do not exempt them.
+    let ui= safe && (matches!(path,"/"|"/scanner") || (app.frontend.is_some()
+        && !["/api","/files","/image","/health"].iter().any(|p|path==*p || path.starts_with(&format!("{p}/")))));
+    let embedded=req.headers().get("sec-fetch-dest").is_some_and(|v|v=="iframe"||v=="frame");
+    if embedded {
+        return (StatusCode::FORBIDDEN,"HomeStore: framing is disabled").into_response();
+    }
+    if !ui {
+        if let Some(site)=req.headers().get("sec-fetch-site") {
+            if site!="same-origin" && site!="none" {
+                return (StatusCode::FORBIDDEN,"HomeStore: cross-origin data request rejected").into_response();
+            }
+        }
+        if let Some(origin)=req.headers().get(header::ORIGIN) {
+            if origin.to_str().ok()!=Some(format!("http://{host}").as_str()) {
+                return (StatusCode::FORBIDDEN,"HomeStore: cross-origin request rejected").into_response();
+            }
         }
     }
-    if req.headers().contains_key(header::ORIGIN) {
-        let origin = req.headers()[header::ORIGIN].to_str().unwrap_or("");
-        if origin != format!("http://{host}") { return StatusCode::FORBIDDEN.into_response(); }
-    }
-    let mut response = next.run(req).await;
-    response.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    response.headers_mut().insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    let mut response=next.run(req).await;
+    response.headers_mut().insert(header::CACHE_CONTROL,"no-store".parse().unwrap());
+    response.headers_mut().insert(header::X_FRAME_OPTIONS,"DENY".parse().unwrap());
     response
 }
 

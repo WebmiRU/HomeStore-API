@@ -115,6 +115,8 @@ async fn external_link_navigation_but_not_cross_origin_api() {
         ("GET","/","navigate","document",200),
         ("GET","/scanner","navigate","document",200),
         ("GET","/","no-cors","iframe",403),
+        ("GET","/","cors","empty",200),
+        ("HEAD","/","navigate","document",200),
         ("GET","/api/item/1","navigate","document",403),
         ("GET","/api/item/1","cors","empty",403),
         ("POST","/","navigate","document",403),
@@ -130,7 +132,32 @@ async fn external_link_navigation_but_not_cross_origin_api() {
         .header("host","127.0.0.1:8082").header("sec-fetch-site","cross-site")
         .header("sec-fetch-mode","navigate").header("sec-fetch-dest","document")
         .header("origin","https://example.com").body(Body::empty()).unwrap()).await.unwrap();
-    assert_eq!(r.status(),StatusCode::FORBIDDEN);
+    assert_eq!(r.status(),StatusCode::OK);
+}
+#[tokio::test]
+async fn frontend_reload_and_deep_links() {
+    use tower::ServiceExt;
+    use axum::{body::Body,http::Request};
+    let dir=std::env::temp_dir().join(format!("homestore-ui-{}",crate::item_write::fresh_code().unwrap()));
+    fs::create_dir_all(dir.join("_nuxt")).unwrap();
+    fs::write(dir.join("index.html"),"<html>HomeStore</html>").unwrap();
+    fs::write(dir.join("_nuxt/app.js"),"console.log('test')").unwrap();
+    let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:Some(dir.canonicalize().unwrap()),image_root:None,request_token:None,login_limit:Default::default()});
+    for (method,path,site,status) in [
+        ("GET","/","cross-site",200),
+        ("GET","/items/1","cross-site",200),
+        ("GET","/categories","same-site",200),
+        ("GET","/_nuxt/app.js","cross-site",200),
+        ("GET","/api/item/1","cross-site",403),
+        ("GET","/api/item/1","same-origin",200),
+        ("POST","/api/item","cross-site",403),
+    ] {
+        let r=app.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("host","127.0.0.1:8082").header("sec-fetch-site",site)
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(r.status().as_u16(),status,"{method} {path} {site}");
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn http_item_lifecycle_and_owner_guard() {
