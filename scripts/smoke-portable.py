@@ -84,6 +84,67 @@ def main():
                                        "codes": ["0123456789012"]})
                 iid = item["data"]["payload"]["id"]
                 assert js("/api/code/search?q=0123456789012")["data"]["payload"]["id"] == iid
+
+                # Exercise the actual release routes used by the original Go/Nuxt
+                # UI. All list endpoints must return JSON, even on a fresh DB.
+                for path in (
+                    "/item", "/unit", "/unit/all", "/property-group", "/property-group/all",
+                    "/dictionary", "/dictionary/all", "/property", "/property/all",
+                    "/user", "/user/all", "/warehouse", "/warehouse/all", "/vendor",
+                    "/vendor/all", "/category", "/category/all", "/store", "/store/all",
+                    "/label-list", "/label-list/all", "/label-preset", "/font/all",
+                    "/stock-operation", "/audit-log", "/trash/item",
+                ):
+                    result = js("/api" + path)
+                    assert isinstance(result["data"], list), path
+                for path in ("/api/option", "/api/access", "/api/trash/counts",
+                             "/api/code/orphans", "/api/stock-operation/summary",
+                             "/api/audit-log/stats"):
+                    assert isinstance(js(path), dict), path
+                for path in ("/api/code", "/api/code/uuid"):
+                    code = request(path)[1].decode()
+                    assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", code), code
+
+                def create_entity(kind, data):
+                    return js("/api/" + kind, data)["data"]["id"]
+
+                warehouse = create_entity("warehouse", {"title": "Склад"})
+                shelf = create_entity("store", {"title": "Полка", "warehouse_id": warehouse})
+                drawer = create_entity("store", {"title": "Ящик", "parent_id": shelf})
+                parent = create_entity("category", {"title": "Метизы"})
+                child = create_entity("category", {"title": "Болты", "parent_id": parent})
+                js(f"/api/item/{iid}", {"store_id": drawer, "category_id": child}, "PUT")
+                assert js(f"/api/category/{parent}")["data"]["items_count"] == 0
+                assert js(f"/api/category/{parent}")["data"]["items_total"] == 1
+                assert js(f"/api/category/{child}")["data"]["items_total"] == 1
+                assert js(f"/api/warehouse/{warehouse}/contents")["data"]["items_total"] == 1
+                assert js(f"/api/store/{shelf}/contents")["data"]["items_total"] == 1
+                assert js(f"/api/store/{drawer}/contents/items")["data"][0]["id"] == iid
+                assert isinstance(js(f"/api/category/{parent}/properties")["data"], list)
+
+                # Upload an original SVG, attach it, and verify exact bytes.
+                svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 1L15 15"/></svg>'
+                boundary = "HomeStoreSmokeBoundary"
+                multipart = (
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"bolt.svg\"\r\n"
+                    "Content-Type: image/svg+xml\r\n\r\n"
+                ).encode() + svg + f"\r\n--{boundary}--\r\n".encode()
+                status, raw, _ = request(f"/api/image/item/{iid}", multipart, "POST",
+                                         "multipart/form-data; boundary=" + boundary)
+                assert status == 201
+                img = json.loads(raw)["data"]
+                image_url = img["url"]
+                assert request(image_url)[1] == svg
+                js(f"/api/image/item/{iid}/image/{img['id']}/alt", {"alt": "Болт"}, "PATCH")
+                assert js(f"/api/item/{iid}")["data"]["images"][0]["alt"] == "Болт"
+
+                # Create a set using the restored system preset and print it.
+                label_set = create_entity("label-list", {"title": "Smoke labels", "label_preset_id": 1})
+                js(f"/api/label-list/{label_set}/item/{iid}", {}, "POST")
+                assert request(f"/api/label-list/{label_set}/generate")[1].startswith(b"%PDF-")
+                blanks = js("/api/label-list/blank", {"label_preset_id": 1})["data"]
+                assert blanks["codes_count"] == 187
+                assert request(f"/api/label-list/{blanks['id']}/generate")[1].startswith(b"%PDF-")
                 def balance():
                     return js(f"/api/item/{iid}")["data"]["payload"]["quantity"]
 
@@ -174,12 +235,21 @@ def main():
                     manifest = json.loads(z.read("manifest.json"))
                     assert manifest["format"] == "homestore-backup-v1"
                     assert "config.json" in z.namelist()
+                    assert z.read(image_url.removeprefix("/files/")) == svg
                 js(f"/api/item/{iid}", {"title": "Changed", "quantity": 9}, "PUT")
                 assert balance() == 9
+                request(f"/api/image/item/{iid}/image/{img['id']}", method="DELETE")
+                assert not js(f"/api/item/{iid}")["data"]["images"]
+                # Simulate lost originals too, not only detached DB rows.
+                (install / "data/files" / image_url.removeprefix("/files/")).unlink()
                 restored = js("/api/system/backups/restore?confirm=replace", archive, "POST")
                 assert restored["data_restored"]
                 assert js(f"/api/item/{iid}")["data"]["payload"]["title"] == "Болт М6"
                 assert balance() == 5
+                assert request(image_url)[1] == svg
+                assert js(f"/api/item/{iid}")["data"]["images"][0]["alt"] == "Болт"
+                assert js(f"/api/category/{parent}")["data"]["items_total"] == 1
+                assert js(f"/api/warehouse/{warehouse}/contents")["data"]["items_total"] == 1
                 assert js(journal_path)["meta"]["total"] == journal_count
                 assert bottle_total() == 20
                 assert js(f"/api/item/{bid}")["data"]["payload"]["quantity"] == 4
