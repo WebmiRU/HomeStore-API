@@ -45,8 +45,8 @@ use std::{
 #[derive(Parser)]
 #[command(about = "HomeStore Rust")]
 struct Args {
-    #[arg(long, default_value = "config.json")]
-    config: PathBuf,
+    #[arg(long)]
+    config: Option<PathBuf>,
     #[arg(long)]
     db: Option<PathBuf>,
     #[arg(long)]
@@ -471,7 +471,8 @@ fn bad_input(message: &str) -> io::Error {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
-    let (mut config,new_config) = match fs::read(&args.config) {
+    let config_path=args.config.clone().unwrap_or_else(web::default_config_path);
+    let (mut config,new_config) = match fs::read(&config_path) {
         Ok(bytes) => (serde_json::from_slice::<Config>(&bytes)?,false),
         Err(e) if e.kind()==io::ErrorKind::NotFound && args.db.is_none() =>
             (Config{single_user_mode:true,admin_user_id:1,..Config::default()},true),
@@ -479,10 +480,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             (Config::default(),false),
         Err(e) => return Err(e.into()),
     };
-    let port=match args.port {Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&args.config,config.listen.as_deref())?};
+    let port=match args.port {Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&config_path,config.listen.as_deref())?};
     let path=match args.db.as_ref(){
         Some(p)=>p.clone(),
-        None if config.database.driver=="sqlite"=>args.config.parent().unwrap_or(FsPath::new(".")).join(&config.database.sqlite_path),
+        None if config.database.driver=="sqlite"=>config_path.parent().unwrap_or(FsPath::new(".")).join(&config.database.sqlite_path),
         None=>return Err(bad_input("PostgreSQL support is not implemented yet").into()),
     };
     if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
@@ -514,25 +515,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("HomeStore Rust: http://127.0.0.1:{} (SQLite read-write, {})", port,if owner>0{"local single-user"}else{"password login"});
     if new_config{
         use std::io::Write;
-        if let Some(parent)=args.config.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
+        if let Some(parent)=config_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
         let data=serde_json::to_vec_pretty(&system::initial_config(&config,port))?;
         // Publish only a fully written file, do not overwrite existing config.
-        let temp=args.config.with_extension(format!("json.{}.tmp",std::process::id()));
+        let temp=config_path.with_extension(format!("json.{}.tmp",std::process::id()));
         let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
         file.write_all(&data)?;file.sync_all()?;drop(file);
-        let result=fs::hard_link(&temp,&args.config);let _=fs::remove_file(&temp);result?;
-        println!("Created config: {}",args.config.display());
+        let result=fs::hard_link(&temp,&config_path);let _=fs::remove_file(&temp);result?;
+        println!("Created config: {}",config_path.display());
     }
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
     else { println!("Nuxt not built; using built-in scanner"); }
     let image_root = if config.images.kind=="local" {
-        let path=args.config.parent().unwrap_or(FsPath::new(".")).join(config.images.path);
+        let path=config_path.parent().unwrap_or(FsPath::new(".")).join(config.images.path);
         fs::create_dir_all(&path)?;
         Some(path.canonicalize()?)
     } else { None };
     let app = App { db: Arc::new(Mutex::new(db)), owner, port: port, frontend, image_root, request_token:None, login_limit:Default::default() };
-    let runtime=system::Runtime::new(&args.config,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
+    let runtime=system::Runtime::new(&config_path,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
     axum::serve(listener, router(app).layer(axum::Extension(runtime))).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }

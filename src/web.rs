@@ -6,13 +6,24 @@ use std::{io,path::{Component,Path,PathBuf}};
 pub(crate) async fn not_implemented()->Response{
     (StatusCode::NOT_IMPLEMENTED,Json(json!({"message":"Rust endpoint not yet migrated"}))).into_response()
 }
+pub(crate) fn default_config_path()->PathBuf{
+    if let Ok(exe)=std::env::current_exe(){
+        if let Some(dir)=exe.parent(){
+            // A packaged binary carries external static assets next to itself.
+            // Development builds under target/release keep the project CWD.
+            if dir.join("data/frontend/index.html").is_file(){return dir.join("config.json")}
+        }
+    }
+    PathBuf::from("config.json")
+}
 pub(crate) fn find_frontend(explicit:Option<PathBuf>)->io::Result<Option<PathBuf>>{
     if let Some(p)=explicit{
         if !p.join("index.html").is_file(){return Err(io::Error::new(io::ErrorKind::NotFound,"Frontend index.html not found"))}
         return Ok(Some(p.canonicalize()?))
     }
-    let mut paths=vec![PathBuf::from("frontend/.output/public"),PathBuf::from("data/frontend")];
+    let mut paths=Vec::new();
     if let Ok(exe)=std::env::current_exe(){if let Some(p)=exe.parent(){paths.push(p.join("data/frontend"));}}
+    paths.extend([PathBuf::from("frontend/.output/public"),PathBuf::from("data/frontend")]);
     for p in paths{if p.join("index.html").is_file(){return Ok(Some(p.canonicalize()?))}}
     Ok(None)
 }
