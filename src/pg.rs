@@ -38,6 +38,9 @@ mod media_pg;
 #[allow(dead_code)]
 #[path="pg_labels.rs"]
 mod labels_pg;
+#[allow(dead_code)]
+#[path="pg_trash.rs"]
+mod trash_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -678,6 +681,30 @@ mod tests{
         std::fs::remove_dir_all(&media_root).unwrap();
         assert_eq!(req(&app,"DELETE",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,404);
+        let(status,counts)=req(&app,"GET","/api/trash/counts",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{counts}");assert!(counts["counts"]["item"].as_i64().unwrap()>=1);
+        let(status,list)=req(&app,"GET","/api/trash/item",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{list}");assert!(list["data"].as_array().unwrap().iter().any(|r|r["id"]==fresh));
+        let(status,restored)=req(&app,"POST","/api/trash/item/restore",Some(token),json!({"ids":[fresh]})).await;
+        assert_eq!(status,200,"{restored}");assert_eq!(restored["restored"],1);
+        assert_eq!(req(&app,"GET",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,200);
+        assert_eq!(req(&app,"DELETE",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,204);
+        let(status,purged)=req(&app,"POST","/api/trash/item/purge",Some(token),json!({"ids":[fresh]})).await;
+        assert_eq!(status,200,"{purged}");assert_eq!(purged["purged"],1);
+        assert_eq!(client.query_one("SELECT count(*) FROM public.item WHERE id=$1",&[&fresh]).await.unwrap().get::<_,i64>(0),0);
+        // Child-first restore must restore ancestors before descendants.
+        let(status,restored)=req(&app,"POST","/api/trash/category/restore",Some(token),json!({"ids":[child,cat]})).await;
+        assert_eq!(status,200,"{restored}");assert_eq!(restored["restored"],2);
+        assert_eq!(req(&app,"DELETE",&format!("/api/category/{cat}"),Some(token),Value::Null).await.0,204);
+        // Reject foreign descendants even when imported data bypassed the API.
+        let other:i64=client.query_one("INSERT INTO public.\"user\"(name,email) VALUES('Other trash test','trash-other@example.test') RETURNING id",&[]).await.unwrap().get(0);
+        let foreign:i64=client.query_one("INSERT INTO public.category(user_id,title,parent_id) VALUES($1,'Foreign',$2) RETURNING id",&[&other,&cat]).await.unwrap().get(0);
+        assert_eq!(req(&app,"POST","/api/trash/category/purge",Some(token),json!({"ids":[cat]})).await.0,422);
+        assert_eq!(client.query_one("SELECT count(*) FROM public.category WHERE id=$1",&[&foreign]).await.unwrap().get::<_,i64>(0),1);
+        client.execute("DELETE FROM public.category WHERE id=$1",&[&foreign]).await.unwrap();
+        let(status,purged)=req(&app,"POST","/api/trash/category/purge",Some(token),json!({"ids":[cat]})).await;
+        assert_eq!(status,200,"{purged}");assert_eq!(purged["purged"],1);
+        assert_eq!(req(&app,"POST","/api/trash/user/purge",Some(token),json!({"ids":[other]})).await.0,403);
         assert_eq!(req(&app,"POST","/api/logout",Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET","/api/item/41",Some(token),Value::Null).await.0,401);
         assert_eq!(req(&app,"POST","/api/item",Some(token),json!({"title":"Unauthorized"})).await.0,401);

@@ -6,9 +6,9 @@ use rusqlite::{Connection,OptionalExtension,params};
 use serde::Deserialize;
 use serde_json::{json,Value,Map};
 use std::collections::BTreeSet;
-const SECTIONS:&[(&str,&str)]=&[("warehouse","warehouse"),("store","store"),("item","item"),("category","category"),("vendor","vendor"),("unit","unit"),("property","property"),("property-group","property_group"),("dictionary","dictionary"),("dictionary-value","dictionary_value"),("label-preset","label_preset"),("label-list","label_list"),("user","\"user\"")];
+pub(crate) const SECTIONS:&[(&str,&str)]=&[("warehouse","warehouse"),("store","store"),("item","item"),("category","category"),("vendor","vendor"),("unit","unit"),("property","property"),("property-group","property_group"),("dictionary","dictionary"),("dictionary-value","dictionary_value"),("label-preset","label_preset"),("label-list","label_list"),("user","\"user\"")];
 fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
-fn table(k:&str)->Result<&'static str,ApiError>{SECTIONS.iter().find(|(s,_)|*s==k).map(|(_,t)|*t).ok_or(ApiError::Missing)}
+pub(crate) fn table(k:&str)->Result<&'static str,ApiError>{SECTIONS.iter().find(|(s,_)|*s==k).map(|(_,t)|*t).ok_or(ApiError::Missing)}
 fn condition(k:&str,admin:bool)->&'static str{
     match k{
         "user" if admin=>"x.id<>?1",
@@ -18,7 +18,7 @@ fn condition(k:&str,admin:bool)->&'static str{
         _=>"x.user_id=?1"
     }
 }
-fn title(k:&str)->&'static str{match k{"unit"=>"x.title_short||' — '||x.title_full","user"=>"x.name||' (#'||x.id||')'",_=>"COALESCE(x.title,'#'||x.id)"}}
+pub(crate) fn title(k:&str)->&'static str{match k{"unit"=>"x.title_short||' — '||x.title_full","user"=>"x.name||' (#'||x.id||')'",_=>"COALESCE(x.title,'#'||x.id)"}}
 fn selection(k:&str,admin:bool)->Result<String,ApiError>{Ok(format!("FROM {} x WHERE x.deleted_at IS NOT NULL AND {}",table(k)?,condition(k,admin)))}
 fn counts(c:&Connection,o:i64,admin:bool)->ApiResult{
     let sql=SECTIONS.iter().map(|(k,_)|Ok(format!("SELECT '{k}',count(*) {}",selection(k,admin)?))).collect::<Result<Vec<_>,ApiError>>()?.join(" UNION ALL ");
@@ -34,7 +34,7 @@ fn listing(c:&Connection,o:i64,admin:bool,k:&str,page:u32)->ApiResult{
     let rows=s.query_map(params![o,i64::from(page-1)*50],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"deleted_date":r.get::<_,Option<String>>(3)?})))?;
     let mut v=catalog::pagination(rows.collect::<rusqlite::Result<Vec<_>>>()?,page,50,total);v["can_purge"]=json!(k!="user");Ok(v)
 }
-fn ids(v:&Value)->Result<Vec<i64>,ApiError>{
+pub(crate) fn ids(v:&Value)->Result<Vec<i64>,ApiError>{
     let a=v["ids"].as_array().filter(|a|(1..=200).contains(&a.len())).ok_or_else(||bad("ids","Выберите от 1 до 200 записей"))?;
     let mut seen=BTreeSet::new();let mut out=Vec::new();
     for v in a{let n=v.as_i64().or_else(||v.as_str().and_then(|s|s.parse().ok())).filter(|n|*n>0).ok_or_else(||bad("ids","Некорректный ID"))?;if seen.insert(n){out.push(n)}}

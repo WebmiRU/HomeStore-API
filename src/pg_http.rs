@@ -417,6 +417,29 @@ async fn orphan_preview(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Age>)
     res.headers_mut().insert("x-codes-rendered",rendered.to_string().parse().map_err(|_|ApiError::Internal)?);
     Ok(res)
 }
+
+async fn trash_counts(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::trash_pg::counts(&tx,o,o==s.admin).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn trash_list(State(s):State<PgState>,h:HeaderMap,Path(k):Path<String>,Query(f):Query<Page>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::trash_pg::listing(&tx,o,o==s.admin,&k,f.page.unwrap_or(1)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn trash_restore(State(s):State<PgState>,h:HeaderMap,Path(k):Path<String>,Json(v):Json<Value>)->Result<Json<Value>>{
+    let ids=crate::trash::ids(&v)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::trash_pg::restore(&tx,o,o==s.admin,&k,ids,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn trash_purge(State(s):State<PgState>,h:HeaderMap,Path(k):Path<String>,Json(v):Json<Value>)->Result<Json<Value>>{
+    let ids=crate::trash::ids(&v)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::trash_pg::purge(&tx,o,&k,ids,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{router_with_storage(profile,owner,admin,None)}
 pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>)->Router{
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage};
@@ -441,6 +464,7 @@ pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Opti
         .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/{kind}/{target}",post(attach_label).delete(detach_label))
         .route("/label/generate",post(generate_labels)).route("/label-list/{id}/generate",get(generate_set)).route("/code/orphans/preview",get(orphan_preview))
+        .route("/trash/counts",get(trash_counts)).route("/trash/{section}",get(trash_list)).route("/trash/{section}/restore",post(trash_restore)).route("/trash/{section}/purge",post(trash_purge))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
         .with_state(state.clone());
     Router::new().nest("/api",api).route("/files/images/src/{filename}",get(original)).route("/files/images/src/thumb/{key}/{hash}",get(thumb)).with_state(state)
