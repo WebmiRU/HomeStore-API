@@ -1,5 +1,4 @@
-//! Local administrator settings and backup endpoints. No remote storage or
-//! database switching until those backends are implemented.
+//! Administrator settings, local/remote storage and portable backups.
 use super::{App,ApiError,Config,auth::{self,Scoped},backup,item_write};
 use axum::{Extension,Json,Router,body::Body,extract::{Path as AxPath,Query},http::header,response::{Response,IntoResponse},routing::get};
 use serde::Deserialize;
@@ -12,7 +11,7 @@ use tokio::io::AsyncReadExt;
 type Result<T>=std::result::Result<T,ApiError>;
 #[derive(Clone)]
 pub(crate) struct Runtime(Arc<Inner>);
-struct Inner{config:PathBuf,db:PathBuf,admin:i64,owner:i64,port:u16,images:Option<PathBuf>,gate:Mutex<()>}
+struct Inner{config:PathBuf,db:PathBuf,admin:i64,owner:i64,port:u16,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>}
 enum BackupTarget{Local(PathBuf),S3(Value)}
 fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 fn io_error(e:io::Error)->ApiError{eprintln!("system I/O: {e}");ApiError::Internal}
@@ -105,6 +104,11 @@ pub(crate) fn merge_s3_profiles(input:&Value,old:&Value)->Result<Value>{
     }
     Ok(json!(out))
 }
+pub(crate) fn selected_s3(profiles:&Value,id:&str)->Result<Value>{
+    let p=profiles.as_array().and_then(|a|a.iter().find(|p|p["id"]==id)).filter(|_|!id.is_empty())
+        .ok_or_else(||invalid("s3_id","Хранилище S3 не найдено"))?;
+    Ok(merge_s3_profiles(&json!([p]),&json!([]))?[0].clone())
+}
 fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
     let h=c.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL",[id],|r|r.get::<_,Option<String>>(0)).optional()?;
     Ok(h.flatten().is_some_and(|s|auth::valid_password_hash(&s)))
@@ -112,7 +116,15 @@ fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
 impl Runtime{
     pub(crate) fn new(path:&Path,db:&Path,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{
         let base=std::env::current_dir()?;
-        Ok(Self(Arc::new(Inner{config:base.join(path),db:db.canonicalize()?,admin,owner,port,images,gate:Mutex::new(())})))
+        Ok(Self(Arc::new(Inner{config:base.join(path),db:db.canonicalize()?,admin,owner,port,images,remote_images:None,gate:Mutex::new(())})))
+    }
+    pub(crate) fn set_remote_images(&mut self,profile:Value,cache:PathBuf){
+        Arc::get_mut(&mut self.0).expect("runtime not shared before startup").remote_images=Some((profile,cache));
+    }
+    pub(crate) fn image_storage(&self)->Option<crate::media::ImageStore>{
+        if let Some((profile,cache))=&self.0.remote_images{
+            Some(crate::media::ImageStore::Remote{profile:profile.clone(),cache:cache.clone()})
+        }else{self.0.images.clone().map(crate::media::ImageStore::Local)}
     }
     pub(crate) fn is_admin(&self,id:i64)->bool{id>0&&id==self.0.admin}
     fn load(&self)->Result<Value>{
@@ -140,11 +152,12 @@ impl Runtime{
         }
     }
     fn response(&self,mut c:Value)->Value{
+        let pending=self.validate_active(&c).is_err();
         c["database"]["postgres"]["password"]=json!("");
         if let Some(s)=c["s3"].as_array_mut(){for v in s{v["access_key"]=json!("");v["secret_key"]=json!("");}}
         let port=configured_port(&self.0.config,c["listen"].as_str()).unwrap_or(self.0.port);
         c["listen"]=json!(format!("127.0.0.1:{port}"));
-        let pending=port!=self.0.port||self.validate_active(&c).is_err();
+        let pending=port!=self.0.port||pending;
         json!({"config":c,"restart_required":pending,"active_driver":"sqlite","active_single_user_mode":self.0.owner>0})
     }
     fn save(&self,c:&Value)->Result<()>{
@@ -163,7 +176,14 @@ impl Runtime{
         if c["database"]["driver"]!="sqlite"{return Err(invalid("database","Перезапустите с активной SQLite"))}
         let path=c["database"]["sqlite_path"].as_str().ok_or_else(||invalid("database","Некорректный путь базы"))?;
         if self.base().join(path).canonicalize().ok().as_ref()!=Some(&self.0.db){return Err(invalid("database","Конфигурация указывает не на активную базу; проверьте --db и config.json"))}
-        if c["images"]["type"]!="local"||c["images"]["path"].as_str().and_then(|p|self.base().join(p).canonicalize().ok())!=self.0.images{return Err(invalid("images","Конфигурация не соответствует активному хранилищу изображений"))}
+        let image_matches=match (&self.0.remote_images,c["images"]["type"].as_str()){
+            (None,Some("local"))=>c["images"]["path"].as_str().and_then(|p|self.base().join(p).canonicalize().ok())==self.0.images,
+            (Some((active,_)),Some("s3"))=>selected_s3(&c["s3"],c["images"]["s3_id"].as_str().unwrap_or("")).is_ok_and(|p|{
+                ["id","endpoint","region","bucket","access_key","secret_key","path_style"].iter().all(|k|p[*k]==active[*k])
+            }),
+            _=>false,
+        };
+        if !image_matches{return Err(invalid("images","Конфигурация не соответствует активному хранилищу изображений"))}
         if c["single_user_mode"].as_bool()!=Some(self.0.owner>0)||c["admin_user_id"].as_i64()!=Some(self.0.admin){return Err(invalid("config","Конфигурация режима или администратора отличается от активной"))}
         Ok(())
     }
@@ -220,10 +240,20 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
             old["database"]["sqlite_path"]=json!(path);
         }
         if let Some(v)=body.get("images"){
-            if v["type"]!="local"{return Err(invalid("images.type","S3 пока не реализован"))}
-            let path=v["path"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=4096).ok_or_else(||invalid("images.path","Укажите путь изображений"))?;
-            old["images"]["type"]=json!("local");old["images"]["path"]=json!(path);
+            match v["type"].as_str(){
+                Some("local")=>{
+                    let path=v["path"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=4096).ok_or_else(||invalid("images.path","Укажите путь изображений"))?;
+                    old["images"]["type"]=json!("local");old["images"]["path"]=json!(path);
+                },
+                Some("s3")=>{
+                    let id=v["s3_id"].as_str().unwrap_or("");
+                    selected_s3(&old["s3"],id)?;
+                    old["images"]["type"]=json!("s3");old["images"]["s3_id"]=json!(id);
+                },
+                _=>return Err(invalid("images.type","Неизвестный тип хранилища"))
+            }
         }
+        if old["images"]["type"]=="s3"{selected_s3(&old["s3"],old["images"]["s3_id"].as_str().unwrap_or(""))?;}
         if let Some(v)=body.get("single_user_mode"){
             let single=v.as_bool().ok_or_else(||invalid("single_user_mode","Ожидается логическое значение"))?;
             if single!=(r.0.owner>0){
@@ -298,6 +328,7 @@ async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<
     authorize(&a,&r).await?;
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;let cfg=r.load()?;r.validate_active(&cfg)?;
+        if r.0.remote_images.is_some()&&opt.include_images{return Err(invalid("include_images","Резервное копирование оригиналов S3 пока не реализовано; снимите отметку включения изображений или сохраните их отдельно"))}
         let target=r.backup_target(&cfg)?;
         let dir=match &target{
             BackupTarget::Local(dir)=>{fs::create_dir_all(dir).map_err(io_error)?;dir.clone()},

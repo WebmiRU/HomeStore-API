@@ -1,6 +1,6 @@
 //! Generate bounded, disk-cached WebP previews without an AVIF encoder.
 use super::{ApiError,auth::Scoped,image_write,media};
-use axum::{extract::Path,http::header,response::{Response,IntoResponse}};
+use axum::{Extension,extract::Path,http::header,response::{Response,IntoResponse}};
 use rusqlite::OptionalExtension;
 use serde_json::json;
 use std::{fs,io::Cursor,path::Path as FsPath,sync::Mutex};
@@ -62,9 +62,9 @@ fn discard_cache(root:&FsPath,key:&str){
         let _=fs::remove_file(parent.join(name));
     }
 }
-pub(crate) async fn get(Scoped(a):Scoped,Path((key,hash)):Path<(String,String)>)->Result<Response,ApiError>{
+pub(crate) async fn get(Scoped(a):Scoped,r:Option<Extension<crate::system::Runtime>>,Path((key,hash)):Path<(String,String)>)->Result<Response,ApiError>{
     if !valid_key(&key,&hash){return Err(ApiError::Missing)}
-    let root=a.image_root.clone().ok_or(ApiError::Missing)?;
+    let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0)).ok_or(ApiError::Missing)?;
     let k=key.clone();let h=hash.clone();
     let v=a.read(move|c,o|{
         let (id,path,mime):(i64,String,String)=c.query_row("SELECT id,path,mime FROM image WHERE sha256=?1",[&h],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(ApiError::Missing)?;
@@ -76,31 +76,32 @@ pub(crate) async fn get(Scoped(a):Scoped,Path((key,hash)):Path<(String,String)>)
         Ok(json!({"path":path,"mime":mime,"w":w,"h":h,"crop":crop}))
     }).await?.0;
     let data=tokio::task::spawn_blocking(move||{
+        let root=storage.cache();
         let path=v["path"].as_str().ok_or(ApiError::Internal)?;
         let mime=v["mime"].as_str().ok_or(ApiError::Internal)?;
         // Reuse cached previews produced by the Go backend before decoding originals.
         if mime!="image/svg+xml" {
-            if let Ok(b)=read(&root,&format!("images/thumbnails/{key}/{hash}")){
+            if let Ok(b)=read(root,&format!("images/thumbnails/{key}/{hash}")){
                 if let Some(m)=cached_mime(&b){return Ok((b,m.into()))}
             }
         }
         // Legacy AVIF and SVG are served unmodified; no heavy decoder or renderer.
         if !matches!(mime,"image/jpeg"|"image/png"|"image/webp"|"image/gif"){
-            if mime=="image/svg+xml"{return Ok((read(&root,path)?,mime.to_owned()))}
+            if mime=="image/svg+xml"{return Ok((storage.read(path)?,mime.to_owned()))}
             return Err(ApiError::Missing)
         }
         let cache=format!("images/rust-thumbnails/{key}/{hash}.webp");
         let w=v["w"].as_u64().ok_or(ApiError::Internal)? as u32;let h=v["h"].as_u64().ok_or(ApiError::Internal)? as u32;
         let cover=v["crop"]=="cover";
-        if let Some(b)=rust_cached(&root,&cache,w,h,cover){return Ok((b,"image/webp".into()))}
+        if let Some(b)=rust_cached(root,&cache,w,h,cover){return Ok((b,"image/webp".into()))}
         let _guard=RENDER.lock().map_err(|_|ApiError::Internal)?;
-        if let Some(b)=rust_cached(&root,&cache,w,h,cover){return Ok((b,"image/webp".into()))}
-        let b=read(&root,path)?;
+        if let Some(b)=rust_cached(root,&cache,w,h,cover){return Ok((b,"image/webp".into()))}
+        let b=storage.read(path)?;
         let thumb=render(&b,w,h,cover)?;
-        discard_cache(&root,&cache);
+        discard_cache(root,&cache);
         // A read-only or broken cache should not prevent viewing a valid
         // original. The next request can attempt to cache it again.
-        if image_write::store_file(&root,&cache,&thumb).is_err(){warnln!("Could not cache thumbnail: {key}");}
+        if image_write::store_file(root,&cache,&thumb).is_err(){warnln!("Could not cache thumbnail: {key}");}
         Ok((thumb,"image/webp".into()))
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(([(header::CONTENT_TYPE,data.1),(header::X_CONTENT_TYPE_OPTIONS,"nosniff".into()),(header::CONTENT_SECURITY_POLICY,"sandbox; default-src 'none'; style-src 'unsafe-inline'".into())],data.0).into_response())

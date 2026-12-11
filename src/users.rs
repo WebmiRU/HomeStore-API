@@ -93,7 +93,7 @@ async fn delete(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>
 }
 async fn avatar(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap,mut m:Multipart)->Result<Json<Value>,ApiError>{
     if id!=a.owner&&!is_admin(&a,&r){return Err(ApiError::Forbidden)}
-    let root=a.image_root.clone().ok_or_else(||bad("file","Локальное хранилище не настроено"))?;
+    let storage=crate::media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0)).ok_or_else(||bad("file","Хранилище изображений не настроено"))?;
     let mut file=None;
     while let Some(field)=m.next_field().await.map_err(|_|bad("file","Ошибка загрузки"))?{
         if field.name()==Some("file"){
@@ -106,7 +106,7 @@ async fn avatar(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>
     let meta=tokio::task::spawn_blocking({let b=bytes.clone();move||image_write::inspect(&b)}).await.map_err(|_|ApiError::Internal)??;
     let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|{
-        let before=profile(c,id)?;let img=image_write::persist(c,o,&root,&name,&bytes,meta)?;
+        let before=profile(c,id)?;let img=image_write::persist_in(c,o,&storage,&name,&bytes,meta)?;
         let iid=img["id"].as_i64().ok_or(ApiError::Internal)?;
         c.execute("UPDATE \"user\" SET avatar_id=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2",params![iid,id])?;
         let after=profile(c,id)?;audit(c,o,id,"updated",json!({"changes":writes::changes(&before,&after),"avatar_changed":true}),&agent)?;

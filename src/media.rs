@@ -1,8 +1,10 @@
-//! Owner-scoped local original media.
+//! Owner-scoped original media, local or S3.
 use super::{ApiError,parse_json,auth};
-use axum::{extract::Path,http::{header,StatusCode},response::{IntoResponse,Response}};
+use axum::{Extension,extract::Path,http::{header,StatusCode},response::{IntoResponse,Response}};
 use rusqlite::{params,Connection,OptionalExtension};
 use serde_json::Value;
+use std::{path::PathBuf,io::Read};
+use crate::system::Runtime;
 
 pub(crate) fn images(c:&Connection,owner:i64,kind:&str,id:i64)->Result<Vec<Value>,ApiError>{
     if !matches!(kind,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Internal)}
@@ -18,9 +20,42 @@ pub(crate) fn valid_filename(s:&str)->bool{
 fn image_mime(s:&str)->bool{
     matches!(s,"image/jpeg"|"image/png"|"image/gif"|"image/webp"|"image/avif"|"image/svg+xml"|"image/bmp"|"image/x-icon"|"image/vnd.microsoft.icon")
 }
-pub(crate) async fn original(auth::Scoped(a):auth::Scoped,Path(filename):Path<String>)->Response{
+#[derive(Clone)]
+pub(crate) enum ImageStore{Local(PathBuf),Remote{profile:Value,cache:PathBuf}}
+impl ImageStore{
+    pub(crate) fn resolve(a:&crate::App,r:Option<&Runtime>)->Option<Self>{
+        r.and_then(Runtime::image_storage).or_else(||a.image_root.clone().map(Self::Local))
+    }
+    pub(crate) fn cache(&self)->&std::path::Path{
+        match self{Self::Local(root)=>root,Self::Remote{cache,..}=>cache}
+    }
+    pub(crate) fn read(&self,key:&str)->Result<Vec<u8>,ApiError>{
+        if !key.strip_prefix("images/src/").is_some_and(valid_filename){return Err(ApiError::Missing)}
+        match self{
+            Self::Remote{profile,..}=>crate::s3::S3::new(profile)?.get_original(key),
+            Self::Local(root)=>{
+                let p=root.join(key).canonicalize().map_err(|_|ApiError::Missing)?;
+                if !p.starts_with(root){return Err(ApiError::Forbidden)}
+                let file=std::fs::File::open(p).map_err(|_|ApiError::Missing)?;
+                let meta=file.metadata().map_err(|_|ApiError::Missing)?;
+                if !meta.is_file()||meta.len()>20*1024*1024{return Err(ApiError::Missing)}
+                let mut b=Vec::new();file.take(20*1024*1024+1).read_to_end(&mut b).map_err(|_|ApiError::Missing)?;
+                if b.len()>20*1024*1024{return Err(ApiError::Missing)}
+                Ok(b)
+            }
+        }
+    }
+    pub(crate) fn put(&self,key:&str,data:&[u8],mime:&str)->Result<(),ApiError>{
+        if !key.strip_prefix("images/src/").is_some_and(valid_filename){return Err(ApiError::Missing)}
+        match self{
+            Self::Local(root)=>crate::image_write::store_file(root,key,data),
+            Self::Remote{profile,..}=>crate::s3::S3::new(profile)?.put_original(key,data,mime),
+        }
+    }
+}
+pub(crate) async fn original(auth::Scoped(a):auth::Scoped,r:Option<Extension<Runtime>>,Path(filename):Path<String>)->Response{
     if !valid_filename(&filename){return StatusCode::NOT_FOUND.into_response()}
-    let Some(root)=a.image_root.clone()else{return StatusCode::NOT_FOUND.into_response()};
+    let Some(storage)=ImageStore::resolve(&a,r.as_ref().map(|r|&r.0))else{return StatusCode::NOT_FOUND.into_response()};
     let key=format!("images/src/{filename}");
     let find=key.clone();
     let result=a.read(move|c,o|{
@@ -30,16 +65,13 @@ pub(crate) async fn original(auth::Scoped(a):auth::Scoped,Path(filename):Path<St
     }).await;
     let mime=match result{Ok(v)=>v.0.as_str().unwrap_or("").to_owned(),Err(e)=>return e.into_response()};
     if !image_mime(&mime){return StatusCode::NOT_FOUND.into_response()}
-    let Ok(path)=tokio::fs::canonicalize(root.join(&key)).await else{return StatusCode::NOT_FOUND.into_response()};
-    if !path.starts_with(&root){return StatusCode::NOT_FOUND.into_response()}
-    let Ok(meta)=tokio::fs::metadata(&path).await else{return StatusCode::NOT_FOUND.into_response()};
-    if !meta.is_file()||meta.len()>20*1024*1024{return StatusCode::NOT_FOUND.into_response()}
-    match tokio::fs::read(path).await{
-        Ok(b) if b.len()<=20*1024*1024 => ([
+    match tokio::task::spawn_blocking(move||storage.read(&key)).await{
+        Ok(Ok(b)) => ([
             (header::CONTENT_TYPE,mime),
             (header::X_CONTENT_TYPE_OPTIONS,"nosniff".into()),
             (header::CONTENT_SECURITY_POLICY,"sandbox; default-src 'none'; style-src 'unsafe-inline'".into())
         ],b).into_response(),
-        _=>StatusCode::NOT_FOUND.into_response()
+        Ok(Err(e))=>e.into_response(),
+        Err(_)=>ApiError::Internal.into_response()
     }
 }

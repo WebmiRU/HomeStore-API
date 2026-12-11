@@ -1,6 +1,6 @@
 //! Content-addressed uploads and transactional image links.
 use super::{App,ApiError,ApiResult,auth::{self,Scoped},media,parse_json,writes};
-use axum::{extract::{Path,Multipart,DefaultBodyLimit},http::{HeaderMap,StatusCode},routing::{post,patch,delete},Json,Router};
+use axum::{Extension,extract::{Path,Multipart,DefaultBodyLimit},http::{HeaderMap,StatusCode},routing::{post,patch,delete},Json,Router};
 use rusqlite::{params,Connection,OptionalExtension};
 use serde_json::{json,Value};
 use sha2::{Digest,Sha256};
@@ -107,19 +107,23 @@ pub(crate) fn attach_input(c:&Connection,o:i64,k:&str,id:i64,v:&Value,agent:&str
         if seen.insert(img){attach(c,o,k,id,img,alt(&row["alt"])?,agent)?;}
     }Ok(())
 }
+#[cfg(test)]
 pub(crate) fn persist(c:&Connection,o:i64,root:&FsPath,name:&str,data:&[u8],meta:Meta)->ApiResult{
+    persist_in(c,o,&media::ImageStore::Local(root.to_owned()),name,data,meta)
+}
+pub(crate) fn persist_in(c:&Connection,o:i64,storage:&media::ImageStore,name:&str,data:&[u8],meta:Meta)->ApiResult{
     let hash=format!("{:x}",Sha256::digest(data));let key=format!("images/src/{}.{}",hash,meta.ext);
     let name=name.rsplit(['\\','/']).next().unwrap_or("image").chars().filter(|c|!c.is_control()).take(255).collect::<String>();
     c.execute("INSERT INTO image(path,sha256,mime,width,height,original_name,size,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(sha256) DO NOTHING",params![key,hash,meta.mime,meta.w,meta.h,name,data.len() as i64])?;
     let id:i64=c.query_row("SELECT id FROM image WHERE sha256=?1",[&hash],|r|r.get(0))?;
     let existing=image_row(c,id)?;
     let path=existing["url"].as_str().and_then(|s|s.strip_prefix("/files/")).filter(|s|s.starts_with("images/src/")&&s.rsplit('/').next().is_some_and(|n|n.starts_with(&hash)&&n.len()<=76)&&s.matches('/').count()==2&&!s.contains('\\')).ok_or_else(||bad("file","Некорректный путь существующего изображения"))?;
-    store_file(root,path,data)?;
+    storage.put(path,data,meta.mime)?;
     c.execute("INSERT OR IGNORE INTO rust_image_upload(user_id,image_id) VALUES(?1,?2)",params![o,id])?;
     Ok(existing)
 }
-async fn upload_body(a:App,h:HeaderMap,mut multipart:Multipart,target_entity:Option<(String,i64)>)->Result<(StatusCode,Json<Value>),ApiError>{
-    let root=a.image_root.clone().ok_or_else(||bad("file","Локальное хранилище изображений не настроено"))?;
+async fn upload_body(a:App,r:Option<Extension<crate::system::Runtime>>,h:HeaderMap,mut multipart:Multipart,target_entity:Option<(String,i64)>)->Result<(StatusCode,Json<Value>),ApiError>{
+    let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0)).ok_or_else(||bad("file","Хранилище изображений не настроено"))?;
     let agent=auth::agent(&h);let mut file=None;
     while let Some(field)=multipart.next_field().await.map_err(|_|bad("file","Ошибка загрузки"))?{
         if field.name()==Some("file"){
@@ -133,7 +137,7 @@ async fn upload_body(a:App,h:HeaderMap,mut multipart:Multipart,target_entity:Opt
     let meta=tokio::task::spawn_blocking({let b=bytes.clone();move||inspect(&b)}).await.map_err(|_|ApiError::Internal)??;
     let v=writes::run(a,move|c,o|{
         if let Some((k,id))=&target_entity{target(c,o,k,*id)?;}
-        let img=persist(c,o,&root,&name,&bytes,meta)?;
+        let img=persist_in(c,o,&storage,&name,&bytes,meta)?;
         let iid=img["id"].as_i64().ok_or(ApiError::Internal)?;
         if let Some((k,id))=target_entity{
             let added=attach(c,o,&k,id,iid,None,&agent)?;
@@ -142,8 +146,8 @@ async fn upload_body(a:App,h:HeaderMap,mut multipart:Multipart,target_entity:Opt
     }).await?;
     Ok((if v["attached"]==false{StatusCode::OK}else{StatusCode::CREATED},Json(v)))
 }
-async fn upload(Scoped(a):Scoped,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>),ApiError>{upload_body(a,h,m,None).await}
-async fn upload_link(Scoped(a):Scoped,Path((k,id)):Path<(String,i64)>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>),ApiError>{upload_body(a,h,m,Some((k,id))).await}
+async fn upload(Scoped(a):Scoped,r:Option<Extension<crate::system::Runtime>>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>),ApiError>{upload_body(a,r,h,m,None).await}
+async fn upload_link(Scoped(a):Scoped,r:Option<Extension<crate::system::Runtime>>,Path((k,id)):Path<(String,i64)>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>),ApiError>{upload_body(a,r,h,m,Some((k,id))).await}
 async fn edit(Scoped(a):Scoped,Path((k,id,img)):Path<(String,i64,i64)>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>,ApiError>{
     let agent=auth::agent(&h);let desc=alt(&body["alt"])?;
     Ok(Json(writes::run(a,move|c,o|{target(c,o,&k,id)?;
@@ -180,8 +184,8 @@ fn set_logo(c:&Connection,o:i64,id:i64,logo:Option<i64>,agent:&str)->ApiResult{
     let v=crate::catalog::records(c,o,"vendor")?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
     Ok(json!({"data":v}))
 }
-async fn logo(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,mut m:Multipart)->Result<Json<Value>,ApiError>{
-    let root=a.image_root.clone().ok_or_else(||bad("file","Локальное хранилище не настроено"))?;
+async fn logo(Scoped(a):Scoped,r:Option<Extension<crate::system::Runtime>>,Path(id):Path<i64>,h:HeaderMap,mut m:Multipart)->Result<Json<Value>,ApiError>{
+    let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0)).ok_or_else(||bad("file","Хранилище изображений не настроено"))?;
     let mut file=None;
     while let Some(field)=m.next_field().await.map_err(|_|bad("file","Ошибка загрузки"))?{
         if field.name()==Some("file"){
@@ -195,7 +199,7 @@ async fn logo(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,mut m:Multipart)->
     let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|{
         crate::item_write::reference(c,o,"vendor",Some(id))?;
-        let img=persist(c,o,&root,&name,&bytes,meta)?;
+        let img=persist_in(c,o,&storage,&name,&bytes,meta)?;
         set_logo(c,o,id,Some(img["id"].as_i64().ok_or(ApiError::Internal)?),&agent)
     }).await?))
 }

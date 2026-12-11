@@ -86,16 +86,18 @@ impl S3{
         if u.path()!=path||u.query().unwrap_or("")!=q{return Err(bad("Некорректный путь S3"))}
         Ok(u)
     }
-    fn request(&self,method:reqwest::Method,key:Option<&str>,q:&str,payload:&str,body:Option<(File,u64)>)->Result<Response>{
+    fn request(&self,method:reqwest::Method,key:Option<&str>,q:&str,payload:&str,body:Option<(Body,&str)>)->Result<Response>{
         let u=self.address(key,q)?;
         let h=host(&u)?;
         let date=chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
         let auth=authorization(Signature{method:method.as_str(),path:u.path(),query:q,host:&h,payload,date:&date,region:&self.region,access:&self.access,secret:&self.secret});
         let mut request=self.http.request(method,u).header("host",h).header("x-amz-date",date)
             .header("x-amz-content-sha256",payload).header("authorization",auth);
-        if let Some((file,len))=body{
-            request=request.header("content-type","application/zip").body(Body::sized(file,len));
+        if let Some((body,mime))=body{
+            request=request.header("content-type",mime).body(body);
         }
+        // Keep image requests bounded independently of large archive transfers.
+        if key.is_some_and(|k|k.starts_with("images/src/")){request=request.timeout(Duration::from_secs(30));}
         let response=request.send().map_err(|_|bad("Не удалось подключиться к S3"))?;
         if response.status().is_success(){return Ok(response)}
         if response.status()==reqwest::StatusCode::NOT_FOUND{return Err(ApiError::Missing)}
@@ -107,7 +109,7 @@ impl S3{
         let actual=io::copy(&mut (&mut file).take(size+1),&mut HashWriter(&mut h)).map_err(|_|bad("Ошибка чтения архива"))?;
         if actual!=size{return Err(bad("Размер архива изменился"))}
         file.seek(SeekFrom::Start(0)).map_err(|_|bad("Ошибка чтения архива"))?;
-        self.request(reqwest::Method::PUT,Some(key),"",&hex(&h.finalize()),Some((file,size)))?;
+        self.request(reqwest::Method::PUT,Some(key),"",&hex(&h.finalize()),Some((Body::sized(file,size),"application/zip")))?;
         Ok(())
     }
     pub(crate) fn get(&self,key:&str,out:&mut impl Write,limit:u64)->Result<u64>{
@@ -117,6 +119,27 @@ impl S3{
         let n=io::copy(&mut (&mut response).take(limit+1),out).map_err(|_|bad("Ошибка загрузки S3"))?;
         if n==0||n>limit||expected.is_some_and(|e|e!=n){return Err(bad("Некорректный размер объекта S3"))}
         Ok(n)
+    }
+    // Content-addressed originals use the same key as the database and Go
+    // storage. Refuse mismatched bytes instead of returning or overwriting
+    // a corrupt object. No bucket-wide access or deletion is needed.
+    pub(crate) fn get_original(&self,key:&str)->Result<Vec<u8>>{
+        let hash=original_hash(key)?;
+        let mut b=Vec::new();self.get(key,&mut b,20*1024*1024)?;
+        if sha(&b)!=hash{return Err(bad("Контрольная сумма изображения S3 не совпадает"))}
+        Ok(b)
+    }
+    pub(crate) fn put_original(&self,key:&str,data:&[u8],mime:&str)->Result<()>{
+        let hash=original_hash(key)?;
+        if data.is_empty()||data.len()>20*1024*1024||sha(data)!=hash{return Err(bad("Некорректное изображение S3"))}
+        match self.get_original(key){
+            Ok(existing) if existing==data=>return Ok(()),
+            Ok(_)=>return Err(bad("Объект S3 с этим хешем уже существует")),
+            Err(ApiError::Missing)=>{},
+            Err(e)=>return Err(e),
+        }
+        self.request(reqwest::Method::PUT,Some(key),"",hash,Some((Body::from(data.to_vec()),mime)))?;
+        Ok(())
     }
     pub(crate) fn list_backups(&self)->Result<Vec<Object>>{
         let mut out=Vec::new();let mut token=String::new();let mut tokens=std::collections::BTreeSet::new();
@@ -152,6 +175,10 @@ impl S3{
         }
         Err(bad("Слишком много страниц S3"))
     }
+}
+fn original_hash(key:&str)->Result<&str>{
+    let filename=key.strip_prefix("images/src/").filter(|f|crate::media::valid_filename(f)).ok_or_else(||bad("Некорректный ключ изображения S3"))?;
+    Ok(&filename[..64])
 }
 struct HashWriter<'a>(&'a mut Sha256);
 impl Write for HashWriter<'_>{

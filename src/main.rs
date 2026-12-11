@@ -148,6 +148,7 @@ struct Config {
     listen: Option<String>,
     database: Database,
     images: ImageConfig,
+    s3: Vec<Value>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -168,9 +169,9 @@ impl Default for Database {
 
 #[derive(Deserialize, Serialize)]
 #[serde(default)]
-struct ImageConfig { #[serde(rename="type")] kind: String, path: PathBuf }
+struct ImageConfig { #[serde(rename="type")] kind: String, path: PathBuf, s3_id:String }
 impl Default for ImageConfig {
-    fn default() -> Self { Self { kind:"local".into(),path:"data/files".into() } }
+    fn default() -> Self { Self { kind:"local".into(),path:"data/files".into(),s3_id:String::new() } }
 }
 
 #[derive(Clone)]
@@ -640,13 +641,23 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", web::display_path(path)); }
     else { warnln!("Nuxt not built; using built-in scanner"); }
+    let mut remote_images=None;
     let image_root = if config.images.kind=="local" {
         let path=config_path.parent().unwrap_or(FsPath::new(".")).join(config.images.path);
         fs::create_dir_all(&path)?;
         Some(path.canonicalize()?)
-    } else { None };
+    } else if config.images.kind=="s3" {
+        let profile=system::selected_s3(&json!(config.s3),&config.images.s3_id)
+            .map_err(|_|bad_input("Invalid image storage S3 profile"))?;
+        let cache=config_path.parent().unwrap_or(FsPath::new(".")).join("data/s3-image-cache");
+        fs::create_dir_all(&cache)?;
+        remote_images=Some((profile,cache.canonicalize()?));
+        None
+    }else{return Err(bad_input("Unknown image storage type").into())};
     let app = App { db: Arc::new(Mutex::new(db)), owner, port: port, frontend, image_root, request_token:None, login_limit:Default::default() };
-    let runtime=system::Runtime::new(&config_path,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
+    let mut runtime=system::Runtime::new(&config_path,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
+    if let Some((profile,cache))=remote_images{runtime.set_remote_images(profile,cache);}
+
     let router=router(app).layer(axum::Extension(runtime));
     #[cfg(all(windows,feature="desktop"))]
     {
