@@ -46,7 +46,7 @@ func (d *DB) searchMorphology(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	var enabled bool
-	err := d.SQL.QueryRowContext(ctx, "SELECT to_regconfig('russian_hunspell') IS NOT NULL AND to_regprocedure('public.morph_tsquery(text)') IS NOT NULL AND to_regprocedure('similarity(text,text)') IS NOT NULL AND to_regprocedure('word_similarity(text,text)') IS NOT NULL AND (SELECT count(*) FROM pg_attribute WHERE attrelid IN (to_regclass('item'),to_regclass('store')) AND attname IN ('search_vector','morph_vector') AND NOT attisdropped)=4").Scan(&enabled)
+	err := d.SQL.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_ts_config WHERE cfgname='russian_hunspell' AND cfgnamespace='public'::regnamespace) AND EXISTS (SELECT 1 FROM pg_catalog.pg_ts_dict WHERE dictname='russian_hunspell' AND dictnamespace='public'::regnamespace) AND to_regprocedure('public.morph_tsquery(text)') IS NOT NULL AND to_regprocedure('similarity(text,text)') IS NOT NULL AND to_regprocedure('word_similarity(text,text)') IS NOT NULL AND (SELECT count(*) FROM pg_attribute WHERE attrelid IN (to_regclass('item'),to_regclass('store')) AND attname IN ('search_vector','morph_vector') AND NOT attisdropped)=4").Scan(&enabled)
 	return enabled, err
 }
 func (d *DB) Search(ctx context.Context, actor int64, q string) ([]store.SearchResult, error) {
