@@ -10,7 +10,7 @@ pub(crate) fn fixture() -> Connection {
     CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,password TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
     INSERT INTO "user"(id,name,email,password) VALUES(1,'Test','test@example.test','$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2'),(2,'Other','other@example.test',NULL);
     CREATE TABLE user_token(id INTEGER PRIMARY KEY,user_id INTEGER,name TEXT,token TEXT UNIQUE,expires_at TEXT,revoked_at TEXT,created_at TEXT,updated_at TEXT);
-    CREATE TABLE audit_log(id INTEGER PRIMARY KEY,actor_id INTEGER,owner_id INTEGER,target_user_id INTEGER,unit_id INTEGER,vendor_id INTEGER,property_group_id INTEGER,item_id INTEGER,category_id INTEGER,dictionary_id INTEGER,warehouse_id INTEGER,store_id INTEGER,property_id INTEGER,dictionary_value_id INTEGER,action TEXT,payload TEXT,client_ip TEXT,user_agent TEXT,created_at TEXT);
+    CREATE TABLE audit_log(id INTEGER PRIMARY KEY,actor_id INTEGER,owner_id INTEGER,target_user_id INTEGER,unit_id INTEGER,vendor_id INTEGER,property_group_id INTEGER,item_id INTEGER,category_id INTEGER,dictionary_id INTEGER,warehouse_id INTEGER,store_id INTEGER,property_id INTEGER,dictionary_value_id INTEGER,label_list_id INTEGER,label_preset_id INTEGER,action TEXT,payload TEXT,client_ip TEXT,user_agent TEXT,created_at TEXT);
     CREATE TABLE code(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,item_id INTEGER,store_id INTEGER,label_list_id INTEGER,sort INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
     CREATE TABLE thumbnail(id INTEGER PRIMARY KEY,key TEXT UNIQUE,width INTEGER,height INTEGER,crop TEXT,format TEXT);
     INSERT INTO thumbnail(key,width,height,crop,format) VALUES('22x22_cover',22,22,'cover','avif'),('38x38_contain',38,38,'contain','avif');
@@ -30,7 +30,13 @@ pub(crate) fn fixture() -> Connection {
     CREATE TABLE stock_operation(id INTEGER PRIMARY KEY,user_id INTEGER,direction TEXT,comment TEXT,created_at TEXT,updated_at TEXT,reversed_at TEXT,reversed_operation_id INTEGER);
     CREATE TABLE stock_operation_item(id INTEGER PRIMARY KEY,operation_id INTEGER,item_id INTEGER,owner_id INTEGER,item_title TEXT,quantity INTEGER,before INTEGER,after INTEGER,released_code_id INTEGER,property_id INTEGER,property_title TEXT,amount REAL,property_before REAL,property_after REAL,created_at TEXT,updated_at TEXT,source_row_id INTEGER,reversed_quantity INTEGER NOT NULL DEFAULT 0,reversed_amount REAL NOT NULL DEFAULT 0);
     CREATE TABLE option(user_id INTEGER,menu_order TEXT,menu_hidden TEXT,locale TEXT,link_click TEXT,theme TEXT,accent TEXT);
-    CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,deleted_at TEXT);
+    CREATE TABLE font(id INTEGER PRIMARY KEY,name TEXT,key TEXT);
+    INSERT INTO font VALUES(1,'Roboto Condensed Bold','robotocondensedb');
+    CREATE TABLE label_preset(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,is_system INTEGER DEFAULT 0,barcode_position TEXT,show_text INTEGER DEFAULT 1,font_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT,page_width REAL DEFAULT 210,page_height REAL DEFAULT 297,page_margin_top REAL DEFAULT 10,page_margin_right REAL DEFAULT 10,page_margin_bottom REAL DEFAULT 10,page_margin_left REAL DEFAULT 10,cell_width REAL DEFAULT 78,cell_height REAL DEFAULT 23,cell_pad_top REAL DEFAULT 3,cell_pad_right REAL DEFAULT 5,cell_pad_bottom REAL DEFAULT 5,cell_pad_left REAL DEFAULT 5,barcode_text_gap REAL DEFAULT 2,barcode_size REAL DEFAULT 13,font_size_min REAL DEFAULT 5,font_size_max REAL DEFAULT 24,font_size_step REAL DEFAULT 0.5,line_height_factor REAL DEFAULT 1.25);
+    INSERT INTO label_preset(id,title,is_system,barcode_position,font_id) VALUES(1,'System',1,'left',1);
+    CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,label_preset_id INTEGER,print_all_codes INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT,deleted_at TEXT);
+    CREATE TABLE label_list_m2m_item(label_list_id INTEGER,item_id INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(label_list_id,item_id));
+    CREATE TABLE label_list_m2m_store(label_list_id INTEGER,store_id INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(label_list_id,store_id));
     INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
     INSERT INTO property(id,user_id,title,type) VALUES(1,1,'Объём','float');
     INSERT INTO item_property(id,item_id,property_id,value) VALUES(1,1,1,'10');
