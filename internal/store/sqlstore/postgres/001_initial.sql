@@ -213,7 +213,7 @@ BEGIN
     CREATE TEXT SEARCH DICTIONARY public.russian_hunspell (
         TEMPLATE = pg_catalog.ispell,
         dictfile = 'ru_ru', afffile = 'ru_ru', stopwords = 'russian');
-EXCEPTION WHEN undefined_file THEN
+EXCEPTION WHEN undefined_file OR SQLSTATE 'F0000' THEN
     CREATE TEXT SEARCH DICTIONARY public.russian_hunspell (
         TEMPLATE = pg_catalog.snowball,
         language = 'russian', stopwords = 'russian');
