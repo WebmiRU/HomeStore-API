@@ -46,7 +46,7 @@ pub(crate) fn owner(c:&Connection,actor:i64,kind:&str,id:i64)->Result<i64,ApiErr
 pub(crate) fn authorize(c:&Connection,actor:i64,kind:&str,id:i64,right:&str)->Result<i64,ApiError>{
     let actual=owner(c,actor,kind,id)?;
     if actual==actor||right=="view"{return Ok(actual)}
-    if !matches!(right,"create"|"edit"|"delete"){return Err(ApiError::Forbidden)}
+    if !matches!(right,"create"|"edit"|"delete"|"modify"){return Err(ApiError::Forbidden)}
     let tree=TREE.replace("AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')",
         "AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value=?3)");
     let q=format!("{tree} SELECT EXISTS(SELECT 1 FROM {kind} e WHERE e.id=?2 AND {})",predicate(kind,"e"));
@@ -58,12 +58,42 @@ pub(crate) fn readonly(v:&mut Value){
 pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value){
     readonly(v);
     if authorize(c,actor,kind,id,"delete").is_ok(){v["rights"]=json!(["view","delete"]);v["can_delete"]=json!(true);}
+    if authorize(c,actor,kind,id,"modify").is_ok(){
+        v["can_edit"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("edit"));
+    }
     if kind=="item"{v["can_stock"]=json!(authorize(c,actor,kind,id,"edit").is_ok());}
     if matches!(kind,"store"|"warehouse")&&authorize(c,actor,kind,id,"create").is_ok(){
         v["can_create"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("create"));
     }
 }
 // A shared item must be placed in an explicitly authorized store.
+// Modify is a new grant. Legacy edit continues to mean stock only, so
+// upgrading never silently widens an existing user's privileges.
+pub(crate) fn metadata_fields(kind:&str,body:&Value,before:&Value)->Result<(String,Option<String>),ApiError>{
+    let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
+    if map.keys().any(|k|k!="title"&&(k!="title_print"||kind=="warehouse")){
+        return Err(bad("payload","Совместное редактирование пока разрешает название и название для печати; остальные поля не изменены"))
+    }
+    let field=|k:&str|map.get(k).unwrap_or(&before[k]);
+    let title=crate::item_write::text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
+    let print=if kind=="warehouse"{None}else{crate::item_write::text(field("title_print"),"title_print",false)?};
+    Ok((title,print))
+}
+pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:&str)->ApiResult{
+    let o=authorize(c,actor,kind,id,"modify")?;
+    let before=crate::payload(c,o,kind,id)?;
+    let (title,print)=metadata_fields(kind,body,&before)?;
+    if kind=="warehouse"{
+        if c.query_row("SELECT EXISTS(SELECT 1 FROM warehouse WHERE user_id=?1 AND title=?2 AND id<>?3 AND deleted_at IS NULL)",params![o,title,id],|r|r.get::<_,bool>(0))?{return Err(bad("title","Такое название уже существует"))}
+        c.execute("UPDATE warehouse SET title=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND user_id=?3 AND deleted_at IS NULL",params![title,id,o])?;
+    }else{
+        c.execute(&format!("UPDATE {kind} SET title=?1,title_print=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3 AND user_id=?4 AND deleted_at IS NULL"),params![title,print,id,o])?;
+    }
+    let after=crate::payload(c,o,kind,id)?;
+    writes::audit_as(c,kind,actor,o,id,"updated",json!({"changes":writes::changes(&before,&after)}),agent)?;
+    if kind=="item"{let mut v=crate::item_detail(c,o,id)?;capabilities(c,actor,kind,id,&mut v["data"]);Ok(v)}
+    else{let mut v=crate::catalog::records(c,o,kind)?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Internal)?;capabilities(c,actor,kind,id,&mut v);Ok(json!({"data":v}))}
+}
 pub(crate) fn new_item_owner(c:&Connection,actor:i64,body:&Value)->Result<i64,ApiError>{
     let Some(id)=crate::item_write::number(&body["store_id"],"store_id",1)? else{return Ok(actor)};
     // Preserve the usual validation error for invalid private references.
@@ -114,9 +144,9 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
     Ok(json!({"data":rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
 pub(crate) fn rights(v:&Value)->Result<String,ApiError>{
-    let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=4).ok_or_else(||bad("rights","Выберите права доступа"))?;
-    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"|"delete"|"create"))){return Err(bad("rights","Доступны просмотр, складские операции, создание и удаление"))}
-    Ok(json!(["view","edit","delete","create"].into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
+    let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=5).ok_or_else(||bad("rights","Выберите права доступа"))?;
+    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"|"delete"|"create"|"modify"))){return Err(bad("rights","Доступны просмотр, складские операции, создание, редактирование и удаление"))}
+    Ok(json!(["view","edit","delete","create","modify"].into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
     let rights=rights(&v["rights"])?;

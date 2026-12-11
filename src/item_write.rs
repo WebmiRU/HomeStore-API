@@ -88,6 +88,9 @@ fn conflicts(c:&Connection,o:i64,id:i64)->ApiResult{
     Ok(if result.is_empty(){json!([])}else{json!(result)})
 }
 fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
+    if let Some(id)=id{
+        if crate::access::owner(c,actor,"item",id)?!=actor{return crate::access::rename(c,actor,"item",id,&body,agent)}
+    }
     let o=if id.is_none(){crate::access::new_item_owner(c,actor,&body)?}else{actor};
     if actor!=o{crate::access::shared_item_fields(&body)?;}
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;

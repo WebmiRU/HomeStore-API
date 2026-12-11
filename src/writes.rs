@@ -19,6 +19,11 @@ fn snapshot(c:&Connection,t:&str,o:i64,id:i64)->ApiResult{
 }
 fn save(c:&Connection,o:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let t=table(kind)?;
+    if matches!(t,"store"|"warehouse"){
+        if let Some(id)=id{
+            if crate::access::owner(c,o,t,id)?!=o{return crate::access::rename(c,o,t,id,&body,agent)}
+        }
+    }
     if t=="store"||t=="property"{return crate::entities::save(c,o,t,id,body,agent)}
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{let x=snapshot(c,t,o,id)?;if !x["deleted_at"].is_null(){return Err(ApiError::Missing)}x}else{Value::Null};

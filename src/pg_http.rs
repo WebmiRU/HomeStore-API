@@ -267,7 +267,7 @@ async fn create_entity(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<Strin
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((StatusCode::CREATED,Json(v)))
 }
 async fn update_entity(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String,i64)>,Json(body):Json<Value>)->Result<Json<Value>>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     let v=super::write_pg::save(&tx,o,&kind,Some(id),body,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
@@ -297,7 +297,7 @@ async fn create_item(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((StatusCode::CREATED,Json(v)))
 }
 async fn update_item(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(body):Json<Value>)->Result<Json<Value>>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     let v=super::item_pg::save(&tx,o,Some(id),body,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }

@@ -125,6 +125,10 @@ async fn conflicts(c:&Transaction<'_>,o:i64,id:i64)->Result<Value>{
     Ok(if result.is_empty(){json!([])}else{json!(result)})
 }
 pub(super) async fn save(c:&Transaction<'_>,actor:i64,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
+    if let Some(id)=id{
+        if super::access_pg::owner(c,actor,"item",id).await?!=actor{return super::access_pg::rename(c,actor,"item",id,&body,agent).await}
+        write_pg::catalog_lock(c,actor,true).await?;
+    }
     let o=if id.is_none(){super::access_pg::new_item_owner(c,actor,&body).await?}else{actor};
     if actor!=o{crate::access::shared_item_fields(&body)?;}
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;

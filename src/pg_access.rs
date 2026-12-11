@@ -38,10 +38,27 @@ pub(super) async fn owner(c:&impl GenericClient,actor:i64,k:&str,id:i64)->Result
 pub(super) async fn authorize(c:&impl GenericClient,actor:i64,k:&str,id:i64,right:&str)->Result<i64>{
     let o=owner(c,actor,k,id).await?;
     if o==actor||right=="view"{return Ok(o)}
-    if !matches!(right,"edit"|"delete"|"create"){return Err(ApiError::Forbidden)}
+    if !matches!(right,"edit"|"delete"|"create"|"modify"){return Err(ApiError::Forbidden)}
     let tree=TREE.replace("g.rights @> '[\"view\"]'::jsonb","g.rights @> '[\"view\"]'::jsonb AND g.rights @> jsonb_build_array($3::text)");
     let sql=format!("{tree} SELECT EXISTS(SELECT 1 FROM public.{k} e WHERE e.id=$2 AND {})",predicate(k,"e"));
     if c.query_one(&sql,&[&actor,&id,&right]).await.map_err(err)?.get::<_,bool>(0){Ok(o)}else{Err(ApiError::Forbidden)}
+}
+pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Value,agent:&str)->Result<Value>{
+    let o=owner(tx,actor,k,id).await?;
+    write_pg::catalog_lock(tx,o,true).await?;
+    if authorize(tx,actor,k,id,"modify").await?!=o{return Err(ApiError::Forbidden)}
+    let before=super::catalog_pg::payload(tx,o,k,id).await?;
+    let(title,print)=crate::access::metadata_fields(k,body,&before)?;
+    if k=="warehouse"{
+        if tx.query_one("SELECT EXISTS(SELECT 1 FROM public.warehouse WHERE user_id=$1 AND title=$2 AND id<>$3 AND deleted_at IS NULL)",&[&o,&title,&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("title","Такое название уже существует"))}
+        tx.execute("UPDATE public.warehouse SET title=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND user_id=$3 AND deleted_at IS NULL",&[&title,&id,&o]).await.map_err(err)?;
+    }else{
+        tx.execute(&format!("UPDATE public.{k} SET title=$1,title_print=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND user_id=$4 AND deleted_at IS NULL"),&[&title,&print,&id,&o]).await.map_err(err)?;
+    }
+    let after=super::catalog_pg::payload(tx,o,k,id).await?;
+    write_pg::audit_as(tx,k,actor,o,id,"updated",json!({"changes":writes::changes(&before,&after)}),agent).await?;
+    if k=="item"{super::catalog_pg::item_detail(tx,actor,id).await}
+    else{let mut v=super::catalog_pg::records(tx,o,k).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Internal)?;capabilities(tx,actor,k,id,&mut v).await?;Ok(json!({"data":v}))}
 }
 pub(super) async fn new_item_owner(tx:&Transaction<'_>,actor:i64,body:&Value)->Result<i64>{
     let target=number(&body["store_id"],"store_id",1)?;
@@ -75,6 +92,10 @@ pub(super) async fn capabilities(c:&impl GenericClient,actor:i64,k:&str,id:i64,v
     match authorize(c,actor,k,id,"delete").await{
         Ok(_)=>{v["rights"]=json!(["view","delete"]);v["can_delete"]=json!(true);},
         Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e),
+    }
+    match authorize(c,actor,k,id,"modify").await{
+        Ok(_)=>{v["can_edit"]=json!(true);v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!("edit"));},
+        Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e)
     }
     if k=="item"{v["can_stock"]=json!(can_stock(c,actor,id).await?);}
     if matches!(k,"store"|"warehouse"){

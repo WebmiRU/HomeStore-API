@@ -165,6 +165,11 @@ async fn save_simple(c:&Transaction<'_>,o:i64,t:&str,id:Option<i64>,body:&Value,
 }
 pub(super) async fn save(c:&Transaction<'_>,actor:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
     let t=writes::table(kind)?;body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
+    if matches!(t,"store"|"warehouse"){
+        if let Some(id)=id{
+            if super::access_pg::owner(c,actor,t,id).await?!=actor{return super::access_pg::rename(c,actor,t,id,&body,agent).await}
+        }
+    }
     let o=if t=="store"&&id.is_none(){super::access_pg::new_store_owner(c,actor,&body).await?}else{catalog_lock(c,actor,true).await?;actor};
     let before=if let Some(id)=id{let x=snapshot(c,t,o,id).await?;if !x["deleted_at"].is_null(){return Err(ApiError::Missing)}x}else{Value::Null};
     let next=match t{"store"=>save_store(c,o,id,&body,&before).await?,"property"=>save_property(c,o,id,&body,&before).await?,_=>save_simple(c,o,t,id,&body,&before).await?};

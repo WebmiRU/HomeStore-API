@@ -42,7 +42,7 @@ async fn http_shared_reads_never_enable_mutations(){
     let(status,v)=req(&app,"GET","/api/code/search?q=0123456789012",Value::Null).await;
     assert_eq!(status,200);assert_eq!(v["data"]["payload"]["can_edit"],false);
     assert_eq!(req(&app,"GET","/api/warehouse/10/contents",Value::Null).await.0,200);
-    assert_eq!(req(&app,"PUT","/api/item/1",json!({"title":"Attempt"})).await.0,404);
+    assert_eq!(req(&app,"PUT","/api/item/1",json!({"title":"Attempt"})).await.0,403);
     assert_eq!(req(&app,"DELETE","/api/item/1",Value::Null).await.0,403);
     {
         let c=state.db.lock().unwrap();
@@ -74,6 +74,18 @@ async fn http_shared_reads_never_enable_mutations(){
     let new=v["data"]["payload"]["id"].as_i64().unwrap();
     assert_eq!(state.db.lock().unwrap().query_row("SELECT actor_id,owner_id FROM audit_log WHERE item_id=?1 AND action='item.created'",[new],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(2,1));
     assert_eq!(req(&app,"POST","/api/item",json!({"title":"Private reference","store_id":1,"category_id":1})).await.0,422);
+    assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"title":"Denied rename"})).await.0,403);
+    {
+        let c=state.db.lock().unwrap();
+        save(&c,1,Some(id),json!({"rights":["view","modify"]}),"test").unwrap();
+    }
+    let(status,v)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"title":"Renamed shared"})).await;
+    assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["title"],"Renamed shared");assert_eq!(v["data"]["can_edit"],true);assert_eq!(v["data"]["can_stock"],false);
+    assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"quantity":999})).await.0,422);
+    assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),json!({"title":"Renamed storage"})).await.0,200);
+    assert_eq!(req(&app,"PUT","/api/warehouse/10",json!({"title":"Renamed warehouse"})).await.0,200);
+    assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),json!({"warehouse_id":999})).await.0,422);
+    assert_eq!(state.db.lock().unwrap().query_row("SELECT actor_id,owner_id FROM audit_log WHERE item_id=?1 AND action='item.updated' ORDER BY id DESC LIMIT 1",[new],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(2,1));
     remove(&state.db.lock().unwrap(),1,id,"test").unwrap();
     assert_eq!(req(&app,"GET","/api/item/1",Value::Null).await.0,404);
     assert_eq!(req(&app,"GET","/api/code/search?q=0123456789012",Value::Null).await.0,404);

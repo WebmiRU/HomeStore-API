@@ -863,6 +863,16 @@ mod tests{
         let row=client.query_one("SELECT actor_id,owner_id FROM public.audit_log WHERE item_id=$1 AND action='item.created'",&[&new]).await.unwrap();
         assert_eq!((row.get::<_,i64>(0),row.get::<_,i64>(1)),(uid,1));
         assert_eq!(req(&app,"POST","/api/item",Some(other_token),json!({"title":"Private reference","store_id":301,"category_id":30})).await.0,422);
+        assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"title":"Denied rename"})).await.0,403);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","modify"]})).await.0,200);
+        let(status,v)=req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"title":"Renamed shared"})).await;
+        assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["title"],"Renamed shared");assert_eq!(v["data"]["can_edit"],true);assert_eq!(v["data"]["can_stock"],false);
+        assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"quantity":999})).await.0,422);
+        assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),Some(other_token),json!({"title":"Renamed storage"})).await.0,200);
+        assert_eq!(req(&app,"PUT","/api/warehouse/300",Some(other_token),json!({"title":"Renamed warehouse"})).await.0,200);
+        assert_eq!(req(&app,"PUT",&format!("/api/store/{root}"),Some(other_token),json!({"warehouse_id":999})).await.0,422);
+        let row=client.query_one("SELECT actor_id,owner_id FROM public.audit_log WHERE item_id=$1 AND action='item.updated' ORDER BY id DESC LIMIT 1",&[&new]).await.unwrap();
+        assert_eq!((row.get::<_,i64>(0),row.get::<_,i64>(1)),(uid,1));
         assert_eq!(req(&app,"DELETE",&format!("/api/access/{gid}"),Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET",&format!("/api/stock-operation/{opid}"),Some(other_token),Value::Null).await.0,404);
         assert_ne!(req(&app,"POST","/api/operation",Some(other_token),stock_body).await.0,200);
