@@ -45,8 +45,13 @@ jobs:
         run: |
           version=$(psql -h 127.0.0.1 -U homestore -d homestore_test -Atc 'SHOW server_version_num')
           test "$version" -ge 190000 && test "$version" -lt 200000
+      - name: Prepare isolated empty PostgreSQL migration database
+        env:
+          PGPASSWORD: fixture
+        run: createdb -h 127.0.0.1 -U homestore homestore_init_test
       - name: Unit and repository integration tests
         env:
+          HOMESTORE_TEST_POSTGRES_INIT_DSN: postgres://homestore:fixture@127.0.0.1:5432/homestore_init_test?sslmode=disable
           HOMESTORE_LARAVEL_ROUTES: ${{ github.workspace }}/.laravel-reference/routes/api.php
 
         run: |

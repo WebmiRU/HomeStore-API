@@ -254,9 +254,8 @@ func (a *Admin) saveSettings(w http.ResponseWriter, r *http.Request, old appconf
 			return
 		}
 		defer db.Close()
-		var count int64
-		if e = db.SQL.QueryRowContext(ctx, "SELECT count(*) FROM \"user\"").Scan(&count); e != nil {
-			fail(w, 422, "PostgreSQL database needs the HomeStore schema")
+		if e = db.CheckPostgres(ctx); e != nil {
+			fail(w, 422, "Select an empty or complete HomeStore PostgreSQL 19 database with sufficient permissions")
 			return
 		}
 	}

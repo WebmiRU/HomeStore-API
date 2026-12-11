@@ -69,7 +69,8 @@ func main() {
 	consolelog.Setup(true)
 	configPath := flag.String("config", "", "path to config.json (default: project root or beside executable)")
 	initSQLite := flag.Bool("init-sqlite", false, "initialize SQLite schema then exit")
-	bootstrap := flag.Bool("bootstrap-user", false, "create first local SQLite user; read password from stdin, then exit")
+	initPostgres := flag.Bool("init-postgres", false, "initialize PostgreSQL schema then exit")
+	bootstrap := flag.Bool("bootstrap-user", false, "create first local database user; read password from stdin, then exit")
 	name := flag.String("name", "", "initial user name")
 	email := flag.String("email", "", "initial user email")
 	registerPlatformFlags()
@@ -81,14 +82,14 @@ func main() {
 		}
 		*configPath = p
 	}
-	if e := runPlatform(*configPath, *bootstrap || *initSQLite, func(ctx context.Context, ready func(string), desktop bool) error {
-		return run(ctx, ready, desktop, *configPath, *initSQLite, *bootstrap, *name, *email)
+	if e := runPlatform(*configPath, *bootstrap || *initSQLite || *initPostgres, func(ctx context.Context, ready func(string), desktop bool) error {
+		return run(ctx, ready, desktop, *configPath, *initSQLite, *initPostgres, *bootstrap, *name, *email)
 	}); e != nil {
 		fatal("HomeStore stopped", "error", e.Error())
 	}
 }
 
-func run(ctx context.Context, ready func(string), desktop bool, configPath string, initSQLite, bootstrap bool, name, email string) error {
+func run(ctx context.Context, ready func(string), desktop bool, configPath string, initSQLite, initPostgres, bootstrap bool, name, email string) error {
 	cfg, e := appconfig.Open(configPath)
 	if e != nil {
 		return fmt.Errorf("cannot load configuration: %w", e)
@@ -96,8 +97,11 @@ func run(ctx context.Context, ready func(string), desktop bool, configPath strin
 	c := cfg.Get()
 	consolelog.SetColors(c.ConsoleColors && !desktop)
 	slog.Info("Configuration loaded", "path", cfg.Base())
-	if (bootstrap || initSQLite) && c.Database.Driver != "sqlite" {
-		return errors.New("SQLite is required for this command")
+	if initSQLite && c.Database.Driver != "sqlite" {
+		return errors.New("SQLite is required for -init-sqlite")
+	}
+	if initPostgres && c.Database.Driver != "postgres" {
+		return errors.New("PostgreSQL is required for -init-postgres")
 	}
 	dsn, e := c.DSN(cfg.Base())
 	if e != nil {
@@ -115,8 +119,16 @@ func run(ctx context.Context, ready func(string), desktop bool, configPath strin
 			return fmt.Errorf("SQLite migration failed (%T)", e)
 		}
 		slog.Info("SQLite schema ready", "success", true)
+	} else if c.Database.Driver == "postgres" {
+		if e = db.MigratePostgres(ctx); e != nil {
+			return fmt.Errorf("PostgreSQL migration failed: %w", e)
+		}
+		slog.Info("PostgreSQL 19 schema ready", "success", true)
+		if installed, err := db.PostgresHunspell(ctx); err != nil || !installed {
+			slog.Warn("Original PostgreSQL Hunspell dictionary unavailable; search uses available Russian stemming or literal matching")
+		}
 	}
-	if initSQLite {
+	if initSQLite || initPostgres {
 		return nil
 	}
 	if bootstrap {

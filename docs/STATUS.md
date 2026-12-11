@@ -172,3 +172,11 @@ Fixed reported native NSIS path failure (mixed separators) by passing full platf
 Updated default Windows icon to the approved colored scanner-and-shelves artwork, with a matching scanner-only variant for small icons (<64px). Both PNG blobs verified by Git object SHA; ICO builder preserves alpha and selects frames by size. Removed obsolete JPEG. Build/installer CI pending.
 
 Externalized all PDF font assets (50 files including licenses, 21,410,990 bytes) to resources/fonts and packaged data/fonts. PDF rendering takes an explicit rooted FS; no arbitrary path loading, bounded font reads/decompression, missing fonts handled without taking down API. Barcode-only PDFs remain independent. Kept the compiled route/auth manifest and Windows executable resources. Portable/NSIS/dev build and smoke tests updated. Go dependency repair workflow also fixes PowerShell comma parsing in audit flags; validation pending.
+
+
+## 2026-12-11 — PostgreSQL 19
+
+- CI 48872037137 (2e1820d) полностью прошёл на PostgreSQL 19: версия, Go tests/vet, live parity на синтетических fixtures для PostgreSQL/SQLite, backup/restore, DataMatrix decoder, Windows/Linux CGO-free build. Исправлен старый вызов PDF renderer после вынесения шрифтов (22c3e59).
+- CI 48872485327 (ab53f51) успешно выполнил все замороженные Laravel migrations и повторно развернул schema-only экспорт на чистой PostgreSQL 19 с оригинальным Hunspell. Экспорт содержит 34 прикладные таблицы и не содержит пользовательских данных.
+- Встроена миграция Go PostgreSQL v1 из этого экспорта, системные шрифты/шаблон/миниатюры, транзакционная блокировка первого запуска, bootstrap и проверка целевой БД при сохранении настроек без записи. Существующую схему не переписываем и не присваиваем ей Go-версию автоматически. Поддерживаем 19.x; SQLite остаётся по умолчанию. На сервере без файлов Hunspell предусмотрен fallback на встроенный Russian Snowball; это отличие расширенного поиска.
+- Добавлен тест чистой PostgreSQL 19: повторный запуск, каталог, bootstrap, откат, конкурентное списание, аудит, кириллица. Результаты CI новой Go-миграции пока не подтверждены. Полный upgrade существующей production-схемы и расширенные сценарии S3/backup ещё требуют отдельной приёмки.

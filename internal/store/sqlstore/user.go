@@ -252,8 +252,8 @@ func (d *DB) DeleteUser(ctx context.Context, actor, id int64, ip, agent string) 
 // BootstrapUser is an explicit local-console operation, only on an empty
 // SQLite database. It cannot reset or replace an existing user's password.
 func (d *DB) BootstrapUser(ctx context.Context, patch store.UserPatch) (store.User, error) {
-	if d.dialect != store.SQLite {
-		return store.User{}, errors.New("bootstrap is SQLite only")
+	if d.dialect != store.SQLite && d.dialect != store.Postgres {
+		return store.User{}, errors.New("unsupported bootstrap database")
 	}
 	hash, err := passwordHash(patch.Password)
 	if err != nil {
@@ -264,6 +264,11 @@ func (d *DB) BootstrapUser(ctx context.Context, patch store.UserPatch) (store.Us
 		return store.User{}, err
 	}
 	defer tx.Rollback()
+	if d.dialect == store.Postgres {
+		if _, err = tx.ExecContext(ctx, "LOCK TABLE public.\"user\" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return store.User{}, err
+		}
+	}
 	var n int64
 	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM \"user\"").Scan(&n); err != nil {
 		return store.User{}, err

@@ -20,7 +20,7 @@ All 138 reference route signatures now have Go handlers. This is implementation 
 
 - SQLite and PostgreSQL use common business logic; advanced search may differ.
 - Images use local or configured S3 content-addressed storage. Existing objects are not automatically migrated.
-- SQLite v16 initializes automatically on config-based launches; PostgreSQL still expects a compatible existing schema. Logical backup/restore is implemented; full real-schema validation and Go-owned PostgreSQL migrations remain.
+- SQLite v16 and PostgreSQL 19 v1 initialize automatically on config-based launches. Existing PostgreSQL HomeStore schemas are checked without rewriting them. Logical backup/restore is implemented; full existing-schema acceptance remains.
 - Documented differences include unrepresentable multi-property stock combinations, stricter ownership/cascade checks, and Unicode font substitutions.
 - Native Windows/Linux build includes web UI and fonts; no PHP/Node/Docker required at runtime.
 
@@ -41,7 +41,7 @@ Dependency checksums are committed. SQLite integration tests use an in-memory fi
 HOMESTORE_TEST_POSTGRES_DSN='postgres://.../homestore_test?sslmode=disable' go test ./... -count=1
 ```
 
-Use a dedicated fixture database only. PostgreSQL uses the existing Laravel schema. SQLite has a versioned initial schema for the migrated slice (`-init-sqlite`), not the full production schema. PostgreSQL still relies on Laravel migrations. Test fixtures are deliberately limited. Set the isolated database in a separate JSON config and run `go run ./cmd/homestore -config path/to/config.json`. For SQLite use a file URI with `_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)`; WAL will be enabled in the production migration/initialization phase.
+Use a dedicated fixture database only. PostgreSQL uses the existing Laravel schema. SQLite has a versioned initial schema for the migrated slice (`-init-sqlite`), not the full production schema. PostgreSQL 19 has a Go-owned initial schema generated from the frozen reference; historical existing schemas are not modified automatically. Test fixtures are deliberately limited. Set the isolated database in a separate JSON config and run `go run ./cmd/homestore -config path/to/config.json`. For SQLite use a file URI with `_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)`; WAL will be enabled in the production migration/initialization phase.
 
 ## Live comparison (not a mock)
 
@@ -115,3 +115,9 @@ The release EXE starts in the Windows notification area and opens the default br
 ### Windows installer
 
 Install NSIS 3.x on the build machine (Windows: standard NSIS installation or makensis on PATH; Debian/Ubuntu: `sudo apt install nsis`). `python scripts/build-portable.py --os windows` automatically builds `build/windows/HomeStore.exe`, `data/frontend/`, `data/fonts/`, and `HomeStore-Setup.exe`. `--portable-only` skips installer creation. `--icon PATH` overrides the default multi-size scanner artwork. The installer uses a per-user LocalAppData directory, desktop launcher and ordinary Startup shortcut selected by default. It registers uninstall information in HKCU, stops only its own server on upgrade/uninstall, preserves configuration and data, and does not install a service. The desktop launcher runs the EXE rather than a fixed URL, so it starts the server when necessary and respects the configured IP/port. Existing old versions without -quit may need to be manually stopped and their old executable replaced before running the new installer. Unsigned EXE/installer may trigger Windows SmartScreen.
+
+## PostgreSQL 19 initialization
+
+Create an empty PostgreSQL 19 database (not a cluster/database shared with another application), grant the HomeStore connection role CREATE privileges on the database and public schema, and configure the connection in config.json or System Settings. Restart HomeStore or run `HomeStore.exe -config config.json -init-postgres`. The initial schema and system catalog are embedded and installed transactionally. Existing HomeStore databases are checked but not migrated from historical Laravel revisions automatically. `-bootstrap-user` works on both engines. In single-user mode the existing local-account initialization is used.
+
+For exact legacy Hunspell search install `assets/morphology/ru_RU.aff` and `ru_RU.dic` on the PostgreSQL **server** under `$(pg_config --sharedir)/tsearch_data/ru_ru.affix` and `ru_ru.dict` before the first initialization. If files are absent, built-in Russian Snowball plus custom root-vector and pg_trgm search are used; advanced search ranking can differ. The database server must allow the trusted pg_trgm extension. Data is not copied automatically when changing database engines. Never run experimental builds on live data without a verified backup.
