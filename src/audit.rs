@@ -5,11 +5,11 @@ use rusqlite::{Connection,types::Value as Sql};
 use serde::Deserialize;
 use serde_json::{json,Value};
 use std::collections::BTreeMap;
-const TYPES:&[&str]=&["item","store","warehouse","label_preset","label_list","access_grant","user","category","property","property_group","dictionary","dictionary_value","unit","vendor"];
+pub(crate) const TYPES:&[&str]=&["item","store","warehouse","label_preset","label_list","access_grant","user","category","property","property_group","dictionary","dictionary_value","unit","vendor"];
 #[derive(Default,Deserialize)]
-struct Filter{page:Option<u32>,per_page:Option<u32>,action:Option<String>,entity_type:Option<String>,entity_id:Option<i64>,user_id:Option<i64>,date_from:Option<String>,date_to:Option<String>,group_by:Option<String>,granularity:Option<String>,tz_offset:Option<i64>}
+pub(crate) struct Filter{pub(crate) page:Option<u32>,pub(crate) per_page:Option<u32>,pub(crate) action:Option<String>,pub(crate) entity_type:Option<String>,pub(crate) entity_id:Option<i64>,pub(crate) user_id:Option<i64>,pub(crate) date_from:Option<String>,pub(crate) date_to:Option<String>,pub(crate) group_by:Option<String>,pub(crate) granularity:Option<String>,pub(crate) tz_offset:Option<i64>}
 fn bad(k:&str)->ApiError{ApiError::Validation(k.into(),"Некорректный фильтр журнала".into())}
-fn col(k:&str)->String{if k=="user"{"a.target_user_id".into()}else{format!("a.{k}_id")}}
+pub(crate) fn col(k:&str)->String{if k=="user"{"a.target_user_id".into()}else{format!("a.{k}_id")}}
 fn expr()->(String,String){
     let kinds=TYPES.iter().map(|k|format!("WHEN {} IS NOT NULL THEN '{k}'",col(k))).collect::<Vec<_>>().join(" ");
     let ids=TYPES.iter().map(|k|format!("WHEN {} IS NOT NULL THEN {}",col(k),col(k))).collect::<Vec<_>>().join(" ");
@@ -44,7 +44,7 @@ fn filters(c:&Connection,o:i64,f:&Filter)->Result<(String,Vec<Sql>),ApiError>{
 }
 // Old imported audit payloads can contain credentials. Remove these recursively,
 // including values inside change snapshots, before returning them to a client.
-fn scrub(v:&mut Value){
+pub(crate) fn scrub(v:&mut Value){
     match v{
         Value::Object(m)=>{
             m.retain(|k,_|!matches!(k.to_ascii_lowercase().as_str(),"password"|"password_hash"|"remember_token"|"token"|"access_token"|"secret_key"|"access_key"|"secret"));

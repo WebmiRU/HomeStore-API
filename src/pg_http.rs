@@ -477,6 +477,21 @@ async fn user_avatar(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,m:Mu
     let v=super::users_pg::avatar(&tx,o,s.admin,id,storage,name,bytes,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
+
+async fn audit_query(s:PgState,h:HeaderMap,f:crate::audit::Filter,mode:u8)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=match mode{
+        0=>super::audit_pg::listing(&tx,o,&f).await?,
+        1=>super::audit_pg::stats(&tx,o,&f).await?,
+        2=>super::audit_pg::partial(&tx,o,&f).await?,
+        _=>super::audit_pg::balance(&tx,o,&f).await?
+    };
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn audit_list(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate::audit::Filter>)->Result<Json<Value>>{audit_query(s,h,f,0).await}
+async fn audit_stats(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate::audit::Filter>)->Result<Json<Value>>{audit_query(s,h,f,1).await}
+async fn audit_partial(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate::audit::Filter>)->Result<Json<Value>>{audit_query(s,h,f,2).await}
+async fn audit_balance(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate::audit::Filter>)->Result<Json<Value>>{audit_query(s,h,f,3).await}
 pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{router_with_storage(profile,owner,admin,None)}
 pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>)->Router{
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage};
@@ -504,6 +519,7 @@ pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Opti
         .route("/trash/counts",get(trash_counts)).route("/trash/{section}",get(trash_list)).route("/trash/{section}/restore",post(trash_restore)).route("/trash/{section}/purge",post(trash_purge))
         .route("/user",get(users).post(create_user)).route("/user/all",get(all_users)).route("/user/{id}",get(user_detail).put(update_user).delete(delete_user))
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
+        .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
         .with_state(state.clone());
     Router::new().nest("/api",api).route("/files/images/src/{filename}",get(original)).route("/files/images/src/thumb/{key}/{hash}",get(thumb)).with_state(state)

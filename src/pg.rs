@@ -44,6 +44,9 @@ mod trash_pg;
 #[allow(dead_code)]
 #[path="pg_users.rs"]
 mod users_pg;
+#[allow(dead_code)]
+#[path="pg_audit.rs"]
+mod audit_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -720,6 +723,22 @@ mod tests{
         assert_eq!(req(&app,"DELETE","/api/user/1",Some(token),Value::Null).await.0,403);
         assert_eq!(req(&app,"DELETE",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,404);
+        let payload=json!({"snapshot":{"password":"secret","title":"fixture"},"changes":{"token":["a","b"]}}).to_string();
+        client.execute("INSERT INTO public.audit_log(owner_id,actor_id,item_id,action,payload,created_at) VALUES(1,1,41,'item.fixture',$1::text::jsonb,'2026-01-01 10:00:00')",&[&payload]).await.unwrap();
+        let(status,log)=req(&app,"GET","/api/audit-log?entity_type=item&entity_id=41&action=item.fixture",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{log}");assert_eq!(log["meta"]["total"],1);
+        assert_eq!(log["data"][0]["entity_id"],41);
+        assert_eq!(log["data"][0]["payload"]["snapshot"]["title"],"fixture");
+        assert!(log["data"][0]["payload"]["snapshot"].get("password").is_none());
+        assert!(log["data"][0]["payload"]["changes"].get("token").is_none());
+        let(status,stats)=req(&app,"GET","/api/audit-log/stats?group_by=day,action&action=item.fixture&date_from=2026-01-01&date_to=2026-01-02",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{stats}");assert_eq!(stats["data"][0]["count"],1);
+        assert_eq!(req(&app,"GET","/api/audit-log?date_from=invalid",Some(token),Value::Null).await.0,422);
+        let(status,summary)=req(&app,"GET","/api/audit-log/partial-summary?entity_type=item&entity_id=41",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{summary}");assert_eq!(summary["data"][0]["writeoff"],0.7);
+        let(status,balance)=req(&app,"GET","/api/audit-log/balance?entity_type=item&entity_id=41",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{balance}");assert!(!balance["series"].as_array().unwrap().is_empty());
+        assert_eq!(audit_pg::listing(&client,999,&crate::audit::Filter::default()).await.unwrap()["meta"]["total"],0);
         assert_eq!(req(&app,"POST","/api/logout",Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET","/api/item/41",Some(token),Value::Null).await.0,401);
         assert_eq!(req(&app,"POST","/api/item",Some(token),json!({"title":"Unauthorized"})).await.0,401);
