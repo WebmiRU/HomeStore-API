@@ -97,7 +97,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{header, StatusCode},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
@@ -536,7 +536,7 @@ fn router(app: App) -> Router {
         .merge(auth::routes())
         .fallback(web::not_implemented)
         .method_not_allowed_fallback(web::not_implemented);
-    let mut root = Router::new().route("/scanner", get(|| async { Html(include_str!("scanner.html")) }))
+    let mut root = Router::new().route("/scanner", get(web::scanner))
         .route("/files/images/src/{filename}",get(media::original))
         .route("/files/images/src/thumb/{key}/{hash}",get(thumbnails::get));
     if app.frontend.is_some() {
@@ -544,7 +544,7 @@ fn router(app: App) -> Router {
             .route("/image/{key}/{hash}",get(thumbnails::legacy_redirect))
             .fallback(web::frontend);
     } else {
-        root = root.route("/", get(|| async { Html(include_str!("scanner.html")) })).merge(api.clone());
+        root = root.route("/", get(web::scanner)).merge(api.clone());
     }
     root.nest("/api", api)
         .layer(middleware::from_fn_with_state(app.clone(), local_only))
@@ -641,7 +641,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     }
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", web::display_path(path)); }
-    else { warnln!("Nuxt not built; using built-in scanner"); }
+    else { warnln!("Nuxt not built; using external scanner.html if available"); }
     let mut remote_images=None;
     let image_root = if config.images.kind=="local" {
         let path=config_path.parent().unwrap_or(FsPath::new(".")).join(config.images.path);

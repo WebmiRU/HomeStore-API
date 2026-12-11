@@ -86,3 +86,24 @@ pub(crate) async fn frontend(State(a):State<App>,req:Request)->Response{
         Err(_)=>StatusCode::NOT_FOUND.into_response(),
     }
 }
+
+// The standalone scanner is a replaceable static resource, not part of EXE.
+// With a selected frontend root, never fall back to another installation.
+pub(crate) async fn scanner(State(a):State<App>)->Response{
+    let roots=if let Some(root)=a.frontend{vec![root]}else{
+        let mut roots=Vec::new();
+        if let Ok(exe)=std::env::current_exe(){if let Some(dir)=exe.parent(){roots.push(dir.join("data/frontend"));}}
+        roots.push(PathBuf::from("frontend/public"));roots.push(PathBuf::from("data/frontend"));roots
+    };
+    for root in roots{
+        let Ok(root)=tokio::fs::canonicalize(root).await else{continue};
+        let Ok(path)=tokio::fs::canonicalize(root.join("scanner.html")).await else{continue};
+        if !path.starts_with(&root){continue}
+        let Ok(meta)=tokio::fs::metadata(&path).await else{continue};
+        if !meta.is_file()||meta.len()>1024*1024{continue}
+        if let Ok(bytes)=tokio::fs::read(path).await{
+            return ([(header::CONTENT_TYPE,"text/html; charset=utf-8"),(header::X_CONTENT_TYPE_OPTIONS,"nosniff")],bytes).into_response()
+        }
+    }
+    (StatusCode::NOT_FOUND,"scanner.html not installed; install data/frontend").into_response()
+}

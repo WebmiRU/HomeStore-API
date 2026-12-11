@@ -163,3 +163,33 @@ pub(super) async fn listing(c:&impl GenericClient,o:i64,presets:bool,page:Option
         Ok(crate::catalog::pagination(out,p.max(1),15,total))
     }else{Ok(json!({"data":out}))}
 }
+
+pub(super) async fn print_job(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+    let set=set_base(c,o,id).await?;
+    let p=set["label_preset_id"].as_i64().ok_or_else(||bad("options","Шаблон не указан"))?;
+    let options=preset(c,o,p,true).await?;
+    let mut q=String::from("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title) FROM public.item i JOIN public.label_list_m2m_item t ON t.item_id=i.id JOIN public.code c ON c.item_id=i.id WHERE t.label_list_id=$2 AND i.user_id=$1 AND i.deleted_at IS NULL");
+    if set["print_all_codes"]!=true{q.push_str(" AND c.id=(SELECT id FROM public.code WHERE item_id=i.id ORDER BY sort,id LIMIT 1)")}
+    q.push_str(" ORDER BY i.id,c.sort,c.id LIMIT 10001");
+    let mut labels=Vec::new();
+    for sql in [q,
+        "SELECT c.code,COALESCE(NULLIF(s.title_print,''),s.title) FROM public.store s JOIN public.label_list_m2m_store t ON t.store_id=s.id JOIN public.code c ON c.id=(SELECT id FROM public.code WHERE store_id=s.id ORDER BY sort,id LIMIT 1) WHERE t.label_list_id=$2 AND s.user_id=$1 AND s.deleted_at IS NULL ORDER BY s.id LIMIT 10001".into(),
+        "SELECT code,'' FROM public.code WHERE user_id=$1 AND label_list_id=$2 ORDER BY id LIMIT 10001".into()]{
+        for r in c.query(&sql,&[&o,&id]).await.map_err(err)?{
+            labels.push(json!({"code":r.get::<_,String>(0),"title":r.get::<_,String>(1)}));
+            if labels.len()>10000{return Err(bad("options","Слишком много этикеток"))}
+        }
+    }
+    Ok(json!({"labels":labels,"options":options}))
+}
+pub(super) async fn orphan_print_job(c:&impl GenericClient,o:i64,days:i64)->Result<Value>{
+    if !(0..=36500).contains(&days){return Err(bad("options","Некорректный возраст кодов"))}
+    let cond="user_id=$1 AND item_id IS NULL AND store_id IS NULL AND label_list_id IS NULL AND ($2::bigint=0 OR created_at<CURRENT_TIMESTAMP-($2*interval '1 day'))";
+    let total=c.query_one(&format!("SELECT count(*) FROM public.code WHERE {cond}"),&[&o,&days]).await.map_err(err)?.get::<_,i64>(0);
+    let labels=c.query(&format!("SELECT code FROM public.code WHERE {cond} ORDER BY id LIMIT 2000"),&[&o,&days]).await.map_err(err)?.into_iter().map(|r|json!({"code":r.get::<_,String>(0),"title":""})).collect::<Vec<_>>();
+    Ok(json!({"total":total,"labels":labels,"options":{"cell_width":16,"cell_height":16,"cell_pad_top":3,"cell_pad_right":3,"cell_pad_bottom":3,"cell_pad_left":3,"barcode_size":10,"barcode_text_gap":0,"show_text":false}}))
+}
+pub(super) async fn print_audit(c:&impl GenericClient,o:i64,count:usize,agent:&str)->Result<()>{
+    c.execute("INSERT INTO public.audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$1,'label.generate',$2::text::jsonb,'127.0.0.1',$3,CURRENT_TIMESTAMP)",&[&o,&json!({"count":count}).to_string(),&agent]).await.map_err(err)?;
+    Ok(())
+}

@@ -658,6 +658,21 @@ mod tests{
         assert_eq!(req(&app,"DELETE",&format!("/api/label-list/{lid}"),Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET",&format!("/api/label-list/{lid}"),Some(token),Value::Null).await.0,404);
         assert_eq!(req(&app,"DELETE",&format!("/api/label-preset/{pid}"),Some(token),Value::Null).await.0,204);
+        // PDF routes use the same Rust vector renderer as SQLite, with PG-native snapshots.
+        let print=|path:String|Request::builder().uri(path).header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap();
+        let res=app.clone().oneshot(print(format!("/api/label-list/{bid}/generate"))).await.unwrap();
+        assert_eq!(res.status().as_u16(),200);
+        assert!(to_bytes(res.into_body(),32*1024*1024).await.unwrap().starts_with(b"%PDF-"));
+        let res=app.clone().oneshot(Request::builder().uri(format!("/api/label-list/{bid}/generate")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status().as_u16(),401);
+        let res=app.clone().oneshot(Request::builder().method("POST").uri("/api/label/generate").header("authorization",format!("Bearer {token}")).header("content-type","application/json").body(Body::from(json!({"labels":[{"code":"0000123456789","title":""}],"options":{"show_text":false}}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(res.status().as_u16(),200);
+        assert!(to_bytes(res.into_body(),1024*1024).await.unwrap().starts_with(b"%PDF-"));
+        client.execute("INSERT INTO public.code(user_id,code,created_at) VALUES(1,'pg-orphan-pdf',CURRENT_TIMESTAMP-interval '2 days')",&[]).await.unwrap();
+        let res=app.clone().oneshot(print("/api/code/orphans/preview?older_than_days=1".into())).await.unwrap();
+        assert_eq!(res.status().as_u16(),200);
+        assert!(res.headers()["x-codes-total"].to_str().unwrap().parse::<i64>().unwrap()>=1);
+        assert!(to_bytes(res.into_body(),32*1024*1024).await.unwrap().starts_with(b"%PDF-"));
         let saved=labels_pg::set(&client,1,bid).await.unwrap();
         assert_eq!(saved["label_preset"]["deleted"],true);
         std::fs::remove_dir_all(&media_root).unwrap();

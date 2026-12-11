@@ -17,6 +17,7 @@ class PackageTest(unittest.TestCase):
             fonts = root / "fonts"
             (frontend / "_nuxt").mkdir(parents=True)
             (frontend / "index.html").write_text("new")
+            (frontend / "scanner.html").write_text("scanner")
             fonts.mkdir()
             (fonts / "robotocondensedb.z").write_bytes(b"font-test")
             binary = root / "app"
@@ -30,6 +31,8 @@ class PackageTest(unittest.TestCase):
             (out / "data" / "files" / "photo.jpg").write_bytes(b"photo")
             dest = builder.package(binary, out, frontend, fonts)
             self.assertEqual(dest.read_bytes(), b"binary")
+            self.assertEqual((out / "data" / "frontend" / "scanner.html").read_text(), "scanner")
+            self.assertEqual((out / "data" / "fonts" / "robotocondensedb.z").read_bytes(), b"font-test")
             self.assertEqual((out / "config.json").read_text(), "config")
             self.assertEqual((out / "data" / "database.sqlite").read_bytes(), b"database")
             self.assertEqual((out / "data" / "files" / "photo.jpg").read_bytes(), b"photo")

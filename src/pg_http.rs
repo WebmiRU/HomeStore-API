@@ -388,6 +388,35 @@ async fn label_link(s:PgState,h:HeaderMap,id:i64,k:String,target:i64,attach:bool
 async fn attach_label(State(s):State<PgState>,h:HeaderMap,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>>{label_link(s,h,id,k,target,true).await}
 async fn detach_label(State(s):State<PgState>,h:HeaderMap,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>>{label_link(s,h,id,k,target,false).await}
 
+
+async fn generate_labels(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)->Result<Response>{
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let count=body["labels"].as_array().map(Vec::len).unwrap_or(0);
+    let bytes=crate::label_pdf::build(body).await?;
+    let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::labels_pg::print_audit(&tx,o,count,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(crate::label_pdf::response(bytes,"labels.pdf"))
+}
+async fn generate_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Response>{
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let body=super::labels_pg::print_job(&tx,o,id).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
+    Ok(crate::label_pdf::response(crate::label_pdf::build(body).await?,"labels.pdf"))
+}
+async fn orphan_preview(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Age>)->Result<Response>{
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let body=super::labels_pg::orphan_print_job(&tx,o,f.older_than_days.unwrap_or(0)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
+    let total=body["total"].as_i64().unwrap_or(0);
+    let rendered=body["labels"].as_array().map(Vec::len).unwrap_or(0);
+    let mut res=crate::label_pdf::response(crate::label_pdf::build(body).await?,"orphaned-codes.pdf");
+    res.headers_mut().insert("x-codes-total",total.to_string().parse().map_err(|_|ApiError::Internal)?);
+    res.headers_mut().insert("x-codes-rendered",rendered.to_string().parse().map_err(|_|ApiError::Internal)?);
+    Ok(res)
+}
 pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{router_with_storage(profile,owner,admin,None)}
 pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>)->Router{
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage};
@@ -411,6 +440,7 @@ pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Opti
         .route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
         .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/{kind}/{target}",post(attach_label).delete(detach_label))
+        .route("/label/generate",post(generate_labels)).route("/label-list/{id}/generate",get(generate_set)).route("/code/orphans/preview",get(orphan_preview))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
         .with_state(state.clone());
     Router::new().nest("/api",api).route("/files/images/src/{filename}",get(original)).route("/files/images/src/thumb/{key}/{hash}",get(thumb)).with_state(state)

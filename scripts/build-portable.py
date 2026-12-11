@@ -51,7 +51,7 @@ def publish_binary(source: Path, dest: Path):
 def package(binary: Path, output: Path, frontend: Path = PUBLIC, fonts: Path = FONTS):
     if not binary.is_file():
         raise RuntimeError(f"Missing Rust release binary: {binary}")
-    if not (frontend / "index.html").is_file() or not (frontend / "_nuxt").is_dir():
+    if not (frontend / "index.html").is_file() or not (frontend / "_nuxt").is_dir() or not (frontend / "scanner.html").is_file():
         raise RuntimeError("Missing compiled Nuxt frontend; run npm run generate")
     if not (fonts / "robotocondensedb.z").is_file():
         raise RuntimeError("Missing external PDF font resources")
@@ -84,7 +84,7 @@ def main():
         subprocess.run([npm, "ci"], cwd=ROOT / "frontend", env=env, check=True)
         subprocess.run([npm, "run", "generate"], cwd=ROOT / "frontend", env=env, check=True)
     if args.frontend_only:
-        if not (PUBLIC / "index.html").is_file() or not (PUBLIC / "_nuxt").is_dir():
+        if not (PUBLIC / "index.html").is_file() or not (PUBLIC / "_nuxt").is_dir() or not (PUBLIC / "scanner.html").is_file():
             raise SystemExit("Frontend build is incomplete")
         if not (FONTS / "robotocondensedb.z").is_file():
             raise SystemExit("Missing external fonts")

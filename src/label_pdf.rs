@@ -170,13 +170,13 @@ fn set_job(c:&Connection,o:i64,id:i64)->ApiResult{
     }
     Ok(json!({"labels":out,"options":options}))
 }
-async fn build(body:Value)->Result<Vec<u8>,ApiError>{
+pub(crate) async fn build(body:Value)->Result<Vec<u8>,ApiError>{
     tokio::task::spawn_blocking(move||{
         let ls:Vec<Label>=serde_json::from_value(body["labels"].clone()).map_err(|_|invalid("Некорректные этикетки"))?;
         let o=Options::read(&body["options"])?;render(&ls,&o)
     }).await.map_err(|_|ApiError::Internal)?
 }
-fn response(pdf:Vec<u8>,name:&str)->Response{
+pub(crate) fn response(pdf:Vec<u8>,name:&str)->Response{
     ([(header::CONTENT_TYPE,"application/pdf".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{name}\""))],pdf).into_response()
 }
 async fn generate(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<Response,ApiError>{
