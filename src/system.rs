@@ -495,6 +495,35 @@ async fn copy_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(crate::pg::copy_to_empty(profile,tables).await?))
 }
+async fn export_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Response>{
+    authorize(&a,&r).await?;
+    if body["confirm"]!="export-data"{return Err(invalid("confirm","Подтвердите экспорт данных PostgreSQL"))}
+    let profile={
+        let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+        let cfg=r.load()?;r.validate_active(&cfg)?;
+        crate::pg::merge_profile(&cfg["database"]["postgres"],&json!({}))?
+    };
+    let expected=tokio::task::spawn_blocking(move||->Result<Value>{
+        let db=a.db.lock().map_err(|_|ApiError::Internal)?;
+        auth::check_actor(&db,a.owner,a.request_token.as_deref())?;
+        backup::compatibility_schema(&db)
+    }).await.map_err(|_|ApiError::Internal)??;
+    let tables=crate::pg::export_snapshot(profile,expected).await?;
+    let (staged,file,size,name)=tokio::task::spawn_blocking(move||->Result<_>{
+        use std::io::{Seek,SeekFrom};
+        let (staged,mut file)=temporary("postgres-export")?;
+        let now=chrono::Utc::now();
+        backup::write_postgres_archive(tables,&mut file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string())?;
+        file.sync_all().map_err(io_error)?;
+        let size=file.metadata().map_err(io_error)?.len();
+        if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив превышает 256 МБ"))}
+        file.seek(SeekFrom::Start(0)).map_err(io_error)?;
+        Ok((staged,file,size,format!("homestore-postgres-{}.zip",now.format("%Y%m%d-%H%M%S"))))
+    }).await.map_err(|_|ApiError::Internal)??;
+    use futures_util::StreamExt;
+    let stream=ReaderStream::new(tokio::fs::File::from_std(file)).map(move|v|{let _=&staged;v});
+    Ok(([(header::CONTENT_TYPE,"application/zip".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{name}\"")),(header::CONTENT_LENGTH,size.to_string())],Body::from_stream(stream)).into_response())
+}
 async fn check_s3(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(id):AxPath<String>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
@@ -514,6 +543,7 @@ pub(crate) fn routes()->Router<App>{
         .route("/system/postgres/check",axum::routing::post(check_postgres))
         .route("/system/postgres/profile",axum::routing::post(save_postgres))
         .route("/system/postgres/copy",axum::routing::post(copy_postgres))
+        .route("/system/postgres/export",axum::routing::post(export_postgres))
 }
 #[cfg(test)]
 #[path="tests/system.rs"]

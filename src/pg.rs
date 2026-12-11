@@ -184,6 +184,63 @@ pub(crate) async fn copy_to_empty(profile:Value,tables:Vec<crate::backup::Transf
     tokio::time::timeout(Duration::from_secs(1200),transfer_inner(&mut client,tables)).await
         .map_err(|_|bad("Истекло время переноса PostgreSQL"))?
 }
+// Read a consistent logical snapshot. A server-side cursor bounds each fetch;
+// sequence high-water marks may advance concurrently, which is safe on restore.
+async fn export_inner(client:&mut tokio_postgres::Client,expected:Value)->Result<Vec<crate::backup::TransferTable>>{
+    use crate::backup::{TransferTable,MAX_TABLE,MAX_ARCHIVE};
+    let tx=client.build_transaction().isolation_level(tokio_postgres::IsolationLevel::RepeatableRead).read_only(true).start().await.map_err(|_|bad("Не удалось начать снимок PostgreSQL"))?;
+    let mut actual=BTreeMap::<String,BTreeSet<String>>::new();
+    for row in tx.query("SELECT c.table_name::text,c.column_name::text FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name WHERE c.table_schema='public' AND t.table_type='BASE TABLE' AND c.is_generated='NEVER'",&[]).await.map_err(|_|bad("Не удалось прочитать схему PostgreSQL"))?{
+        actual.entry(row.get(0)).or_default().insert(row.get(1));
+    }
+    actual.remove("rust_image_upload");actual.remove("homestore_rust_pg_migrations");
+    let schema=expected.as_object().ok_or_else(||bad("Некорректная ожидаемая схема"))?;
+    if compare(&expected,&actual)["columns_match"]!=true||actual.keys().ne(schema.keys()){
+        return Err(bad("Схема PostgreSQL отличается от SQLite; экспорт остановлен"))
+    }
+    let mut result=Vec::new();let mut total=0usize;
+    for (name,cols) in schema{
+        let columns=cols.as_array().ok_or_else(||bad("Некорректная схема"))?.iter().map(|c|c.as_str().map(str::to_owned).ok_or_else(||bad("Некорректный столбец"))).collect::<Result<Vec<_>>>()?;
+        let id=columns.iter().position(|c|c=="id").ok_or_else(||bad("Нет столбца ID"))?;
+        let table=format!("public.{}",qi(name));
+        let select=columns.iter().map(|c|format!("{}::text",qi(c))).collect::<Vec<_>>().join(",");
+        tx.batch_execute(&format!("DECLARE homestore_export NO SCROLL CURSOR FOR SELECT {select} FROM {table} ORDER BY id")).await.map_err(|_|bad("Не удалось открыть таблицу PostgreSQL"))?;
+        let mut rows=Vec::new();let mut size=0usize;let mut seq=0i64;
+        loop{
+            let chunk=tx.query("FETCH FORWARD 512 FROM homestore_export",&[]).await.map_err(|_|bad("Не удалось прочитать строки PostgreSQL"))?;
+            if chunk.is_empty(){break}
+            for r in chunk{
+                let row=(0..columns.len()).map(|i|r.get::<_,Option<String>>(i)).collect::<Vec<_>>();
+                let row_id=row[id].as_deref().and_then(|v|v.parse::<i64>().ok()).ok_or_else(||bad("Некорректный ID PostgreSQL"))?;
+                seq=seq.max(row_id);
+                for v in &row{
+                    let n=v.as_ref().map_or(8,|s|s.len().saturating_add(16));
+                    size=size.saturating_add(n);total=total.saturating_add(n);
+                    if size>MAX_TABLE||total>MAX_ARCHIVE{return Err(bad("Данные превышают лимит экспорта"))}
+                }
+                rows.push(row);
+            }
+        }
+        tx.batch_execute("CLOSE homestore_export").await.map_err(|_|bad("Не удалось закрыть курсор PostgreSQL"))?;
+        if let Some(r)=tx.query_opt("SELECT n.nspname::text,c.relname::text FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=pg_catalog.pg_get_serial_sequence($1,'id')::regclass AND c.relkind='S'",&[&table]).await.map_err(|_|bad("Не удалось определить последовательность ID"))?{
+            let n:String=r.get(0);let s:String=r.get(1);
+            let row=tx.query_one(&format!("SELECT last_value::bigint,is_called FROM {}.{}",qi(&n),qi(&s)),&[]).await.map_err(|_|bad("Нет доступа к последовательности ID PostgreSQL"))?;
+            let last:i64=row.get(0);let called:bool=row.get(1);
+            seq=seq.max(if called{last}else{last.saturating_sub(1)});
+        }
+        result.push(TransferTable{name:name.clone(),columns,rows,sequence:seq});
+    }
+    tx.commit().await.map_err(|_|bad("Не удалось завершить снимок PostgreSQL"))?;
+    Ok(result)
+}
+pub(crate) async fn export_snapshot(profile:Value,expected:Value)->Result<Vec<crate::backup::TransferTable>>{
+    let c=config(&profile)?;
+    let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
+    let(mut client,connection)=tokio::time::timeout(Duration::from_secs(12),c.connect(tls)).await
+        .map_err(|_|bad("Истекло время подключения к PostgreSQL"))?.map_err(|_|bad("Не удалось подключиться к PostgreSQL"))?;
+    let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+    tokio::time::timeout(Duration::from_secs(1200),export_inner(&mut client,expected)).await.map_err(|_|bad("Истекло время экспорта PostgreSQL"))?
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -271,5 +328,18 @@ mod tests{
         assert_eq!(row.get::<_,f64>(0),0.2);
         let id:i64=client.query_one("INSERT INTO public.item(user_id,title) VALUES(1,'Next') RETURNING id",&[]).await.unwrap().get(0);
         assert_eq!(id,101);
+        // A deleted highest ID must never be reused after a round trip.
+        client.execute("DELETE FROM public.item WHERE id=101",&[]).await.unwrap();
+        let exported=export_snapshot(p.clone(),crate::backup::compatibility_schema(&sqlite).unwrap()).await.unwrap();
+        assert_eq!(exported.iter().find(|t|t.name=="item").unwrap().sequence,101);
+        let mut zip=std::io::Cursor::new(Vec::new());
+        crate::backup::write_postgres_archive(exported,&mut zip,"2026-01-01T00:00:00Z").unwrap();
+        crate::backup::restore(&mut sqlite,None,std::io::Cursor::new(zip.into_inner()),1,false).unwrap();
+        let title:String=sqlite.query_row("SELECT title FROM item WHERE id=41",[],|r|r.get(0)).unwrap();
+        assert_eq!(title,"Болт М6");
+        let remain:f64=sqlite.query_row("SELECT remaining FROM item_partial_remaining WHERE item_id=41",[],|r|r.get(0)).unwrap();
+        assert_eq!(remain,0.2);
+        sqlite.execute("INSERT INTO item(user_id,title) VALUES(1,'Restored next')",[]).unwrap();
+        assert_eq!(sqlite.last_insert_rowid(),102);
     }
 }

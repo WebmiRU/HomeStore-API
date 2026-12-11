@@ -8,7 +8,7 @@ use sha2::{Digest,Sha256};
 use std::{collections::{BTreeMap,BTreeSet},fs,io::{Read,Write,Seek},path::Path};
 use zip::{ZipArchive,ZipWriter,write::SimpleFileOptions,CompressionMethod};
 pub(crate) const MAX_ARCHIVE:usize=256*1024*1024;
-const MAX_TABLE:usize=64*1024*1024;
+pub(crate) const MAX_TABLE:usize=64*1024*1024;
 const MAX_IMAGE:usize=20*1024*1024;
 const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file"];
 const IGNORE:&[&str]=&["homestore_go_migrations","rust_image_upload","migrations","users","password_reset_tokens","sessions","cache","cache_locks","jobs","job_batches","failed_jobs"];
@@ -87,6 +87,31 @@ pub(crate) fn transfer_snapshot(c:&Connection)->Result<Vec<TransferTable>>{
         out.push(TransferTable{name,columns:table.columns,rows:table.rows,sequence});
     }
     Ok(out)
+}
+pub(crate) fn write_postgres_archive<W:Write+Seek>(tables:Vec<TransferTable>,out:W,now:&str)->Result<Manifest>{
+    let names=tables.iter().map(|t|t.name.as_str()).collect::<BTreeSet<_>>();
+    if names.len()!=tables.len()||names.iter().any(|n|!TABLES.contains(n))||["user","item","store","image","user_token"].iter().any(|n|!names.contains(n)){
+        return Err(bad("Некорректный набор таблиц PostgreSQL"))
+    }
+    let mut m=Manifest{format:"homestore-backup-v1".into(),dialect:"postgres".into(),created:now.into(),options:Options{include_images:false,include_config:false,include_db_credentials:false,include_s3_credentials:false},tables:Vec::new(),sequences:BTreeMap::new(),image_count:0};
+    let mut z=ZipWriter::new(out);let mut size=0;
+    for t in tables{
+        if t.sequence<0||t.sequence==i64::MAX||t.columns.iter().any(|c|!ident(c))||!t.columns.iter().any(|c|c=="id")||t.columns.iter().collect::<BTreeSet<_>>().len()!=t.columns.len(){
+            return Err(bad("Некорректная структура PostgreSQL"))
+        }
+        let mut v=Table{columns:t.columns,rows:Vec::new()};
+        for mut row in t.rows{
+            if row.len()!=v.columns.len(){return Err(bad("Некорректная строка PostgreSQL"))}
+            if t.name=="user_token"{revoke(&v,&mut row,now)?;}
+            v.rows.push(row);
+        }
+        let encoded=json_bytes(&v)?;
+        if encoded.len()>MAX_TABLE{return Err(bad("JSON таблицы слишком велик"))}
+        add(&mut z,&format!("data/{}.json",t.name),&encoded,&mut size)?;
+        m.sequences.insert(t.name.clone(),t.sequence);m.tables.push(t.name);
+    }
+    add(&mut z,"manifest.json",&json_bytes(&m)?,&mut size)?;
+    zip(z.finish())?;Ok(m)
 }
 fn keys(t:&Table)->Result<BTreeMap<String,String>>{
     let p=t.columns.iter().position(|x|x=="path").ok_or_else(||bad("Нет пути изображения"))?;
