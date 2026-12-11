@@ -58,3 +58,48 @@ fn shared_stock_checks_current_grants_and_records_actor(){
     c.execute("DELETE FROM access_grant",[]).unwrap();
     assert!(apply_body(&c,2,body(),"test").is_err());
 }
+
+#[test]
+fn insufficient_stock_rolls_back_whole_batch_and_journal() {
+    let mut c = crate::tests::fixture();
+    let before = c.query_row("SELECT count(*) FROM stock_operation", [], |r| r.get::<_, i64>(0)).unwrap();
+    let audit_before = c.query_row("SELECT count(*) FROM audit_log", [], |r| r.get::<_, i64>(0)).unwrap();
+    {
+        let tx = c.transaction().unwrap();
+        let body = json!({"type":"operation.writeoff","payload":[
+            {"code":"duplicate","item_id":2,"quantity":2},
+            {"code":"duplicate","item_id":2,"quantity":4}
+        ]});
+        assert!(apply_body(&tx, 1, body, "test").is_err());
+    }
+    assert_eq!(payload(&c, 1, "item", 2).unwrap()["quantity"], 5);
+    assert_eq!(c.query_row("SELECT count(*) FROM stock_operation", [], |r| r.get::<_, i64>(0)).unwrap(), before);
+    assert_eq!(c.query_row("SELECT count(*) FROM audit_log", [], |r| r.get::<_, i64>(0)).unwrap(), audit_before);
+}
+
+#[test]
+fn reversal_rejects_duplicate_rows_without_changing_stock() {
+    let mut c = crate::tests::fixture();
+    let (op, row) = {
+        let tx = c.transaction().unwrap();
+        let result = apply_body(&tx, 1, json!({"type":"operation.writeoff","payload":[
+            {"code":"duplicate","item_id":2,"quantity":2}
+        ]}), "test").unwrap();
+        let op = result["operation"]["id"].as_i64().unwrap();
+        let row = result["operation"]["rows"][0]["id"].as_i64().unwrap();
+        tx.commit().unwrap();
+        (op, row)
+    };
+    {
+        let tx = c.transaction().unwrap();
+        assert!(reverse_body(&tx, 1, op, json!({"rows":[
+            {"row_id":row,"quantity":1},{"row_id":row,"quantity":1}
+        ]}), "test").is_err());
+    }
+    assert_eq!(payload(&c, 1, "item", 2).unwrap()["quantity"], 3);
+    assert_eq!(c.query_row("SELECT reversed_quantity FROM stock_operation_item WHERE id=?1", [row], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    let tx = c.transaction().unwrap();
+    reverse_body(&tx, 1, op, json!({"rows":[{"row_id":row,"quantity":2}]}), "test").unwrap();
+    assert_eq!(payload(&tx, 1, "item", 2).unwrap()["quantity"], 5);
+    tx.commit().unwrap();
+}
