@@ -88,7 +88,7 @@ pub(super) async fn logo(c:&Transaction<'_>,o:i64,id:i64,img:Option<i64>,agent:&
     Ok(json!({"data":v}))
 }
 async fn visible(c:&impl GenericClient,o:i64,id:i64)->Result<bool>{
-    Ok(write_pg::image_visible(c,o,id).await?||c.query_one("SELECT EXISTS(SELECT 1 FROM public.\"user\" WHERE avatar_id=$1 AND deleted_at IS NULL)",&[&id]).await.map_err(err)?.get::<_,bool>(0))
+    Ok(write_pg::image_visible(c,o,id).await?||super::access_pg::image_read(c,o,id).await?||c.query_one("SELECT EXISTS(SELECT 1 FROM public.\"user\" WHERE avatar_id=$1 AND deleted_at IS NULL)",&[&id]).await.map_err(err)?.get::<_,bool>(0))
 }
 pub(super) async fn original_mime(c:&impl GenericClient,o:i64,filename:&str)->Result<String>{
     if !media::valid_filename(filename){return Err(ApiError::Missing)}

@@ -1,6 +1,6 @@
 //! Native catalog resources for PostgreSQL, initially owner-scoped.
 //! Static PostgreSQL SQL, no SQLite compatibility functions at runtime.
-use super::Result;
+use super::{Result,access_pg};
 use crate::{ApiError,catalog,properties};
 use serde_json::{json,Value};
 use std::collections::{HashMap,HashSet};
@@ -94,6 +94,28 @@ pub(super) async fn records(c:&impl GenericClient,o:i64,kind:&str)->Result<Vec<V
     if kind=="property"{for v in &mut list{v["type_label"]=json!(properties::label(v["type"].as_str().unwrap_or("")));}}
     Ok(list)
 }
+// Owner-only records remain available to write-side helpers. Public lists
+// add only the exact authorized IDs, not an entire foreign owner's catalog.
+pub(super) async fn visible_records(c:&impl GenericClient,actor:i64,kind:&str)->Result<Vec<Value>>{
+    let mut list=records(c,actor,kind).await?;
+    if !matches!(kind,"store"|"warehouse"){return Ok(list)}
+    let sql=format!("{} SELECT e.user_id,e.id FROM public.{kind} e WHERE e.user_id<>$1 AND {} ORDER BY e.user_id,e.id",access_pg::TREE,access_pg::predicate(kind,"e"));
+    let rows=c.query(&sql,&[&actor]).await.map_err(db_error)?;
+    let mut allowed=HashMap::<i64,HashSet<i64>>::new();
+    for row in rows{allowed.entry(row.get(0)).or_default().insert(row.get(1));}
+    for(owner,ids)in allowed{
+        for mut v in records(c,owner,kind).await?{
+            if !v["id"].as_i64().is_some_and(|id|ids.contains(&id)){continue}
+            // A stale warehouse_root_id must never expose an ungranted warehouse.
+            if let Some(id)=v["warehouse"]["id"].as_i64(){
+                if access_pg::owner(c,actor,"warehouse",id).await.is_err(){v["warehouse"]=Value::Null}
+            }
+            if let Some(parents)=v["parents"].as_array_mut(){parents.retain(|p|p["id"].as_i64().is_some_and(|id|ids.contains(&id)));}
+            crate::access::readonly(&mut v);v["can_stock"]=json!(false);list.push(v);
+        }
+    }
+    Ok(list)
+}
 async fn related(c:&impl GenericClient,o:i64,kind:&str,id:Option<i64>)->Result<Option<Value>>{
     let Some(id)=id else{return Ok(None)};
     if !matches!(kind,"category"|"vendor"){return Err(ApiError::Missing)}
@@ -153,18 +175,28 @@ async fn item_resource(c:&impl GenericClient,o:i64,item:Value)->Result<Value>{
     Ok(json!({"type":"item","payload":item,"code":code,"store":if parents.is_empty(){Value::Null}else{json!(parents)},"category":cat,"vendor":vendor,"images":img,"partial":partial,"rights":["view","edit","delete"],"is_owner":true,"can_edit":true,"can_delete":true,"can_create":false}))
 }
 pub(super) async fn item_detail(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+    let actor=o;
+    let o=access_pg::owner(c,actor,"item",id).await?;
     let item=payload(c,o,"item",id).await?;
     let codes=c.query("SELECT code FROM public.code WHERE item_id=$1 ORDER BY sort,id",&[&id]).await.map_err(db_error)?.into_iter().map(|r|r.get::<_,String>(0)).collect::<Vec<_>>();
     let mut r=item_resource(c,o,item).await?;
     r["properties"]=json!(item_properties(c,o,id).await?);r["code"]=json!(codes.first());r["codes"]=json!(codes);
+    if actor!=o{crate::access::readonly(&mut r);r["can_stock"]=json!(false);}
     Ok(json!({"data":r}))
 }
 pub(super) async fn items(c:&impl GenericClient,o:i64,page:u32,limit:u32,category:Option<i64>,vendor:Option<i64>,store:Option<i64>)->Result<Value>{
     let page=page.max(1);let limit=limit.clamp(1,100);
     let where_clause=" AND ($2::bigint IS NULL OR i.category_id IN (WITH RECURSIVE tree(id) AS (SELECT id FROM public.category WHERE id=$2 AND user_id=$1 AND deleted_at IS NULL UNION SELECT c.id FROM public.category c JOIN tree t ON c.parent_id=t.id WHERE c.user_id=$1 AND c.deleted_at IS NULL) SELECT id FROM tree)) AND ($3::bigint IS NULL OR i.vendor_id=$3) AND ($4::bigint IS NULL OR i.store_id=$4)";
-    let total:i64=c.query_one(&format!("SELECT count(*) FROM public.item i WHERE i.user_id=$1 AND i.deleted_at IS NULL{where_clause}"),&[&o,&category,&vendor,&store]).await.map_err(db_error)?.get(0);
-    let rows=many(c,&format!("{ITEM}{where_clause} ORDER BY i.id DESC LIMIT $5 OFFSET $6"),&[&o,&category,&vendor,&store,&i64::from(limit),&(i64::from(page-1)*i64::from(limit))]).await?;
-    let mut out=Vec::new();for row in rows{out.push(item_resource(c,o,row).await?);}
+    let predicate=access_pg::predicate("item","i");
+    let total:i64=c.query_one(&format!("{} SELECT count(*) FROM public.item i WHERE {predicate}{where_clause}",access_pg::TREE),&[&o,&category,&vendor,&store]).await.map_err(db_error)?.get(0);
+    let sql=ITEM.replace("i.user_id=$1 AND i.deleted_at IS NULL",&predicate);
+    let rows=many(c,&format!("{} {sql}{where_clause} ORDER BY i.id DESC LIMIT $5 OFFSET $6",access_pg::TREE),&[&o,&category,&vendor,&store,&i64::from(limit),&(i64::from(page-1)*i64::from(limit))]).await?;
+    let mut out=Vec::new();for row in rows{
+        let owner=row["user_id"].as_i64().ok_or(ApiError::Internal)?;
+        let mut v=item_resource(c,owner,row).await?;
+        if owner!=o{crate::access::readonly(&mut v);v["can_stock"]=json!(false);}
+        out.push(v);
+    }
     Ok(catalog::pagination(out,page,limit,total))
 }
 pub(super) async fn search(c:&impl GenericClient,o:i64,q:&str)->Result<Value>{
@@ -174,21 +206,24 @@ pub(super) async fn search(c:&impl GenericClient,o:i64,q:&str)->Result<Value>{
     if words.is_empty(){return Ok(json!({"data":[]}))}
     // Native server-side ranking. strpos implements the same substring match,
     // with no wildcard interpretation and no mandatory extension.
-    let rows=c.query(r#"WITH candidates AS (
-        SELECT 'item' AS kind,id,title FROM public.item WHERE user_id=$1 AND deleted_at IS NULL
-        UNION ALL SELECT 'store',id,title FROM public.store WHERE user_id=$1 AND deleted_at IS NULL
+    let sql=format!(r#"{}, candidates AS (
+        SELECT 'item' AS kind,i.id,i.title,i.user_id FROM public.item i WHERE {}
+        UNION ALL SELECT 'store',s.id,s.title,s.user_id FROM public.store s WHERE {}
     ), ranked AS (
-        SELECT kind,id,CASE WHEN lower(title)=$2 THEN 1.0::float8 ELSE
+        SELECT kind,id,user_id,CASE WHEN lower(title)=$2 THEN 1.0::float8 ELSE
           (SELECT count(*)::float8/cardinality($3::text[]) FROM unnest($3::text[]) word WHERE strpos(lower(title),word)>0) END AS rank,
           CASE WHEN lower(title)=$2 THEN 1.0::float8 ELSE 0.0::float8 END AS sim FROM candidates
-    ) SELECT kind,id,rank,sim FROM ranked WHERE rank>0 ORDER BY rank DESC,sim DESC,kind,id"#,&[&o,&q,&words]).await.map_err(db_error)?;
+    ) SELECT kind,id,rank,sim,user_id FROM ranked WHERE rank>0 ORDER BY rank DESC,sim DESC,kind,id"#,access_pg::TREE.trim_end(),access_pg::predicate("item","i"),access_pg::predicate("store","s"));
+    let rows=c.query(&sql,&[&o,&q,&words]).await.map_err(db_error)?;
     let mut out=Vec::new();
     for row in rows{
         let kind:String=row.get(0);let id:i64=row.get(1);
-        let mut p=payload(c,o,&kind,id).await?;
-        p["images"]=json!(images(c,o,&kind,id).await?);p["code"]=json!(primary_code(c,&kind,id).await?);
+        let actual:i64=row.get(4);
+        let mut p=payload(c,actual,&kind,id).await?;
+        p["images"]=json!(images(c,actual,&kind,id).await?);p["code"]=json!(primary_code(c,&kind,id).await?);
         p["rights"]=json!(["view","edit","delete"]);p["is_owner"]=json!(true);p["can_edit"]=json!(true);p["can_delete"]=json!(true);
         if kind=="item"{p["can_stock"]=json!(true);}
+        if actual!=o{crate::access::readonly(&mut p);p["can_stock"]=json!(false);}
         out.push(json!({"type":kind,"rank":row.get::<_,f64>(2),"sim":row.get::<_,f64>(3),"payload":p}));
     }
     Ok(json!({"data":out}))
@@ -201,28 +236,33 @@ fn scan_rights(v:&mut Value,kind:&str){
 pub(super) async fn lookup(c:&impl GenericClient,owner:i64,code:&str)->Result<Value>{
     let code=code.trim();if !(8..=256).contains(&code.len()){return Err(ApiError::Bad("Invalid code length"))}
     let(a,b,d)=crate::candidates(code);
-    let rows=c.query(r#"SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id,
+    let sql=format!(r#"{} SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id,
         (SELECT max(o.created_at)::text FROM public.stock_operation_item r JOIN public.stock_operation o ON o.id=r.operation_id
           WHERE r.item_id=c.item_id AND o.direction='replenish' AND o.reversed_at IS NULL)
         FROM public.code c LEFT JOIN public.item i ON i.id=c.item_id LEFT JOIN public.store s ON s.id=c.store_id
-        WHERE c.code IN($2,$3,$4) AND ((i.user_id=$1 AND i.deleted_at IS NULL) OR (s.user_id=$1 AND s.deleted_at IS NULL)
+        WHERE c.code IN($2,$3,$4) AND (({}) OR ({})
           OR (c.item_id IS NULL AND c.store_id IS NULL AND c.user_id=$1))
-        ORDER BY CASE WHEN c.user_id=$1 THEN 0 ELSE 1 END,c.id DESC"#,&[&owner,&a,&b,&d]).await.map_err(db_error)?;
+        ORDER BY CASE WHEN c.user_id=$1 THEN 0 ELSE 1 END,c.id DESC"#,access_pg::TREE,access_pg::predicate("item","i"),access_pg::predicate("store","s"));
+    let rows=c.query(&sql,&[&owner,&a,&b,&d]).await.map_err(db_error)?;
     let mut matches=Vec::new();let mut seen=HashSet::new();let mut blank=None;
     for r in rows{
         let matched:String=r.get(0);let user:Option<i64>=r.get(1);
         let item:Option<i64>=r.get(2);let store:Option<i64>=r.get(3);let label:Option<i64>=r.get(4);let last:Option<String>=r.get(5);
         if let Some(id)=store{
-            let mut p=payload(c,owner,"store",id).await?;
-            p["images"]=json!(images(c,owner,"store",id).await?);scan_rights(&mut p,"store");
+            let actual=access_pg::owner(c,owner,"store",id).await?;
+            let mut p=payload(c,actual,"store",id).await?;
+            p["images"]=json!(images(c,actual,"store",id).await?);scan_rights(&mut p,"store");
+            if actual!=owner{crate::access::readonly(&mut p);p["can_stock"]=json!(false);}
             return Ok(json!({"data":{"code":matched,"user_id":user,"type":"store","payload":p}}))
         }
         if let Some(id)=item{
             if seen.insert(id){
-                let mut p=payload(c,owner,"item",id).await?;
-                p["images"]=json!(images(c,owner,"item",id).await?);
-                p["partial"]=json!(partial(c,owner,id,p["quantity"].as_i64().unwrap_or(1)).await?);
+                let actual=access_pg::owner(c,owner,"item",id).await?;
+                let mut p=payload(c,actual,"item",id).await?;
+                p["images"]=json!(images(c,actual,"item",id).await?);
+                p["partial"]=json!(partial(c,actual,id,p["quantity"].as_i64().unwrap_or(1)).await?);
                 scan_rights(&mut p,"item");
+                if actual!=owner{crate::access::readonly(&mut p);p["can_stock"]=json!(false);}
                 matches.push((last,json!({"code":matched,"user_id":user,"type":"item","payload":p})));
             }
         }else if blank.is_none(){blank=Some(label);}

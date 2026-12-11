@@ -85,12 +85,12 @@ async fn search(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Search>)->Res
 }
 async fn all(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=catalog_pg::records(&tx,o,&kind).await?;
+    let v=catalog_pg::visible_records(&tx,o,&kind).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
 }
 async fn listing(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>,Query(f):Query<Page>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let rows=catalog_pg::records(&tx,o,&kind).await?;
+    let rows=catalog_pg::visible_records(&tx,o,&kind).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;
     let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(15).clamp(1,100);let total=rows.len() as i64;
     let out=rows.into_iter().skip((u64::from(page-1)*u64::from(limit)) as usize).take(limit as usize).collect();
@@ -98,8 +98,26 @@ async fn listing(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>,Que
 }
 async fn detail(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=catalog_pg::records(&tx,o,&kind).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+    let v=catalog_pg::visible_records(&tx,o,&kind).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
+}
+async fn grants(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::access_pg::listing(&tx,o,None).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn warehouse_grants(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::access_pg::listing(&tx,o,Some(id)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn grant_save(s:PgState,h:HeaderMap,id:Option<i64>,v:Value)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::access_pg::save(&tx,o,id,v,&auth::agent(&h)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn create_grant(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>)>{Ok((StatusCode::CREATED,grant_save(s,h,None,v).await?))}
+async fn update_grant(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(v):Json<Value>)->Result<Json<Value>>{grant_save(s,h,Some(id),v).await}
+async fn delete_grant(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<StatusCode>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::access_pg::remove(&tx,o,id,&auth::agent(&h)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
 }
 async fn stock_list(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate::journal::Filters>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
@@ -559,6 +577,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user",get(users).post(create_user)).route("/user/all",get(all_users)).route("/user/{id}",get(user_detail).put(update_user).delete(delete_user))
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
+        .route("/access",get(grants).post(create_grant)).route("/access/warehouse/{id}",get(warehouse_grants)).route("/access/{id}",axum::routing::put(update_grant).delete(delete_grant))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
         .fallback(crate::web::not_implemented).method_not_allowed_fallback(crate::web::not_implemented)
         .with_state(state.clone());

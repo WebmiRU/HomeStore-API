@@ -22,14 +22,22 @@ async fn title(c:&impl GenericClient,o:i64,id:i64,kind:&str)->Result<String>{
     Ok(c.query_opt(&format!("SELECT title FROM public.{kind} WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL"),&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?.get(0))
 }
 pub(super) async fn all_items(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+    let o=super::access_pg::owner(c,o,"store",id).await?;
     title(c,o,id,"store").await?;
     let mut pics=images(c,o,"item","WITH targets AS (SELECT id FROM public.item WHERE user_id=$1 AND store_id=$2 AND deleted_at IS NULL)",id).await?;
     let rows=c.query("SELECT id,title FROM public.item WHERE user_id=$1 AND store_id=$2 AND deleted_at IS NULL ORDER BY title,id",&[&o,&id]).await.map_err(err)?;
     Ok(json!({"data":rows.into_iter().map(|r|{let id:i64=r.get(0);json!({"id":id,"title":r.get::<_,String>(1),"image":pics.remove(&id)})}).collect::<Vec<_>>() }))
 }
 pub(super) async fn contents(c:&impl GenericClient,o:i64,id:i64,warehouse:bool)->Result<Value>{
+    let actor=o;
+    let o=super::access_pg::owner(c,actor,if warehouse{"warehouse"}else{"store"},id).await?;
     let name=title(c,o,id,if warehouse{"warehouse"}else{"store"}).await?;
-    let tree=if warehouse{WAREHOUSE_TREE}else{STORE_TREE};
+    let source=if warehouse{WAREHOUSE_TREE}else{STORE_TREE};
+    let filtered;
+    let tree=if actor!=o{
+        filtered=source.replace("WHERE s.user_id=$1)","WHERE s.user_id=$1 AND s.deleted_at IS NULL)").replace("WHERE warehouse_id=$2 AND user_id=$1","WHERE warehouse_id=$2 AND parent_id IS NULL AND user_id=$1");
+        filtered.as_str()
+    }else{source};
     let mut pics=images(c,o,"store",&format!("{}, targets AS (SELECT id FROM tree)",tree.trim_end()),id).await?;
     let mut item_pics=images(c,o,"item",&format!("{}, targets AS (SELECT i.id FROM public.item i JOIN tree t ON t.id=i.store_id WHERE i.user_id=$1 AND i.deleted_at IS NULL)",tree.trim_end()),id).await?;
     let rows=c.query(&format!("{tree}SELECT s.id,s.title,s.parent_id,s.deleted_at IS NOT NULL FROM public.store s JOIN tree t ON t.id=s.id ORDER BY s.id"),&[&o,&id]).await.map_err(err)?;

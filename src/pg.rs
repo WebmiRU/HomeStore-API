@@ -45,6 +45,9 @@ mod trash_pg;
 #[path="pg_users.rs"]
 mod users_pg;
 #[allow(dead_code)]
+#[path="pg_access.rs"]
+mod access_pg;
+#[allow(dead_code)]
 #[path="pg_audit.rs"]
 mod audit_pg;
 type Result<T>=std::result::Result<T,ApiError>;
@@ -805,6 +808,23 @@ mod tests{
         let(status,new_login)=req(&app,"POST","/api/login",None,json!({"email":"pg-account@example.test","password":"fixture-password"})).await;
         assert_eq!(status,200,"{new_login}");let other_token=new_login["token"].as_str().unwrap();
         assert_eq!(req(&app,"PUT","/api/user/1",Some(other_token),json!({"name":"Denied"})).await.0,403);
+        assert_eq!(req(&app,"GET","/api/item/200",Some(other_token),Value::Null).await.0,404);
+        let(status,grant)=req(&app,"POST","/api/access",Some(token),json!({"warehouse_id":300,"user_id":uid,"rights":["view"]})).await;
+        assert_eq!(status,201,"{grant}");let gid=grant["data"]["id"].as_i64().unwrap();
+        assert_eq!(req(&app,"GET","/api/access/warehouse/300",Some(token),Value::Null).await.1["data"].as_array().unwrap().len(),1);
+        let(status,shared)=req(&app,"GET","/api/item/200",Some(other_token),Value::Null).await;
+        assert_eq!(status,200,"{shared}");assert_eq!(shared["data"]["is_owner"],false);
+        assert_eq!(shared["data"]["can_edit"],false);
+        assert_eq!(req(&app,"GET","/api/item",Some(other_token),Value::Null).await.1["meta"]["total"],1);
+        assert_eq!(req(&app,"GET","/api/item/41",Some(other_token),Value::Null).await.0,404);
+        assert_eq!(req(&app,"GET","/api/warehouse/300/contents",Some(other_token),Value::Null).await.0,200);
+        assert_eq!(req(&app,"GET","/api/store/301/contents/items",Some(other_token),Value::Null).await.0,200);
+        assert_eq!(req(&app,"GET","/api/code/search?q=ordinary000",Some(other_token),Value::Null).await.1["data"]["payload"]["can_stock"],false);
+        assert_eq!(req(&app,"GET","/api/warehouse/all",Some(other_token),Value::Null).await.1["data"][0]["is_owner"],false);
+        assert_ne!(req(&app,"PUT","/api/item/200",Some(other_token),json!({"title":"Denied"})).await.0,200);
+        assert_eq!(req(&app,"DELETE",&format!("/api/access/{gid}"),Some(other_token),Value::Null).await.0,404);
+        assert_eq!(req(&app,"DELETE",&format!("/api/access/{gid}"),Some(token),Value::Null).await.0,204);
+        assert_eq!(req(&app,"GET","/api/item/200",Some(other_token),Value::Null).await.0,404);
         assert_eq!(req(&app,"PUT",&format!("/api/user/{uid}"),Some(other_token),json!({"name":"Own account"})).await.0,200);
         assert_eq!(req(&app,"PUT",&format!("/api/user/{uid}"),Some(token),json!({"password":"new-password"})).await.0,200);
         assert_eq!(req(&app,"GET","/api/user/all",Some(other_token),Value::Null).await.0,401);

@@ -1,0 +1,76 @@
+//! PostgreSQL warehouse grants. Membership is derived from the live tree,
+//! never from denormalized warehouse_root_id. Mutations remain owner-only
+//! until stock and structural authorization are integrated.
+use super::{Result,write_pg};
+use crate::{ApiError,item_write::{number},writes};
+use serde_json::{json,Value};
+use tokio_postgres::{GenericClient,Transaction};
+fn err(e:tokio_postgres::Error)->ApiError{
+    eprintln!("PostgreSQL access SQLSTATE {}",e.code().map(|c|c.code()).unwrap_or("unknown"));ApiError::Internal
+}
+fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
+pub(super) const TREE:&str=r#"WITH RECURSIVE granted(owner_id,warehouse_id,rights) AS (
+    SELECT g.owner_id,g.entity_id,g.rights FROM public.access_grant g
+    JOIN public.warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL
+    JOIN public."user" u ON u.id=g.owner_id AND u.deleted_at IS NULL
+    WHERE g.user_id=$1 AND g.entity_type='warehouse' AND g.owner_id<>$1 AND g.rights @> '["view"]'::jsonb
+), shared_store(owner_id,id,rights) AS (
+    SELECT s.user_id,s.id,g.rights FROM public.store s JOIN granted g ON g.owner_id=s.user_id AND g.warehouse_id=s.warehouse_id
+       WHERE s.parent_id IS NULL AND s.deleted_at IS NULL
+    UNION
+    SELECT s.user_id,s.id,t.rights FROM public.store s JOIN shared_store t ON t.id=s.parent_id AND t.owner_id=s.user_id WHERE s.deleted_at IS NULL
+) "#;
+pub(super) fn predicate(kind:&str,a:&str)->String{
+    let shared=match kind{
+        "item"=>format!("EXISTS(SELECT 1 FROM shared_store ss WHERE ss.id={a}.store_id AND ss.owner_id={a}.user_id)"),
+        "store"=>format!("EXISTS(SELECT 1 FROM shared_store ss WHERE ss.id={a}.id AND ss.owner_id={a}.user_id)"),
+        "warehouse"=>format!("EXISTS(SELECT 1 FROM granted ss WHERE ss.warehouse_id={a}.id AND ss.owner_id={a}.user_id)"),
+        _=>"false".into()
+    };
+    format!("({a}.user_id=$1 OR {shared}) AND {a}.deleted_at IS NULL")
+}
+pub(super) async fn owner(c:&impl GenericClient,actor:i64,k:&str,id:i64)->Result<i64>{
+    if !matches!(k,"item"|"store"|"warehouse"){return Err(ApiError::Missing)}
+    let actual=c.query_opt(&format!("SELECT user_id FROM public.{k} WHERE id=$1 AND deleted_at IS NULL"),&[&id]).await.map_err(err)?.and_then(|r|r.get::<_,Option<i64>>(0)).ok_or(ApiError::Missing)?;
+    if actual==actor{return Ok(actual)}
+    Ok(c.query_opt(&format!("{TREE} SELECT e.user_id FROM public.{k} e WHERE e.id=$2 AND {}",predicate(k,"e")),&[&actor,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?.get(0))
+}
+pub(super) async fn image_read(c:&impl GenericClient,actor:i64,id:i64)->Result<bool>{
+    for k in ["item","store","warehouse"]{
+        if c.query_one(&format!("{TREE} SELECT EXISTS(SELECT 1 FROM public.image_m2m_{k} p JOIN public.{k} e ON e.id=p.{k}_id WHERE p.image_id=$2 AND {})",predicate(k,"e")),&[&actor,&id]).await.map_err(err)?.get::<_,bool>(0){return Ok(true)}
+    }Ok(false)
+}
+const GRANTS:&str=r#"SELECT jsonb_build_object('id',g.id,'entity_type',g.entity_type,'entity_id',g.entity_id,'warehouse',jsonb_build_object('id',w.id,'title',w.title),'user',jsonb_build_object('id',u.id,'name',u.name,'email',u.email),'rights',g.rights,'created_at',g.created_at::text,'updated_at',g.updated_at::text)::text FROM public.access_grant g JOIN public.warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN public."user" u ON u.id=g.user_id AND u.deleted_at IS NULL WHERE g.owner_id=$1 AND g.entity_type='warehouse'"#;
+async fn grant(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+    let row=c.query_opt(&format!("{GRANTS} AND g.id=$2"),&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+    crate::parse_json(row.get(0))
+}
+pub(super) async fn listing(c:&impl GenericClient,o:i64,wh:Option<i64>)->Result<Value>{
+    if let Some(id)=wh{write_pg::reference(c,o,"warehouse",Some(id)).await?}
+    let rows=c.query(&format!("{GRANTS} AND ($2::bigint IS NULL OR g.entity_id=$2) ORDER BY g.id"),&[&o,&wh]).await.map_err(err)?;
+    Ok(json!({"data":rows.into_iter().map(|r|crate::parse_json(r.get(0))).collect::<Result<Vec<_>>>()?}))
+}
+pub(super) async fn save(c:&Transaction<'_>,o:i64,id:Option<i64>,v:Value,agent:&str)->Result<Value>{
+    let rights=crate::access::rights(&v["rights"])?;
+    if rights!="[\"view\"]"{return Err(bad("rights","PostgreSQL: пока доступен просмотр, складские операции ещё не подключены"))}
+    let before=if let Some(id)=id{grant(c,o,id).await?}else{Value::Null};
+    let id=if let Some(id)=id{
+        c.execute("UPDATE public.access_grant SET rights=$1::text::jsonb,updated_at=CURRENT_TIMESTAMP WHERE owner_id=$2 AND id=$3",&[&rights,&o,&id]).await.map_err(err)?;id
+    }else{
+        let warehouse=number(&v["warehouse_id"],"warehouse_id",1)?.ok_or_else(||bad("warehouse_id","Выберите склад"))?;
+        let user=number(&v["user_id"],"user_id",1)?.filter(|u|*u!=o).ok_or_else(||bad("user_id","Выберите другого пользователя"))?;
+        write_pg::reference(c,o,"warehouse",Some(warehouse)).await?;
+        if c.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL FOR SHARE",&[&user]).await.map_err(err)?.is_none(){return Err(bad("user_id","Пользователь не найден"))}
+        if c.query_one("SELECT EXISTS(SELECT 1 FROM public.access_grant WHERE owner_id=$1 AND entity_type='warehouse' AND entity_id=$2 AND user_id=$3)",&[&o,&warehouse,&user]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("user_id","Доступ уже выдан"))}
+        c.query_one("INSERT INTO public.access_grant(owner_id,user_id,entity_type,entity_id,rights,created_at,updated_at) VALUES($1,$2,'warehouse',$3,$4::text::jsonb,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&user,&warehouse,&rights]).await.map_err(err)?.get(0)
+    };
+    let after=grant(c,o,id).await?;
+    write_pg::audit(c,"access_grant",o,id,if before.is_null(){"created"}else{"updated"},if before.is_null(){json!({"snapshot":after})}else{json!({"changes":writes::changes(&before,&after)})},agent).await?;
+    Ok(json!({"data":after}))
+}
+pub(super) async fn remove(c:&Transaction<'_>,o:i64,id:i64,agent:&str)->Result<()>{
+    let v=grant(c,o,id).await?;
+    let payload=json!({"entity_type":"access_grant","entity_id":id,"snapshot":v}).to_string();
+    c.execute("INSERT INTO public.audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$1,'access_grant.deleted',$2::text::jsonb,'127.0.0.1',$3,CURRENT_TIMESTAMP)",&[&o,&payload,&agent]).await.map_err(err)?;
+    c.execute("DELETE FROM public.access_grant WHERE id=$1 AND owner_id=$2",&[&id,&o]).await.map_err(err)?;Ok(())
+}

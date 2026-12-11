@@ -78,7 +78,7 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
     let rows=s.query_map(params![o,wh],|r|r.get::<_,String>(0))?;
     Ok(json!({"data":rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
-fn rights(v:&Value)->Result<String,ApiError>{
+pub(crate) fn rights(v:&Value)->Result<String,ApiError>{
     let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=4).ok_or_else(||bad("rights","Выберите права доступа"))?;
     if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"))){return Err(bad("rights","Сейчас доступны просмотр и складские операции (edit)"))}
     Ok(if a.iter().any(|x|x.as_str()==Some("edit")){"[\"view\",\"edit\"]"}else{"[\"view\"]"}.into())
