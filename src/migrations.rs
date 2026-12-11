@@ -2,7 +2,7 @@
 //! to unversioned imported databases.
 use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
 use std::io;
-const VERSION:i64=16;
+const VERSION:i64=17;
 const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/001.sql"),
     include_str!("../migrations/sqlite/002.sql"),
@@ -20,6 +20,7 @@ const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/014.sql"),
     include_str!("../migrations/sqlite/015.sql"),
     include_str!("../migrations/sqlite/016.sql"),
+    include_str!("../migrations/sqlite/017.sql"),
 ];
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 fn invalid(s:impl Into<String>)->Box<dyn std::error::Error>{io::Error::new(io::ErrorKind::InvalidData,s.into()).into()}
@@ -87,6 +88,13 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
         let restore=c.execute_batch("PRAGMA foreign_keys=ON");
         restore?;result?;
     }
+    if v<17{
+        // Обычная миграция вслед за перестройкой образов из 16.
+        let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(SQL[16])?;
+        tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(17)",[])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 pub(crate) fn seed_local(c:&mut Connection)->Result<i64>{
@@ -98,6 +106,10 @@ pub(crate) fn seed_local(c:&mut Connection)->Result<i64>{
     tx.execute("INSERT INTO \"user\"(name,email,password,created_at,updated_at) VALUES('Пользователь','local@homestore.invalid',NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",[])?;
     let id=tx.last_insert_rowid();
     tx.execute("INSERT INTO audit_log(owner_id,target_user_id,action,payload,user_agent,created_at) VALUES(?1,?1,'user.created',?2,'local seed',CURRENT_TIMESTAMP)",params![id,serde_json::json!({"snapshot":{"id":id,"name":"Пользователь","email":"local@homestore.invalid"}}).to_string()])?;
+    // Стандартные шаблоны этикеток «Лоток 1л» и «Хранилища» для нового локального
+    // пользователя. Миграция 017 идемпотентна: копии получают только те живые
+    // пользователи, у которых их ещё нет, — здесь это только что созданный владелец.
+    tx.execute_batch(SQL[16])?;
     tx.commit()?;Ok(id)
 }
 #[cfg(test)]
