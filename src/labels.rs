@@ -17,10 +17,9 @@ fn preset_query()->String{
     format!("SELECT json_object('id',p.id,'title',p.title,'user_id',p.user_id,'is_system',json(CASE WHEN p.is_system THEN 'true' ELSE 'false' END),'show_text',json(CASE WHEN p.show_text THEN 'true' ELSE 'false' END),'barcode_position',p.barcode_position,'font_id',p.font_id,'font',CASE WHEN f.id IS NOT NULL THEN json_object('id',f.id,'name',f.name,'key',f.key) END,'user',CASE WHEN u.id IS NOT NULL THEN json_object('id',u.id,'name',u.name,'email',u.email) END,'created_at',CAST(p.created_at AS TEXT),'updated_at',CAST(p.updated_at AS TEXT),'deleted',json(CASE WHEN p.deleted_at IS NULL THEN 'false' ELSE 'true' END){extra}) FROM label_preset p LEFT JOIN font f ON f.id=p.font_id LEFT JOIN \"user\" u ON u.id=p.user_id AND u.deleted_at IS NULL WHERE (p.user_id=?1 OR p.is_system=1)")
 }
 fn layout(mut v:Value)->Value{
-    let n=|k:&str|v[k].as_f64().unwrap_or(0.0);
-    let count=|space:f64,cell:f64| if cell>0.0{(space/cell).floor().clamp(1.0,1e9) as i64}else{1};
-    let cols=count(n("page_width")-n("page_margin_left")-n("page_margin_right"),n("cell_width"));
-    let rows=count(n("page_height")-n("page_margin_top")-n("page_margin_bottom"),n("cell_height"));
+    // Invalid imported presets remain visible and editable but cannot be used
+    // to generate blank labels until corrected.
+    let(cols,rows)=crate::label_pdf::checked_grid(&v).unwrap_or((0,0));
     v["columns"]=json!(cols);v["rows"]=json!(rows);v["labels_per_sheet"]=json!(cols*rows);v
 }
 pub(crate) fn preset(c:&Connection,o:i64,id:i64,deleted:bool)->ApiResult{
@@ -40,6 +39,9 @@ fn save_preset(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiRes
     let mut keys=vec!["title","barcode_position","show_text","font_id"];
     let mut args=vec![Sql::Text(title),Sql::Text(position.into()),Sql::Integer(i64::from(show)),font.map(Sql::Integer).unwrap_or(Sql::Null)];
     for &(k,min)in NUM{keys.push(k);args.push(Sql::Real(num(get(k),k,min)?));}
+    let mut candidate=json!({"barcode_position":position,"show_text":show});
+    for &(k,min)in NUM{candidate[k]=json!(num(get(k),k,min)?);}
+    crate::label_pdf::checked_grid(&candidate)?;
     let n=args.len();
     let next=if let Some(id)=id{
         let assigns=keys.iter().enumerate().map(|(i,k)|format!("{k}=?{}",i+1)).collect::<Vec<_>>().join(",");

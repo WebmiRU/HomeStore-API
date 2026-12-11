@@ -15,6 +15,9 @@ fn invalid(s:&str)->ApiError{ApiError::Validation("options".into(),s.into())}
 struct Options{pw:f64,ph:f64,mt:f64,mr:f64,mb:f64,ml:f64,cw:f64,ch:f64,pt:f64,pr:f64,pb:f64,pl:f64,size:f64,gap:f64,min:f64,max:f64,step:f64,line:f64,position:String,show:bool,font:String,cols:usize,rows:usize}
 impl Options{
     fn read(v:&Value)->Result<Self,ApiError>{
+        if !v.is_null()&&!v.is_object(){return Err(invalid("Некорректные настройки этикетки"))}
+        if v.get("show_text").is_some_and(|x|!x.is_boolean()){return Err(invalid("show_text"))}
+        if v.get("barcode_position").is_some_and(|x|!x.is_string()){return Err(invalid("barcode_position"))}
         let n=|k:&str,d:f64|->Result<f64,ApiError>{
             if v.get(k).is_none(){return Ok(d)}
             v[k].as_f64().or_else(||v[k].as_str()?.parse().ok()).filter(|n|n.is_finite()&&*n>=0.0&&*n<=2000.0).ok_or_else(||invalid(k))
@@ -29,6 +32,11 @@ impl Options{
         if o.cols==0||o.rows==0||o.cols*o.rows>MAX{return Err(invalid("Слишком много этикеток на листе"))}
         Ok(o)
     }
+}
+// The editor, blank-label generator and PDF renderer must agree on capacity.
+pub(crate) fn checked_grid(v:&Value)->Result<(usize,usize),ApiError>{
+    let o=Options::read(v)?;
+    Ok((o.cols,o.rows))
 }
 fn font_key(key:&str)->String{
     let k=key.to_ascii_lowercase();let s=k.strip_prefix("pdfa").unwrap_or(&k);
