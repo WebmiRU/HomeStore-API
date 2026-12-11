@@ -1,12 +1,14 @@
 //! Local administrator settings and backup endpoints. No remote storage or
 //! database switching until those backends are implemented.
 use super::{App,ApiError,Config,auth::{self,Scoped},backup,item_write};
-use axum::{Extension,Json,Router,body::{Body,Bytes},extract::{Path as AxPath,Query,DefaultBodyLimit},http::header,response::{Response,IntoResponse},routing::get};
+use axum::{Extension,Json,Router,body::Body,extract::{Path as AxPath,Query},http::header,response::{Response,IntoResponse},routing::get};
 use serde::Deserialize;
 use rusqlite::OptionalExtension;
 use serde_json::{json,Value};
 use std::{fs,io::{self,Write},path::{Path,PathBuf},sync::{Arc,Mutex}};
-use tokio_util::io::ReaderStream;
+use tokio_util::io::{ReaderStream,StreamReader};
+use futures_util::TryStreamExt;
+use tokio::io::AsyncReadExt;
 type Result<T>=std::result::Result<T,ApiError>;
 #[derive(Clone)]
 pub(crate) struct Runtime(Arc<Inner>);
@@ -34,11 +36,11 @@ pub(crate) fn initial_config(c:&Config,port:u16)->Value{
 fn port_marker(path:&Path)->PathBuf{path.with_extension("rust-listen")}
 pub(crate) fn configured_port(path:&Path,listen:Option<&str>)->io::Result<u16>{
     let marker=port_marker(path);
-    let explicit=marker.is_file();
+    let explicit=fs::read_to_string(marker).ok().and_then(|s|s.trim().parse::<u16>().ok());
     if let Some(s)=listen{
         let (_,port)=s.rsplit_once(':').ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Invalid listen address"))?;
         let port=port.parse::<u16>().ok().filter(|n|*n>0).ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Invalid listen port"))?;
-        if port==8081&&!explicit{return Ok(8082)}
+        if port==8081&&explicit!=Some(port){return Ok(8082)}
         return Ok(port)
     }
     Ok(8082)
@@ -118,6 +120,7 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
     if !body.is_object(){return Err(invalid("config","Ожидается объект JSON"))}
     let result=tokio::task::spawn_blocking(move||->Result<Value>{
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+        {let db=a.db.lock().map_err(|_|ApiError::Internal)?;auth::check_actor(&db,a.owner,a.request_token.as_deref())?;}
         let mut old=r.load()?;let exposed=r.response(old.clone())["config"].clone();
         for k in ["version","console_colors","admin_user_id","s3"]{
             if body.get(k).is_some_and(|v|v!=&exposed[k]){return Err(invalid(k,"Эта настройка пока не перенесена в Rust"))}
@@ -170,7 +173,7 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
             old["backup"]=next;r.backup_dir(&old)?;
         }
         r.save(&old)?;
-        if new_port.is_some(){fs::write(port_marker(&r.0.config),b"1\n").map_err(io_error)?;}
+        if let Some(port)=new_port{fs::write(port_marker(&r.0.config),format!("{port}\n")).map_err(io_error)?;}
         Ok(r.response(old))
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(result))
@@ -238,21 +241,63 @@ async fn download(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(name):
     Ok(([(header::CONTENT_TYPE,"application/zip".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{name}\"")),(header::CONTENT_LENGTH,size.to_string())],Body::from_stream(ReaderStream::new(file))).into_response())
 }
 #[derive(Deserialize)]struct Restore{confirm:Option<String>,restore_config:Option<bool>}
-async fn restore(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Query(q):Query<Restore>,bytes:Bytes)->Result<Json<Value>>{
+struct Staged(PathBuf);
+impl Drop for Staged{fn drop(&mut self){let _=fs::remove_file(&self.0);}}
+async fn stage(body:Body)->Result<Staged>{
+    let p=std::env::temp_dir().join(format!("homestore-restore-{}.tmp",item_write::fresh_code()?));
+    let mut opts=fs::OpenOptions::new();opts.write(true).create_new(true);
+    #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
+    let file=opts.open(&p).map_err(io_error)?;let staged=Staged(p);
+    let mut file=tokio::fs::File::from_std(file);
+    let stream=body.into_data_stream().map_err(|e|io::Error::other(e.to_string()));
+    let mut reader=StreamReader::new(stream).take(backup::MAX_ARCHIVE as u64+1);
+    let count=tokio::io::copy(&mut reader,&mut file).await.map_err(io_error)?;
+    if count==0||count>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив пуст или превышает 256 МБ"))}
+    file.sync_all().await.map_err(io_error)?;drop(file);Ok(staged)
+}
+// Restore portable preferences only. Keep the active database, image directory,
+// account policy and administrator; an archive must never redirect restored data.
+fn restored_preferences(r:&Runtime,old:&Value,archive:Value)->Result<(Value,Option<u16>)>{
+    if !archive.is_object()||archive["version"]!=1{return Err(invalid("restore_config","Неподдерживаемая конфигурация архива"))}
+    let mut next=old.clone();
+    if let Some(b)=archive.get("backup"){
+        if b["type"]!="local"{return Err(invalid("restore_config","Архив использует S3; восстановите только данные"))}
+        let mut merged=old["backup"].clone();overlay(&mut merged,b.clone());options(&merged)?;
+        next["backup"]=merged;r.backup_dir(&next)?;
+    }
+    let port=if let Some(v)=archive.get("listen"){
+        // Retain loopback host even if archive came from a LAN installation.
+        let p=v.as_str().and_then(|s|s.rsplit_once(':')).and_then(|(_,p)|p.parse::<u16>().ok()).filter(|p|*p>0).ok_or_else(||invalid("restore_config","Некорректный порт в архиве"))?;
+        next["listen"]=json!(format!("127.0.0.1:{p}"));Some(p)
+    }else{None};
+    if let Some(v)=archive.get("console_colors").and_then(Value::as_bool){next["console_colors"]=json!(v)}
+    Ok((next,port))
+}
+async fn restore(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Query(q):Query<Restore>,body:Body)->Result<Json<Value>>{
     authorize(&a,&r).await?;
     if q.confirm.as_deref()!=Some("replace"){return Err(invalid("confirm","Подтвердите замену данных"))}
-    if q.restore_config==Some(true){return Err(invalid("restore_config","Восстановление конфигурации пока не реализовано"))}
+    let staged=stage(body).await?;
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;let cfg=r.load()?;r.validate_active(&cfg)?;
+        let desired=if q.restore_config==Some(true){
+            backup::archived_config(fs::File::open(&staged.0).map_err(io_error)?)?.map(|v|restored_preferences(&r,&cfg,v)).transpose()?
+        }else{None};
         let mut db=a.db.lock().map_err(|_|ApiError::Internal)?;auth::check_actor(&db,a.owner,a.request_token.as_deref())?;
-        backup::restore(&mut db,r.0.images.as_deref(),std::io::Cursor::new(bytes),r.0.admin,r.0.owner==0)?;
-        Ok(json!({"data_restored":true,"config_saved":true,"reauthenticate":r.0.owner==0}))
+        backup::restore(&mut db,r.0.images.as_deref(),fs::File::open(&staged.0).map_err(io_error)?,r.0.admin,r.0.owner==0)?;
+        let mut saved=true;let mut pending=false;let mut restored=false;
+        if let Some((next,port))=desired{
+            saved=r.save(&next).is_ok();
+            if saved{if let Some(port)=port{saved=fs::write(port_marker(&r.0.config),format!("{port}\n")).is_ok();}}
+            restored=saved;pending=port.is_some_and(|p|p!=r.0.port);
+        }
+        Ok(json!({"data_restored":true,"config_saved":saved,"config_restored":restored,"reauthenticate":r.0.owner==0,"restart_required":pending}))
     }).await.map_err(|_|ApiError::Internal)??;Ok(Json(v))
 }
+
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
         .route("/system/backups",get(list).post(create)).route("/system/backups/{name}",get(download))
-        .route("/system/backups/restore",axum::routing::post(restore).layer(DefaultBodyLimit::max(backup::MAX_ARCHIVE)))
+        .route("/system/backups/restore",axum::routing::post(restore))
 }
 #[cfg(test)]
 #[path="tests/system.rs"]

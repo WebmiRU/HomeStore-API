@@ -18,3 +18,31 @@ fn view_grant_is_scoped_and_revoked_immediately(){
     assert!(crate::payload(&c,2,"item",1).is_err()); // all mutation paths remain owner-only
     remove(&c,1,grant,"test").unwrap();assert!(owner(&c,2,"item",1).is_err());
 }
+
+#[tokio::test]
+async fn http_shared_reads_never_enable_mutations(){
+    use crate::{App,router};
+    use std::sync::{Arc,Mutex};
+    use tower::ServiceExt;
+    use axum::{body::{Body,to_bytes},http::Request};
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'Shared');UPDATE store SET warehouse_id=10,warehouse_root_id=10 WHERE id=1;").unwrap();
+    let id=save(&c,1,None,json!({"warehouse_id":10,"user_id":2,"rights":["view"]}),"test").unwrap()["data"]["id"].as_i64().unwrap();
+    let state=App{db:Arc::new(Mutex::new(c)),owner:2,port:8082,frontend:None,image_root:None,request_token:None,login_limit:Default::default()};
+    let app=router(state.clone());
+    async fn req(app:&axum::Router,method:&str,url:&str,v:Value)->(u16,Value){
+        let r=app.clone().oneshot(Request::builder().method(method).uri(url).header("host","127.0.0.1:8082").header("content-type","application/json").body(Body::from(v.to_string())).unwrap()).await.unwrap();
+        let status=r.status().as_u16();let b=to_bytes(r.into_body(),1024*1024).await.unwrap();
+        (status,serde_json::from_slice(&b).unwrap_or(Value::Null))
+    }
+    let(status,v)=req(&app,"GET","/api/item/1",Value::Null).await;
+    assert_eq!(status,200);assert_eq!(v["data"]["can_edit"],false);
+    let(status,v)=req(&app,"GET","/api/code/search?q=0123456789012",Value::Null).await;
+    assert_eq!(status,200);assert_eq!(v["data"]["payload"]["can_edit"],false);
+    assert_eq!(req(&app,"GET","/api/warehouse/10/contents",Value::Null).await.0,200);
+    assert_eq!(req(&app,"PUT","/api/item/1",json!({"title":"Attempt"})).await.0,404);
+    assert_eq!(req(&app,"DELETE","/api/item/1",Value::Null).await.0,404);
+    remove(&state.db.lock().unwrap(),1,id,"test").unwrap();
+    assert_eq!(req(&app,"GET","/api/item/1",Value::Null).await.0,404);
+    assert_eq!(req(&app,"GET","/api/code/search?q=0123456789012",Value::Null).await.0,404);
+}

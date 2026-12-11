@@ -107,7 +107,9 @@ pub(crate) fn create<W:Write+Seek>(c:&Connection,root:Option<&Path>,cfg:Value,mu
         if t=="image"&&m.options.include_images{originals=keys(&v)?}
         let seq=c.query_row("SELECT seq FROM sqlite_sequence WHERE name=?1",[t],|r|r.get::<_,i64>(0)).optional()?.unwrap_or(0);
         m.sequences.insert(t.clone(),seq);
-        add(&mut z,&format!("data/{t}.json"),&json_bytes(&v)?,&mut size)?;
+        let encoded=json_bytes(&v)?;
+        if encoded.len()>MAX_TABLE{return Err(bad("JSON таблицы слишком велик"))}
+        add(&mut z,&format!("data/{t}.json"),&encoded,&mut size)?;
     }
     if m.options.include_images{
         let root=root.ok_or_else(||bad("Хранилище изображений недоступно"))?;
@@ -152,6 +154,12 @@ fn validate<R:Read+Seek>(z:&mut ZipArchive<R>)->Result<Archive>{
     if m.options.include_config{expected.insert("config.json".into());let _:Value=from_json(&entry(z,"config.json",1024*1024)?)?;}
     if actual!=expected{return Err(bad("Архив содержит лишние или отсутствующие файлы"))}
     Ok(Archive{manifest:m,tables,originals})
+}
+pub(crate) fn archived_config<R:Read+Seek>(input:R)->Result<Option<Value>>{
+    let mut z=zip(ZipArchive::new(input))?;
+    let m:Manifest=from_json(&entry(&mut z,"manifest.json",1024*1024)?)?;
+    if m.format!="homestore-backup-v1"{return Err(bad("Неизвестный формат архива"))}
+    if m.options.include_config{Ok(Some(from_json(&entry(&mut z,"config.json",1024*1024)?)?))}else{Ok(None)}
 }
 pub(crate) fn restore<R:Read+Seek>(c:&mut Connection,root:Option<&Path>,input:R,admin:i64,require_password:bool)->Result<()>{
     let mut z=zip(ZipArchive::new(input))?;let archive=validate(&mut z)?;
