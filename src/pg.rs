@@ -259,11 +259,15 @@ fn copy_json_row(line:&[u8],columns:&[String])->Result<Vec<Option<String>>>{
     if !object.is_empty(){return Err(bad("Неожиданный столбец COPY JSON"))}
     Ok(row)
 }
-async fn export_inner(client:&mut tokio_postgres::Client,expected:Value)->Result<Vec<crate::backup::TransferTable>>{
+async fn export_inner(client:&mut tokio_postgres::Client,expected:Value,actor:Option<(i64,Option<String>)>)->Result<Vec<crate::backup::TransferTable>>{
     use crate::backup::{TransferTable,MAX_TABLE,MAX_ARCHIVE};
     use futures_util::StreamExt;
     require_version(client).await?;
     let tx=client.build_transaction().isolation_level(tokio_postgres::IsolationLevel::RepeatableRead).read_only(true).start().await.map_err(|_|bad("Не удалось начать снимок PostgreSQL"))?;
+    if let Some((id,token))=actor{
+        if let Some(t)=token{if session::authenticated(&tx,&t).await?!=id{return Err(ApiError::Unauthorized)}}
+        session::profile(&tx,id).await?;
+    }
     let mut actual=BTreeMap::<String,BTreeSet<String>>::new();
     for row in tx.query("SELECT c.table_name::text,c.column_name::text FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name WHERE c.table_schema='public' AND t.table_type='BASE TABLE' AND c.is_generated='NEVER'",&[]).await.map_err(|_|bad("Не удалось прочитать схему PostgreSQL"))?{
         actual.entry(row.get(0)).or_default().insert(row.get(1));
@@ -316,14 +320,36 @@ async fn export_inner(client:&mut tokio_postgres::Client,expected:Value)->Result
     Ok(result)
 }
 pub(crate) async fn export_snapshot(profile:Value,expected:Value)->Result<Vec<crate::backup::TransferTable>>{
+    export_authorized(profile,expected,None).await
+}
+pub(crate) async fn export_authorized(profile:Value,expected:Value,actor:Option<(i64,Option<String>)>)->Result<Vec<crate::backup::TransferTable>>{
     let c=config(&profile)?;
     let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
     let(mut client,connection)=tokio::time::timeout(Duration::from_secs(12),c.connect(tls)).await
         .map_err(|_|bad("Истекло время подключения к PostgreSQL"))?.map_err(|_|bad("Не удалось подключиться к PostgreSQL"))?;
     let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
-    tokio::time::timeout(Duration::from_secs(1200),export_inner(&mut client,expected)).await.map_err(|_|bad("Истекло время экспорта PostgreSQL"))?
+    tokio::time::timeout(Duration::from_secs(1200),export_inner(&mut client,expected,actor)).await.map_err(|_|bad("Истекло время экспорта PostgreSQL"))?
 }
 
+pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::TransferTable>,admin:i64,owner:i64,actor:i64,token:Option<&str>)->Result<()>{
+    if actor!=admin{return Err(ApiError::Forbidden)}
+    let mut cfg=config(&profile)?;
+    cfg.options("-c default_transaction_read_only=off -c statement_timeout=30000 -c lock_timeout=5000 -c timezone=UTC -c search_path=pg_catalog,public");
+    let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
+    let(mut c,connection)=tokio::time::timeout(Duration::from_secs(12),cfg.connect(tls)).await.map_err(|_|bad("Истекло время подключения PostgreSQL"))?.map_err(|_|bad("Не удалось подключиться к PostgreSQL"))?;
+    let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+    require_version(&c).await?;
+    let tx=c.transaction().await.map_err(|_|ApiError::Internal)?;
+    tx.query_one("SELECT pg_catalog.pg_advisory_xact_lock(70461217::bigint)",&[]).await.map_err(|_|ApiError::Internal)?;
+    session::check_actor(&tx,actor,token).await?;
+    let marker=tx.query_opt("SELECT version FROM public.homestore_rust_pg_migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|ApiError::Internal)?;
+    if marker.is_none_or(|r|r.get::<_,i64>(0)!=1){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    load_tables(&tx,tables,true).await?;
+    let row=tx.query_opt("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL",&[&admin]).await.map_err(|_|ApiError::Internal)?.ok_or_else(||bad("В архиве отсутствует администратор"))?;
+    if owner==0&&!row.get::<_,Option<String>>(0).as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
+    if owner>0&&owner!=admin&&tx.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL",&[&owner]).await.map_err(|_|ApiError::Internal)?.is_none(){return Err(bad("В архиве отсутствует локальный пользователь"))}
+    tx.commit().await.map_err(|_|bad("Не удалось подтвердить восстановление PostgreSQL"))?;Ok(())
+}
 fn sqlite_template()->Result<rusqlite::Connection>{
     let mut c=rusqlite::Connection::open_in_memory()?;
     c.execute_batch("PRAGMA foreign_keys=ON")?;
