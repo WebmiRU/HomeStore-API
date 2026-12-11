@@ -7,6 +7,11 @@ use serde_json::{json,Value};
 use std::collections::{BTreeMap,HashMap};
 fn invalid(s:&str)->ApiError{ApiError::Validation("payload".into(),s.into())}
 fn arithmetic()->ApiError{invalid("Число выходит за допустимые пределы")}
+pub(crate) fn ordinary_after(before:i64,quantity:i64,writeoff:bool)->Result<i64,ApiError>{
+    if before<0||quantity<=0{return Err(invalid("Некорректное количество"))}
+    if writeoff{before.checked_sub(quantity).filter(|n|*n>=0).ok_or_else(||invalid("Недостаточно количества"))}
+    else{before.checked_add(quantity).ok_or_else(arithmetic)}
+}
 pub(crate) fn dec(s:&str)->Result<Decimal,ApiError>{
     let s=s.replace([' ','\u{a0}'],"").replace(',',".");
     let digits=s.strip_prefix(['+','-']).unwrap_or(&s);
@@ -142,7 +147,7 @@ fn apply_body(c:&Connection,actor:i64,body:Value,agent:&str)->ApiResult{
             if r.get("parts").is_some(){return Err(invalid("Предмет не расходуется частями"))}
             let quantity=if coded&&writeoff{1}else{crate::item_write::number(&r["quantity"],"quantity",1)?.ok_or_else(||invalid("Quantity required"))?};
             if coded&&!writeoff{return Err(invalid("Пополнение предмета с индивидуальными кодами выполняется через карточку"))}
-            let after=if writeoff{before.checked_sub(quantity).filter(|n|*n>=0).ok_or_else(||invalid("Недостаточно количества"))?}else{before.checked_add(quantity).ok_or_else(arithmetic)?};
+            let after=ordinary_after(before,quantity,writeoff)?;
             let released=if coded{
                 if c.execute("UPDATE code SET item_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND item_id=?2",params![cid,id])?!=1{return Err(invalid("Код уже списан"))}
                 let count:i64=c.query_row("SELECT count(*) FROM code WHERE item_id=?1",[id],|r|r.get(0))?;

@@ -4,6 +4,10 @@ use crate::ApiError;
 use serde_json::{json,Value};
 use std::{collections::{BTreeMap,BTreeSet},time::Duration};
 use tokio_postgres::{Config,config::SslMode};
+// Staged repository implementation; routed only after backend parity.
+#[allow(dead_code)]
+#[path="pg_native.rs"]
+mod native;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -380,5 +384,42 @@ mod tests{
         assert_eq!(remain,0.2);
         sqlite.execute("INSERT INTO item(user_id,title) VALUES(1,'Restored next')",[]).unwrap();
         assert_eq!(sqlite.last_insert_rowid(),102);
+
+        let counts=native::category_counts(&client,1).await.unwrap();
+        assert_eq!(counts.iter().find(|r|r["id"]==30).unwrap()["items_total"],1);
+        assert_eq!(counts.iter().find(|r|r["id"]==30).unwrap()["items_count"],0);
+        assert_eq!(counts.iter().find(|r|r["id"]==31).unwrap()["items_count"],1);
+        assert!(native::category_counts(&client,999).await.unwrap().is_empty());
+
+        let(mut client2,connection)=cfg.connect(tokio_postgres::NoTls).await.unwrap();
+        let _driver2=Driver(tokio::spawn(async move{let _=connection.await;}));
+        let tx=client2.transaction().await.unwrap();
+        let hash="a".repeat(64);let path=format!("images/src/{hash}.png");
+        let a=native::image_record(&tx,&path,&hash,"image/png",Some(10),Some(10),"original.png",100).await.unwrap();
+        let b=native::image_record(&tx,&path,&hash,"image/png",Some(10),Some(10),"different.png",100).await.unwrap();
+        assert_eq!(a,b);
+        let name:String=tx.query_one("SELECT original_name FROM public.image WHERE id=$1",&[&a]).await.unwrap().get(0);
+        assert_eq!(name,"original.png");
+        tx.rollback().await.unwrap();
+
+        // Separate native ordinary-stock fixture. Verify both rollback and
+        // competing transactions: only one of two writeoffs can succeed.
+        client.batch_execute("INSERT INTO public.item(id,user_id,title,quantity) VALUES(200,1,'Ordinary',5);
+            INSERT INTO public.code(user_id,item_id,code) VALUES(1,200,'ordinary000')").await.unwrap();
+        let mut client=client;
+        let l=|quantity|native::OrdinaryLine{id:200,code:"ordinary000".into(),quantity};
+        assert!(native::ordinary_batch(&mut client,1,&[l(2),l(4)],true,None,"test").await.is_err());
+        assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=200",&[]).await.unwrap().get::<_,i64>(0),5);
+        assert_eq!(client.query_one("SELECT count(*) FROM public.stock_operation_item WHERE item_id=200",&[]).await.unwrap().get::<_,i64>(0),0);
+        let left=[l(4)];let right=[l(4)];
+        let (a,b)=tokio::join!(native::ordinary_batch(&mut client,1,&left,true,None,"test"),native::ordinary_batch(&mut client2,1,&right,true,None,"test"));
+        assert_ne!(a.is_ok(),b.is_ok());
+        assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=200",&[]).await.unwrap().get::<_,i64>(0),1);
+        assert_eq!(client.query_one("SELECT count(*) FROM public.stock_operation_item WHERE item_id=200",&[]).await.unwrap().get::<_,i64>(0),1);
+        assert_eq!(client.query_one("SELECT count(*) FROM public.audit_log WHERE item_id=200",&[]).await.unwrap().get::<_,i64>(0),1);
+        assert!(native::ordinary_batch(&mut client,999,&[l(1)],true,None,"test").await.is_err());
+        let res=native::ordinary_batch(&mut client,1,&[l(3)],false,None,"test").await.unwrap();
+        assert_eq!(res["rows"][0]["after"],4);
+        assert!(native::ordinary_batch(&mut client,1,&[native::OrdinaryLine{id:41,code:"0000123456789".into(),quantity:1}],true,None,"test").await.is_err());
     }
 }
