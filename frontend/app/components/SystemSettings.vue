@@ -101,7 +101,7 @@
               <button type="button" class="btn-plain" :disabled="busy" @click="savePostgres">{{ t('system.pg_save_profile') }}</button>
             </div>
             <div class="head">
-              <button type="button" class="btn-plain" :disabled="busy || !pgProfileReady" @click="copyPostgres">{{ t('system.pg_copy') }}</button>
+              <button type="button" class="btn-plain" :disabled="busy || !pgProfileReady || activeDriver !== 'sqlite'" @click="copyPostgres">{{ t('system.pg_copy') }}</button>
               <button type="button" class="btn-plain" :disabled="busy || !pgProfileReady" @click="exportPostgres">{{ t('system.pg_export') }}</button>
             </div>
             <p class="hint">{{ t('system.pg_transfer_hint') }}</p>
@@ -196,7 +196,7 @@
         }}</p>
         <p v-if="restartRequired" class="notice">{{ t('system.restart_required') }}</p
         ><p v-else-if="saved" class="notice">{{ t('system.saved') }}</p>
-        <button type="submit" class="btn-confirm save" :disabled="section === 'database' && config.database.driver === 'postgres' && activeDriver !== 'postgres'">{{
+        <button type="submit" class="btn-confirm save">{{
           busy ? t('system.busy') : t('system.save')
         }}</button>
       </fieldset>
@@ -227,7 +227,7 @@ const pgProfileReady = computed(() => {
   const p = config.value?.database.postgres
   return !!p && !!p.host && !!p.database && !!p.user && JSON.stringify(p) === storedPostgres.value
 })
-const sslModes = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']
+const sslModes = ['disable', 'prefer', 'require', 'verify-full']
 const listenIP = computed({
   get: () => {
     const address = config.value?.listen || '127.0.0.1:8081'
@@ -363,6 +363,7 @@ async function load() {
 }
 async function save() {
   if (!config.value) return
+  if (config.value.database.driver !== activeDriver.value && !window.confirm(t('system.db_switch_confirm'))) return
   busy.value = true
   error.value = ''
   saved.value = false

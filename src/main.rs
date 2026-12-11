@@ -157,6 +157,8 @@ struct Config {
 struct Database {
     driver: String,
     sqlite_path: PathBuf,
+    #[serde(skip_serializing_if="Value::is_null")]
+    postgres: Value,
 }
 
 impl Default for Database {
@@ -164,6 +166,7 @@ impl Default for Database {
         Self {
             driver: "sqlite".into(),
             sqlite_path: "data/database.sqlite".into(),
+            postgres: Value::Null,
         }
     }
 }
@@ -477,16 +480,19 @@ async fn health() -> Json<Value> {
 // Static UI pages must be reloadable irrespective of navigation provenance.
 // Keep DNS-rebinding protection and reject cross-origin access to data/mutations.
 async fn local_only(State(app): State<App>, req: Request, next: Next) -> Response {
+    guard_local(app.port,app.frontend.is_some(),req,next).await
+}
+pub(crate) async fn guard_local(port:u16,has_frontend:bool,req:Request,next:Next)->Response{
     use axum::http::Method;
     let host=req.headers().get(header::HOST).and_then(|v|v.to_str().ok()).unwrap_or("");
-    if !host.eq_ignore_ascii_case(&format!("127.0.0.1:{}",app.port)) &&
-       !host.eq_ignore_ascii_case(&format!("localhost:{}",app.port)) {
+    if !host.eq_ignore_ascii_case(&format!("127.0.0.1:{}",port)) &&
+       !host.eq_ignore_ascii_case(&format!("localhost:{}",port)) {
         return (StatusCode::FORBIDDEN,"HomeStore: invalid Host header; use localhost or 127.0.0.1").into_response();
     }
     let path=req.uri().path();
     let safe=matches!(*req.method(),Method::GET|Method::HEAD);
     // Without Nuxt, API aliases are also mounted at the root; do not exempt them.
-    let ui= safe && (matches!(path,"/"|"/scanner") || (app.frontend.is_some()
+    let ui= safe && (matches!(path,"/"|"/scanner") || (has_frontend
         && !["/api","/files","/image","/health"].iter().any(|p|path==*p || path.starts_with(&format!("{p}/")))));
     let embedded=req.headers().get("sec-fetch-dest").is_some_and(|v|v=="iframe"||v=="frame");
     if embedded {
@@ -595,10 +601,15 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     };
     consolelog::set_colors(config.console_colors.unwrap_or(true));
     let port=match args.port {Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&config_path,config.listen.as_deref())?};
+    let postgres=args.db.is_none()&&config.database.driver=="postgres";
+    // Bind before creating a database, so a failed second startup does not
+    // modify the destination. PostgreSQL never opens the configured SQLite file.
+    let listener=tokio::net::TcpListener::bind(("127.0.0.1",port)).await?;
+    let sqlite=if postgres{None}else{
     let path=match args.db.as_ref(){
         Some(p)=>p.clone(),
         None if config.database.driver=="sqlite"=>config_path.parent().unwrap_or(FsPath::new(".")).join(&config.database.sqlite_path),
-        None=>return Err(bad_input("PostgreSQL support is not implemented yet").into()),
+        None=>return Err(bad_input("Unknown database driver").into()),
     };
     if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     let mut db=open_db(&path)?;
@@ -616,18 +627,28 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
             if config.admin_user_id!=id{return Err(bad_input("New database created; set admin_user_id to the new local user ID").into())}
         }
     }
+
+        Some((db,path))
+    };
     let owner=if let Some(id)=args.owner{
         if id<=0{return Err(bad_input("Invalid owner").into())}id
     }else if config.single_user_mode{
         if config.admin_user_id<=0{return Err(bad_input("Set admin_user_id or --owner").into())}config.admin_user_id
     }else{0};
+
+    if let Some((db,_))=&sqlite{
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)", [owner], |r| r.get(0))?;
     if owner>0 && !exists { return Err(bad_input("Owner does not exist in this database").into()); }
     // Fail early on an incompatible schema rather than silently creating tables.
     db.prepare(&format!("{ITEM} LIMIT 0"))?;
     db.prepare("SELECT code,item_id,store_id,label_list_id FROM code LIMIT 0")?;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    println!("HomeStore Rust: http://127.0.0.1:{} (SQLite read-write, {})", port,if owner>0{"local single-user"}else{"password login"});
+
+    }else{
+        pg::prepare(config.database.postgres.clone(),config.admin_user_id,owner,true).await
+            .map_err(|e|bad_input(&match e{ApiError::Validation(_,s)=>s,_=>"PostgreSQL startup validation failed".into()}))?;
+        println!("PostgreSQL 19 schema ready");
+    }
+    println!("HomeStore Rust: http://127.0.0.1:{} ({} read-write, {})",port,if postgres{"PostgreSQL"}else{"SQLite"},if owner>0{"local single-user"}else{"password login"});
     if new_config{
         use std::io::Write;
         if let Some(parent)=config_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
@@ -639,6 +660,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         let result=fs::hard_link(&temp,&config_path);let _=fs::remove_file(&temp);result?;
         println!("Created config: {}",web::display_path(&config_path));
     }
+
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", web::display_path(path)); }
     else { warnln!("Nuxt not built; using external scanner.html if available"); }
@@ -655,11 +677,17 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         remote_images=Some((profile,cache.canonicalize()?));
         None
     }else{return Err(bad_input("Unknown image storage type").into())};
-    let app = App { db: Arc::new(Mutex::new(db)), owner, port: port, frontend, image_root, request_token:None, login_limit:Default::default() };
-    let mut runtime=system::Runtime::new(&config_path,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
-    if let Some((profile,cache))=remote_images{runtime.set_remote_images(profile,cache);}
 
-    let router=router(app).layer(axum::Extension(runtime));
+    let router=if let Some((db,path))=sqlite{
+        let app=App{db:Arc::new(Mutex::new(db)),owner,port,frontend,image_root,request_token:None,login_limit:Default::default()};
+        let mut runtime=system::Runtime::new(&config_path,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
+        if let Some((profile,cache))=remote_images{runtime.set_remote_images(profile,cache);}
+        router(app).layer(axum::Extension(runtime))
+    }else{
+        let mut runtime=system::Runtime::new_postgres(&config_path,config.database.postgres.clone(),config.admin_user_id,owner,port,image_root)?;
+        if let Some((profile,cache))=remote_images{runtime.set_remote_images(profile,cache);}
+        pg::http::production(config.database.postgres,owner,config.admin_user_id,runtime,frontend,port)
+    };
     #[cfg(all(windows,feature="desktop"))]
     {
         // Console mode has only the hidden control window. It does not create

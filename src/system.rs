@@ -11,7 +11,7 @@ use tokio::io::AsyncReadExt;
 type Result<T>=std::result::Result<T,ApiError>;
 #[derive(Clone)]
 pub(crate) struct Runtime(Arc<Inner>);
-struct Inner{config:PathBuf,db:PathBuf,admin:i64,owner:i64,port:u16,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>}
+struct Inner{config:PathBuf,db:PathBuf,postgres:Option<Value>,admin:i64,owner:i64,port:u16,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>}
 enum BackupTarget{Local(PathBuf),S3(Value)}
 fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 fn io_error(e:io::Error)->ApiError{eprintln!("system I/O: {e}");ApiError::Internal}
@@ -116,7 +116,10 @@ fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
 impl Runtime{
     pub(crate) fn new(path:&Path,db:&Path,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{
         let base=std::env::current_dir()?;
-        Ok(Self(Arc::new(Inner{config:base.join(path),db:db.canonicalize()?,admin,owner,port,images,remote_images:None,gate:Mutex::new(())})))
+        Ok(Self(Arc::new(Inner{config:base.join(path),db:db.canonicalize()?,postgres:None,admin,owner,port,images,remote_images:None,gate:Mutex::new(())})))
+    }
+    pub(crate) fn new_postgres(path:&Path,profile:Value,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{
+        Ok(Self(Arc::new(Inner{config:std::env::current_dir()?.join(path),db:PathBuf::new(),postgres:Some(profile),admin,owner,port,images,remote_images:None,gate:Mutex::new(())})))
     }
     pub(crate) fn set_remote_images(&mut self,profile:Value,cache:PathBuf){
         Arc::get_mut(&mut self.0).expect("runtime not shared before startup").remote_images=Some((profile,cache));
@@ -158,7 +161,7 @@ impl Runtime{
         let port=configured_port(&self.0.config,c["listen"].as_str()).unwrap_or(self.0.port);
         c["listen"]=json!(format!("127.0.0.1:{port}"));
         let pending=port!=self.0.port||pending;
-        json!({"config":c,"restart_required":pending,"active_driver":"sqlite","active_single_user_mode":self.0.owner>0})
+        json!({"config":c,"restart_required":pending,"active_driver":if self.0.postgres.is_some(){"postgres"}else{"sqlite"},"active_single_user_mode":self.0.owner>0})
     }
     fn save(&self,c:&Value)->Result<()>{
         let data=serde_json::to_vec_pretty(c).map_err(|_|ApiError::Internal)?;
@@ -173,9 +176,13 @@ impl Runtime{
         })();let _=fs::remove_file(p);result.map_err(io_error)
     }
     fn validate_active(&self,c:&Value)->Result<()>{
-        if c["database"]["driver"]!="sqlite"{return Err(invalid("database","Перезапустите с активной SQLite"))}
-        let path=c["database"]["sqlite_path"].as_str().ok_or_else(||invalid("database","Некорректный путь базы"))?;
-        if self.base().join(path).canonicalize().ok().as_ref()!=Some(&self.0.db){return Err(invalid("database","Конфигурация указывает не на активную базу; проверьте --db и config.json"))}
+        if let Some(profile)=&self.0.postgres{
+            if c["database"]["driver"]!="postgres"||&c["database"]["postgres"]!=profile{return Err(invalid("database","Перезапустите с сохранённым профилем PostgreSQL"))}
+        }else{
+            if c["database"]["driver"]!="sqlite"{return Err(invalid("database","Перезапустите с активной SQLite"))}
+            let path=c["database"]["sqlite_path"].as_str().ok_or_else(||invalid("database","Некорректный путь базы"))?;
+            if self.base().join(path).canonicalize().ok().as_ref()!=Some(&self.0.db){return Err(invalid("database","Конфигурация указывает не на активную базу; проверьте --db и config.json"))}
+        }
         let image_matches=match (&self.0.remote_images,c["images"]["type"].as_str()){
             (None,Some("local"))=>c["images"]["path"].as_str().and_then(|p|self.base().join(p).canonicalize().ok())==self.0.images,
             (Some((active,_)),Some("s3"))=>selected_s3(&c["s3"],c["images"]["s3_id"].as_str().unwrap_or("")).is_ok_and(|p|{
@@ -202,10 +209,15 @@ async fn settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>)->Result<Json
 }
 async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
-    if !body.is_object(){return Err(invalid("config","Ожидается объект JSON"))}
-    let result=tokio::task::spawn_blocking(move||->Result<Value>{
+    let result=tokio::task::spawn_blocking(move||{
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
         {let db=a.db.lock().map_err(|_|ApiError::Internal)?;auth::check_actor(&db,a.owner,a.request_token.as_deref())?;}
+        save_settings_common(&r,Some(&a),body)
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(result))
+}
+fn save_settings_common(r:&Runtime,a:Option<&App>,body:Value)->Result<Value>{
+    if !body.is_object(){return Err(invalid("config","Ожидается объект JSON"))}
         let mut old=r.load()?;let exposed=r.response(old.clone())["config"].clone();
         for k in ["version","admin_user_id"]{
             if body.get(k).is_some_and(|v|v!=&exposed[k]){return Err(invalid(k,"Эта настройка пока не перенесена в Rust"))}
@@ -222,13 +234,13 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
             if v!=&exposed["listen"]{new_port=Some(p);old["listen"]=json!(format!("127.0.0.1:{p}"))}
         }
         if let Some(v)=body.get("database"){
-            if v["driver"]!="sqlite"{return Err(invalid("database.driver","PostgreSQL пока не реализован"))}
+            let driver=v["driver"].as_str().filter(|s|matches!(*s,"sqlite"|"postgres")).ok_or_else(||invalid("database.driver","Неизвестный движок БД"))?;
             if let Some(p)=v.get("postgres"){
                 if p!=&exposed["database"]["postgres"]{old["database"]["postgres"]=crate::pg::merge_profile(p,&old["database"]["postgres"])?;}
             }
             let path=v["sqlite_path"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=4096).ok_or_else(||invalid("database.sqlite_path","Укажите путь SQLite"))?;
             let next=r.base().join(path);
-            if next.canonicalize().ok().as_ref()!=Some(&r.0.db){
+            if driver=="sqlite"&&(r.0.postgres.is_some()||next.canonicalize().ok().as_ref()!=Some(&r.0.db)){
                 // Validate an existing destination before allowing restart into it.
                 if next.exists(){
                     let db=rusqlite::Connection::open_with_flags(&next,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -240,6 +252,12 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
                 }
             }
             old["database"]["sqlite_path"]=json!(path);
+            old["database"]["driver"]=json!(driver);
+            if driver=="postgres"&&(!r.0.postgres.as_ref().is_some_and(|p|p==&old["database"]["postgres"])){
+                let profile=crate::pg::merge_profile(&old["database"]["postgres"],&json!({}))?;
+                let owner=if r.0.owner>0{r.0.owner}else{0};
+                tokio::runtime::Handle::current().block_on(crate::pg::prepare(profile,r.0.admin,owner,false))?;
+            }
         }
         if let Some(v)=body.get("images"){
             match v["type"].as_str(){
@@ -259,12 +277,18 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
         if let Some(v)=body.get("single_user_mode"){
             let single=v.as_bool().ok_or_else(||invalid("single_user_mode","Ожидается логическое значение"))?;
             if single!=(r.0.owner>0){
-                let next=old["database"]["sqlite_path"].as_str().ok_or(ApiError::Internal)?;
-                if r.base().join(next).canonicalize().ok().as_ref()!=Some(&r.0.db){return Err(invalid("single_user_mode","Меняйте базу и режим по отдельности"))}
-                if !single{
-                    let db=a.db.lock().map_err(|_|ApiError::Internal)?;
-                    auth::check_actor(&db,a.owner,a.request_token.as_deref())?;
-                    if !password_ready(&db,r.0.admin)?{return Err(invalid("single_user_mode","Сначала установите пароль администратора в профиле"))}
+                if let Some(profile)=&r.0.postgres{
+                    if old["database"]["driver"]!="postgres"||&old["database"]["postgres"]!=profile{return Err(invalid("single_user_mode","Меняйте базу и режим по отдельности"))}
+                    if !single{tokio::runtime::Handle::current().block_on(crate::pg::prepare(profile.clone(),r.0.admin,0,false))?;}
+                }else{
+                    let next=old["database"]["sqlite_path"].as_str().ok_or(ApiError::Internal)?;
+                    if old["database"]["driver"]!="sqlite"||r.base().join(next).canonicalize().ok().as_ref()!=Some(&r.0.db){return Err(invalid("single_user_mode","Меняйте базу и режим по отдельности"))}
+                    if !single{
+                        let a=a.ok_or(ApiError::Internal)?;
+                        let db=a.db.lock().map_err(|_|ApiError::Internal)?;
+                        auth::check_actor(&db,a.owner,a.request_token.as_deref())?;
+                        if !password_ready(&db,r.0.admin)?{return Err(invalid("single_user_mode","Сначала установите пароль администратора в профиле"))}
+                    }
                 }
             }
             old["single_user_mode"]=json!(single);
@@ -280,10 +304,29 @@ async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(bod
         crate::consolelog::set_colors(old["console_colors"].as_bool().unwrap_or(true));
         if let Some(port)=new_port{fs::write(port_marker(&r.0.config),format!("{port}\n")).map_err(io_error)?;}
         Ok(r.response(old))
-    }).await.map_err(|_|ApiError::Internal)??;
-    Ok(Json(result))
-}
 
+}
+impl Runtime{
+    pub(crate) async fn pg_settings(&self)->Result<Value>{
+        let r=self.clone();tokio::task::spawn_blocking(move||{
+            let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;Ok(r.response(r.load()?))
+        }).await.map_err(|_|ApiError::Internal)?
+    }
+    pub(crate) async fn pg_save_settings(&self,body:Value)->Result<Value>{
+        let r=self.clone();tokio::task::spawn_blocking(move||{
+            let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;save_settings_common(&r,None,body)
+        }).await.map_err(|_|ApiError::Internal)?
+    }
+    pub(crate) async fn pg_profile(&self,body:Value,save:bool)->Result<Value>{
+        let r=self.clone();let profile=tokio::task::spawn_blocking(move||->Result<Value>{
+            let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
+            let mut cfg=r.load()?;
+            let profile=crate::pg::merge_profile(&body,&cfg["database"]["postgres"])?;
+            if save{cfg["database"]["postgres"]=profile;r.save(&cfg)?;Ok(r.response(cfg))}else{Ok(profile)}
+        }).await.map_err(|_|ApiError::Internal)??;
+        if save{Ok(profile)}else{crate::pg::probe(profile,tokio::task::spawn_blocking(crate::pg::expected_schema).await.map_err(|_|ApiError::Internal)??).await}
+    }
+}
 fn options(v:&Value)->Result<backup::Options>{
     let flag=|k:&str|v[k].as_bool().ok_or_else(||invalid(k,"Ожидается логическое значение"));
     Ok(backup::Options{include_images:flag("include_images")?,include_config:flag("include_config")?,include_db_credentials:flag("include_db_credentials")?,include_s3_credentials:flag("include_s3_credentials")?})
@@ -300,6 +343,9 @@ fn backup_entry(name:&str,size:u64)->Value{
 }
 async fn list(Scoped(a):Scoped,Extension(r):Extension<Runtime>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
+    list_archives(r).await
+}
+pub(crate) async fn list_archives(r:Runtime)->Result<Json<Value>>{
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
         let mut result=Vec::new();
@@ -409,6 +455,9 @@ async fn create_progress(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(o
 }
 async fn download(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(name):AxPath<String>)->Result<Response>{
     authorize(&a,&r).await?;
+    download_archive(r,name).await
+}
+pub(crate) async fn download_archive(r:Runtime,name:String)->Result<Response>{
     if !valid_name(&name){return Err(ApiError::Missing)}
     let target=r.backup_target(&r.load()?)?;
     let download_name=name.clone();
@@ -579,6 +628,9 @@ async fn export_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(b
 }
 async fn check_s3(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(id):AxPath<String>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
+    check_s3_profile(r,id).await
+}
+pub(crate) async fn check_s3_profile(r:Runtime,id:String)->Result<Json<Value>>{
     let v=tokio::task::spawn_blocking(move||->Result<Value>{
         let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
         let cfg=r.load()?;

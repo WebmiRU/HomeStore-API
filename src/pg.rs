@@ -4,7 +4,7 @@ use crate::ApiError;
 use serde_json::{json,Value};
 use std::{collections::{BTreeMap,BTreeSet},time::Duration};
 use tokio_postgres::{Config,config::SslMode};
-// Staged repository implementation; routed only after backend parity.
+// Native PostgreSQL implementation.
 #[allow(dead_code)]
 #[path="pg_native.rs"]
 mod native;
@@ -19,7 +19,7 @@ mod journal;
 mod catalog_pg;
 #[allow(dead_code)]
 #[path="pg_http.rs"]
-mod http;
+pub(crate) mod http;
 #[allow(dead_code)]
 #[path="pg_contents.rs"]
 mod contents_pg;
@@ -312,6 +312,48 @@ pub(crate) async fn export_snapshot(profile:Value,expected:Value)->Result<Vec<cr
     let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
     tokio::time::timeout(Duration::from_secs(1200),export_inner(&mut client,expected)).await.map_err(|_|bad("Истекло время экспорта PostgreSQL"))?
 }
+
+fn sqlite_template()->Result<rusqlite::Connection>{
+    let mut c=rusqlite::Connection::open_in_memory()?;
+    c.execute_batch("PRAGMA foreign_keys=ON")?;
+    crate::migrations::apply(&mut c).map_err(|_|ApiError::Internal)?;
+    crate::image_write::init(&c)?;
+    Ok(c)
+}
+pub(crate) fn expected_schema()->Result<Value>{crate::backup::compatibility_schema(&sqlite_template()?)}
+// Only a dedicated empty public schema may be initialized. A transient
+// SQLite schema supplies the same default rows, never user data or API fallback.
+pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->Result<()>{
+    if admin<=0{return Err(bad("Некорректный ID администратора"))}
+    let mut cfg=config(&profile)?;
+    cfg.options("-c default_transaction_read_only=on -c statement_timeout=10000 -c timezone=UTC -c search_path=pg_catalog,public");
+    let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
+    let(c,connection)=tokio::time::timeout(Duration::from_secs(12),cfg.connect(tls)).await.map_err(|_|bad("Истекло время подключения PostgreSQL"))?.map_err(|_|bad("Не удалось подключиться к PostgreSQL"))?;
+    let driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+    require_version(&c).await?;
+    let count:i64=c.query_one("SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'",&[]).await.map_err(|_|bad("Не удалось проверить схему PostgreSQL"))?.get(0);
+    if count==0{
+        if admin!=1||owner!=1{return Err(bad("Пустая PostgreSQL требует локальный режим и администратора ID 1"))}
+        if initialize{
+            drop(c);drop(driver);
+            let tables=tokio::task::spawn_blocking(||->Result<_>{
+                let mut db=sqlite_template()?;crate::migrations::seed_local(&mut db).map_err(|_|ApiError::Internal)?;
+                crate::backup::transfer_snapshot(&db)
+            }).await.map_err(|_|ApiError::Internal)??;
+            copy_to_empty(profile,tables).await?;
+        }
+        return Ok(())
+    }
+    let marker=c.query_opt("SELECT version FROM public.homestore_rust_pg_migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|bad("Схема PostgreSQL не принадлежит HomeStore; данные не изменены"))?;
+    if marker.is_none_or(|r|r.get::<_,i64>(0)!=1){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    let expected=tokio::task::spawn_blocking(expected_schema).await.map_err(|_|ApiError::Internal)??;
+    if probe(profile,expected).await?["columns_match"]!=true{return Err(bad("Схема PostgreSQL не соответствует HomeStore"))}
+    let row=c.query_opt("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL",&[&admin]).await.map_err(|_|ApiError::Internal)?.ok_or_else(||bad("В PostgreSQL отсутствует действующий администратор"))?;
+    if owner==0&&!row.get::<_,Option<String>>(0).as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В PostgreSQL отсутствует пароль администратора"))}
+    if owner>0&&owner!=admin&&c.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL",&[&owner]).await.map_err(|_|ApiError::Internal)?.is_none(){return Err(bad("В PostgreSQL отсутствует выбранный пользователь"))}
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;

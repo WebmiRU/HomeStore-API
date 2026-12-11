@@ -66,8 +66,11 @@ pub(crate) fn find_frontend(explicit:Option<PathBuf>)->io::Result<Option<PathBuf
     Ok(None)
 }
 pub(crate) async fn frontend(State(a):State<App>,req:Request)->Response{
+    frontend_at(a.frontend,req).await
+}
+pub(crate) async fn frontend_at(frontend:Option<PathBuf>,req:Request)->Response{
     if req.method()!=Method::GET && req.method()!=Method::HEAD{return StatusCode::METHOD_NOT_ALLOWED.into_response()}
-    let Some(root)=a.frontend else{return StatusCode::NOT_FOUND.into_response()};
+    let Some(root)=frontend else{return StatusCode::NOT_FOUND.into_response()};
     let raw=req.uri().path().trim_start_matches('/');
     if raw.starts_with("api/")||raw=="api"||raw.starts_with("image/")||raw.starts_with("files/"){return not_implemented().await}
     let rel=Path::new(raw);
@@ -90,7 +93,10 @@ pub(crate) async fn frontend(State(a):State<App>,req:Request)->Response{
 // The standalone scanner is a replaceable static resource, not part of EXE.
 // With a selected frontend root, never fall back to another installation.
 pub(crate) async fn scanner(State(a):State<App>)->Response{
-    let roots=if let Some(root)=a.frontend{vec![root]}else{
+    scanner_at(a.frontend).await
+}
+pub(crate) async fn scanner_at(frontend:Option<PathBuf>)->Response{
+    let roots=if let Some(root)=frontend{vec![root]}else{
         let mut roots=Vec::new();
         if let Ok(exe)=std::env::current_exe(){if let Some(dir)=exe.parent(){roots.push(dir.join("data/frontend"));}}
         roots.push(PathBuf::from("frontend/public"));roots.push(PathBuf::from("data/frontend"));roots

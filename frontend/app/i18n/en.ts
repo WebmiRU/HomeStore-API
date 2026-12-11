@@ -48,7 +48,8 @@ export const en: Record<TranslationKey, string> = {
     sqlite_path: 'SQLite file path',
     sqlite_hint:
       'Relative paths are resolved beside config.json. A missing database is initialized at startup.',
-    pg_preflight_hint: 'Save connection settings or run a read-only check. SQLite remains the active database. PostgreSQL 19.x is required. Check modes: disable, prefer, require, verify-full; require validates the certificate and hostname.',
+    pg_preflight_hint: 'PostgreSQL 19.x is required. Check the connection and save settings. The selected engine becomes active after restart. An empty schema is initialized on first start.',
+    db_switch_confirm: 'Changing engines does not copy data automatically. Transfer data first or use a new database. Apply settings after restart?',
     pg_copy: 'Copy SQLite to empty PostgreSQL',
     pg_export: 'Download PostgreSQL JSON archive',
     pg_transfer_hint: 'Save the profile first. Copying requires an empty public schema and does not change the active SQLite database. ZIP contains database data and image metadata, but not image files or configuration.',
@@ -95,7 +96,7 @@ export const en: Record<TranslationKey, string> = {
     image_hint:
       'Transfer existing originals when changing storage. Old files are not deleted automatically.',
     db_hint:
-      'Switching databases does not migrate data automatically. PostgreSQL needs a compatible schema.',
+      'SQLite remains the default. Changing the engine requires restart and does not move existing data.',
     active_driver: 'Active database',
     save: 'Save application settings',
     saved: 'Application settings saved',

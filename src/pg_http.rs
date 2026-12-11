@@ -1,5 +1,4 @@
-//! Staged PostgreSQL HTTP router. It deliberately has no SQLite fallback.
-//! Not mounted by the production binary until all required routes are ready.
+//! Native PostgreSQL HTTP router. It deliberately has no SQLite fallback.
 use super::{config,tls,require_version,Driver,Result,native,session,catalog_pg,journal};
 use crate::{ApiError,auth,item_write,operations};
 use axum::{Router,Json,extract::{State,Path,Query,Multipart,DefaultBodyLimit},http::{HeaderMap,StatusCode,header},response::{Response,IntoResponse},routing::{get,post}};
@@ -9,7 +8,7 @@ use std::{sync::{Arc,Mutex},time::Duration};
 use tokio::sync::{Semaphore,OwnedSemaphorePermit};
 use tokio_postgres::{Client,Transaction};
 #[derive(Clone)]
-struct PgState{profile:Arc<Value>,owner:i64,admin:i64,limit:Arc<Mutex<auth::LoginLimit>>,connections:Arc<Semaphore>,storage:Option<crate::media::ImageStore>}
+struct PgState{profile:Arc<Value>,owner:i64,admin:i64,limit:Arc<Mutex<auth::LoginLimit>>,connections:Arc<Semaphore>,storage:Option<crate::media::ImageStore>,runtime:Option<crate::system::Runtime>}
 struct Connection{client:Client,_driver:Driver,_permit:OwnedSemaphorePermit}
 impl PgState{
     async fn connect(&self)->Result<Connection>{
@@ -61,11 +60,11 @@ async fn health(State(s):State<PgState>)->Result<Json<Value>>{
     let _c=s.connect().await?;Ok(Json(json!({"status":"ok","version":"0.1.0","backend":"rust","database":"postgres","read_only":false})))
 }
 async fn session_info(State(s):State<PgState>)->Result<Json<Value>>{
-    if s.owner==0{return Ok(Json(json!({"single_user_mode":false,"read_only":false,"catalog_write":false,"stock_write":true,"admin_available":false,"thumbnails_available":false})))}
+    if s.owner==0{return Ok(Json(json!({"single_user_mode":false,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":false,"thumbnails_available":s.storage.is_some()})))}
     let mut c=s.connect().await?;let tx=read(&mut c.client,s.owner,None).await?;
     let u=session::profile(&tx,s.owner).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;
-    Ok(Json(json!({"single_user_mode":true,"user":u,"read_only":false,"catalog_write":false,"stock_write":true,"admin_available":s.admin==s.owner,"thumbnails_available":false})))
+    Ok(Json(json!({"single_user_mode":true,"user":u,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":s.admin==s.owner,"thumbnails_available":s.storage.is_some()})))
 }
 #[derive(Deserialize)]struct Page{page:Option<u32>,per_page:Option<u32>,category_id:Option<i64>,vendor_id:Option<i64>,store_id:Option<i64>}
 #[derive(Deserialize)]struct Search{q:String}
@@ -494,8 +493,31 @@ async fn audit_partial(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate:
 async fn audit_balance(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate::audit::Filter>)->Result<Json<Value>>{audit_query(s,h,f,3).await}
 pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{router_with_storage(profile,owner,admin,None)}
 pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>)->Router{
-    let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage};
+    build(profile,owner,admin,storage,None,None)
+}
+async fn admin_runtime(s:&PgState,h:&HeaderMap)->Result<crate::system::Runtime>{
+    let(_c,o,_t)=s.scoped(h).await?;
+    if o!=s.admin{return Err(ApiError::Forbidden)}
+    s.runtime.clone().ok_or(ApiError::Missing)
+}
+async fn system_access(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    let(_c,o,_)=s.scoped(&h).await?;Ok(Json(json!({"allowed":o==s.admin&&s.runtime.is_some()})))
+}
+async fn settings(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_settings().await?))}
+async fn save_settings(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_save_settings(v).await?))}
+async fn check_profile(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_profile(v,false).await?))}
+async fn save_profile(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{Ok(Json(admin_runtime(&s,&h).await?.pg_profile(v,true).await?))}
+async fn backup_list(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{crate::system::list_archives(admin_runtime(&s,&h).await?).await}
+async fn backup_download(State(s):State<PgState>,h:HeaderMap,Path(name):Path<String>)->Result<Response>{crate::system::download_archive(admin_runtime(&s,&h).await?,name).await}
+async fn check_s3(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>>{crate::system::check_s3_profile(admin_runtime(&s,&h).await?,id).await}
+pub(crate) fn production(profile:Value,owner:i64,admin:i64,runtime:crate::system::Runtime,frontend:Option<std::path::PathBuf>,port:u16)->Router{
+    let storage=runtime.image_storage();
+    build(profile,owner,admin,storage,Some(runtime),Some((frontend,port)))
+}
+fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>,runtime:Option<crate::system::Runtime>,production:Option<(Option<std::path::PathBuf>,u16)>)->Router{
+    let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage,runtime};
     let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
+        .route("/system/access",get(system_access)).route("/system/settings",get(settings).put(save_settings)).route("/system/postgres/check",post(check_profile)).route("/system/postgres/profile",post(save_profile)).route("/system/backups",get(backup_list)).route("/system/backups/{name}",get(backup_download)).route("/system/s3/{id}/check",post(check_s3))
         .route("/system/session",get(session_info)).route("/item",get(items).post(create_item)).route("/item/{id}",get(item).put(update_item).delete(delete_item)).route("/search",get(search))
         .route("/operation",post(apply)).route("/operation/correction",post(correct)).route("/stock-operation/{id}/reverse",post(reverse))
         .route("/stock-operation",get(stock_list)).route("/stock-operation/summary",get(stock_summary)).route("/stock-operation/{id}",get(stock_detail))
@@ -521,6 +543,17 @@ pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Opti
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
+        .fallback(crate::web::not_implemented).method_not_allowed_fallback(crate::web::not_implemented)
         .with_state(state.clone());
-    Router::new().nest("/api",api).route("/files/images/src/{filename}",get(original)).route("/files/images/src/thumb/{key}/{hash}",get(thumb)).with_state(state)
+    let mut root=Router::new().nest("/api",api).route("/files/images/src/{filename}",get(original)).route("/files/images/src/thumb/{key}/{hash}",get(thumb)).route("/health",get(health)).route("/image/{key}/{hash}",get(crate::thumbnails::legacy_redirect)).with_state(state);
+    if let Some((frontend,port))=production{
+        let has_frontend=frontend.is_some();
+        let scanner=frontend.clone();
+        let root_scanner=scanner.clone();
+        root=root.route("/scanner",get(move||crate::web::scanner_at(scanner.clone())));
+        if has_frontend{root=root.fallback(move|req:axum::extract::Request|crate::web::frontend_at(frontend.clone(),req));}
+        else{root=root.route("/",get(move||crate::web::scanner_at(root_scanner.clone()))).fallback(crate::web::not_implemented);}
+        root=root.layer(axum::middleware::from_fn(move|req:axum::extract::Request,next:axum::middleware::Next|crate::guard_local(port,has_frontend,req,next)));
+    }
+    root
 }
