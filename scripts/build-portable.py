@@ -70,9 +70,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "rust" / platform.system().lower())
     parser.add_argument("--skip-build", action="store_true", help="Use existing target/release binary")
+    parser.add_argument("--binary", type=Path, help="Explicit executable path (requires --skip-build)")
     parser.add_argument("--skip-frontend", action="store_true", help="Use existing generated frontend")
     parser.add_argument("--frontend-only", action="store_true", help="Publish frontend and fonts to local data/")
     args = parser.parse_args()
+    if args.binary is not None and (not args.skip_build or args.frontend_only):
+        parser.error("--binary requires --skip-build without --frontend-only")
     if not args.skip_frontend:
         npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
         if not npm:
@@ -91,7 +94,7 @@ def main():
         return
     if not args.skip_build:
         subprocess.run(["cargo", "build", "--release"] + (["--features", "desktop"] if os.name == "nt" else []), cwd=ROOT, check=True)
-    binary = ROOT / "target" / "release" / ("homestore-rust.exe" if os.name == "nt" else "homestore-rust")
+    binary = args.binary.resolve() if args.binary else ROOT / "target" / "release" / ("homestore-rust.exe" if os.name == "nt" else "homestore-rust")
     dest = package(binary, args.output.resolve())
     with dest.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
