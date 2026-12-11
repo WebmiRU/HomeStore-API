@@ -28,6 +28,32 @@ jobs:
         run: python scripts/smoke-portable.py build/portable/HomeStore.exe
       - if: runner.os == 'Linux'
         run: python scripts/smoke-portable.py build/portable/homestore
+      - if: runner.os == 'Windows'
+        name: Build original NSIS installer with Rust
+        shell: pwsh
+        run: |
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          python scripts/build-installer.py --skip-frontend --output build/portable
+      - if: runner.os == 'Windows'
+        name: Test Windows installer lifecycle
+        shell: pwsh
+        run: ./scripts/smoke-windows-installer.ps1 -Installer build/portable/HomeStore-Setup.exe
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HomeStore-Windows-Installer
+          path: |
+            build/portable/HomeStore-Setup.exe
+            build/portable/HomeStore-Setup.exe.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeStore-Portable-${{ runner.os }}
+          path: |
+            build/portable/
+            !build/portable/HomeStore-Setup.exe*
+          if-no-files-found: error
   frontend:
     runs-on: ubuntu-latest
     steps:

@@ -63,3 +63,7 @@ python .\scripts\benchmark.py --code 0123456789012 --requests 500 --workers 8
 ## Windows desktop
 
 `cargo build --release --features desktop` — нативный трей и оригинальные иконки из последней Go-версии; portable-скрипт включает feature автоматически. Обычная сборка `cargo build --release` остаётся консольной, в Windows также получает иконку EXE. `--background` запускает desktop без браузера, `--console` оставляет терминал, `--quit` штатно завершает установленный экземпляр по пути config.json (совместимые `-background`, `-quit`). Двойной щелчок по значку открывает браузер. Контекстное меню: открыть приложение, папку программы, завершить работу. Пока нет GUI-журнала и установщика.
+
+## Установщик Rust для Windows
+
+`python scripts/build-installer.py` использует прежний NSIS-сценарий Go (`legacy/go/installer/windows/HomeStore.nsi`), оригинальные иконки и Rust desktop release. Результат `build/rust/windows/HomeStore-Setup.exe` и SHA-256. Требования только на машине сборки: Python 3.11+, Rust, Node.js, NSIS 3.x. Установщик по умолчанию создаёт ярлык и HKCU автозагрузку; настройки, база, изображения, бэкапы сохраняются при обновлении и удалении. Сборка без Authenticode-подписи. В CI установщик публикуется отдельным артефактом после smoke-теста.
