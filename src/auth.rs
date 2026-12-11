@@ -66,7 +66,11 @@ fn invalid()->ApiError{ApiError::Validation("email".into(),"Неверный e-m
 // restoring a syntactically invalid administrator hash in password mode.
 pub(crate) fn valid_password_hash(s:&str)->bool{
     s.len()==60&&matches!(s.get(..4),Some("$2a$"|"$2b$"|"$2y$"))
-        &&s.as_bytes().get(6)==Some(&b',creds:Credentials,agent:&str)->Result<Value,ApiError>{
+        &&s.as_bytes().get(6)==Some(&b'$')
+        &&s.get(4..6).and_then(|n|n.parse::<u32>().ok()).is_some_and(|n|(4..=16).contains(&n))
+        &&s.as_bytes()[7..].iter().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'/'))
+}
+fn issue(c:&mut Connection,creds:Credentials,agent:&str)->Result<Value,ApiError>{
     let row=c.query_row("SELECT id,password FROM \"user\" WHERE email=?1 AND deleted_at IS NULL",[creds.email.trim()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
     let encoded=row.as_ref().and_then(|(_,p)|p.as_deref()).unwrap_or("$2y$12$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.");
     if creds.password.len()>72||!valid_password_hash(encoded){return Err(invalid())}

@@ -89,9 +89,9 @@ fn password_mode_refuses_unusable_admin_hash_before_commit(){
     c.execute("UPDATE \"user\" SET password='xxxx12invalid' WHERE id=1",[]).unwrap();
     let mut out=Cursor::new(Vec::new());
     create(&c,None,serde_json::json!({}),archive_options(false),&mut out).unwrap();
-    let hash="$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2";
-    assert!(crate::auth::valid_password_hash(hash));
-    c.execute("UPDATE \"user\" SET password=?1 WHERE id=1",[hash]).unwrap();
+    let hash=bcrypt::hash("backup-test-password",4).unwrap();
+    assert!(crate::auth::valid_password_hash(&hash));
+    c.execute("UPDATE \"user\" SET password=?1 WHERE id=1",[&hash]).unwrap();
     assert!(restore(&mut c,None,Cursor::new(out.get_ref()),1,true).is_err());
     assert_eq!(c.query_row("SELECT password FROM \"user\" WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),hash);
     let mut valid=Cursor::new(Vec::new());

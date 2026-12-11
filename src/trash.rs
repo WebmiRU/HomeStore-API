@@ -61,18 +61,30 @@ fn audit(c:&Connection,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->R
 }
 fn restore(c:&Connection,o:i64,admin:bool,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
     let t=table(k)?;let scope=condition(k,admin);let mut restored=0;let mut failed=Map::new();
-    for id in ids{
-        let Some(name)=entry(c,o,admin,k,id)?else{continue};
-        if let Some(reason)=restore_guard(c,o,k,id)?{failed.insert(name,json!(reason));continue}
-        c.execute_batch("SAVEPOINT trash_row")?;
-        match c.execute(&format!("UPDATE {t} AS x SET deleted_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE x.id=?2 AND x.deleted_at IS NOT NULL AND {scope}"),params![o,id]){
-            Ok(n)=>{if n>0{audit(c,o,k,id,&name,"restored",agent)?;restored+=1;}c.execute_batch("RELEASE trash_row")?;},
-            Err(rusqlite::Error::SqliteFailure(e,_)) if e.code==rusqlite::ErrorCode::ConstraintViolation=>{
-                c.execute_batch("ROLLBACK TO trash_row; RELEASE trash_row")?;
-                failed.insert(name,json!("Название уже занято или нарушены связи"));
+    // Restore selected ancestors before descendants even when the UI
+    // returns their IDs in reverse order.
+    let mut pending=ids;
+    loop{
+        let mut blocked=Vec::new();let mut progress=false;
+        for id in pending{
+            let Some(name)=entry(c,o,admin,k,id)?else{continue};
+            if let Some(reason)=restore_guard(c,o,k,id)?{blocked.push((id,name,reason));continue}
+            c.execute_batch("SAVEPOINT trash_row")?;
+            match c.execute(&format!("UPDATE {t} AS x SET deleted_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE x.id=?2 AND x.deleted_at IS NOT NULL AND {scope}"),params![o,id]){
+                Ok(n)=>{if n>0{audit(c,o,k,id,&name,"restored",agent)?;restored+=1;progress=true;}c.execute_batch("RELEASE trash_row")?;},
+                Err(rusqlite::Error::SqliteFailure(e,_)) if e.code==rusqlite::ErrorCode::ConstraintViolation=>{
+                    c.execute_batch("ROLLBACK TO trash_row; RELEASE trash_row")?;
+                    failed.insert(name,json!("Название уже занято или нарушены связи"));
+                }
+                Err(e)=>return Err(e.into())
             }
-            Err(e)=>return Err(e.into())
         }
+        if blocked.is_empty(){break}
+        if !progress{
+            for(_,name,reason) in blocked{failed.insert(name,json!(reason));}
+            break
+        }
+        pending=blocked.into_iter().map(|(id,_,_)|id).collect();
     }
     Ok(json!({"restored":restored,"failed":failed}))
 }

@@ -26,3 +26,19 @@ fn purge_is_atomic_and_preserves_labels(){
     assert_eq!(counts(&c,2,false).unwrap()["counts"]["item"],1);
     assert!(purge(&c,1,"user",vec![2],"test").is_err());
 }
+
+#[test]
+fn restore_tree_in_reverse_order_without_detaching_children(){
+    let c=db();
+    c.execute_batch("INSERT INTO category(id,user_id,title,parent_id,deleted_at) VALUES
+        (10,1,'Parent',NULL,CURRENT_TIMESTAMP),
+        (11,1,'Child',10,CURRENT_TIMESTAMP),
+        (12,1,'Grandchild',11,CURRENT_TIMESTAMP),
+        (13,1,'Unselected parent',NULL,CURRENT_TIMESTAMP),
+        (14,1,'Blocked child',13,CURRENT_TIMESTAMP);").unwrap();
+    let r=restore(&c,1,false,"category",vec![12,11,10,14],"test").unwrap();
+    assert_eq!(r["restored"],3);
+    assert_eq!(r["failed"]["Blocked child"],"Сначала восстановите родительскую запись");
+    assert_eq!(c.query_row("SELECT parent_id FROM category WHERE id=12 AND deleted_at IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),11);
+    assert_eq!(c.query_row("SELECT count(*) FROM category WHERE id IN (13,14) AND deleted_at IS NOT NULL",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+}
