@@ -24,7 +24,11 @@ fn hydrate(c:&Connection,o:i64,v:&mut Value)->Result<(),ApiError>{
     // SQLite REAL subtraction can produce 0.19999999999999998 for 0.3 - 0.1.
     // Use the same decimal arithmetic as reverse_body, so the exact remaining
     // amount shown to a user can be returned without a spurious rejection.
-    for row in &mut rows{
+    for row in &mut rows{exact_remaining(row);}
+    v["rows"]=json!(rows);
+    Ok(())
+}
+pub(crate) fn exact_remaining(row:&mut Value){
         if row["amount"].is_number(){
             use crate::operations::{decimal,sub,real};
             let remaining=decimal(&row["amount"]).and_then(|a|decimal(&row["reversed_amount"]).and_then(|b|sub(a,b))).and_then(|r|real(r.max(rust_decimal::Decimal::ZERO)));
@@ -32,16 +36,13 @@ fn hydrate(c:&Connection,o:i64,v:&mut Value)->Result<(),ApiError>{
             // supported decimal precision.
             if let Ok(n)=remaining{row["remaining"]=json!(n);}
         }
-    }
-    v["rows"]=json!(rows);
-    Ok(())
 }
 #[derive(Default,Deserialize)]
-struct Filters{
-    page:Option<u32>,per_page:Option<u32>,direction:Option<String>,comment:Option<String>,item_id:Option<i64>,
-    period:Option<String>,date_from:Option<String>,date_to:Option<String>,only_reversals:Option<String>,only_reversed:Option<String>,only_active:Option<String>,
+pub(crate) struct Filters{
+    pub page:Option<u32>,pub per_page:Option<u32>,pub direction:Option<String>,pub comment:Option<String>,pub item_id:Option<i64>,
+    pub period:Option<String>,pub date_from:Option<String>,pub date_to:Option<String>,pub only_reversals:Option<String>,pub only_reversed:Option<String>,pub only_active:Option<String>,
 }
-fn truth(v:Option<&str>)->bool{v.is_some_and(|s|matches!(s.to_ascii_lowercase().as_str(),"true"|"1"|"yes"|"on"))}
+pub(crate) fn truth(v:Option<&str>)->bool{v.is_some_and(|s|matches!(s.to_ascii_lowercase().as_str(),"true"|"1"|"yes"|"on"))}
 fn condition(f:&Filters,o:i64)->(String,Vec<Sql>){
     let mut sql=OWN.to_owned();let mut args=vec![Sql::Integer(o)];
     if let Some(id)=f.item_id{

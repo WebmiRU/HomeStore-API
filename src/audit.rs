@@ -85,16 +85,16 @@ fn item_rows(c:&Connection,o:i64,f:&Filter)->Result<(String,Vec<Sql>),ApiError>{
 }
 // Accumulate each property independently using the same decimal math as stock
 // mutations. Imported values beyond the supported precision remain readable.
-struct AmountTotal{exact:Option<rust_decimal::Decimal>,approx:f64}
+pub(crate) struct AmountTotal{exact:Option<rust_decimal::Decimal>,approx:f64}
 impl Default for AmountTotal{
     fn default()->Self{Self{exact:Some(rust_decimal::Decimal::ZERO),approx:0.0}}
 }
 impl AmountTotal{
-    fn push(&mut self,n:f64){
+    pub(crate) fn push(&mut self,n:f64){
         self.approx+=n;
         self.exact=self.exact.and_then(|total|crate::operations::dec(&n.to_string()).ok().and_then(|v|total.checked_add(v)));
     }
-    fn value(&self)->f64{
+    pub(crate) fn value(&self)->f64{
         use rust_decimal::prelude::ToPrimitive;
         self.exact.and_then(|v|v.to_f64()).unwrap_or(self.approx)
     }

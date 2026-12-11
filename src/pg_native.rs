@@ -112,10 +112,9 @@ async fn record(tx:&Transaction<'_>,owner:i64,direction:&str,comment:Option<&str
     if entries.is_empty(){return Err(bad("Нет изменений остатка"))}
     let op:i64=tx.query_one("INSERT INTO public.stock_operation(user_id,direction,comment,reversed_operation_id,created_at,updated_at)
         VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&owner,&direction,&comment,&source]).await.map_err(db_error)?.get(0);
-    let mut result=Vec::new();
     for e in entries{
         let(pid,pt,amount,pb,pa)=match &e.part{Some((id,title,a,b,c))=>(Some(*id),Some(title.as_str()),Some(*a),Some(*b),Some(*c)),None=>(None,None,None,None,None)};
-        let row_id:i64=tx.query_one("INSERT INTO public.stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,released_code_id,property_id,property_title,amount,property_before,property_after,source_row_id,created_at,updated_at)
+        let _row_id:i64=tx.query_one("INSERT INTO public.stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,released_code_id,property_id,property_title,amount,property_before,property_after,source_row_id,created_at,updated_at)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",
             &[&op,&e.id,&owner,&e.title,&e.quantity,&e.before,&e.after,&e.released,&pid,&pt,&amount,&pb,&pa,&e.source]).await.map_err(db_error)?.get(0);
         let writeoff=match(pb,pa){(Some(b),Some(a))=>a<b,_=>e.after<e.before};
@@ -124,9 +123,8 @@ async fn record(tx:&Transaction<'_>,owner:i64,direction:&str,comment:Option<&str
         if let Some(pid)=pid{audit["property_id"]=json!(pid);audit["property_title"]=json!(pt);audit["amount"]=json!(amount);audit["property_before"]=json!(pb);audit["property_after"]=json!(pa);audit["is_writeoff"]=json!(writeoff);}
         tx.execute("INSERT INTO public.audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at)
             VALUES($1,$1,$2,$3,$4::text::jsonb,'127.0.0.1',$5,CURRENT_TIMESTAMP)",&[&owner,&e.id,&action,&audit.to_string(),&agent]).await.map_err(db_error)?;
-        result.push(json!({"id":row_id,"item_id":e.id,"before":e.before,"after":e.after,"quantity":e.quantity,"released_code_id":e.released,"property_id":pid,"amount":amount,"source_row_id":e.source}));
     }
-    Ok(json!({"id":op,"direction":direction,"rows":result}))
+    super::journal::detail(tx,owner,op).await
 }
 fn validate_lines(lines:&[ScanLine],comment:Option<&str>)->Result<()>{
     if lines.is_empty()||lines.len()>1000||comment.is_some_and(|s|s.chars().count()>1000)||

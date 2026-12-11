@@ -11,6 +11,9 @@ mod native;
 #[allow(dead_code)]
 #[path="pg_auth.rs"]
 mod session;
+#[allow(dead_code)]
+#[path="pg_journal.rs"]
+mod journal;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -62,7 +65,7 @@ fn config(profile:&Value)->Result<Config>{
         .password(p["password"].as_str().unwrap()).ssl_mode(ssl)
         .application_name("HomeStore schema probe")
         .connect_timeout(Duration::from_secs(8))
-        .options("-c default_transaction_read_only=on -c statement_timeout=10000 -c search_path=pg_catalog,public");
+        .options("-c default_transaction_read_only=on -c statement_timeout=10000 -c timezone=UTC -c search_path=pg_catalog,public");
     Ok(c)
 }
 fn tls()->Result<tokio_postgres_rustls::MakeRustlsConnect>{
@@ -193,7 +196,7 @@ async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::bac
 }
 pub(crate) async fn copy_to_empty(profile:Value,tables:Vec<crate::backup::TransferTable>)->Result<Value>{
     let mut c=config(&profile)?;
-    c.options("-c default_transaction_read_only=off -c statement_timeout=30000 -c search_path=pg_catalog,public");
+    c.options("-c default_transaction_read_only=off -c statement_timeout=30000 -c timezone=UTC -c search_path=pg_catalog,public");
     let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
     let(mut client,connection)=tokio::time::timeout(Duration::from_secs(12),c.connect(tls)).await
         .map_err(|_|bad("Истекло время подключения к PostgreSQL"))?
@@ -309,7 +312,7 @@ mod tests{
     #[tokio::test]
     async fn probe_real_postgres_fixture(){
         if std::env::var("HOMESTORE_TEST_POSTGRES").as_deref()!=Ok("1"){return}
-        let p=profile();let mut setup=config(&p).unwrap();setup.options("-c default_transaction_read_only=off");
+        let p=profile();let mut setup=config(&p).unwrap();setup.options("-c default_transaction_read_only=off -c timezone=UTC");
         let(c,connection)=setup.connect(tokio_postgres::NoTls).await.unwrap();
         let driver=tokio::spawn(async move{let _=connection.await;});
         // Only the disposable CI database. The probe itself never executes DDL.
@@ -326,7 +329,7 @@ mod tests{
     #[tokio::test]
     async fn transfer_real_postgres_fixture(){
         if std::env::var("HOMESTORE_TEST_POSTGRES").as_deref()!=Ok("1"){return}
-        let mut setup=config(&profile()).unwrap();setup.options("-c default_transaction_read_only=off");
+        let mut setup=config(&profile()).unwrap();setup.options("-c default_transaction_read_only=off -c timezone=UTC");
         let(admin,connection)=setup.connect(tokio_postgres::NoTls).await.unwrap();
         let _admin_driver=Driver(tokio::spawn(async move{let _=connection.await;}));
         // Dedicated CI-only database, not the probe fixture or a user's DB.
@@ -361,7 +364,7 @@ mod tests{
         assert!(copy_to_empty(p.clone(),tables).await.is_err());
         let expected=crate::backup::compatibility_schema(&sqlite).unwrap();
         assert_eq!(probe(p.clone(),expected).await.unwrap()["columns_match"],true);
-        let mut cfg=config(&p).unwrap();cfg.options("-c default_transaction_read_only=off");
+        let mut cfg=config(&p).unwrap();cfg.options("-c default_transaction_read_only=off -c timezone=UTC");
         let(client,connection)=cfg.connect(tokio_postgres::NoTls).await.unwrap();
         let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
         let row=client.query_one("SELECT title,quantity,partial_writeoff FROM public.item WHERE id=41",&[]).await.unwrap();
@@ -484,5 +487,18 @@ mod tests{
         let token=login["token"].as_str().unwrap();
         client.execute("UPDATE public.user_token SET expires_at=CURRENT_TIMESTAMP-interval '1 second' WHERE token=$1",&[&token]).await.unwrap();
         assert!(session::authenticated(&client,token).await.is_err());
+
+        let mixed=journal::detail(&client,1,correction["id"].as_i64().unwrap()).await.unwrap();
+        assert_eq!(mixed["rows"].as_array().unwrap().len(),2);
+        assert!(mixed["is_reversed"]==true);
+        assert_eq!(mixed["rows"][1]["remaining"],0.0);
+        let summary=journal::summarize(&client,1,&crate::journal::Filters{comment:Some("Корректировка".into()),..Default::default()}).await.unwrap();
+        assert_eq!(summary["writeoff"]["operations"],1);
+        assert_eq!(summary["replenish"]["units"],4);
+        assert!(journal::detail(&client,999,correction["id"].as_i64().unwrap()).await.is_err());
+        let history=journal::item_history(&client,1,41,crate::journal::Filters::default()).await.unwrap();
+        assert_eq!(history["partial_summary"][0]["writeoff"],0.7);
+        assert_eq!(history["partial_summary"][0]["replenish"],0.3);
+        assert!(history["data"].as_array().unwrap().iter().all(|op|op["rows"].as_array().unwrap().iter().all(|r|r["item_id"]==41)));
     }
 }
