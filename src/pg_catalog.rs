@@ -1,0 +1,195 @@
+//! Native catalog resources for PostgreSQL, initially owner-scoped.
+//! Static PostgreSQL SQL, no SQLite compatibility functions at runtime.
+use super::Result;
+use crate::{ApiError,catalog,properties};
+use serde_json::{json,Value};
+use std::collections::{HashMap,HashSet};
+use tokio_postgres::{GenericClient,types::ToSql};
+fn db_error(e:tokio_postgres::Error)->ApiError{
+    eprintln!("PostgreSQL catalog SQLSTATE {}",e.code().map(|c|c.code()).unwrap_or("unknown"));
+    ApiError::Internal
+}
+async fn many(c:&impl GenericClient,sql:&str,args:&[&(dyn ToSql+Sync)])->Result<Vec<Value>>{
+    let q=format!("SELECT resource::text FROM ({sql}) AS data(resource)");
+    let rows=c.query(&q,args).await.map_err(db_error)?;
+    rows.into_iter().map(|r|crate::parse_json(r.get(0))).collect()
+}
+async fn one(c:&impl GenericClient,sql:&str,args:&[&(dyn ToSql+Sync)])->Result<Option<Value>>{
+    let q=format!("SELECT resource::text FROM ({sql}) AS data(resource)");
+    c.query_opt(&q,args).await.map_err(db_error)?.map(|r|crate::parse_json(r.get(0))).transpose()
+}
+const STORES:&str=r#"SELECT jsonb_build_object('id',id,'user_id',user_id,'title',title,'title_print',title_print,'parent_id',parent_id,'warehouse_id',warehouse_id,'warehouse_root_id',warehouse_root_id,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',CAST(deleted_at AS TEXT)) FROM public.store WHERE user_id=$1 ORDER BY id"#;
+const WAREHOUSES:&str=r#"SELECT jsonb_build_object('id',id,'user_id',user_id,'title',title,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',CAST(deleted_at AS TEXT)) FROM public.warehouse WHERE user_id=$1 ORDER BY id"#;
+const CATEGORIES:&str=r#"WITH RECURSIVE tree(root_id,id) AS (
+    SELECT id,id FROM public.category WHERE user_id=$1 AND deleted_at IS NULL
+    UNION
+    SELECT t.root_id,x.id FROM tree t JOIN public.category x ON x.parent_id=t.id WHERE x.user_id=$1 AND x.deleted_at IS NULL
+), totals AS (
+    SELECT t.root_id,count(DISTINCT i.id) AS n FROM tree t JOIN public.item i ON i.category_id=t.id WHERE i.user_id=$1 AND i.deleted_at IS NULL GROUP BY t.root_id
+) SELECT jsonb_build_object('id',x.id,'user_id',x.user_id,'title',x.title,'parent_id',x.parent_id,'created_at',CAST(x.created_at AS TEXT),'updated_at',CAST(x.updated_at AS TEXT),'items_count',(SELECT count(*) FROM public.item i WHERE i.user_id=x.user_id AND i.category_id=x.id AND i.deleted_at IS NULL),'items_total',COALESCE((SELECT n FROM totals WHERE root_id=x.id),0),'parent',(SELECT jsonb_build_object('id',p.id,'title',p.title,'deleted',(CASE WHEN p.deleted_at IS NULL THEN false ELSE true END)) FROM public.category p WHERE p.id=x.parent_id AND p.user_id=x.user_id),'images','[]'::jsonb) FROM public.category x WHERE x.user_id=$1 AND x.deleted_at IS NULL ORDER BY x.id"#;
+const VENDORS:&str=r#"SELECT jsonb_build_object('id',v.id,'user_id',v.user_id,'title',v.title,'description',v.description,'logo_id',v.logo_id,'logo_url','/files/'||i.path,'logo_sha',i.sha256,'logo_width',i.width,'logo_height',i.height,'logo_thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0 THEN jsonb_build_object('cover',least(i.width,i.height),'contain',greatest(i.width,i.height)) ELSE NULL END,'created_at',CAST(v.created_at AS TEXT),'updated_at',CAST(v.updated_at AS TEXT)) FROM public.vendor v LEFT JOIN public.image i ON i.id=v.logo_id WHERE v.user_id=$1 AND v.deleted_at IS NULL ORDER BY v.id"#;
+const UNITS:&str=r#"SELECT jsonb_build_object('id',id,'user_id',user_id,'title_short',title_short,'title_full',title_full,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT)) FROM public.unit WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id"#;
+const GROUPS:&str=r#"SELECT jsonb_build_object('id',id,'user_id',user_id,'title',title,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'properties_count',(SELECT count(*) FROM public.property p WHERE p.group_id=g.id AND p.user_id=g.user_id AND p.deleted_at IS NULL)) FROM public.property_group g WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id"#;
+const DICTS:&str=r#"SELECT jsonb_build_object('id',d.id,'user_id',d.user_id,'title',d.title,'created_at',CAST(d.created_at AS TEXT),'updated_at',CAST(d.updated_at AS TEXT),'values_count',(SELECT count(*) FROM public.dictionary_value v WHERE v.dictionary_id=d.id AND v.deleted_at IS NULL),'values',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',v.id,'dictionary_id',v.dictionary_id,'title',v.title,'created_at',CAST(v.created_at AS TEXT),'updated_at',CAST(v.updated_at AS TEXT))) FROM public.dictionary_value v WHERE v.dictionary_id=d.id AND v.deleted_at IS NULL),'[]'::jsonb)) FROM public.dictionary d WHERE d.user_id=$1 AND d.deleted_at IS NULL ORDER BY d.id"#;
+const PROPERTIES:&str=r#"SELECT jsonb_build_object('id',p.id,'user_id',p.user_id,'title',p.title,'type',p.type,'type_label',p.type,'group_id',p.group_id,'unit_id',p.unit_id,'dictionary_id',p.dictionary_id,'created_at',CAST(p.created_at AS TEXT),'updated_at',CAST(p.updated_at AS TEXT),'unit',(SELECT jsonb_build_object('id',u.id,'title_short',u.title_short,'title_full',u.title_full) FROM public.unit u WHERE u.id=p.unit_id AND u.user_id=p.user_id AND u.deleted_at IS NULL),'group',(SELECT jsonb_build_object('id',g.id,'title',g.title) FROM public.property_group g WHERE g.id=p.group_id AND g.user_id=p.user_id AND g.deleted_at IS NULL),'dictionary',(SELECT jsonb_build_object('id',d.id,'title',d.title) FROM public.dictionary d WHERE d.id=p.dictionary_id AND d.user_id=p.user_id AND d.deleted_at IS NULL),'values_count',(SELECT count(*) FROM public.item_property ip JOIN public.item i ON i.id=ip.item_id WHERE ip.property_id=p.id AND i.user_id=p.user_id AND i.deleted_at IS NULL)) FROM public.property p WHERE p.user_id=$1 AND p.deleted_at IS NULL ORDER BY p.id"#;
+const ITEM:&str=r#"SELECT jsonb_build_object(
+ 'id',i.id,'user_id',i.user_id,'title',i.title,'title_print',i.title_print,
+ 'store_id',i.store_id,'category_id',i.category_id,'vendor_id',i.vendor_id,
+ 'quantity',i.quantity,'release_code_on_writeoff',(CASE WHEN i.release_code_on_writeoff THEN true ELSE false END),
+ 'partial_writeoff',(CASE WHEN i.partial_writeoff THEN true ELSE false END),
+ 'created_at',CAST(i.created_at AS TEXT),'updated_at',CAST(i.updated_at AS TEXT),
+ 'deleted_at',NULL,'store_title',s.title,'category_title',cat.title,'vendor_title',v.title
+ ) FROM public.item i
+ LEFT JOIN public.store s ON s.id=i.store_id AND s.user_id=i.user_id AND s.deleted_at IS NULL
+ LEFT JOIN public.category cat ON cat.id=i.category_id AND cat.user_id=i.user_id AND cat.deleted_at IS NULL
+ LEFT JOIN public.vendor v ON v.id=i.vendor_id AND v.user_id=i.user_id AND v.deleted_at IS NULL
+ WHERE i.user_id=$1 AND i.deleted_at IS NULL"#;
+const STORE:&str=r#"SELECT jsonb_build_object(
+ 'id',id,'user_id',user_id,'title',title,'title_print',title_print,
+ 'parent_id',parent_id,'warehouse_id',warehouse_id,'warehouse_root_id',warehouse_root_id,
+ 'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',NULL
+ ) FROM public.store WHERE user_id=$1 AND deleted_at IS NULL AND id=$2"#;
+
+pub(super) async fn images(c:&impl GenericClient,owner:i64,kind:&str,id:i64)->Result<Vec<Value>>{
+    if !matches!(kind,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Missing)}
+    let sql=format!(r#"SELECT jsonb_build_object('id',i.id,'url','/files/'||i.path,'sha256',i.sha256,'mime',i.mime,'width',i.width,'height',i.height,'size',i.size,'original_name',i.original_name,'alt',p.alt,'weight',p.weight,'created_at',CAST(i.created_at AS TEXT),'thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0 THEN jsonb_build_object('cover',least(i.width,i.height),'contain',greatest(i.width,i.height)) ELSE NULL END) FROM public.image i JOIN public.image_m2m_{kind} p ON p.image_id=i.id JOIN public.{kind} e ON e.id=p.{kind}_id WHERE e.user_id=$1 AND e.id=$2 AND i.path IS NOT NULL ORDER BY p.weight,p.id"#);
+    many(c,&sql,&[&owner,&id]).await
+}
+async fn primary_code(c:&impl GenericClient,kind:&str,id:i64)->Result<Option<String>>{
+    if !matches!(kind,"item"|"store"){return Err(ApiError::Missing)}
+    Ok(c.query_opt(&format!("SELECT code FROM public.code WHERE {kind}_id=$1 ORDER BY sort,id LIMIT 1"),&[&id]).await.map_err(db_error)?.map(|r|r.get(0)))
+}
+fn chain(map:&HashMap<i64,Value>,start:Option<i64>)->Vec<Value>{
+    let mut id=start;let mut seen=HashSet::new();let mut out=Vec::new();
+    while let Some(n)=id{
+        if !seen.insert(n){break}
+        let Some(v)=map.get(&n) else{break};
+        out.push(v.clone());id=v["parent_id"].as_i64();
+    }
+    out
+}
+pub(super) async fn records(c:&impl GenericClient,o:i64,kind:&str)->Result<Vec<Value>>{
+    let sql=match kind{"category"=>CATEGORIES,"vendor"=>VENDORS,"warehouse"=>WAREHOUSES,"store"=>STORES,"unit"=>UNITS,"property-group"=>GROUPS,"dictionary"=>DICTS,"property"=>PROPERTIES,_=>return Err(ApiError::NotImplemented)};
+    let mut list=many(c,sql,&[&o]).await?;
+    if kind=="store"{
+        let map=list.iter().filter_map(|v|Some((v["id"].as_i64()?,v.clone()))).collect::<HashMap<_,_>>();
+        let wh=many(c,WAREHOUSES,&[&o]).await?.into_iter().filter_map(|v|Some((v["id"].as_i64()?,v))).collect::<HashMap<_,_>>();
+        list.retain(|v|v["deleted_at"].is_null());
+        for v in &mut list{
+            let id=v["id"].as_i64().ok_or(ApiError::Internal)?;
+            v["parents"]=json!(chain(&map,v["parent_id"].as_i64()));
+            let root=v["warehouse_root_id"].as_i64().or(v["warehouse_id"].as_i64());
+            v["warehouse"]=root.and_then(|id|wh.get(&id).cloned()).unwrap_or(Value::Null);
+            v["code"]=json!(primary_code(c,kind,id).await?);v["images"]=json!(images(c,o,kind,id).await?);
+            v["is_owner"]=json!(true);catalog::entity_rights(v,kind);
+        }
+    }
+    if kind=="warehouse"{list.retain(|v|v["deleted_at"].is_null());}
+    if matches!(kind,"warehouse"|"category"){
+        for v in &mut list{
+            v["images"]=json!(images(c,o,kind,v["id"].as_i64().ok_or(ApiError::Internal)?).await?);
+            if kind=="warehouse"{v["is_owner"]=json!(true);catalog::entity_rights(v,kind);}
+        }
+    }
+    if kind=="property"{for v in &mut list{v["type_label"]=json!(properties::label(v["type"].as_str().unwrap_or("")));}}
+    Ok(list)
+}
+async fn related(c:&impl GenericClient,o:i64,kind:&str,id:Option<i64>)->Result<Option<Value>>{
+    let Some(id)=id else{return Ok(None)};
+    if !matches!(kind,"category"|"vendor"){return Err(ApiError::Missing)}
+    one(c,&format!("SELECT jsonb_build_object('id',id,'title',title,'deleted',deleted_at IS NOT NULL) FROM public.{kind} WHERE user_id=$1 AND id=$2"),&[&o,&id]).await
+}
+pub(super) async fn payload(c:&impl GenericClient,o:i64,kind:&str,id:i64)->Result<Value>{
+    let sql=match kind{"item"=>format!("{ITEM} AND i.id=$2"),"store"=>STORE.to_owned(),_=>return Err(ApiError::Missing)};
+    one(c,&sql,&[&o,&id]).await?.ok_or(ApiError::Missing)
+}
+async fn item_properties(c:&impl GenericClient,owner:i64,id:i64)->Result<Vec<Value>>{
+    let mut out=many(c,r#"SELECT jsonb_build_object('id',ip.id,'item_id',ip.item_id,'property_id',ip.property_id,'value',ip.value,'dictionary_value_id',ip.dictionary_value_id,'sort',ip.sort,
+    'property',CASE WHEN p.id IS NOT NULL THEN jsonb_build_object('id',p.id,'title',p.title,'type',p.type,'unit',CASE WHEN u.id IS NOT NULL THEN jsonb_build_object('id',u.id,'title_short',u.title_short,'title_full',u.title_full) END) END,
+    'dictionary_value',CASE WHEN v.id IS NOT NULL THEN jsonb_build_object('id',v.id,'title',v.title) END)
+    FROM public.item_property ip JOIN public.item i ON i.id=ip.item_id AND i.user_id=$1 AND i.deleted_at IS NULL
+    LEFT JOIN public.property p ON p.id=ip.property_id AND p.user_id=$1 AND p.deleted_at IS NULL
+    LEFT JOIN public.unit u ON u.id=p.unit_id AND u.user_id=p.user_id AND u.deleted_at IS NULL
+    LEFT JOIN public.dictionary_value v ON v.id=ip.dictionary_value_id AND v.dictionary_id=p.dictionary_id AND v.deleted_at IS NULL
+    WHERE ip.item_id=$2 ORDER BY ip.property_id,ip.sort,ip.id"#,&[&owner,&id]).await?;
+    for v in &mut out{
+        let kind=v["property"]["type"].as_str().unwrap_or("").to_owned();
+        v["value"]=json!(v["value"].as_str().and_then(|raw|properties::typed(&kind,raw)));
+        if v["property"].is_object(){v["property"]["type_label"]=json!(properties::label(&kind));}
+    }
+    Ok(out)
+}
+async fn partial(c:&impl GenericClient,owner:i64,id:i64,quantity:i64)->Result<Vec<Value>>{
+    let rows=c.query(r#"SELECT sp.property_id,sp.step,sp.is_full_reason,sp.sort,p.title,u.title_short,u.title_full,
+        (SELECT ip.value FROM public.item_property ip WHERE ip.item_id=sp.item_id AND ip.property_id=sp.property_id ORDER BY ip.sort,ip.id LIMIT 1),r.remaining
+        FROM public.item_partial_property sp JOIN public.item i ON i.id=sp.item_id AND i.user_id=$1 AND i.deleted_at IS NULL
+        LEFT JOIN public.property p ON p.id=sp.property_id AND p.user_id=$1 AND p.deleted_at IS NULL
+        LEFT JOIN public.unit u ON u.id=p.unit_id AND u.user_id=p.user_id AND u.deleted_at IS NULL
+        LEFT JOIN public.item_partial_remaining r ON r.item_id=sp.item_id AND r.property_id=sp.property_id
+        WHERE sp.item_id=$2 ORDER BY sp.sort,sp.property_id"#,&[&owner,&id]).await.map_err(db_error)?;
+    let mut out=Vec::new();
+    for row in rows{
+        if let Some(v)=properties::partial_resource(quantity,row.get(0),row.get(1),row.get(2),row.get(3),row.get(4),row.get(5),row.get(6),row.get(7),row.get(8))?{out.push(v);}
+    }
+    Ok(out)
+}
+async fn item_resource(c:&impl GenericClient,o:i64,item:Value)->Result<Value>{
+    let id=item["id"].as_i64().ok_or(ApiError::Internal)?;
+    let code=primary_code(c,"item",id).await?;
+    let parents=if let Some(start)=item["store_id"].as_i64(){
+        let rows=many(c,r#"WITH RECURSIVE tree(id) AS (
+            SELECT id FROM public.store WHERE id=$2 AND user_id=$1
+            UNION SELECT s.parent_id FROM public.store s JOIN tree t ON t.id=s.id WHERE s.user_id=$1 AND s.parent_id IS NOT NULL
+        ) SELECT jsonb_build_object('id',s.id,'title',s.title,'title_print',s.title_print,'user_id',s.user_id,
+            'parent_id',s.parent_id,'warehouse_id',s.warehouse_id,'warehouse_root_id',s.warehouse_root_id,
+            'created_at',s.created_at::text,'updated_at',s.updated_at::text,'deleted_at',s.deleted_at::text,'deleted',s.deleted_at IS NOT NULL)
+        FROM public.store s JOIN tree t ON t.id=s.id WHERE s.user_id=$1"#,&[&o,&start]).await?;
+        let map=rows.into_iter().filter_map(|v|Some((v["id"].as_i64()?,v))).collect::<HashMap<_,_>>();chain(&map,Some(start))
+    }else{Vec::new()};
+    let cat=related(c,o,"category",item["category_id"].as_i64()).await?;
+    let vendor=related(c,o,"vendor",item["vendor_id"].as_i64()).await?;
+    let img=images(c,o,"item",id).await?;
+    let partial=partial(c,o,id,item["quantity"].as_i64().unwrap_or(1)).await?;
+    Ok(json!({"type":"item","payload":item,"code":code,"store":if parents.is_empty(){Value::Null}else{json!(parents)},"category":cat,"vendor":vendor,"images":img,"partial":partial,"rights":["view","edit","delete"],"is_owner":true,"can_edit":true,"can_delete":true,"can_create":false}))
+}
+pub(super) async fn item_detail(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+    let item=payload(c,o,"item",id).await?;
+    let codes=c.query("SELECT code FROM public.code WHERE item_id=$1 ORDER BY sort,id",&[&id]).await.map_err(db_error)?.into_iter().map(|r|r.get::<_,String>(0)).collect::<Vec<_>>();
+    let mut r=item_resource(c,o,item).await?;
+    r["properties"]=json!(item_properties(c,o,id).await?);r["code"]=json!(codes.first());r["codes"]=json!(codes);
+    Ok(json!({"data":r}))
+}
+pub(super) async fn items(c:&impl GenericClient,o:i64,page:u32,limit:u32,category:Option<i64>,vendor:Option<i64>,store:Option<i64>)->Result<Value>{
+    let page=page.max(1);let limit=limit.clamp(1,100);
+    let where_clause=" AND ($2::bigint IS NULL OR i.category_id IN (WITH RECURSIVE tree(id) AS (SELECT id FROM public.category WHERE id=$2 AND user_id=$1 AND deleted_at IS NULL UNION SELECT c.id FROM public.category c JOIN tree t ON c.parent_id=t.id WHERE c.user_id=$1 AND c.deleted_at IS NULL) SELECT id FROM tree)) AND ($3::bigint IS NULL OR i.vendor_id=$3) AND ($4::bigint IS NULL OR i.store_id=$4)";
+    let total:i64=c.query_one(&format!("SELECT count(*) FROM public.item i WHERE i.user_id=$1 AND i.deleted_at IS NULL{where_clause}"),&[&o,&category,&vendor,&store]).await.map_err(db_error)?.get(0);
+    let rows=many(c,&format!("{ITEM}{where_clause} ORDER BY i.id DESC LIMIT $5 OFFSET $6"),&[&o,&category,&vendor,&store,&i64::from(limit),&(i64::from(page-1)*i64::from(limit))]).await?;
+    let mut out=Vec::new();for row in rows{out.push(item_resource(c,o,row).await?);}
+    Ok(catalog::pagination(out,page,limit,total))
+}
+pub(super) async fn search(c:&impl GenericClient,o:i64,q:&str)->Result<Value>{
+    let q=q.trim().to_lowercase();
+    if q.chars().count()>1000{return Err(ApiError::Bad("Query too long"))}
+    let words=q.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    if words.is_empty(){return Ok(json!({"data":[]}))}
+    // Native server-side ranking. strpos implements the same substring match,
+    // with no wildcard interpretation and no mandatory extension.
+    let rows=c.query(r#"WITH candidates AS (
+        SELECT 'item' AS kind,id,title FROM public.item WHERE user_id=$1 AND deleted_at IS NULL
+        UNION ALL SELECT 'store',id,title FROM public.store WHERE user_id=$1 AND deleted_at IS NULL
+    ), ranked AS (
+        SELECT kind,id,CASE WHEN lower(title)=$2 THEN 1.0::float8 ELSE
+          (SELECT count(*)::float8/cardinality($3::text[]) FROM unnest($3::text[]) word WHERE strpos(lower(title),word)>0) END AS rank,
+          CASE WHEN lower(title)=$2 THEN 1.0::float8 ELSE 0.0::float8 END AS sim FROM candidates
+    ) SELECT kind,id,rank,sim FROM ranked WHERE rank>0 ORDER BY rank DESC,sim DESC,kind,id"#,&[&o,&q,&words]).await.map_err(db_error)?;
+    let mut out=Vec::new();
+    for row in rows{
+        let kind:String=row.get(0);let id:i64=row.get(1);
+        let mut p=payload(c,o,&kind,id).await?;
+        p["images"]=json!(images(c,o,&kind,id).await?);p["code"]=json!(primary_code(c,&kind,id).await?);
+        p["rights"]=json!(["view","edit","delete"]);p["is_owner"]=json!(true);p["can_edit"]=json!(true);p["can_delete"]=json!(true);
+        if kind=="item"{p["can_stock"]=json!(true);}
+        out.push(json!({"type":kind,"rank":row.get::<_,f64>(2),"sim":row.get::<_,f64>(3),"payload":p}));
+    }
+    Ok(json!({"data":out}))
+}

@@ -14,6 +14,9 @@ mod session;
 #[allow(dead_code)]
 #[path="pg_journal.rs"]
 mod journal;
+#[allow(dead_code)]
+#[path="pg_catalog.rs"]
+mod catalog_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -500,5 +503,22 @@ mod tests{
         assert_eq!(history["partial_summary"][0]["writeoff"],0.7);
         assert_eq!(history["partial_summary"][0]["replenish"],0.3);
         assert!(history["data"].as_array().unwrap().iter().all(|op|op["rows"].as_array().unwrap().iter().all(|r|r["item_id"]==41)));
+
+        // Compare native catalog resources to the original SQLite fixture.
+        for kind in ["category","warehouse","store","vendor","unit","property-group","dictionary","property"]{
+            let rows=catalog_pg::records(&client,1,kind).await.unwrap();
+            if kind=="category"{assert_eq!(rows.iter().find(|r|r["id"]==30).unwrap()["items_total"],1);}
+            assert!(catalog_pg::records(&client,999,kind).await.unwrap().is_empty());
+        }
+        let item=catalog_pg::item_detail(&client,1,41).await.unwrap();
+        assert_eq!(item["data"]["payload"]["title"],"Болт М6");
+        assert_eq!(item["data"]["codes"],json!(["0000123456789"]));
+        assert_eq!(item["data"]["partial"][0]["total"],3.2);
+        assert!(catalog_pg::item_detail(&client,999,41).await.is_err());
+        let list=catalog_pg::items(&client,1,1,10,Some(30),None,None).await.unwrap();
+        assert_eq!(list["meta"]["total"],1);
+        let hits=catalog_pg::search(&client,1,"болт").await.unwrap();
+        assert_eq!(hits["data"][0]["payload"]["id"],41);
+        assert!(catalog_pg::search(&client,999,"болт").await.unwrap()["data"].as_array().unwrap().is_empty());
     }
 }

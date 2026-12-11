@@ -57,22 +57,7 @@ pub(crate) fn partial(c:&Connection,owner:i64,id:i64,quantity:i64)->Result<Vec<V
     let mut out=Vec::new();
     for row in rows{
         let (pid,step,full,sort,title,short,long,raw,rem)=row?;
-        let Some(norm)=raw.as_deref().and_then(numeric).filter(|v|*v>0.0)else{continue};
-        let remaining=rem.unwrap_or(norm);
-        let approximate=if quantity<=0{0.0}else{norm*(quantity-1) as f64+remaining.max(0.0)};
-        if !approximate.is_finite()||!remaining.is_finite(){return Err(ApiError::Internal)}
-        // Display the same decimal total as stock mutations, rather than a
-        // floating point artifact the user cannot submit back as an amount.
-        // Fall back for legacy imported values outside the supported precision.
-        let total=if quantity<=0{0.0}else{
-            use crate::operations::{dec,mul,add,real};
-            let exact=raw.as_deref().and_then(|s|dec(s).ok()).and_then(|n|mul(n,quantity-1).ok())
-                .and_then(|n|dec(&remaining.max(0.0).to_string()).ok().and_then(|r|add(n,r).ok()))
-                .and_then(|n|real(n).ok());
-            exact.unwrap_or(approximate)
-        };
-        out.push(json!({"property_id":pid,"step":step,"is_full_reason":full,"sort":sort,"property_title":title,
-            "unit_short":short,"unit_full":long,"norm":norm,"remaining":remaining,"total":total,"available":total}));
+        if let Some(v)=partial_resource(quantity,pid,step,full,sort,title,short,long,raw,rem)?{out.push(v);}
     }
     Ok(out)
 }
@@ -115,4 +100,25 @@ pub(crate) fn replace(c:&Connection,o:i64,id:i64,input:&Value)->Result<(),ApiErr
         c.execute("INSERT INTO item_property(item_id,property_id,value,dictionary_value_id,sort,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![id,pid,raw,did,sort])?;
     }
     Ok(())
+}
+
+// Shared display calculation for both database drivers.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn partial_resource(quantity:i64,pid:i64,step:f64,full:bool,sort:i64,title:Option<String>,short:Option<String>,long:Option<String>,raw:Option<String>,rem:Option<f64>)->Result<Option<Value>,ApiError>{
+        let Some(norm)=raw.as_deref().and_then(numeric).filter(|v|*v>0.0)else{return Ok(None)};
+        let remaining=rem.unwrap_or(norm);
+        let approximate=if quantity<=0{0.0}else{norm*(quantity-1) as f64+remaining.max(0.0)};
+        if !approximate.is_finite()||!remaining.is_finite(){return Err(ApiError::Internal)}
+        // Display the same decimal total as stock mutations, rather than a
+        // floating point artifact the user cannot submit back as an amount.
+        // Fall back for legacy imported values outside the supported precision.
+        let total=if quantity<=0{0.0}else{
+            use crate::operations::{dec,mul,add,real};
+            let exact=raw.as_deref().and_then(|s|dec(s).ok()).and_then(|n|mul(n,quantity-1).ok())
+                .and_then(|n|dec(&remaining.max(0.0).to_string()).ok().and_then(|r|add(n,r).ok()))
+                .and_then(|n|real(n).ok());
+            exact.unwrap_or(approximate)
+        };
+        Ok(Some(json!({"property_id":pid,"step":step,"is_full_reason":full,"sort":sort,"property_title":title,
+            "unit_short":short,"unit_full":long,"norm":norm,"remaining":remaining,"total":total,"available":total})))
 }
