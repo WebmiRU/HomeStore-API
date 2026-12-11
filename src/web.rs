@@ -91,7 +91,7 @@ fn locale_file(dir:&Path,code:&str)->Option<serde_json::Map<String,serde_json::V
     if data.is_empty()||data.len()>10000||data.values().any(|v|!v.is_string())||data.keys().any(|k|k.len()>200){return None}
     Some(data)
 }
-fn locale_data(root:&Path,code:&str)->Option<serde_json::Map<String,serde_json::Value>>{
+pub(crate) fn locale_data(root:&Path,code:&str)->Option<serde_json::Map<String,serde_json::Value>>{
     let base=locale_file(&root.join("locales"),code);
     let custom=editable_locales(root).and_then(|d|locale_file(&d,code));
     match (base,custom){

@@ -85,6 +85,7 @@ mod options;
 mod audit;
 mod backup;
 mod system;
+mod setup;
 mod s3;
 mod pg;
 mod users;
@@ -591,6 +592,34 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(all(windows,feature="desktop"))]
     let _instance=match desktop::acquire(&config_path,args.background)?{Some(i)=>i,None=>return Ok(())};
     println!("Loading configuration: {}",web::display_path(&config_path));
+    let mut setup_listener=None;
+    #[cfg(all(windows,feature="desktop"))]
+    let mut desktop_control=None;
+    if args.db.is_none()&&args.owner.is_none()&&fs::symlink_metadata(&config_path).is_err_and(|e|e.kind()==io::ErrorKind::NotFound){
+        let port=match args.port{Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&config_path,None)?};
+        let frontend=web::find_frontend(args.frontend.clone())?;
+        let socket=std::net::TcpListener::bind(("127.0.0.1",port))?;
+        socket.set_nonblocking(true)?;
+        let wizard=tokio::net::TcpListener::from_std(socket.try_clone()?)?;
+        setup_listener=Some(tokio::net::TcpListener::from_std(socket)?);
+        #[cfg(all(windows,feature="desktop"))]
+        {
+            if let Some(parent)=config_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
+            let mut control=desktop::start(&config_path,port,args.background,args.console)?;
+            tokio::select!{
+                result=setup::serve(wizard,config_path.clone(),frontend,port)=>result?,
+                _=&mut control.1=>return Ok(()),
+                _=tokio::signal::ctrl_c(), if args.console=>return Ok(()),
+            }
+            desktop_control=Some(control);
+        }
+        #[cfg(not(all(windows,feature="desktop")))]
+        tokio::select!{
+            result=setup::serve(wizard,config_path.clone(),frontend,port)=>result?,
+            _=tokio::signal::ctrl_c()=>return Ok(()),
+        }
+    }
+    if setup_listener.is_some()&&!config_path.is_file(){return Err(bad_input("Initial setup did not save configuration").into())}
     let (mut config,new_config) = match fs::read(&config_path) {
         Ok(bytes) => (serde_json::from_slice::<Config>(&bytes)?,false),
         Err(e) if e.kind()==io::ErrorKind::NotFound && args.db.is_none() =>
@@ -604,7 +633,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     let postgres=args.db.is_none()&&config.database.driver=="postgres";
     // Bind before creating a database, so a failed second startup does not
     // modify the destination. PostgreSQL never opens the configured SQLite file.
-    let listener=tokio::net::TcpListener::bind(("127.0.0.1",port)).await?;
+    let listener=match setup_listener{Some(l)=>l,None=>tokio::net::TcpListener::bind(("127.0.0.1",port)).await?};
     let sqlite=if postgres{None}else{
     let path=match args.db.as_ref(){
         Some(p)=>p.clone(),
@@ -694,7 +723,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     {
         // Console mode has only the hidden control window. It does not create
         // a tray icon, log window or launch a browser on startup.
-        let (_control,stop)=desktop::start(&config_path,port,args.background,args.console)?;
+        let (_control,stop)=match desktop_control{Some(c)=>c,None=>desktop::start(&config_path,port,args.background,args.console)?};
         let console=args.console;
         axum::serve(listener,router).with_graceful_shutdown(async move{
             if console{tokio::select!{_ = stop => {}, _ = tokio::signal::ctrl_c() => {}}}

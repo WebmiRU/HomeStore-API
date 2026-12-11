@@ -1,0 +1,40 @@
+'use strict';
+const form=document.getElementById('setup'),status=document.getElementById('status'),button=document.getElementById('submit');
+const field=name=>form.elements.namedItem(name);
+let ru={},current={},busy=false,languageEpoch=0;
+const t=key=>current['setup.'+key]??ru['setup.'+key]??key;
+async function dictionary(code){const r=await fetch('/locales/'+code+'.json',{cache:'no-store'});if(!r.ok)throw Error('Locale unavailable');return r.json();}
+function render(){document.documentElement.lang=field('locale').value;document.querySelectorAll('[data-t]').forEach(e=>{e.textContent=t(e.dataset.t)});}
+async function language(){const epoch=++languageEpoch;try{const d=await dictionary(field('locale').value);if(epoch!==languageEpoch)return;current=d;}catch{if(epoch!==languageEpoch)return;current=ru;}render();}
+function sections(){for(const [id,show] of [['admin',field('mode').value==='multi'],['pg',field('database').value==='postgres'],['s3',field('storage').value==='s3']]){
+    const f=document.getElementById(id);f.hidden=!show;for(const e of f.querySelectorAll('input,select')){e.disabled=!show;e.required=show&&e.type!=='checkbox'&&e.name!=='password';}
+}}
+for(const name of ['mode','database','storage'])field(name).addEventListener('change',sections);
+field('locale').addEventListener('change',language);
+form.addEventListener('input',()=>{if(!busy){status.textContent='';status.className='';}});
+sections();
+(async()=>{try{ru=await dictionary('ru');current=ru;const r=await fetch('/locales/index.json',{cache:'no-store'});if(r.ok){const list=await r.json();if(Array.isArray(list)&&list.length){field('locale').replaceChildren(...list.map(x=>new Option(x.label,x.value)));field('locale').value='ru';}}}catch{}render();})();
+form.addEventListener('submit',async e=>{
+    e.preventDefault();if(busy)return;
+    const value=name=>field(name).value;
+    const body={locale:value('locale'),single_user_mode:value('mode')==='single',database:value('database'),storage:value('storage')};
+    if(!body.single_user_mode)body.admin={name:value('name'),email:value('email'),password:value('admin_password')};
+    if(body.database==='postgres')body.postgres={host:value('host'),port:Number(value('port')),database:value('database_name'),user:value('user'),password:value('password'),ssl_mode:value('ssl_mode')};
+    if(body.storage==='s3')body.s3={endpoint:value('endpoint'),region:value('region'),bucket:value('bucket'),access_key:value('access_key'),secret_key:value('secret_key'),path_style:field('path_style').checked};
+    busy=true;for(const element of form.elements)element.disabled=true;status.className='';status.textContent=t('checking');
+    try{
+        const r=await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        const result=await r.json();
+        if(!r.ok||result.ok!==true){
+            const fieldName=Object.keys(result.errors??{})[0]??'setup';
+            const suffix=fieldName.startsWith('database')?'db':fieldName==='s3'?'s3':fieldName==='storage'?'storage':['name','email','password'].includes(fieldName)?'admin':'general';
+            const detail=body.locale==='ru'&&typeof result.message==='string'?': '+result.message:'';
+            throw Error(t('error')+' ('+t(suffix==='db'?'db':suffix==='s3'||suffix==='storage'?'storage':suffix==='admin'?'mode':'title')+')'+detail);
+        }
+        document.cookie='home-store-locale='+encodeURIComponent(body.locale)+'; Path=/; SameSite=Lax';
+        status.textContent=t('success');
+        // Wait for the normal API, not merely the wizard's successful POST.
+        for(let i=0;i<120;i++){try{const res=await fetch('/api/health',{cache:'no-store'});if(res.ok&&(await res.json()).status==='ok'){location.replace('/');return;}}catch{}await new Promise(r=>setTimeout(r,500));}
+        throw Error(t('error'));
+    }catch(error){status.className='error';status.textContent=error instanceof Error?error.message:t('error');busy=false;for(const element of form.elements)element.disabled=false;sections();}
+});

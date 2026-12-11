@@ -60,6 +60,12 @@ def run(binary):
                 if proc.poll() is not None:
                     raise RuntimeError(f"server exited {proc.returncode}")
                 try:
+                    if not config.exists():
+                        try:
+                            if js("setup")["required"]:
+                                js("setup", {"locale":"ru","single_user_mode":True,"database":"sqlite","storage":"local"}, "POST")
+                        except urllib.error.HTTPError as e:
+                            if e.code not in (404,503): raise
                     health = js("health")
                     if health["status"] == "ok":
                         assert health.get("database", driver) == driver, health

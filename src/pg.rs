@@ -400,6 +400,21 @@ fn sqlite_template()->Result<rusqlite::Connection>{
     Ok(c)
 }
 pub(crate) fn expected_schema()->Result<Value>{crate::backup::compatibility_schema(&sqlite_template()?)}
+// Before setup, accept only an empty public schema. Recovery may recognize
+// exclusively the marker committed in the interrupted setup transaction.
+pub(crate) async fn setup_state(profile:Value,marker:Option<&str>)->Result<bool>{
+    let cfg=config(&profile)?;
+    let tls=tokio::task::spawn_blocking(tls).await.map_err(|_|ApiError::Internal)??;
+    let(c,connection)=tokio::time::timeout(Duration::from_secs(12),cfg.connect(tls)).await.map_err(|_|bad("Истекло время подключения PostgreSQL"))?.map_err(|_|bad("Не удалось подключиться к PostgreSQL"))?;
+    let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+    require_version(&c).await?;
+    let count:i64=c.query_one("SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'",&[]).await.map_err(|_|bad("Не удалось проверить схему PostgreSQL"))?.get(0);
+    if count==0{return Ok(false)}
+    let Some(id)=marker else{return Err(bad("Схема PostgreSQL не пуста; существующие данные не изменены"))};
+    let row=c.query_one("SELECT EXISTS(SELECT 1 FROM public.audit_log WHERE action='system.setup' AND payload->>'setup_id'=$1)",&[&id]).await.map_err(|_|bad("Схема не принадлежит прерванной настройке HomeStore"))?;
+    if !row.get::<_,bool>(0){return Err(bad("Схема не принадлежит прерванной настройке HomeStore"))}
+    Ok(true)
+}
 // Only a dedicated empty public schema may be initialized. A transient
 // SQLite schema supplies the same default rows, never user data or API fallback.
 pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->Result<()>{

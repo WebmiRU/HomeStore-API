@@ -74,6 +74,32 @@ def main():
                 wait_ready()
 
             try:
+                for _ in range(120):
+                    if proc.poll() is not None:
+                        raise RuntimeError(f"Server exited: {proc.returncode}")
+                    try:
+                        if js("/api/setup")["required"]:
+                            break
+                    except OSError:
+                        time.sleep(.25)
+                else:
+                    raise RuntimeError("Initial setup did not start")
+                assert not (install / "config.json").exists()
+                assert b'HomeStore' in request("/setup.html")[1]
+                assert js("/locales/ru.json")["setup.title"]
+                assert js("/locales/en.json")["setup.title"]
+                try:
+                    js("/api/item")
+                    raise AssertionError("Inventory API was available before setup")
+                except urllib.error.HTTPError as error:
+                    assert error.code == 503
+                try:
+                    js("/api/setup", {"locale":"ru","single_user_mode":True,"database":"invalid","storage":"local"})
+                    raise AssertionError("Invalid setup accepted")
+                except urllib.error.HTTPError as error:
+                    assert error.code == 422
+                assert not (install / "config.json").exists()
+                assert js("/api/setup", {"locale":"ru","single_user_mode":True,"database":"sqlite","storage":"local"})["ok"]
                 wait_ready()
                 assert (install / "config.json").is_file()
                 assert (install / "data" / "database.sqlite").is_file()

@@ -124,6 +124,30 @@ impl S3{
         if response.status()==reqwest::StatusCode::NOT_FOUND{return Err(ApiError::Missing)}
         Err(bad(&format!("S3 вернул HTTP {}",response.status().as_u16())))
     }
+    // A unique disposable object proves read/write/delete access. Never
+    // replace or delete an object that was present before the probe.
+    pub(crate) fn verify_setup(&self)->Result<()>{
+        let key=format!("images/src/homestore-setup-{}.probe",crate::item_write::fresh_code()?);
+        let data=b"HomeStore first-launch storage probe";
+        match self.request(reqwest::Method::GET,Some(&key),"",&sha(b""),None){
+            Err(ApiError::Missing)=>{},
+            Ok(_)=>return Err(bad("Проверочный ключ S3 уже существует")),
+            Err(e)=>return Err(e),
+        }
+        let result=(||->Result<()>{
+            self.request(reqwest::Method::PUT,Some(&key),"",&sha(data),Some((Body::from(data.to_vec()),"application/octet-stream")))?;
+            let mut got=Vec::new();self.get(&key,&mut got,1024)?;
+            if got!=data{return Err(bad("Не совпадают данные проверочного объекта S3"))}
+            Ok(())
+        })();
+        let removed=self.request(reqwest::Method::DELETE,Some(&key),"",&sha(b""),None);
+        if let Err(e)=result{return Err(e)}
+        removed?;
+        match self.request(reqwest::Method::GET,Some(&key),"",&sha(b""),None){
+            Err(ApiError::Missing)=>Ok(()),
+            _=>Err(bad("Не удалось подтвердить удаление проверочного объекта S3")),
+        }
+    }
     pub(crate) fn put(&self,key:&str,mut file:File,size:u64)->Result<()>{
         if size==0||size>crate::backup::MAX_ARCHIVE as u64{return Err(bad("Некорректный размер архива"))}
         let mut h=Sha256::new();

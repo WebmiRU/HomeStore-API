@@ -109,6 +109,12 @@ def run(binary, cards, movements, count, workers):
                     if p.poll() is not None:
                         raise RuntimeError(log.read_text(errors="replace"))
                     try:
+                        if not (root / "config.json").exists():
+                            try:
+                                if js("/api/setup", timeout=1)["required"]:
+                                    js("/api/setup", {"locale":"ru","single_user_mode":True,"database":"sqlite","storage":"local"}, "POST")
+                            except urllib.error.HTTPError as e:
+                                if e.code not in (404,503): raise
                         if js("/api/health", timeout=1)["status"] == "ok":
                             return p
                     except OSError:

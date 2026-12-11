@@ -67,7 +67,16 @@ try {
     $health=$null
     for($i=0;$i -lt 100;$i++){
         if($server.HasExited){throw "Installed application exited: $($server.ExitCode)"}
-        try{$health=Invoke-RestMethod "$url/api/health" -TimeoutSec 2;break}catch{Start-Sleep -Milliseconds 200}
+        try{
+            if(-not (Test-Path (Join-Path $root 'config.json'))){
+                $wizard=Invoke-RestMethod "$url/api/setup" -TimeoutSec 2
+                if($wizard.required){
+                    $done=Invoke-RestMethod "$url/api/setup" -Method Post -ContentType 'application/json' -Body '{"locale":"ru","single_user_mode":true,"database":"sqlite","storage":"local"}' -TimeoutSec 30
+                    if(-not $done.ok){throw 'Initial setup failed'}
+                }
+            }
+            $health=Invoke-RestMethod "$url/api/health" -TimeoutSec 2;break
+        }catch{Start-Sleep -Milliseconds 200}
     }
     if($health.status -ne 'ok'){throw 'Installed application did not start'}
     # A duplicate background launch exits without replacing the active server.
