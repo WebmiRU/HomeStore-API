@@ -43,6 +43,18 @@ export type SettingsResponse = {
   active_driver: string
   active_single_user_mode: boolean
 }
+export type BackupJob = {
+  id: string
+  status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed' | 'interrupted'
+  created_at: string
+  updated_at: string
+  stage: string | null
+  progress: Record<string, { done: number; total: number }>
+  name: string | null
+  error: string | null
+  can_cancel: boolean
+  retry_of: string | null
+}
 export type BackupEntry = { name: string; size: number; modified: string }
 export async function systemRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)

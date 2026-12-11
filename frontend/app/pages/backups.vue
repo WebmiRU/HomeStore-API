@@ -12,12 +12,29 @@
       <section>
         <h4>{{ t('system.create') }}</h4
         ><p class="hint">{{ t('system.configured_destination') }}: {{ destination }}</p>
-        <BackupOptionsFields :options="options" :disabled="busy" /><button
+        <BackupOptionsFields :options="options" :disabled="blocked" /><button
           class="btn-confirm"
-          :disabled="busy"
+          :disabled="blocked"
           @click="create"
-          >{{ busy ? t('system.busy') : t('system.create') }}</button
+          >{{ blocked ? t('system.busy') : t('system.create') }}</button
         >
+        <h4>{{ t('system.backup_jobs') }}</h4>
+        <p v-if="!jobs.length" class="hint">{{ t('system.backup_no_jobs') }}</p>
+        <div class="job-list">
+          <button v-for="job in jobs" :key="job.id" type="button" class="btn-plain job-row"
+            :aria-pressed="selected === job.id" @click="selected = job.id">
+            <span>{{ new Date(job.created_at).toLocaleString() }}</span>
+            <strong>{{ t('system.backup_job_' + job.status) }}</strong>
+            <small v-if="job.name">{{ job.name }}</small>
+          </button>
+        </div>
+        <div v-if="selectedJob" class="head">
+          <span>{{ t('system.backup_job_' + selectedJob.status) }}</span>
+          <button v-if="selectedJob.can_cancel" class="btn-plain" :disabled="busy" @click="jobAction('cancel')">{{ t('system.backup_cancel') }}</button>
+          <button v-if="retryable.includes(selectedJob.status)" class="btn-plain" :disabled="blocked" @click="jobAction('retry')">{{ t('system.backup_retry') }}</button>
+        </div>
+        <p v-if="selectedJob?.error" class="error">{{ selectedJob.error }}</p>
+        <p v-if="retryable.includes(selectedJob?.status ?? '')" class="hint">{{ t('system.backup_retry_hint') }}</p>
         <div v-if="progressVisible" class="backup-progress" role="status" aria-live="polite">
           <div class="head">
             <strong>{{ t('system.backup_progress') }}</strong>
@@ -32,13 +49,13 @@
               <small v-else-if="progress[stage]?.total === 0">{{ t('system.backup_skipped') }}</small>
             </li>
           </ol>
-          <progress v-if="currentStage && busy && progress[currentStage]?.total === 1 && progress[currentStage]?.done === 0" :aria-label="t('system.backup_stage_' + currentStage)" />
+          <progress v-if="currentStage && hasActive && progress[currentStage]?.total === 1 && progress[currentStage]?.done === 0" :aria-label="t('system.backup_stage_' + currentStage)" />
         </div>
       </section>
       <section>
         <div class="head"
           ><h4>{{ t('system.archive_list') }}</h4
-          ><button class="btn-plain" :disabled="busy" @click="reload">{{
+          ><button class="btn-plain" :disabled="blocked" @click="reload">{{
             t('system.refresh')
           }}</button></div
         >
@@ -49,7 +66,7 @@
             ><p class="hint"
               >{{ new Date(entry.modified).toLocaleString() }} · {{ size(entry.size) }}</p
             ></div
-          ><button class="btn-plain" :disabled="busy" @click="download(entry)">{{
+          ><button class="btn-plain" :disabled="blocked" @click="download(entry)">{{
             t('system.download')
           }}</button></div
         >
@@ -59,18 +76,18 @@
         ><p class="warning">{{ t('system.restore_warning') }}</p>
         <label class="field"
           ><span>{{ t('system.file') }}</span
-          ><input type="file" accept=".zip,application/zip" :disabled="busy" @change="chooseFile"
+          ><input type="file" accept=".zip,application/zip" :disabled="blocked" @change="chooseFile"
         /></label>
         <label
-          ><input v-model="restoreConfig" :disabled="busy" type="checkbox" />
+          ><input v-model="restoreConfig" :disabled="blocked" type="checkbox" />
           {{ t('system.restore_config') }}</label
         >
         <p v-if="restoreConfig" class="hint">{{ t('system.config_restore_hint') }}</p>
         <label
-          ><input v-model="confirmed" :disabled="busy" type="checkbox" />
+          ><input v-model="confirmed" :disabled="blocked" type="checkbox" />
           {{ t('system.confirm_checked') }}</label
         >
-        <button class="btn-confirm" :disabled="busy || !file || !confirmed" @click="restore">{{
+        <button class="btn-confirm" :disabled="blocked || !file || !confirmed" @click="restore">{{
           t('system.restore_button')
         }}</button>
       </section>
@@ -78,13 +95,14 @@
   </main>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
   systemJSON,
   systemRequest,
   jsonBody,
   type BackupOptions,
   type BackupEntry,
+  type BackupJob,
   type SettingsResponse,
 } from '~/utils/systemApi'
 const { t } = useI18n()
@@ -105,11 +123,20 @@ const options = reactive<BackupOptions>({
 })
 const stages = ['prepare', 'database', 'images', 'config', 'archive', 'publish'] as const
 type Stage = (typeof stages)[number]
-type Progress = { done: number; total: number }
-const progress = ref<Partial<Record<Stage, Progress>>>({})
-const currentStage = ref<Stage | null>(null)
-const progressVisible = ref(false)
-const progressFailed = ref(false)
+const jobs = ref<BackupJob[]>([])
+const selected = ref<string | null>(null)
+const active = ['queued', 'running', 'cancelling']
+const retryable = ['cancelled', 'failed', 'interrupted']
+const selectedJob = computed(() => jobs.value.find(job => job.id === selected.value))
+const hasActive = computed(() => jobs.value.some(job => active.includes(job.status)))
+const blocked = computed(() => busy.value || hasActive.value)
+const progress = computed(() => selectedJob.value?.progress ?? {})
+const currentStage = computed(() => selectedJob.value?.stage ?? null)
+const progressVisible = computed(() => !!selectedJob.value)
+const progressFailed = computed(() => retryable.includes(selectedJob.value?.status ?? ''))
+let timer: ReturnType<typeof setInterval> | undefined
+let polling = false
+let disposed = false
 const completedSteps = computed(() => stages.filter((s) => {
   const p = progress.value[s]
   return p !== undefined && p.done >= p.total
@@ -158,63 +185,61 @@ async function load() {
     options.include_config = b.include_config
     options.include_db_credentials = b.include_db_credentials
     options.include_s3_credentials = b.include_s3_credentials
-    await list()
+    await pollJobs()
+    if (!hasActive.value) await list()
   } catch (e) {
     showError(e)
   } finally {
     loading.value = false
   }
 }
+async function pollJobs() {
+  if (polling || disposed) return
+  polling = true
+  try {
+    const wasActive = hasActive.value
+    const next = await systemJSON<BackupJob[]>('backups/jobs')
+    if (disposed) return
+    jobs.value = next
+    if (!next.some(job => job.id === selected.value)) {
+      selected.value = next.find(job => active.includes(job.status))?.id ?? next[0]?.id ?? null
+    }
+    if (wasActive && !hasActive.value) await list()
+  } catch (e) {
+    if (!disposed) showError(e)
+  } finally {
+    polling = false
+  }
+}
+function selectJob(job: BackupJob) {
+  jobs.value = [job, ...jobs.value.filter(old => old.id !== job.id)]
+  selected.value = job.id
+}
 async function create() {
+  if (blocked.value) return
   busy.value = true
   error.value = ''
   message.value = ''
-  progress.value = {}
-  currentStage.value = null
-  progressFailed.value = false
-  progressVisible.value = true
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
-    const response = await systemRequest('backups/progress', jsonBody('POST', { ...options }))
-    if (!response.body) throw new Error(t('system.backup_stream_lost'))
-    reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let pending = ''
-    let name = ''
-    const process = (line: string) => {
-      if (!line.trim()) return
-      const event = JSON.parse(line)
-      if (event.type === 'error') throw new Error(event.message || t('system.error'))
-      if (event.type === 'result' && typeof event.name === 'string') name = event.name
-      if (event.type === 'progress' && stages.includes(event.stage)) {
-        const stage = event.stage as Stage
-        progress.value[stage] = { done: event.done, total: event.total }
-        currentStage.value = stage
-      }
-    }
-    while (true) {
-      const { done, value } = await reader.read()
-      pending += decoder.decode(value, { stream: !done })
-      const lines = pending.split('\n')
-      pending = lines.pop() ?? ''
-      for (const line of lines) process(line)
-      if (pending.length > 65536) throw new Error(t('system.backup_stream_lost'))
-      if (done) break
-    }
-    process(pending)
-    if (!name) throw new Error(t('system.backup_stream_lost'))
-    currentStage.value = null
-    message.value = t('system.backup_created') + ': ' + name
-    await list()
+    selectJob(await systemJSON<BackupJob>('backups/jobs', jsonBody('POST', { ...options })))
   } catch (e) {
-    progressFailed.value = true
     showError(e)
   } finally {
-    if (reader) {
-      await reader.cancel().catch(() => {})
-      reader.releaseLock()
-    }
     busy.value = false
+    await pollJobs()
+  }
+}
+async function jobAction(action: 'cancel' | 'retry') {
+  if (!selectedJob.value || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    selectJob(await systemJSON<BackupJob>('backups/jobs/' + encodeURIComponent(selectedJob.value.id) + '/' + action, { method: 'POST' }))
+  } catch (e) {
+    showError(e)
+  } finally {
+    busy.value = false
+    await pollJobs()
   }
 }
 async function download(entry: BackupEntry) {
@@ -275,7 +300,14 @@ async function restore() {
     busy.value = false
   }
 }
-onMounted(load)
+onMounted(async () => {
+  await load()
+  if (!disposed && settings.value) timer = setInterval(pollJobs, 1000)
+})
+onUnmounted(() => {
+  disposed = true
+  if (timer !== undefined) clearInterval(timer)
+})
 </script>
 <style scoped>
 label:has(> input[type='checkbox']) {
@@ -333,6 +365,10 @@ p {
 button {
   justify-self: start;
 }
+.job-list { display: grid; gap: 5px; max-height: 250px; overflow: auto; }
+.job-row { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; text-align: left; }
+.job-row[aria-pressed="true"] { border-color: var(--accent); }
+.job-row small { overflow-wrap: anywhere; }
 .backup-progress {
   display: grid;
   gap: 8px;
