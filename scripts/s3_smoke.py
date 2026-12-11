@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import threading
+import struct
+import zlib
 import urllib.error
 from urllib.parse import parse_qs, quote, urlsplit
 from xml.sax.saxutils import escape
@@ -52,7 +54,15 @@ def verify(method, path, headers, body):
     assert hmac.compare_digest(expected, headers["Authorization"] or "")
 
 
-def exercise_s3(request, js, item_id):
+def png_fixture():
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\x00" + b"\x17\x35\x64" * 64) * 64))
+            + chunk(b"IEND", b""))
+
+
+def exercise_s3(request, js, item_id, restart, install):
     objects = {}
     errors = []
     calls = []
@@ -82,7 +92,7 @@ def exercise_s3(request, js, item_id):
                 return
             u = urlsplit(self.path)
             calls.append((self.command, u.path, u.query))
-            if self.command == "PUT" and u.path.startswith(PREFIX + "/backups/"):
+            if self.command == "PUT" and u.path.startswith((PREFIX + "/backups/", PREFIX + "/images/src/")):
                 if fail_put:
                     self.reply(403)
                     return
@@ -100,6 +110,8 @@ def exercise_s3(request, js, item_id):
                     assert token == ["a+b/="]
                     body = "<IsTruncated>false</IsTruncated>"
                     for key, value in objects.items():
+                        if not key.startswith("backups/"):
+                            continue
                         body += f"<Contents><Key>{escape(key)}</Key><Size>{len(value)}</Size></Contents>"
                 self.reply(200, ('<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' + body + "</ListBucketResult>").encode())
             elif self.command == "GET" and u.path.startswith(PREFIX + "/"):
@@ -161,6 +173,71 @@ def exercise_s3(request, js, item_id):
         assert not errors, errors
         assert any("continuation-token=a%2Bb%2F%3D" in q for _, _, q in calls)
         print("S3 smoke: signed list, pagination, upload, download, restore, redaction and rejected PUT passed.")
+
+        # Full backups of remote originals are deferred to phase 8.
+        fail_put = False
+        cfg = js("/api/system/settings")["config"]
+        cfg["images"]["type"] = "s3"
+        cfg["images"]["s3_id"] = "test-profile"
+        assert js("/api/system/settings", cfg, "PUT")["restart_required"]
+        restart()
+        assert not js("/api/system/settings")["restart_required"]
+
+        def upload(png):
+            boundary = "HomeStoreS3ImageSmoke"
+            multipart = (
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"remote.png\"\r\n"
+                "Content-Type: image/png\r\n\r\n"
+            ).encode() + png + f"\r\n--{boundary}--\r\n".encode()
+            status, raw, _ = request(f"/api/image/item/{item_id}", multipart, "POST",
+                                     "multipart/form-data; boundary=" + boundary)
+            assert status in (200, 201)
+            return json.loads(raw)["data"]
+
+        png = png_fixture()
+        img = upload(png)
+        image_url = img["url"]
+        image_key = image_url.removeprefix("/files/")
+        assert image_key == "images/src/" + digest(png) + ".png"
+        assert objects[image_key] == png
+        assert request(image_url)[1] == png
+        assert not (install / "data/files" / image_key).exists()
+        thumb_url = "/files/images/src/thumb/22x22_cover/" + digest(png)
+        _, thumb, headers = request(thumb_url)
+        assert headers["Content-Type"] == "image/webp" and thumb[:4] == b"RIFF"
+        count = len(calls)
+        assert request(thumb_url)[1] == thumb
+        assert len(calls) == count
+        assert upload(png)["id"] == img["id"]
+        assert sum(1 for method, path, _ in calls if method == "PUT" and path.endswith(image_key)) == 1
+
+        # A corrupt object cannot be served or overwritten by a duplicate upload.
+        objects[image_key] = b"corrupt"
+        for action in (lambda: request(image_url), lambda: upload(png)):
+            try:
+                action()
+            except urllib.error.HTTPError as error:
+                assert error.code == 422, error.read()
+            else:
+                raise AssertionError("Corrupt image accepted")
+        assert objects[image_key] == b"corrupt"
+        objects[image_key] = png
+
+        try:
+            js("/api/system/backups", opts)
+        except urllib.error.HTTPError as error:
+            assert error.code == 422, error.read()
+        else:
+            raise AssertionError("Incomplete full backup reported success")
+        data_only = js("/api/system/backups", {**opts, "include_images": False})
+        with zipfile.ZipFile(io.BytesIO(objects["backups/" + data_only["name"]])) as z:
+            manifest = json.loads(z.read("manifest.json"))
+            assert manifest["image_count"] == 0
+            assert not any(n.startswith("images/src/") for n in z.namelist())
+            assert "data/image.json" in z.namelist()
+        assert request(image_url)[1] == png
+        assert not errors, errors
+        print("S3 media smoke: restart, upload, read, local thumbnail cache, dedup, corruption refusal and explicit data-only backup passed.")
     finally:
         server.shutdown()
         server.server_close()

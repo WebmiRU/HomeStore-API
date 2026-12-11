@@ -53,7 +53,7 @@ def main():
         with log.open("wb") as stream:
             proc = subprocess.Popen([str(executable), "--port", str(port), "--console"],
                                     cwd=cwd, stdout=stream, stderr=subprocess.STDOUT)
-            try:
+            def wait_ready():
                 for _ in range(120):
                     if proc.poll() is not None:
                         raise RuntimeError(f"Server exited: {proc.returncode}")
@@ -64,6 +64,17 @@ def main():
                         time.sleep(0.25)
                 else:
                     raise RuntimeError("Server did not start")
+
+            def restart():
+                nonlocal proc
+                proc.terminate()
+                proc.wait(timeout=10)
+                proc = subprocess.Popen([str(executable), "--port", str(port), "--console"],
+                                        cwd=cwd, stdout=stream, stderr=subprocess.STDOUT)
+                wait_ready()
+
+            try:
+                wait_ready()
                 assert (install / "config.json").is_file()
                 assert (install / "data" / "database.sqlite").is_file()
                 assert not (cwd / "config.json").exists()
@@ -255,7 +266,7 @@ def main():
                 assert bottle_total() == 20
                 assert js(f"/api/item/{bid}")["data"]["payload"]["quantity"] == 4
                 print("Portable smoke: first launch, local font, ordinary/partial stock, reversals, norm change, PDF, backup/restore passed.")
-                exercise_s3(request, js, iid)
+                exercise_s3(request, js, iid, restart, install)
             finally:
                 proc.terminate()
                 try:
