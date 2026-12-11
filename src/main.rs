@@ -1,4 +1,46 @@
 #![cfg_attr(all(windows,feature="desktop",not(debug_assertions)),windows_subsystem="windows")]
+// Capture the same diagnostic messages in the native desktop console and stdout/stderr.
+mod consolelog {
+    use std::{collections::VecDeque, fmt, sync::{Mutex, OnceLock}, time::{SystemTime, UNIX_EPOCH}};
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(crate) enum Level { Info, Warn, Error }
+    #[derive(Default)]
+    struct Buffer { lines: VecDeque<(Level, String)>, bytes: usize, revision: u64 }
+    static LOG: OnceLock<Mutex<Buffer>> = OnceLock::new();
+    pub(crate) fn enable() { LOG.get_or_init(|| Mutex::new(Buffer::default())); }
+    pub(crate) fn write(level: Level, args: fmt::Arguments<'_>) {
+        let message = args.to_string();
+        if level == Level::Info { std::println!("{message}"); }
+        else { std::eprintln!("{message}"); }
+        if let Some(log) = LOG.get() {
+            if let Ok(mut b) = log.lock() {
+                let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+                let tag = match level { Level::Info => "INFO", Level::Warn => "WARN", Level::Error => "ERROR" };
+                // Display elapsed UTC time-of-day; never retain an unbounded line.
+                let seconds = elapsed.as_secs() % 86400;
+                let prefix = format!("{:02}:{:02}:{:02} UTC [{tag}] ", seconds / 3600, seconds / 60 % 60, seconds % 60);
+                for line in message.lines().take(256) {
+                    let line = format!("{prefix}{}", line.chars().take(4096).collect::<String>().replace('\0', "�"));
+                    b.bytes += line.len();
+                    b.lines.push_back((level, line));
+                }
+                while b.bytes > 128 * 1024 || b.lines.len() > 2000 {
+                    if let Some((_, line)) = b.lines.pop_front() { b.bytes -= line.len(); }
+                }
+                b.revision = b.revision.wrapping_add(1);
+            }
+        }
+    }
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn snapshot(previous: u64) -> Option<(u64, Vec<(Level, String)>)> {
+        let b = LOG.get()?.lock().ok()?;
+        if b.revision == previous { return None; }
+        Some((b.revision, b.lines.iter().cloned().collect()))
+    }
+}
+macro_rules! println { ($($arg:tt)*) => { crate::consolelog::write(crate::consolelog::Level::Info, format_args!($($arg)*)) }; }
+macro_rules! eprintln { ($($arg:tt)*) => { crate::consolelog::write(crate::consolelog::Level::Error, format_args!($($arg)*)) }; }
+macro_rules! warnln { ($($arg:tt)*) => { crate::consolelog::write(crate::consolelog::Level::Warn, format_args!($($arg)*)) }; }
 mod catalog;
 mod web;
 mod media;
@@ -497,6 +539,8 @@ async fn main() {
     #[cfg(all(windows,feature="desktop"))]
     if args.console||args.quit{desktop::attach_console();}
     #[cfg(all(windows,feature="desktop"))]
+    if !args.console&&!args.quit{consolelog::enable();}
+    #[cfg(all(windows,feature="desktop"))]
     let dialog=!args.console&&!args.quit;
     if let Err(e)=run(args).await{
         eprintln!("HomeStore: {e}");
@@ -513,6 +557,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.quit||args.background{return Err(bad_input("Desktop feature is not enabled").into())}
     #[cfg(all(windows,feature="desktop"))]
     let _instance=match desktop::acquire(&config_path,args.background)?{Some(i)=>i,None=>return Ok(())};
+    println!("Loading configuration: {}",config_path.display());
     let (mut config,new_config) = match fs::read(&config_path) {
         Ok(bytes) => (serde_json::from_slice::<Config>(&bytes)?,false),
         Err(e) if e.kind()==io::ErrorKind::NotFound && args.db.is_none() =>
@@ -530,6 +575,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
     let mut db=open_db(&path)?;
     migrations::apply(&mut db)?;
+    println!("SQLite schema ready");
     image_write::init(&db)?;
     if new_config{
         let count:i64=db.query_row("SELECT count(*) FROM \"user\"",[],|r|r.get(0))?;
@@ -567,7 +613,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     }
     let frontend = web::find_frontend(args.frontend)?;
     if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
-    else { println!("Nuxt not built; using built-in scanner"); }
+    else { warnln!("Nuxt not built; using built-in scanner"); }
     let image_root = if config.images.kind=="local" {
         let path=config_path.parent().unwrap_or(FsPath::new(".")).join(config.images.path);
         fs::create_dir_all(&path)?;
@@ -580,6 +626,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if !args.console{
         let (_tray,stop)=desktop::start(&config_path,port,args.background)?;
         axum::serve(listener,router).with_graceful_shutdown(async{let _=stop.await;}).await?;
+        println!("HomeStore stopped");
         return Ok(())
     }
     axum::serve(listener,router).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
