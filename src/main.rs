@@ -17,6 +17,7 @@ mod codes;
 mod label_pdf;
 mod migrations;
 mod options;
+mod audit;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -425,6 +426,7 @@ fn router(app: App) -> Router {
         .merge(labels::routes())
         .merge(codes::routes())
         .merge(options::routes())
+        .merge(audit::routes())
         .merge(label_pdf::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)
