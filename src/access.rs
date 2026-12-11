@@ -41,6 +41,17 @@ pub(crate) fn owner(c:&Connection,actor:i64,kind:&str,id:i64)->Result<i64,ApiErr
     if actual==actor{return Ok(actual)}
     c.query_row(&format!("{TREE} SELECT e.user_id FROM {kind} e WHERE e.id=?2 AND {}",predicate(kind,"e")),params![actor,id],|r|r.get(0)).optional()?.ok_or(ApiError::Missing)
 }
+// Check the specific right against the current warehouse tree, inside the
+// same transaction as the mutation. Do not trust a cached frontend flag.
+pub(crate) fn authorize(c:&Connection,actor:i64,kind:&str,id:i64,right:&str)->Result<i64,ApiError>{
+    let actual=owner(c,actor,kind,id)?;
+    if actual==actor||right=="view"{return Ok(actual)}
+    if !matches!(right,"create"|"edit"|"delete"){return Err(ApiError::Forbidden)}
+    let tree=TREE.replace("AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')",
+        "AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value=?3)");
+    let q=format!("{tree} SELECT EXISTS(SELECT 1 FROM {kind} e WHERE e.id=?2 AND {})",predicate(kind,"e"));
+    if c.query_row(&q,params![actor,id,right],|r|r.get::<_,bool>(0))?{Ok(actual)}else{Err(ApiError::Forbidden)}
+}
 pub(crate) fn readonly(v:&mut Value){
     v["rights"]=json!(["view"]);v["is_owner"]=json!(false);v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);
 }
@@ -69,8 +80,8 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
 }
 fn rights(v:&Value)->Result<String,ApiError>{
     let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=4).ok_or_else(||bad("rights","Выберите права доступа"))?;
-    if a.iter().any(|x|x.as_str()!=Some("view")){return Err(bad("rights","В Rust пока доступен только просмотр общих складов"))}
-    Ok("[\"view\"]".into())
+    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"))){return Err(bad("rights","Сейчас доступны просмотр и складские операции (edit)"))}
+    Ok(if a.iter().any(|x|x.as_str()==Some("edit")){"[\"view\",\"edit\"]"}else{"[\"view\"]"}.into())
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
     let rights=rights(&v["rights"])?;

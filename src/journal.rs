@@ -5,7 +5,7 @@ use rusqlite::{Connection,OptionalExtension,params,types::Value as Sql};
 use serde::Deserialize;
 use serde_json::{json,Value};
 
-const HEADER:&str=r#"SELECT json_object('id',o.id,'direction',o.direction,'direction_label',CASE o.direction WHEN 'replenish' THEN 'Пополнение' ELSE 'Списание' END,'comment',o.comment,'user_id',o.user_id,'author',CASE WHEN u.id=?1 THEN json_object('id',u.id,'name',u.name) END,'reversed_operation_id',o.reversed_operation_id,'reversed_at',strftime('%Y-%m-%dT%H:%M:%SZ',o.reversed_at),'is_reversal',json(CASE WHEN o.reversed_operation_id IS NULL THEN 'false' ELSE 'true' END),'is_reversed',json(CASE WHEN o.reversed_at IS NULL THEN 'false' ELSE 'true' END),'created_at',strftime('%Y-%m-%dT%H:%M:%SZ',o.created_at)) FROM stock_operation o LEFT JOIN "user" u ON u.id=o.user_id AND u.deleted_at IS NULL WHERE "#;
+const HEADER:&str=r#"SELECT json_object('id',o.id,'direction',o.direction,'direction_label',CASE o.direction WHEN 'replenish' THEN 'Пополнение' ELSE 'Списание' END,'comment',o.comment,'user_id',o.user_id,'author',CASE WHEN u.id IS NOT NULL THEN json_object('id',u.id,'name',u.name) END,'reversed_operation_id',o.reversed_operation_id,'reversed_at',strftime('%Y-%m-%dT%H:%M:%SZ',o.reversed_at),'is_reversal',json(CASE WHEN o.reversed_operation_id IS NULL THEN 'false' ELSE 'true' END),'is_reversed',json(CASE WHEN o.reversed_at IS NULL THEN 'false' ELSE 'true' END),'created_at',strftime('%Y-%m-%dT%H:%M:%SZ',o.created_at)) FROM stock_operation o LEFT JOIN "user" u ON u.id=o.user_id AND u.deleted_at IS NULL WHERE "#;
 const OWN:&str="EXISTS(SELECT 1 FROM stock_operation_item r WHERE r.operation_id=o.id AND r.owner_id=?1)";
 pub(crate) fn detail(c:&Connection,o:i64,id:i64)->ApiResult{
     let sql=format!("{HEADER}{OWN} AND o.id=?2");
@@ -54,7 +54,7 @@ fn listing(c:&Connection,o:i64,f:Filters)->ApiResult{
     let mut stmt=c.prepare(&format!("{HEADER}{sql} ORDER BY o.created_at DESC,o.id DESC LIMIT ?{} OFFSET ?{}",n+1,n+2))?;
     let rows=stmt.query_map(rusqlite::params_from_iter(args.iter()),|r|r.get::<_,String>(0))?;
     let mut out=rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
-    for v in &mut out{hydrate(c,o,v)?}
+    for v in &mut out{hydrate(c,o,v)?;if let Some(id)=f.item_id{if let Some(rows)=v["rows"].as_array_mut(){rows.retain(|r|r["item_id"].as_i64()==Some(id))}}}
     Ok(catalog::pagination(out,page,limit,count))
 }
 fn summarize(c:&Connection,o:i64,f:Filters)->ApiResult{
@@ -70,10 +70,25 @@ fn summarize(c:&Connection,o:i64,f:Filters)->ApiResult{
     out["reversed"]=json!(reversed);out["reversals"]=json!(reversals);Ok(out)
 }
 async fn list(Scoped(a):Scoped,Query(f):Query<Filters>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,f)).await}
-async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":detail(c,o,id)?}))).await}
+fn visible_detail(c:&Connection,actor:i64,id:i64)->ApiResult{
+    if let Ok(v)=detail(c,actor,id){return Ok(v)}
+    let mut s=c.prepare("SELECT DISTINCT owner_id,item_id FROM stock_operation_item WHERE operation_id=?1 AND owner_id IS NOT NULL AND item_id IS NOT NULL")?;
+    let rows=s.query_map([id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut visible=std::collections::BTreeMap::<i64,std::collections::BTreeSet<i64>>::new();
+    for (owner,item) in rows{if crate::access::owner(c,actor,"item",item).ok()==Some(owner){visible.entry(owner).or_default().insert(item);}}
+    let mut out:Option<Value>=None;
+    for (owner,items) in visible{
+        let mut v=detail(c,owner,id)?;
+        if let Some(rows)=v["rows"].as_array_mut(){rows.retain(|r|r["item_id"].as_i64().is_some_and(|id|items.contains(&id)))}
+        if let Some(base)=out.as_mut(){base["rows"].as_array_mut().ok_or(ApiError::Internal)?.extend(v["rows"].as_array().ok_or(ApiError::Internal)?.iter().cloned())}
+        else{v["comment"]=Value::Null;out=Some(v)}
+    }
+    out.ok_or(ApiError::Missing)
+}
+async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":visible_detail(c,o,id)?}))).await}
 async fn summary(Scoped(a):Scoped,Query(f):Query<Filters>)->Result<Json<Value>,ApiError>{a.read(move|c,o|summarize(c,o,f)).await}
 async fn item(Scoped(a):Scoped,Path(id):Path<i64>,Query(mut f):Query<Filters>)->Result<Json<Value>,ApiError>{
-    f.item_id=Some(id);a.read(move|c,o|listing(c,o,f)).await
+    f.item_id=Some(id);a.read(move|c,o|{let actual=crate::access::owner(c,o,"item",id)?;let mut v=listing(c,actual,f)?;if actual!=o{if let Some(rows)=v["data"].as_array_mut(){for op in rows{op["comment"]=Value::Null}}}Ok(v)}).await
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/stock-operation",get(list)).route("/stock-operation/summary",get(summary))

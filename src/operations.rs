@@ -1,5 +1,5 @@
 //! Atomic scan operations, including partial stock and coded writeoff.
-use super::{ApiError,ApiResult,auth::{self,Scoped},writes,payload,candidates};
+use super::{ApiError,ApiResult,auth::{self,Scoped},writes,payload,candidates,access};
 use axum::{extract::Path,http::{HeaderMap,StatusCode},Json};
 use rusqlite::{params,Connection};
 use rust_decimal::{Decimal,prelude::ToPrimitive};
@@ -31,7 +31,9 @@ pub(crate) fn real(a:Decimal)->Result<f64,ApiError>{
 }
 fn resolve(c:&Connection,o:i64,code:&str,chosen:Option<i64>)->Result<(i64,i64),ApiError>{
     let (a,b,d)=candidates(code);
-    let mut s=c.prepare("SELECT c.id,c.item_id,c.store_id FROM code c LEFT JOIN item i ON i.id=c.item_id LEFT JOIN store s ON s.id=c.store_id WHERE c.code IN(?2,?3,?4) AND ((i.user_id=?1 AND i.deleted_at IS NULL) OR (s.user_id=?1 AND s.deleted_at IS NULL)) ORDER BY CASE WHEN c.user_id=?1 THEN 0 ELSE 1 END,c.sort,c.id DESC")?;
+    let shared=access::has_shares(c,o)?;
+    let tree=if shared{access::TREE}else{""};
+    let mut s=c.prepare(&format!("{tree} SELECT c.id,c.item_id,c.store_id FROM code c LEFT JOIN item i ON i.id=c.item_id LEFT JOIN store s ON s.id=c.store_id WHERE c.code IN(?2,?3,?4) AND (({}) OR ({})) ORDER BY CASE WHEN c.user_id=?1 THEN 0 ELSE 1 END,c.sort,c.id DESC",access::scope(shared,"item","i"),access::scope(shared,"store","s")))?;
     let rows=s.query_map(params![o,a,b,d],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<i64>>(2)?)))?;
     let mut hits=BTreeMap::new();
     for row in rows{let (cid,item,store)=row?;if store.is_some(){return Err(invalid("Хранилище нельзя списать или пополнить"))}if let Some(id)=item{hits.entry(id).or_insert(cid);}}
@@ -98,7 +100,13 @@ impl Row{
         }v
     }
 }
-fn apply_body(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
+// A batch may affect several warehouses of the same owner. Reject mixed
+// owners explicitly so the existing journal contract remains unambiguous.
+fn batch_owner(common:&mut Option<i64>,owner:i64)->Result<(),ApiError>{
+    if common.is_some_and(|o|o!=owner){return Err(invalid("Разделите операции по владельцам складов"))}
+    *common=Some(owner);Ok(())
+}
+fn apply_body(c:&Connection,actor:i64,body:Value,agent:&str)->ApiResult{
     let direction=match body["type"].as_str(){Some("operation.replenish")=>"replenish",Some("operation.writeoff")=>"writeoff",_=>return Err(ApiError::Validation("type".into(),"Invalid operation".into()))};
     let writeoff=direction=="writeoff";
     let comment=if body["comment"].is_null(){None}else{
@@ -106,11 +114,12 @@ fn apply_body(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
         if s.is_empty(){None}else{Some(s)}
     };
     let input=body["payload"].as_array().filter(|a|!a.is_empty()&&a.len()<=1000).ok_or_else(||invalid("Invalid payload"))?;
-    let mut journal=Vec::new();
+    let mut journal=Vec::new();let mut common=None;
     for r in input{
         let code=r["code"].as_str().map(str::trim).filter(|s|(8..=256).contains(&s.len())).ok_or_else(||invalid("Invalid code"))?;
         let chosen=crate::item_write::number(&r["item_id"],"item_id",1)?;
-        let(cid,id)=resolve(c,o,code,chosen)?;
+        let(cid,id)=resolve(c,actor,code,chosen)?;
+        let o=access::authorize(c,actor,"item",id,"edit")?;batch_owner(&mut common,o)?;
         let item=payload(c,o,"item",id)?;
         let before=item["quantity"].as_i64().unwrap_or(1);
         if before<0{return Err(invalid("Некорректное количество"))}
@@ -152,20 +161,22 @@ fn apply_body(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
             }
         }
     }
+    let o=common.ok_or(ApiError::Internal)?;
     let results=journal.iter().map(|r|r.result(o,writeoff)).collect::<Vec<_>>();
-    let op=record(c,o,direction,comment,None,journal.into_iter().map(|r|(r,None)).collect(),agent)?;
+    let op=record_as(c,actor,o,direction,comment,None,journal.into_iter().map(|r|(r,None)).collect(),agent)?;
     Ok(json!({"type":body["type"],"comment":comment,"operation":crate::journal::detail(c,o,op)?,"payload":input,"rows":results}))
 }
-fn record(c:&Connection,o:i64,direction:&str,comment:Option<&str>,source:Option<i64>,journal:Vec<(Row,Option<i64>)>,agent:&str)->Result<i64,ApiError>{
+fn record(c:&Connection,o:i64,direction:&str,comment:Option<&str>,source:Option<i64>,journal:Vec<(Row,Option<i64>)>,agent:&str)->Result<i64,ApiError>{record_as(c,o,o,direction,comment,source,journal,agent)}
+fn record_as(c:&Connection,actor:i64,o:i64,direction:&str,comment:Option<&str>,source:Option<i64>,journal:Vec<(Row,Option<i64>)>,agent:&str)->Result<i64,ApiError>{
     if journal.is_empty(){return Err(invalid("Нет изменений остатка"))}
-    c.execute("INSERT INTO stock_operation(user_id,direction,comment,reversed_operation_id,created_at,updated_at) VALUES(?1,?2,?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,direction,comment,source])?;
+    c.execute("INSERT INTO stock_operation(user_id,direction,comment,reversed_operation_id,created_at,updated_at) VALUES(?1,?2,?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![actor,direction,comment,source])?;
     let op=c.last_insert_rowid();
     for (row,source_row) in journal{
         let(pid,pt,amount,pb,pa)=match &row.part{Some((id,title,a,b,c))=>(Some(*id),Some(title.as_str()),Some(*a),Some(*b),Some(*c)),None=>(None,None,None,None,None)};
         c.execute("INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,released_code_id,property_id,property_title,amount,property_before,property_after,source_row_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![op,row.id,o,row.title,row.quantity,row.before,row.after,row.released,pid,pt,amount,pb,pa,source_row])?;
         let writeoff=if let (Some(b),Some(a))=(pb,pa){a<b}else{row.after<row.before};
         let mut audit=row.result(o,writeoff);audit["delta"]=json!(row.after-row.before);audit["operation_id"]=json!(op);audit["comment"]=json!(comment);audit["entity_type"]=json!("item");audit["entity_id"]=json!(row.id);
-        c.execute("INSERT INTO audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)",params![o,row.id,if writeoff{"operation.writeoff"}else{"operation.replenish"},audit.to_string(),agent])?;
+        c.execute("INSERT INTO audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,?5,'127.0.0.1',?6,CURRENT_TIMESTAMP)",params![actor,o,row.id,if writeoff{"operation.writeoff"}else{"operation.replenish"},audit.to_string(),agent])?;
     }Ok(op)
 }
 fn comment(v:&Value)->Result<Option<&str>,ApiError>{
@@ -197,12 +208,13 @@ fn direction_weight(rows:&[(Row,Option<i64>)])->Result<&'static str,ApiError>{
         net=add(net,d)?;
     }Ok(if net<Decimal::ZERO{"writeoff"}else{"replenish"})
 }
-fn correct_body(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
+fn correct_body(c:&Connection,actor:i64,body:Value,agent:&str)->ApiResult{
     let list=body["payload"].as_array().filter(|v|!v.is_empty()&&v.len()<=50).ok_or_else(||invalid("Invalid correction payload"))?;
-    let mut journal=Vec::new();let mut seen=std::collections::HashSet::new();
+    let mut journal=Vec::new();let mut seen=std::collections::HashSet::new();let mut common=None;
     for r in list{
         let id=crate::item_write::number(&r["item_id"],"item_id",1)?.ok_or_else(||invalid("Invalid item id"))?;
         if !seen.insert(id){return Err(invalid("Предмет указан дважды"))}
+        let o=access::authorize(c,actor,"item",id,"edit")?;batch_owner(&mut common,o)?;
         let item=payload(c,o,"item",id)?;
         let before=item["quantity"].as_i64().unwrap_or(1);
         if before<0||item["release_code_on_writeoff"]==true{return Err(invalid("Некорректный остаток или индивидуальные коды"))}
@@ -238,15 +250,28 @@ fn correct_body(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
     }
     let direction=direction_weight(&journal)?;
     let label=match comment(&body["comment"])?{Some(s)=>format!("Корректировка: {s}"),None=>"Корректировка".into()};
-    let op=record(c,o,direction,Some(&label),None,journal,agent)?;
+    let o=common.ok_or_else(||invalid("Нет изменений остатка"))?;
+    let op=record_as(c,actor,o,direction,Some(&label),None,journal,agent)?;
     Ok(json!({"data":crate::journal::detail(c,o,op)?}))
 }
 #[derive(Clone)]
 struct Selection{rid:i64,id:i64,title:String,quantity:i64,amount:Option<Decimal>,pid:Option<i64>,released:Option<i64>,writeoff:bool,done:Decimal}
-fn reverse_body(c:&Connection,o:i64,op:i64,body:Value,agent:&str)->ApiResult{
+fn reverse_body(c:&Connection,actor:i64,op:i64,body:Value,agent:&str)->ApiResult{
+    let list=body["rows"].as_array().filter(|v|!v.is_empty()&&v.len()<=1000).ok_or_else(||invalid("Invalid rows"))?;
+    let mut common=None;
+    // Authorize every selected row, not just the operation header. Old
+    // operations may contain items that have since been moved to private stores.
+    use rusqlite::OptionalExtension;
+    for v in list{
+        let rid=v["row_id"].as_i64().ok_or_else(||invalid("Invalid row id"))?;
+        let (id,owner)=c.query_row("SELECT item_id,owner_id FROM stock_operation_item WHERE id=?1 AND operation_id=?2",params![rid,op],|r|Ok((r.get::<_,Option<i64>>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?.ok_or(ApiError::Missing)?;
+        let actual=access::authorize(c,actor,"item",id.ok_or(ApiError::Missing)?,"edit")?;
+        if owner!=Some(actual){return Err(ApiError::Forbidden)}
+        batch_owner(&mut common,actual)?;
+    }
+    let o=common.ok_or(ApiError::Missing)?;
     let original=crate::journal::detail(c,o,op)?;
     if original["is_reversal"]==true{return Err(invalid("Возврат нельзя отменить"))}
-    let list=body["rows"].as_array().filter(|v|!v.is_empty()&&v.len()<=1000).ok_or_else(||invalid("Invalid rows"))?;
     let mut selections=Vec::new();let mut seen=std::collections::HashSet::new();
     for v in list{
         let rid=v["row_id"].as_i64().ok_or_else(||invalid("Invalid row id"))?;
@@ -315,7 +340,7 @@ fn reverse_body(c:&Connection,o:i64,op:i64,body:Value,agent:&str)->ApiResult{
     }
     let direction=direction_weight(&journal)?;
     let fallback=format!("Возврат операции №{op}");let label=comment(&body["comment"])?.unwrap_or(&fallback);
-    let id=record(c,o,direction,Some(label),Some(op),journal,agent)?;
+    let id=record_as(c,actor,o,direction,Some(label),Some(op),journal,agent)?;
     c.execute("UPDATE stock_operation SET reversed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1",[op])?;
     Ok(json!({"data":crate::journal::detail(c,o,id)?}))
 }

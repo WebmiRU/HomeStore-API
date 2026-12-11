@@ -37,3 +37,24 @@ use super::*;
     assert_eq!(tx.query_row("SELECT item_id FROM code WHERE id=4",[],|r|r.get::<_,Option<i64>>(0)).unwrap(),None);
     tx.commit().unwrap();
 }
+
+#[test]
+fn shared_stock_checks_current_grants_and_records_actor(){
+    let mut c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'Shared'),(11,1,'Private'); UPDATE store SET warehouse_id=10,warehouse_root_id=10 WHERE id=1; INSERT INTO store(id,user_id,title,warehouse_id) VALUES(10,1,'Other',11);INSERT INTO item(id,user_id,title,store_id,quantity) VALUES(20,1,'Private',10,3);INSERT INTO code(code,user_id,item_id) VALUES('private-20',1,20);INSERT INTO access_grant(owner_id,user_id,entity_type,entity_id,rights) VALUES(1,2,'warehouse',10,'[\"view\"]');").unwrap();
+    let body=||json!({"type":"operation.writeoff","payload":[{"code":"duplicate","item_id":2,"quantity":1}]});
+    assert!(matches!(apply_body(&c,2,body(),"test"),Err(ApiError::Forbidden)));
+    c.execute("UPDATE access_grant SET rights='[\"view\",\"edit\"]'",[]).unwrap();
+    let tx=c.transaction().unwrap();
+    let v=apply_body(&tx,2,body(),"test").unwrap();let op=v["operation"]["id"].as_i64().unwrap();
+    assert_eq!(v["rows"][0]["owner_id"],1);assert_eq!(v["operation"]["user_id"],2);
+    assert_eq!(tx.query_row("SELECT actor_id FROM audit_log WHERE item_id=2 ORDER BY id DESC LIMIT 1",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    let r=v["operation"]["rows"][0]["id"].as_i64().unwrap();
+    reverse_body(&tx,2,op,json!({"rows":[{"row_id":r,"quantity":1}]}),"test").unwrap();
+    assert_eq!(payload(&tx,1,"item",2).unwrap()["quantity"],5);
+    tx.commit().unwrap();
+    {let tx=c.transaction().unwrap();assert!(apply_body(&tx,2,json!({"type":"operation.writeoff","payload":[{"code":"duplicate","item_id":2,"quantity":1},{"code":"private-20","quantity":1}]}),"test").is_err());}
+    assert_eq!(payload(&c,1,"item",2).unwrap()["quantity"],5);
+    c.execute("DELETE FROM access_grant",[]).unwrap();
+    assert!(apply_body(&c,2,body(),"test").is_err());
+}
