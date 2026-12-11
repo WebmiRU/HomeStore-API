@@ -421,5 +421,22 @@ mod tests{
         let res=native::ordinary_batch(&mut client,1,&[l(3)],false,None,"test").await.unwrap();
         assert_eq!(res["rows"][0]["after"],4);
         assert!(native::ordinary_batch(&mut client,1,&[native::OrdinaryLine{id:41,code:"0000123456789".into(),quantity:1}],true,None,"test").await.is_err());
+        let part=|n:&str|native::ScanLine{id:41,code:"0000123456789".into(),change:native::Change::Parts(vec![(61,crate::operations::dec(n).unwrap())])};
+        let before:f64=client.query_one("SELECT remaining FROM public.item_partial_remaining WHERE item_id=41",&[]).await.unwrap().get(0);
+        assert!(native::scan_batch(&mut client,1,&[part("0.3"),part("100")],true,None,"test").await.is_err());
+        assert_eq!(client.query_one("SELECT remaining FROM public.item_partial_remaining WHERE item_id=41",&[]).await.unwrap().get::<_,f64>(0),before);
+        let res=native::scan_batch(&mut client,1,&[part("0.3")],true,None,"test").await.unwrap();
+        assert_eq!(res["rows"][0]["after"],11);
+        assert_eq!(res["rows"][0]["amount"],0.3);
+        assert_eq!(client.query_one("SELECT remaining FROM public.item_partial_remaining WHERE item_id=41",&[]).await.unwrap().get::<_,f64>(0),0.2);
+        client.batch_execute("INSERT INTO public.item(id,user_id,title,quantity,release_code_on_writeoff) VALUES(201,1,'Coded',2,true);
+            INSERT INTO public.code(user_id,item_id,code) VALUES(1,201,'coded0001'),(1,201,'coded0002')").await.unwrap();
+        let coded=||native::ScanLine{id:201,code:"coded0001".into(),change:native::Change::Units(1)};
+        assert!(native::scan_batch(&mut client,1,&[coded(),coded()],true,None,"test").await.is_err());
+        assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=201",&[]).await.unwrap().get::<_,i64>(0),2);
+        let res=native::scan_batch(&mut client,1,&[coded()],true,None,"test").await.unwrap();
+        assert_eq!(res["rows"][0]["after"],1);
+        assert!(res["rows"][0]["released_code_id"].is_number());
+        assert!(native::scan_batch(&mut client,1,&[coded()],true,None,"test").await.is_err());
     }
 }

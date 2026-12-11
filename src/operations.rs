@@ -76,7 +76,7 @@ pub(crate) fn load_settings(c:&Connection,o:i64,id:i64,with_remaining:bool)->Res
     }Ok(out)
 }
 pub(crate) fn total(q:i64,s:&Setting)->Result<Decimal,ApiError>{if q<=0{Ok(Decimal::ZERO)}else{add(mul(s.norm,q-1)?,s.remaining)}}
-fn calculate(q:i64,settings:&[Setting],amounts:&HashMap<i64,Decimal>)->Result<(i64,HashMap<i64,Decimal>),ApiError>{
+pub(crate) fn calculate(q:i64,settings:&[Setting],amounts:&HashMap<i64,Decimal>)->Result<(i64,HashMap<i64,Decimal>),ApiError>{
     if q<0||amounts.is_empty(){return Err(invalid("Некорректный остаток или расход"))}
     let mut balances=HashMap::new();
     for s in settings{if balances.insert(s.pid,total(q,s)?).is_some(){return Err(invalid("Дублирование свойства"))}}
