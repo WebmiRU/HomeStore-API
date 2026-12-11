@@ -5,7 +5,6 @@ use rusqlite::{Connection,OptionalExtension,params};
 use serde_json::{json,Value};
 const ENUMS:&[(&str,&[&str],&str)]=&[
     ("operation_mode",&["search","replenish","writeoff"],"search"),
-    ("locale",&["ru","en"],"ru"),
     ("link_click",&["navigate","filter"],"navigate"),
     ("theme",&["dark","light","system"],"system"),
     ("accent",&["green","purple","blue","amber","red","teal","pink","slate"],"blue"),
@@ -35,6 +34,7 @@ pub(crate) fn normalize(v:&mut Value)->Result<(),ApiError>{
     for (k,allowed,default) in ENUMS{
         if !v[*k].as_str().is_some_and(|s|allowed.contains(&s)){v[*k]=json!(default)}
     }
+    if !v["locale"].as_str().is_some_and(crate::web::valid_locale){v["locale"]=json!("ru")}
     for k in ["menu_order","menu_hidden"]{v[k]=keys(&v[k],k,false)?;}
     Ok(())
 }
@@ -46,6 +46,7 @@ pub(crate) fn apply_patch(before:&Value,body:&Value)->ApiResult{
             after[*k]=json!(v.as_str().map(str::trim).filter(|s|allowed.contains(s)).ok_or_else(||invalid(k))?);
         }
     }
+    if let Some(v)=map.get("locale"){after["locale"]=json!(v.as_str().filter(|s|crate::web::valid_locale(s)).ok_or_else(||invalid("locale"))?);}
     for k in ["menu_order","menu_hidden"]{if let Some(v)=map.get(k){after[k]=keys(v,k,true)?;}}
     if let Some(v)=map.get("remember_operation_mode"){
         let b=match v{Value::Bool(b)=>*b,_ if v==&json!(0)||v==&json!("0")=>false,_ if v==&json!(1)||v==&json!("1")=>true,_=>return Err(invalid("remember_operation_mode"))};

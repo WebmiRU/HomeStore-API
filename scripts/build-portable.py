@@ -48,6 +48,21 @@ def publish_binary(source: Path, dest: Path):
         os.replace(staged, dest)
 
 
+def seed_locales(frontend: Path, data: Path):
+    source = frontend / "locales"
+    if not source.is_dir():
+        return
+    dest = data / "locales"
+    if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+        raise RuntimeError(f"Unexpected locale directory: {dest}")
+    dest.mkdir(parents=True, exist_ok=True)
+    for code in ("ru", "en"):
+        path = dest / (code + ".json")
+        if not path.exists() and not path.is_symlink():
+            with path.open("xb") as file:
+                file.write((source / path.name).read_bytes())
+
+
 def package(binary: Path, output: Path, frontend: Path = PUBLIC, fonts: Path = FONTS):
     if not binary.is_file():
         raise RuntimeError(f"Missing Rust release binary: {binary}")
@@ -60,6 +75,7 @@ def package(binary: Path, output: Path, frontend: Path = PUBLIC, fonts: Path = F
         raise RuntimeError("Refusing symlink data directory")
     publish_dir(frontend, output / "data" / "frontend")
     publish_dir(fonts, output / "data" / "fonts")
+    seed_locales(frontend, output / "data")
     name = "HomeStore.exe" if os.name == "nt" else "homestore"
     dest = output / name
     publish_binary(binary, dest)
@@ -90,6 +106,7 @@ def main():
             raise SystemExit("Missing external fonts")
         publish_dir(PUBLIC, ROOT / "data" / "frontend")
         publish_dir(FONTS, ROOT / "data" / "fonts")
+        seed_locales(PUBLIC, ROOT / "data")
         print("Updated data/frontend and data/fonts; user data unchanged.")
         return
     if not args.skip_build:
@@ -101,7 +118,7 @@ def main():
     print(f"Executable: {dest}")
     print(f"Size: {dest.stat().st_size / 1048576:.2f} MiB ({dest.stat().st_size:,} bytes)")
     print(f"SHA-256: {digest}")
-    print("Copy executable, data/frontend and data/fonts together. No Node or Rust required at runtime.")
+    print("Copy executable, data/frontend, data/fonts and data/locales together. No Node or Rust required at runtime.")
 
 
 if __name__ == "__main__":

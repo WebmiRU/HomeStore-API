@@ -9,7 +9,7 @@ import type { $Fetch } from 'ofetch'
 export type OperationMode = 'search' | 'replenish' | 'writeoff'
 
 /** Язык интерфейса и сообщений. Русский по умолчанию. */
-export type Locale = 'ru' | 'en'
+export type Locale = string
 
 /**
  * Тема оформления.

@@ -77,7 +77,7 @@
                   <input
                     type="checkbox"
                     :checked="shown.has(item.key)"
-                    :aria-label="t('options_page.show_item', { label: t(item.labelKey) })"
+                    :aria-label="t('options_page.show_item', { label: item.label })"
                     @change="toggleShown(item.key)"
                   />
                   <span class="menu-row__label">{{ t(item.labelKey) }}</span>
@@ -233,7 +233,7 @@ import { formatApiError } from '~/composables/formatApiError'
 const route = useRoute()
 const { $notify } = useNuxtApp()
 const { options, load, save } = useOptions()
-const { t, locale, setLocale } = useI18n()
+const { t, locale, setLocale, languages: availableLanguages } = useI18n()
 const { allowed: systemAllowed, refresh: refreshSystemAccess } = useSystemAccess()
 const systemSections = ['user-mode', 'server', 'database', 's3', 'images', 'backup']
 
@@ -263,10 +263,7 @@ const activeTab = computed(() => {
 
 const systemTab = computed(() => systemSections.includes(activeTab.value))
 
-const languages: { value: Locale; labelKey: TranslationKey }[] = [
-  { value: 'ru', labelKey: 'options_page.language_ru' },
-  { value: 'en', labelKey: 'options_page.language_en' },
-]
+const languages = computed(() => availableLanguages.value)
 
 const modes: { value: OperationMode; labelKey: TranslationKey }[] = [
   { value: 'search', labelKey: 'options_page.mode_search' },

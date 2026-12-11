@@ -184,7 +184,7 @@ impl<'a,'r,W:Write+Seek> PgArchiveWriter<'a,'r,W>{
     }
     pub(crate) fn finish(self)->Result<PendingArchive<W>>{
         let m=&self.pending.manifest;
-        if self.table.is_some()||m.tables.len()!=self.total||["user","item","store","image","user_token"].iter().any(|n|!m.tables.iter().any(|t|t==n))||m.tables.len()+self.pending.originals.len()+usize::from(m.options.include_config)+1>100000{return Err(bad("Неполный архив PostgreSQL"))}
+        if self.table.is_some()||m.tables.len()!=self.total||["user","item","store","image","user_token"].iter().any(|n|!m.tables.iter().any(|t|t.as_str()==*n))||m.tables.len()+self.pending.originals.len()+usize::from(m.options.include_config)+1>100000{return Err(bad("Неполный архив PostgreSQL"))}
         Ok(self.pending)
     }
 }
