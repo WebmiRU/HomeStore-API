@@ -78,7 +78,10 @@ async fn lock_stock(tx:&Transaction<'_>,owner:i64,ids:Vec<i64>)->Result<BTreeMap
     if rows.len()!=ids.len(){return Err(ApiError::Missing)}
     Ok(rows.into_iter().map(|r|(r.get(0),Stock{title:r.get(1),quantity:r.get(2),coded:r.get(3),partial:r.get(4)})).collect())
 }
-async fn settings(tx:&Transaction<'_>,owner:i64,id:i64)->Result<Vec<Setting>>{
+pub(super) async fn settings(tx:&Transaction<'_>,owner:i64,id:i64)->Result<Vec<Setting>>{
+    load_settings(tx,owner,id,true).await
+}
+pub(super) async fn load_settings(tx:&Transaction<'_>,owner:i64,id:i64,with_remaining:bool)->Result<Vec<Setting>>{
     let rows=tx.query("SELECT sp.property_id,p.title,p.type,sp.is_full_reason,
         (SELECT ip.value FROM public.item_property ip WHERE ip.item_id=sp.item_id AND ip.property_id=sp.property_id ORDER BY ip.sort,ip.id LIMIT 1),
         r.remaining,(SELECT count(*) FROM public.item_property ip WHERE ip.item_id=sp.item_id AND ip.property_id=sp.property_id)
@@ -90,7 +93,7 @@ async fn settings(tx:&Transaction<'_>,owner:i64,id:i64)->Result<Vec<Setting>>{
         if r.get::<_,i64>(6)!=1||!matches!(kind.as_deref(),Some("int"|"float")){return Err(bad("Некорректное расходуемое свойство"))}
         let norm=dec(raw.as_deref().ok_or_else(||bad("Не задана норма"))?)?;
         let rem:Option<f64>=r.get(5);
-        let remaining=if let Some(v)=rem{dec(&v.to_string())?}else{norm};
+        let remaining=if let Some(v)=rem.filter(|_|with_remaining){dec(&v.to_string())?}else{norm};
         if norm<=Decimal::ZERO||remaining<Decimal::ZERO||remaining>norm{return Err(bad("Некорректная норма или остаток"))}
         out.push(Setting{pid:r.get(0),title:r.get::<_,Option<String>>(1).ok_or(ApiError::Missing)?,norm,remaining,full:r.get(3)});
     }
@@ -100,7 +103,7 @@ async fn update(tx:&Transaction<'_>,owner:i64,id:i64,after:i64)->Result<()>{
     if tx.execute("UPDATE public.item SET quantity=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND user_id=$3 AND deleted_at IS NULL",&[&after,&id,&owner]).await.map_err(db_error)?!=1{return Err(ApiError::Missing)}
     Ok(())
 }
-async fn persist_parts(tx:&Transaction<'_>,owner:i64,id:i64,after:i64,remaining:HashMap<i64,Decimal>)->Result<()>{
+pub(super) async fn persist_parts(tx:&Transaction<'_>,owner:i64,id:i64,after:i64,remaining:HashMap<i64,Decimal>)->Result<()>{
     for(pid,r)in remaining{
         let rem=real(r)?;
         tx.execute("INSERT INTO public.item_partial_remaining(item_id,property_id,remaining,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
@@ -108,8 +111,8 @@ async fn persist_parts(tx:&Transaction<'_>,owner:i64,id:i64,after:i64,remaining:
     }
     update(tx,owner,id,after).await
 }
-struct Entry{ id:i64,title:String,code:String,before:i64,after:i64,quantity:i64,released:Option<i64>,part:Option<(i64,String,f64,f64,f64)>,source:Option<i64> }
-async fn record(tx:&Transaction<'_>,owner:i64,direction:&str,comment:Option<&str>,source:Option<i64>,entries:Vec<Entry>,agent:&str)->Result<Value>{
+pub(super) struct Entry{ pub id:i64,pub title:String,pub code:String,pub before:i64,pub after:i64,pub quantity:i64,pub released:Option<i64>,pub part:Option<(i64,String,f64,f64,f64)>,pub source:Option<i64> }
+pub(super) async fn record(tx:&Transaction<'_>,owner:i64,direction:&str,comment:Option<&str>,source:Option<i64>,entries:Vec<Entry>,agent:&str)->Result<Value>{
     if entries.is_empty(){return Err(bad("Нет изменений остатка"))}
     let op:i64=tx.query_one("INSERT INTO public.stock_operation(user_id,direction,comment,reversed_operation_id,created_at,updated_at)
         VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&owner,&direction,&comment,&source]).await.map_err(db_error)?.get(0);

@@ -29,6 +29,9 @@ mod options_pg;
 #[allow(dead_code)]
 #[path="pg_write.rs"]
 mod write_pg;
+#[allow(dead_code)]
+#[path="pg_item.rs"]
+mod item_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -587,9 +590,25 @@ mod tests{
         assert_eq!(req(&app,"POST",&format!("/api/dictionary/{dict}/values"),Some(token),json!({"title":"Red"})).await.0,422);
         assert_eq!(req(&app,"POST",&format!("/api/dictionary/{dict}/values"),Some(token),json!({"title":"Green"})).await.0,201);
         assert_eq!(req(&app,"DELETE","/api/property/61",Some(token),Value::Null).await.0,422);
+        let(status,created)=req(&app,"POST","/api/item",Some(token),json!({"title":"Fresh item","quantity":3,"codes":["fresh0001"],"category_id":30})).await;
+        assert_eq!(status,201,"{created}");let fresh=created["data"]["payload"]["id"].as_i64().unwrap();
+        assert_eq!(created["data"]["payload"]["quantity"],3);
+        assert_eq!(req(&app,"PUT",&format!("/api/item/{fresh}"),Some(token),json!({"quantity":5})).await.1["data"]["payload"]["quantity"],5);
+        assert_eq!(req(&app,"GET",&format!("/api/item/{fresh}/movements"),Some(token),Value::Null).await.1["summary"]["replenish"]["units"],5);
+        let(status,partial)=req(&app,"POST","/api/item",Some(token),json!({"title":"Liquid","quantity":2,"properties":[{"property_id":61,"values":[{"value":"10"}]}],"partial_properties":[{"property_id":61,"step":1,"is_full_reason":true}]})).await;
+        assert_eq!(status,201,"{partial}");let liquid=partial["data"]["payload"]["id"].as_i64().unwrap();
+        assert_eq!(partial["data"]["partial"][0]["total"],20.0);
+        let(status,prompt)=req(&app,"PUT",&format!("/api/item/{liquid}"),Some(token),json!({"properties":[{"property_id":61,"values":[{"value":"5"}]}]})).await;
+        assert_eq!(status,422,"{prompt}");assert!(prompt["errors"]["partial_norms_rows"].is_array());
+        let(status,changed)=req(&app,"PUT",&format!("/api/item/{liquid}"),Some(token),json!({"properties":[{"property_id":61,"values":[{"value":"5"}]}],"partial_norms":{"61":"recalculate"}})).await;
+        assert_eq!(status,200,"{changed}");assert_eq!(changed["data"]["payload"]["quantity"],4);
+        assert_eq!(changed["data"]["partial"][0]["total"],20.0);
+        let(status,coded)=req(&app,"POST","/api/item",Some(token),json!({"title":"Individual","release_code_on_writeoff":true,"codes":["freshcoded1","freshcoded2"]})).await;
+        assert_eq!(status,201,"{coded}");assert_eq!(coded["data"]["payload"]["quantity"],2);
+        assert_eq!(req(&app,"DELETE",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,204);
+        assert_eq!(req(&app,"GET",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,404);
         assert_eq!(req(&app,"POST","/api/logout",Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET","/api/item/41",Some(token),Value::Null).await.0,401);
-        // Missing write routes are deliberately not forwarded to a SQLite DB.
-        assert_eq!(req(&app,"POST","/api/item",Some(token),json!({"title":"Unported"})).await.0,405);
+        assert_eq!(req(&app,"POST","/api/item",Some(token),json!({"title":"Unauthorized"})).await.0,401);
     }
 }

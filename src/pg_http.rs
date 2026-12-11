@@ -271,10 +271,25 @@ async fn delete_value(State(s):State<PgState>,h:HeaderMap,Path((dict,id)):Path<(
     super::write_pg::delete_value(&tx,o,dict,id,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
 }
+async fn create_item(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::item_pg::save(&tx,o,None,body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((StatusCode::CREATED,Json(v)))
+}
+async fn update_item(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(body):Json<Value>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::item_pg::save(&tx,o,Some(id),body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn delete_item(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<StatusCode>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::item_pg::delete(&tx,o,id,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
+}
 pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8))};
     let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
-        .route("/system/session",get(session_info)).route("/item",get(items)).route("/item/{id}",get(item)).route("/search",get(search))
+        .route("/system/session",get(session_info)).route("/item",get(items).post(create_item)).route("/item/{id}",get(item).put(update_item).delete(delete_item)).route("/search",get(search))
         .route("/operation",post(apply)).route("/operation/correction",post(correct)).route("/stock-operation/{id}/reverse",post(reverse))
         .route("/stock-operation",get(stock_list)).route("/stock-operation/summary",get(stock_summary)).route("/stock-operation/{id}",get(stock_detail))
         .route("/item/{id}/movements",get(movements))

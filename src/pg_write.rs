@@ -34,9 +34,31 @@ async fn snapshot(c:&impl GenericClient,t:&str,o:i64,id:i64)->Result<Value>{
     let row=c.query_opt(&format!("SELECT jsonb_build_object('id',id,'user_id',user_id,'created_at',created_at::text,'updated_at',updated_at::text,'deleted_at',deleted_at::text{columns}{extra})::text FROM public.{t} WHERE user_id=$1 AND id=$2"),&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
     crate::parse_json(row.get(0))
 }
-fn image_input(body:&Value)->Result<()>{
-    if body.get("images").is_some_and(|v|!v.is_null()&&v.as_array().is_none_or(|a|!a.is_empty())){
-        return Err(bad("images","Прикрепление изображений PostgreSQL пока не перенесено"))
+pub(super) async fn image_visible(c:&impl GenericClient,o:i64,id:i64)->Result<bool>{
+    let sql=r#"SELECT EXISTS(SELECT 1 FROM public.rust_image_upload WHERE user_id=$1 AND image_id=$2)
+        OR EXISTS(SELECT 1 FROM public."user" WHERE id=$1 AND avatar_id=$2 AND deleted_at IS NULL)
+        OR EXISTS(SELECT 1 FROM public.vendor WHERE user_id=$1 AND logo_id=$2 AND deleted_at IS NULL)"#;
+    if c.query_one(sql,&[&o,&id]).await.map_err(err)?.get::<_,bool>(0){return Ok(true)}
+    for k in ["item","store","category","warehouse"]{
+        if c.query_one(&format!("SELECT EXISTS(SELECT 1 FROM public.image_m2m_{k} p JOIN public.{k} e ON e.id=p.{k}_id WHERE p.image_id=$2 AND e.user_id=$1 AND e.deleted_at IS NULL)"),&[&o,&id]).await.map_err(err)?.get::<_,bool>(0){return Ok(true)}
+    }
+    Ok(false)
+}
+pub(super) async fn attach(c:&Transaction<'_>,o:i64,k:&str,id:i64,img:i64,alt:Option<String>,agent:&str)->Result<bool>{
+    if !matches!(k,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Missing)}
+    reference(c,o,k,Some(id)).await?;
+    if !image_visible(c,o,img).await?{return Err(bad("images","Изображение недоступно"))}
+    if c.query_one(&format!("SELECT EXISTS(SELECT 1 FROM public.image_m2m_{k} WHERE {k}_id=$1 AND image_id=$2)"),&[&id,&img]).await.map_err(err)?.get::<_,bool>(0){return Ok(false)}
+    c.execute(&format!("INSERT INTO public.image_m2m_{k}({k}_id,image_id,alt,weight,created_at,updated_at) VALUES($1,$2,$3,(SELECT COALESCE(max(weight),-1)+1 FROM public.image_m2m_{k} WHERE {k}_id=$1),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"),&[&id,&img,&alt]).await.map_err(err)?;
+    audit(c,k,o,id,"image.attached",json!({"image_id":img}),agent).await?;Ok(true)
+}
+pub(super) async fn attach_input(c:&Transaction<'_>,o:i64,k:&str,id:i64,v:&Value,agent:&str)->Result<()>{
+    if v.is_null(){return Ok(())}
+    let rows=v.as_array().filter(|r|r.len()<=1000).ok_or_else(||bad("images","Некорректный список изображений"))?;
+    let mut seen=std::collections::BTreeSet::new();
+    for row in rows{
+        let img=row["id"].as_i64().filter(|n|*n>0).ok_or_else(||bad("images","Некорректный ID изображения"))?;
+        if seen.insert(img){attach(c,o,k,id,img,crate::image_write::alt(&row["alt"])?,agent).await?;}
     }Ok(())
 }
 async fn bind_store(c:&Transaction<'_>,o:i64,id:i64,code:&str)->Result<()>{
@@ -140,9 +162,9 @@ async fn save_simple(c:&Transaction<'_>,o:i64,t:&str,id:Option<i64>,body:&Value,
 }
 pub(super) async fn save(c:&Transaction<'_>,o:i64,kind:&str,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
     let t=writes::table(kind)?;body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
-    image_input(&body)?;
     let before=if let Some(id)=id{let x=snapshot(c,t,o,id).await?;if !x["deleted_at"].is_null(){return Err(ApiError::Missing)}x}else{Value::Null};
     let next=match t{"store"=>save_store(c,o,id,&body,&before).await?,"property"=>save_property(c,o,id,&body,&before).await?,_=>save_simple(c,o,t,id,&body,&before).await?};
+    if let Some(v)=body.get("images"){attach_input(c,o,t,next,v,agent).await?;}
     let after=snapshot(c,t,o,next).await?;
     audit(c,t,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent).await?;
     if t=="dictionary"{if let Some(values)=body.get("values"){
