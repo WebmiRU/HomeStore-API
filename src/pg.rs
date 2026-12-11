@@ -263,7 +263,7 @@ fn copy_json_row(line:&[u8],columns:&[String])->Result<Vec<Option<String>>>{
     Ok(row)
 }
 async fn export_inner(client:&mut tokio_postgres::Client,expected:Value,actor:Option<(i64,Option<String>)>)->Result<Vec<crate::backup::TransferTable>>{
-    use crate::backup::{TransferTable,MAX_TABLE,MAX_ARCHIVE};
+    use crate::backup::{TransferTable,MAX_TABLE,MAX_DATA};
     use futures_util::StreamExt;
     require_version(client).await?;
     let tx=client.build_transaction().isolation_level(tokio_postgres::IsolationLevel::RepeatableRead).read_only(true).start().await.map_err(|_|bad("Не удалось начать снимок PostgreSQL"))?;
@@ -304,7 +304,7 @@ async fn export_inner(client:&mut tokio_postgres::Client,expected:Value,actor:Op
                     for v in &row{
                         let n=v.as_ref().map_or(8,|s|s.len().saturating_add(16));
                         size=size.saturating_add(n);total=total.saturating_add(n);
-                        if size>MAX_TABLE||total>MAX_ARCHIVE{return Err(bad("Данные превышают лимит экспорта"))}
+                        if size>MAX_TABLE||total>MAX_DATA{return Err(bad("Данные превышают лимит экспорта"))}
                     }
                     rows.push(row);
                 }

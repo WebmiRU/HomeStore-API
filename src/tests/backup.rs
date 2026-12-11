@@ -98,3 +98,16 @@ fn password_mode_refuses_unusable_admin_hash_before_commit(){
     create(&c,None,serde_json::json!({}),archive_options(true),&mut valid).unwrap();
     restore(&mut c,None,Cursor::new(valid.get_ref()),1,true).unwrap();
 }
+
+#[test]
+fn archive_media_limit_is_independent_of_logical_data() {
+    assert!(MAX_ARCHIVE > MAX_DATA);
+    assert!(MAX_ARCHIVE < u32::MAX as usize);
+    assert_eq!(MAX_DATA,256*1024*1024);
+    let mut z=ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut size=MAX_DATA;
+    add(&mut z,"test.bin",b"data",&mut size).unwrap();
+    assert_eq!(size,MAX_DATA+4);
+    size=MAX_ARCHIVE;
+    assert!(add(&mut z,"overflow.bin",b"x",&mut size).is_err());
+}

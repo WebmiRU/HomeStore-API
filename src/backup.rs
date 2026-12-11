@@ -7,7 +7,10 @@ use serde_json::Value;
 use sha2::{Digest,Sha256};
 use std::{collections::{BTreeMap,BTreeSet},fs,io::{Read,Write,Seek},path::Path};
 use zip::{ZipArchive,ZipWriter,write::SimpleFileOptions,CompressionMethod};
-pub(crate) const MAX_ARCHIVE:usize=256*1024*1024;
+// Keep the ZIP below the classic ZIP offset and S3 single-PUT limits.
+pub(crate) const MAX_ARCHIVE:usize=4_000_000_000;
+// Logical rows are still materialized. Keep their aggregate ceiling independent of media.
+pub(crate) const MAX_DATA:usize=256*1024*1024;
 pub(crate) const MAX_TABLE:usize=64*1024*1024;
 const MAX_IMAGE:usize=20*1024*1024;
 const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file"];
@@ -82,7 +85,7 @@ pub(crate) fn transfer_snapshot(c:&Connection)->Result<Vec<TransferTable>>{
         let table=read_table(c,&name,&now)?;
         let bytes=json_bytes(&table)?.len();
         size=size.saturating_add(bytes);
-        if bytes>MAX_TABLE||size>MAX_ARCHIVE{return Err(bad("Данные превышают лимит переноса 256 МБ"))}
+        if bytes>MAX_TABLE||size>MAX_DATA{return Err(bad("Данные превышают лимит переноса 256 МБ"))}
         let sequence=c.query_row("SELECT seq FROM sqlite_sequence WHERE name=?1",[&name],|r|r.get::<_,i64>(0)).optional()?.unwrap_or(0);
         out.push(TransferTable{name,columns:table.columns,rows:table.rows,sequence});
     }
@@ -101,7 +104,7 @@ pub(crate) fn begin_pg_archive<W:Write+Seek>(tables:Vec<TransferTable>,out:W,now
         return Err(bad("Некорректный набор таблиц PostgreSQL"))
     }
     let mut m=Manifest{format:"homestore-backup-v1".into(),dialect:"postgres".into(),created:now.into(),options:opt,tables:Vec::new(),sequences:BTreeMap::new(),image_count:0};
-    let mut z=ZipWriter::new(out);let mut size=0;let mut originals=BTreeMap::new();
+    let mut z=ZipWriter::new(out);let mut size=0usize;let mut originals=BTreeMap::new();
     let total=tables.len();report("database",0,total)?;
     for(i,t) in tables.into_iter().enumerate(){
         if t.sequence<0||t.sequence==i64::MAX||t.columns.iter().any(|c|!ident(c))||!t.columns.iter().any(|c|c=="id")||t.columns.iter().collect::<BTreeSet<_>>().len()!=t.columns.len(){
@@ -115,7 +118,7 @@ pub(crate) fn begin_pg_archive<W:Write+Seek>(tables:Vec<TransferTable>,out:W,now
         }
         if t.name=="image"&&m.options.include_images{originals=keys(&v)?}
         let encoded=json_bytes(&v)?;
-        if encoded.len()>MAX_TABLE{return Err(bad("JSON таблицы слишком велик"))}
+        if encoded.len()>MAX_TABLE||size.saturating_add(encoded.len())>MAX_DATA{return Err(bad("Превышен лимит логических данных (256 МБ) или таблицы (64 МБ)"))}
         add(&mut z,&format!("data/{}.json",t.name),&encoded,&mut size)?;
         m.sequences.insert(t.name.clone(),t.sequence);m.tables.push(t.name);report("database",i+1,total)?;
     }
@@ -144,7 +147,7 @@ fn read_image(root:&Path,path:&str,hash:&str)->Result<Vec<u8>>{
     let mut b=Vec::new();io(io(fs::File::open(p))?.take(MAX_IMAGE as u64+1).read_to_end(&mut b))?;check_image(&b,hash)?;Ok(b)
 }
 fn add<W:Write+Seek>(z:&mut ZipWriter<W>,name:&str,b:&[u8],size:&mut usize)->Result<()>{
-    *size=size.saturating_add(b.len());if *size>MAX_ARCHIVE{return Err(bad("Архив превышает лимит 256 МБ"))}
+    *size=size.saturating_add(b.len());if *size>MAX_ARCHIVE{return Err(bad("Архив превышает лимит 4 ГБ"))}
     zip(z.start_file(name,SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).unix_permissions(0o600)))?;
     io(z.write_all(b))
 }
@@ -199,7 +202,7 @@ pub(crate) fn begin_archive<W:Write+Seek>(c:&Connection,mut opt:Options,out:W,re
     let tables=schema(c)?;
     let now:String=c.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')",[],|r|r.get(0))?;
     let mut m=Manifest{format:"homestore-backup-v1".into(),dialect:"sqlite".into(),created:now.clone(),options:opt,tables,sequences:BTreeMap::new(),image_count:0};
-    let mut z=ZipWriter::new(out);let mut size=0;let mut originals=BTreeMap::new();
+    let mut z=ZipWriter::new(out);let mut size=0usize;let mut originals=BTreeMap::new();
     let total=m.tables.len();report("database",0,total)?;
     for(i,t)in m.tables.iter().enumerate(){
         let v=read_table(c,t,&now)?;
@@ -207,7 +210,7 @@ pub(crate) fn begin_archive<W:Write+Seek>(c:&Connection,mut opt:Options,out:W,re
         let seq=c.query_row("SELECT seq FROM sqlite_sequence WHERE name=?1",[t],|r|r.get::<_,i64>(0)).optional()?.unwrap_or(0);
         m.sequences.insert(t.clone(),seq);
         let encoded=json_bytes(&v)?;
-        if encoded.len()>MAX_TABLE{return Err(bad("JSON таблицы слишком велик"))}
+        if encoded.len()>MAX_TABLE||size.saturating_add(encoded.len())>MAX_DATA{return Err(bad("Превышен лимит логических данных (256 МБ) или таблицы (64 МБ)"))}
         add(&mut z,&format!("data/{t}.json"),&encoded,&mut size)?;
         report("database",i+1,total)?;
     }
@@ -252,15 +255,18 @@ fn validate<R:Read+Seek>(z:&mut ZipArchive<R>)->Result<Archive>{
     let mut total=0u64;let mut actual=BTreeSet::new();
     for i in 0..z.len(){let f=zip(z.by_index(i))?;
         if f.is_dir()||f.unix_mode().is_some_and(|m|m&0o170000==0o120000)||!actual.insert(f.name().to_owned()){return Err(bad("Некорректные записи ZIP"))}
-        total=total.saturating_add(f.size());if total>MAX_ARCHIVE as u64{return Err(bad("Распакованный архив превышает 256 МБ"))}
+        total=total.saturating_add(f.size());if total>MAX_ARCHIVE as u64{return Err(bad("Распакованный архив превышает 4 ГБ"))}
     }
     let m:Manifest=from_json(&entry(z,"manifest.json",1024*1024)?)?;
     if m.format!="homestore-backup-v1"||!matches!(m.dialect.as_str(),"sqlite"|"postgres"){return Err(bad("Неизвестный формат архива"))}
-    let mut expected=BTreeSet::from(["manifest.json".to_owned()]);let mut tables=BTreeMap::new();
+    let mut expected=BTreeSet::from(["manifest.json".to_owned()]);let mut tables=BTreeMap::new();let mut data_size=0usize;
     for t in &m.tables{
         if !TABLES.contains(&t.as_str())||tables.contains_key(t){return Err(bad("Неизвестная или повторная таблица"))}
         let n=format!("data/{t}.json");expected.insert(n.clone());
-        let v:Table=from_json(&entry(z,&n,MAX_TABLE)?)?;
+        let bytes=entry(z,&n,MAX_TABLE)?;
+        data_size=data_size.saturating_add(bytes.len());
+        if data_size>MAX_DATA{return Err(bad("Логические данные превышают 256 МБ"))}
+        let v:Table=from_json(&bytes)?;
         let cols=v.columns.iter().collect::<BTreeSet<_>>();
         if cols.len()!=v.columns.len()||!v.columns.iter().any(|c|c=="id")||v.columns.iter().any(|c|!ident(c))||v.rows.iter().any(|r|r.len()!=v.columns.len()){return Err(bad("Некорректная структура таблицы архива"))}
         tables.insert(t.clone(),v);

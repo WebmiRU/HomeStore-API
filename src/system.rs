@@ -207,8 +207,8 @@ async fn access(Scoped(a):Scoped,r:Option<Extension<Runtime>>)->Result<Json<Valu
     if allowed{let _=a.read(|_,_|Ok(Value::Null)).await?;}
     Ok(Json(json!({"allowed":allowed})))
 }
-async fn settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>)->Result<Json<Value>>{
-    authorize(&a,&r).await?;Ok(Json(r.response(r.load()?)))
+async fn settings(State(a):State<App>,Extension(r):Extension<Runtime>,headers:HeaderMap)->Result<Json<Value>>{
+    job_admin(a,&r,&headers).await?;Ok(Json(r.response(r.load()?)))
 }
 async fn save_settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(body):Json<Value>)->Result<Json<Value>>{
     authorize(&a,&r).await?;
@@ -596,7 +596,7 @@ async fn stage(body:Body)->Result<Staged>{
     let stream=body.into_data_stream().map_err(|e|io::Error::other(e.to_string()));
     let mut reader=StreamReader::new(stream).take(backup::MAX_ARCHIVE as u64+1);
     let count=tokio::io::copy(&mut reader,&mut file).await.map_err(io_error)?;
-    if count==0||count>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив пуст или превышает 256 МБ"))}
+    if count==0||count>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив пуст или превышает 4 ГБ"))}
     file.sync_all().await.map_err(io_error)?;drop(file);Ok(staged)
 }
 // Restore portable preferences only. Keep the active database, image directory,
@@ -688,7 +688,7 @@ pub(crate) async fn pg_export(r:Runtime,actor:i64,token:Option<String>,body:Valu
         backup::write_postgres_archive(tables,&mut file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string())?;
         file.sync_all().map_err(io_error)?;
         let size=file.metadata().map_err(io_error)?.len();
-        if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив превышает 256 МБ"))}
+        if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив превышает 4 ГБ"))}
         file.seek(SeekFrom::Start(0)).map_err(io_error)?;
         Ok((staged,file,size,format!("homestore-postgres-{}.zip",now.format("%Y%m%d-%H%M%S"))))
     }).await.map_err(|_|ApiError::Internal)??;
@@ -766,7 +766,7 @@ async fn export_postgres(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(b
         backup::write_postgres_archive(tables,&mut file,&now.format("%Y-%m-%dT%H:%M:%SZ").to_string())?;
         file.sync_all().map_err(io_error)?;
         let size=file.metadata().map_err(io_error)?.len();
-        if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив превышает 256 МБ"))}
+        if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив превышает 4 ГБ"))}
         file.seek(SeekFrom::Start(0)).map_err(io_error)?;
         Ok((staged,file,size,format!("homestore-postgres-{}.zip",now.format("%Y%m%d-%H%M%S"))))
     }).await.map_err(|_|ApiError::Internal)??;
