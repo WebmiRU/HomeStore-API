@@ -105,11 +105,11 @@ impl Runtime{
 }
 async fn authorize(a:&App,r:&Runtime)->Result<()>{
     if !r.is_admin(a.owner){return Err(ApiError::Forbidden)}
-    a.read(|_,_|Ok(Value::Null)).await?;Ok(())
+    let _=a.read(|_,_|Ok(Value::Null)).await?;Ok(())
 }
 async fn access(Scoped(a):Scoped,r:Option<Extension<Runtime>>)->Result<Json<Value>>{
     let allowed=r.as_ref().is_some_and(|r|r.0.is_admin(a.owner));
-    if allowed{a.read(|_,_|Ok(Value::Null)).await?;}
+    if allowed{let _=a.read(|_,_|Ok(Value::Null)).await?;}
     Ok(Json(json!({"allowed":allowed})))
 }
 async fn settings(Scoped(a):Scoped,Extension(r):Extension<Runtime>)->Result<Json<Value>>{
