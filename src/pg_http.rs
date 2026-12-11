@@ -129,7 +129,7 @@ async fn stock_summary(State(s):State<PgState>,h:HeaderMap,Query(f):Query<crate:
 }
 async fn stock_detail(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=journal::detail(&tx,o,id).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
+    let v=journal::visible_detail(&tx,o,id).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
 }
 async fn movements(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Query(f):Query<crate::journal::Filters>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;

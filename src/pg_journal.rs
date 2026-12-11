@@ -37,6 +37,29 @@ pub(super) async fn detail(c:&impl GenericClient,owner:i64,id:i64)->Result<Value
     let row=c.query_opt(&format!("{HEADER}{OWN} AND o.id=$2"),&[&owner,&id]).await.map_err(db_error)?.ok_or(ApiError::Missing)?;
     let mut v=crate::parse_json(row.get(0))?;hydrate(c,owner,&mut v,None).await?;Ok(v)
 }
+// A shared user sees only rows whose items are still visible. Never
+// return an owner's full operation just because one row is shared.
+pub(super) async fn visible_detail(c:&impl GenericClient,actor:i64,id:i64)->Result<Value>{
+    match detail(c,actor,id).await{
+        Ok(v)=>return Ok(v),
+        Err(ApiError::Missing)=>{},
+        Err(e)=>return Err(e),
+    }
+    let sql=format!("{} SELECT DISTINCT i.user_id,i.id FROM public.stock_operation_item r JOIN public.item i ON i.id=r.item_id AND i.user_id=r.owner_id WHERE r.operation_id=$2 AND {}",super::access_pg::TREE,super::access_pg::predicate("item","i"));
+    let rows=c.query(&sql,&[&actor,&id]).await.map_err(db_error)?;
+    let mut allowed=BTreeMap::<i64,std::collections::BTreeSet<i64>>::new();
+    for row in rows{allowed.entry(row.get(0)).or_default().insert(row.get(1));}
+    let mut header=None;let mut result=Vec::new();
+    for(o,ids)in allowed{
+        let mut v=detail(c,o,id).await?;
+        if let Some(rows)=v["rows"].as_array_mut(){
+            result.extend(rows.drain(..).filter(|r|r["item_id"].as_i64().is_some_and(|n|ids.contains(&n))));
+        }
+        if header.is_none(){header=Some(v);}
+    }
+    let mut v=header.ok_or(ApiError::Missing)?;
+    result.sort_by_key(|r|r["id"].as_i64().unwrap_or_default());v["rows"]=json!(result);Ok(v)
+}
 // Every filter is bound with an explicit type, including optional values.
 // Dates are validated before SQL instead of letting a failed cast abort a query.
 struct Bound{sql:String,args:Vec<Box<dyn ToSql+Sync+Send>>}
@@ -120,7 +143,7 @@ async fn partial_summary(c:&impl GenericClient,owner:i64,id:i64)->Result<Value>{
     Ok(json!(totals.into_iter().map(|(pid,p)|json!({"property_id":pid,"property_title":p.title,"unit_short":p.short,"unit_full":p.long,"writeoff":p.writeoff.value(),"replenish":p.replenish.value()})).collect::<Vec<_>>()))
 }
 pub(super) async fn item_history(c:&impl GenericClient,owner:i64,id:i64,mut f:Filters)->Result<Value>{
-    if c.query_opt("SELECT id FROM public.item WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",&[&id,&owner]).await.map_err(db_error)?.is_none(){return Err(ApiError::Missing)}
+    let owner=super::access_pg::owner(c,owner,"item",id).await?;
     f.item_id=Some(id);let mut v=listing(c,owner,&f).await?;
     v["summary"]=summarize(c,owner,&Filters{item_id:Some(id),..Default::default()}).await?;
     v["partial_summary"]=partial_summary(c,owner,id).await?;Ok(v)

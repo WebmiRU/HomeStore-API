@@ -35,6 +35,28 @@ pub(super) async fn owner(c:&impl GenericClient,actor:i64,k:&str,id:i64)->Result
     if actual==actor{return Ok(actual)}
     Ok(c.query_opt(&format!("{TREE} SELECT e.user_id FROM public.{k} e WHERE e.id=$2 AND {}",predicate(k,"e")),&[&actor,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?.get(0))
 }
+pub(super) async fn can_stock(c:&impl GenericClient,actor:i64,id:i64)->Result<bool>{
+    let o=owner(c,actor,"item",id).await?;
+    if o==actor{return Ok(true)}
+    let sql=format!("{TREE} SELECT EXISTS(SELECT 1 FROM public.item i JOIN shared_store ss ON ss.id=i.store_id AND ss.owner_id=i.user_id WHERE i.id=$2 AND i.deleted_at IS NULL AND ss.rights @> '[\"edit\"]'::jsonb)");
+    Ok(c.query_one(&sql,&[&actor,&id]).await.map_err(err)?.get(0))
+}
+// Resolve owner, acquire the same shared owner lock used by stock writes;
+// grants and structure changes take the exclusive lock. Recheck under lock.
+pub(super) async fn stock_owner(tx:&Transaction<'_>,actor:i64,ids:&[i64])->Result<i64>{
+    let mut common=None;
+    for id in ids{
+        let o=owner(tx,actor,"item",*id).await?;
+        if common.is_some_and(|p|p!=o){return Err(bad("payload","Одна операция должна относиться к одному владельцу"))}
+        common=Some(o);
+    }
+    let o=common.ok_or(ApiError::Missing)?;
+    write_pg::catalog_lock(tx,o,false).await?;
+    for id in ids{
+        if owner(tx,actor,"item",*id).await?!=o||!can_stock(tx,actor,*id).await?{return Err(ApiError::Forbidden)}
+    }
+    Ok(o)
+}
 pub(super) async fn image_read(c:&impl GenericClient,actor:i64,id:i64)->Result<bool>{
     for k in ["item","store","warehouse"]{
         if c.query_one(&format!("{TREE} SELECT EXISTS(SELECT 1 FROM public.image_m2m_{k} p JOIN public.{k} e ON e.id=p.{k}_id WHERE p.image_id=$2 AND {})",predicate(k,"e")),&[&actor,&id]).await.map_err(err)?.get::<_,bool>(0){return Ok(true)}
@@ -52,7 +74,6 @@ pub(super) async fn listing(c:&impl GenericClient,o:i64,wh:Option<i64>)->Result<
 }
 pub(super) async fn save(c:&Transaction<'_>,o:i64,id:Option<i64>,v:Value,agent:&str)->Result<Value>{
     let rights=crate::access::rights(&v["rights"])?;
-    if rights!="[\"view\"]"{return Err(bad("rights","PostgreSQL: пока доступен просмотр, складские операции ещё не подключены"))}
     let before=if let Some(id)=id{grant(c,o,id).await?}else{Value::Null};
     let id=if let Some(id)=id{
         c.execute("UPDATE public.access_grant SET rights=$1::text::jsonb,updated_at=CURRENT_TIMESTAMP WHERE owner_id=$2 AND id=$3",&[&rights,&o,&id]).await.map_err(err)?;id

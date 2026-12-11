@@ -68,7 +68,6 @@ async fn begin<'a>(c:&'a mut Client,owner:i64,token:Option<&str>)->Result<Transa
     let tx=c.transaction().await.map_err(db_error)?;
     tx.batch_execute("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='30s'").await.map_err(db_error)?;
     super::session::check_actor(&tx,owner,token).await?;
-    super::write_pg::catalog_lock(&tx,owner,false).await?;
     Ok(tx)
 }
 async fn lock_stock(tx:&Transaction<'_>,owner:i64,ids:Vec<i64>)->Result<BTreeMap<i64,Stock>>{
@@ -113,9 +112,12 @@ pub(super) async fn persist_parts(tx:&Transaction<'_>,owner:i64,id:i64,after:i64
 }
 pub(super) struct Entry{ pub id:i64,pub title:String,pub code:String,pub before:i64,pub after:i64,pub quantity:i64,pub released:Option<i64>,pub part:Option<(i64,String,f64,f64,f64)>,pub source:Option<i64> }
 pub(super) async fn record(tx:&Transaction<'_>,owner:i64,direction:&str,comment:Option<&str>,source:Option<i64>,entries:Vec<Entry>,agent:&str)->Result<Value>{
+    record_as(tx,owner,owner,direction,comment,source,entries,agent).await
+}
+async fn record_as(tx:&Transaction<'_>,actor:i64,owner:i64,direction:&str,comment:Option<&str>,source:Option<i64>,entries:Vec<Entry>,agent:&str)->Result<Value>{
     if entries.is_empty(){return Err(bad("Нет изменений остатка"))}
     let op:i64=tx.query_one("INSERT INTO public.stock_operation(user_id,direction,comment,reversed_operation_id,created_at,updated_at)
-        VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&owner,&direction,&comment,&source]).await.map_err(db_error)?.get(0);
+        VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&actor,&direction,&comment,&source]).await.map_err(db_error)?.get(0);
     for e in entries{
         let(pid,pt,amount,pb,pa)=match &e.part{Some((id,title,a,b,c))=>(Some(*id),Some(title.as_str()),Some(*a),Some(*b),Some(*c)),None=>(None,None,None,None,None)};
         let _row_id:i64=tx.query_one("INSERT INTO public.stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,released_code_id,property_id,property_title,amount,property_before,property_after,source_row_id,created_at,updated_at)
@@ -126,9 +128,9 @@ pub(super) async fn record(tx:&Transaction<'_>,owner:i64,direction:&str,comment:
         let mut audit=json!({"code":e.code,"item_id":e.id,"title":e.title,"owner_id":owner,"before":e.before,"after":e.after,"delta":e.after-e.before,"released_code_id":e.released,"operation_id":op,"comment":comment,"entity_type":"item","entity_id":e.id});
         if let Some(pid)=pid{audit["property_id"]=json!(pid);audit["property_title"]=json!(pt);audit["amount"]=json!(amount);audit["property_before"]=json!(pb);audit["property_after"]=json!(pa);audit["is_writeoff"]=json!(writeoff);}
         tx.execute("INSERT INTO public.audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at)
-            VALUES($1,$1,$2,$3,$4::text::jsonb,'127.0.0.1',$5,CURRENT_TIMESTAMP)",&[&owner,&e.id,&action,&audit.to_string(),&agent]).await.map_err(db_error)?;
+            VALUES($1,$2,$3,$4,$5::text::jsonb,'127.0.0.1',$6,CURRENT_TIMESTAMP)",&[&actor,&owner,&e.id,&action,&audit.to_string(),&agent]).await.map_err(db_error)?;
     }
-    super::journal::detail(tx,owner,op).await
+    super::journal::visible_detail(tx,actor,op).await
 }
 fn validate_lines(lines:&[ScanLine],comment:Option<&str>)->Result<()>{
     if lines.is_empty()||lines.len()>1000||comment.is_some_and(|s|s.chars().count()>1000)||
@@ -144,22 +146,25 @@ pub(super) async fn scan_batch(c:&mut Client,owner:i64,lines:&[ScanLine],writeof
 }
 pub(super) async fn scan_batch_as(c:&mut Client,owner:i64,token:Option<&str>,lines:&[ScanLine],writeoff:bool,comment:Option<&str>,agent:&str)->Result<Value>{
     validate_lines(lines,comment)?;
-    let tx=begin(c,owner,token).await?;
+    let actor=owner;
+    let tx=begin(c,actor,token).await?;
     let mut resolved=Vec::new();
     for l in lines{
         let(a,b,d)=crate::candidates(&l.code);
         // Existing scanner contract: no implicit choice when a barcode is
         // attached to multiple cards, and no stock operations on a store code.
-        if tx.query_one("SELECT EXISTS(SELECT 1 FROM public.code c JOIN public.store s ON s.id=c.store_id WHERE s.user_id=$1 AND s.deleted_at IS NULL AND c.code IN($2,$3,$4))",&[&owner,&a,&b,&d]).await.map_err(db_error)?.get::<_,bool>(0){
+        let store_sql=format!("{} SELECT EXISTS(SELECT 1 FROM public.code c JOIN public.store s ON s.id=c.store_id WHERE {} AND c.code IN($2,$3,$4))",super::access_pg::TREE,super::access_pg::predicate("store","s"));
+        if tx.query_one(&store_sql,&[&actor,&a,&b,&d]).await.map_err(db_error)?.get::<_,bool>(0){
             return Err(bad("Хранилище нельзя списать или пополнить"))
         }
-        let rows=tx.query("SELECT DISTINCT i.id FROM public.code c JOIN public.item i ON i.id=c.item_id
-            WHERE i.user_id=$1 AND i.deleted_at IS NULL AND c.code IN($2,$3,$4) AND c.user_id=$1",&[&owner,&a,&b,&d]).await.map_err(db_error)?;
+        let item_sql=format!("{} SELECT DISTINCT i.id FROM public.code c JOIN public.item i ON i.id=c.item_id WHERE {} AND c.code IN($2,$3,$4) AND c.user_id=i.user_id",super::access_pg::TREE,super::access_pg::predicate("item","i"));
+        let rows=tx.query(&item_sql,&[&actor,&a,&b,&d]).await.map_err(db_error)?;
         let ids=rows.iter().map(|r|r.get::<_,i64>(0)).collect::<Vec<_>>();
         let id=if l.id>0{if !ids.contains(&l.id){return Err(bad("Код не принадлежит выбранному предмету"))}l.id}
             else if ids.len()==1{ids[0]}else{return Err(bad("Код не найден или неоднозначен — выберите предмет"))};
         resolved.push(id);
     }
+    let owner=super::access_pg::stock_owner(&tx,actor,&resolved).await?;
     let mut stock=lock_stock(&tx,owner,resolved.clone()).await?;
     let mut entries=Vec::new();
     for (l,id) in lines.iter().zip(resolved){
@@ -207,7 +212,7 @@ pub(super) async fn scan_batch_as(c:&mut Client,owner:i64,token:Option<&str>,lin
             v["amount"]=json!(amount);v["property_before"]=json!(b);v["property_after"]=json!(a);v["is_writeoff"]=json!(writeoff);
         }v
     }).collect::<Vec<_>>();
-    let mut result=record(&tx,owner,if writeoff{"writeoff"}else{"replenish"},comment,None,entries,agent).await?;
+    let mut result=record_as(&tx,actor,owner,if writeoff{"writeoff"}else{"replenish"},comment,None,entries,agent).await?;
     result["scan_rows"]=json!(scan_rows);
     tx.commit().await.map_err(db_error)?;Ok(result)
 }
@@ -230,8 +235,11 @@ pub(super) async fn correct_as(c:&mut Client,owner:i64,token:Option<&str>,lines:
     }
     let ids=lines.iter().map(|l|l.id).collect::<BTreeSet<_>>();
     if ids.len()!=lines.len(){return Err(bad("Предмет указан дважды"))}
-    let tx=begin(c,owner,token).await?;
-    let stock=lock_stock(&tx,owner,ids.into_iter().collect()).await?;
+    let actor=owner;
+    let tx=begin(c,actor,token).await?;
+    let ids=ids.into_iter().collect::<Vec<_>>();
+    let owner=super::access_pg::stock_owner(&tx,actor,&ids).await?;
+    let stock=lock_stock(&tx,owner,ids).await?;
     let mut entries=Vec::new();
     for l in lines{
         let item=&stock[&l.id];let before=item.quantity;
@@ -264,7 +272,7 @@ pub(super) async fn correct_as(c:&mut Client,owner:i64,token:Option<&str>,lines:
     }
     let dir=direction(&entries)?;
     let label=match comment.map(str::trim).filter(|s|!s.is_empty()){Some(s)=>format!("Корректировка: {s}"),None=>"Корректировка".into()};
-    let result=record(&tx,owner,dir,Some(&label),None,entries,agent).await?;
+    let result=record_as(&tx,actor,owner,dir,Some(&label),None,entries,agent).await?;
     tx.commit().await.map_err(db_error)?;Ok(result)
 }
 
@@ -278,13 +286,19 @@ pub(super) async fn reverse_as(c:&mut Client,owner:i64,token:Option<&str>,op:i64
         lines.iter().any(|l|l.row_id<=0||l.quantity<=0){return Err(bad("Некорректный возврат"))}
     let ids=lines.iter().map(|l|l.row_id).collect::<BTreeSet<_>>();
     if ids.len()!=lines.len(){return Err(bad("Строка указана дважды"))}
-    let tx=begin(c,owner,token).await?;
+    let actor=owner;
+    let tx=begin(c,actor,token).await?;
+    let ids=ids.into_iter().collect::<Vec<_>>();
+    let rows=tx.query("SELECT item_id,owner_id FROM public.stock_operation_item WHERE operation_id=$1 AND id=ANY($2)",&[&op,&ids]).await.map_err(db_error)?;
+    if rows.len()!=ids.len(){return Err(ApiError::Missing)}
+    let item_ids=rows.iter().map(|r|r.get::<_,Option<i64>>(0).ok_or(ApiError::Missing)).collect::<Result<Vec<_>>>()?;
+    let owner=super::access_pg::stock_owner(&tx,actor,&item_ids).await?;
+    if rows.iter().any(|r|r.get::<_,Option<i64>>(1)!=Some(owner)){return Err(ApiError::Forbidden)}
     // Serialize all returns of the same original, before reading its row limits.
     let header=tx.query_opt("SELECT direction,reversed_operation_id FROM public.stock_operation o WHERE id=$1
         AND EXISTS(SELECT 1 FROM public.stock_operation_item r WHERE r.operation_id=o.id AND r.owner_id=$2) FOR UPDATE",&[&op,&owner]).await.map_err(db_error)?.ok_or(ApiError::Missing)?;
     if header.get::<_,Option<i64>>(1).is_some(){return Err(bad("Возврат нельзя отменить"))}
     let original:String=header.get(0);
-    let ids=ids.into_iter().collect::<Vec<_>>();
     let rows=tx.query("SELECT id,item_id,item_title,quantity,reversed_quantity,amount,reversed_amount,property_id,released_code_id,before,after,property_before,property_after
         FROM public.stock_operation_item WHERE operation_id=$1 AND owner_id=$2 AND id=ANY($3) ORDER BY id FOR UPDATE",&[&op,&owner,&ids]).await.map_err(db_error)?;
     if rows.len()!=ids.len(){return Err(ApiError::Missing)}
@@ -357,7 +371,7 @@ pub(super) async fn reverse_as(c:&mut Client,owner:i64,token:Option<&str>,op:i64
     }
     let dir=direction(&entries)?;let fallback=format!("Возврат операции №{op}");
     let label=comment.map(str::trim).filter(|s|!s.is_empty()).unwrap_or(&fallback);
-    let result=record(&tx,owner,dir,Some(label),Some(op),entries,agent).await?;
+    let result=record_as(&tx,actor,owner,dir,Some(label),Some(op),entries,agent).await?;
     tx.execute("UPDATE public.stock_operation SET reversed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1",&[&op]).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;Ok(result)
 }
