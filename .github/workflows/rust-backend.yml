@@ -112,3 +112,7 @@ jobs:
           docker exec ${{ job.services.postgres.id }} createdb -U homestore homestore_runtime
           docker exec ${{ job.services.postgres.id }} createdb -U homestore homestore_runtime_empty
           python scripts/smoke-postgres.py target/debug/homestore-rust
+      - name: Exercise first-run PostgreSQL, S3 and multi-user setup
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U homestore homestore_setup
+          python scripts/smoke-setup.py target/debug/homestore-rust

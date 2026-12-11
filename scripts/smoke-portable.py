@@ -88,6 +88,20 @@ def main():
                 assert b'HomeStore' in request("/setup.html")[1]
                 assert js("/locales/ru.json")["setup.title"]
                 assert js("/locales/en.json")["setup.title"]
+                # A user dictionary overrides a stock key, inherits missing keys,
+                # and a new language becomes available without rebuilding Nuxt.
+                locale_dir = install / "data/locales"
+                locale_dir.mkdir(exist_ok=True)
+                ru = locale_dir / "ru.json"
+                ru.write_text(json.dumps({"setup.title":"Editable locale"}), encoding="utf-8")
+                assert js("/locales/ru.json")["setup.title"] == "Editable locale"
+                assert js("/locales/ru.json")["setup.checking"]
+                (locale_dir / "et.json").write_text(json.dumps({"_name":"Eesti","setup.title":"Tere"}), encoding="utf-8")
+                assert any(x["value"] == "et" for x in js("/locales/index.json"))
+                assert js("/locales/et.json")["setup.title"] == "Tere"
+                ru.write_text("invalid json", encoding="utf-8")
+                assert js("/locales/ru.json")["setup.title"] != "Editable locale"
+                ru.unlink()
                 try:
                     js("/api/item")
                     raise AssertionError("Inventory API was available before setup")
