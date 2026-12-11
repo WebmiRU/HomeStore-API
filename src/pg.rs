@@ -35,6 +35,9 @@ mod item_pg;
 #[allow(dead_code)]
 #[path="pg_media.rs"]
 mod media_pg;
+#[allow(dead_code)]
+#[path="pg_labels.rs"]
+mod labels_pg;
 type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("database.postgres".into(),s.into())}
 pub(crate) fn merge_profile(input:&Value,old:&Value)->Result<Value>{
@@ -624,6 +627,39 @@ mod tests{
         let(status,alt)=req(&app,"PATCH",&format!("/api/image/item/{fresh}/image/{iid}/alt"),Some(token),json!({"alt":"Icon"})).await;
         assert_eq!(status,200,"{alt}");assert_eq!(alt["data"]["alt"],"Icon");
         assert_eq!(req(&app,"DELETE",&format!("/api/image/item/{fresh}/image/{iid}"),Some(token),Value::Null).await.0,204);
+        // PostgreSQL label catalog, shared geometry, owner scope and blank codes.
+        let(status,presets)=req(&app,"GET","/api/label-preset",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{presets}");
+        let mut template=presets["data"].as_array().unwrap().iter().find(|p|p["is_system"]==true).unwrap().clone();
+        let sys=template["id"].as_i64().unwrap();
+        assert_eq!(req(&app,"DELETE",&format!("/api/label-preset/{sys}"),Some(token),Value::Null).await.0,403);
+        template["title"]=json!("PG label template");
+        let mut invalid=template.clone();invalid["cell_width"]=json!(100000);
+        assert_eq!(req(&app,"POST","/api/label-preset",Some(token),invalid).await.0,422);
+        let(status,preset)=req(&app,"POST","/api/label-preset",Some(token),template).await;
+        assert_eq!(status,201,"{preset}");
+        let pid=preset["data"]["id"].as_i64().unwrap();let count=preset["data"]["labels_per_sheet"].as_i64().unwrap();
+        assert!(count>0);assert!(labels_pg::preset(&client,999,pid,false).await.is_err());
+        assert_eq!(req(&app,"PUT",&format!("/api/label-preset/{pid}"),Some(token),json!({"title":"Renamed PG template"})).await.0,200);
+        let(status,list)=req(&app,"POST","/api/label-list",Some(token),json!({"title":"PG labels","label_preset_id":pid})).await;
+        assert_eq!(status,201,"{list}");let lid=list["data"]["id"].as_i64().unwrap();
+        assert!(labels_pg::set(&client,999,lid).await.is_err());
+        let link=format!("/api/label-list/{lid}/item/{fresh}");
+        assert_eq!(req(&app,"POST",&link,Some(token),Value::Null).await.0,200);
+        assert_eq!(req(&app,"POST",&link,Some(token),Value::Null).await.0,200);
+        let list=req(&app,"GET",&format!("/api/label-list/{lid}"),Some(token),Value::Null).await.1;
+        assert_eq!(list["data"]["items"].as_array().unwrap().len(),1);
+        assert_eq!(req(&app,"DELETE",&link,Some(token),Value::Null).await.0,200);
+        let(status,blank)=req(&app,"POST","/api/label-list/blank",Some(token),json!({"label_preset_id":pid})).await;
+        assert_eq!(status,201,"{blank}");assert_eq!(blank["data"]["codes_count"],count);
+        let bid=blank["data"]["id"].as_i64().unwrap();
+        let code:String=client.query_one("SELECT code FROM public.code WHERE label_list_id=$1 ORDER BY id LIMIT 1",&[&bid]).await.unwrap().get(0);
+        assert_eq!(req(&app,"GET",&format!("/api/code/search?q={code}"),Some(token),Value::Null).await.0,200);
+        assert_eq!(req(&app,"DELETE",&format!("/api/label-list/{lid}"),Some(token),Value::Null).await.0,204);
+        assert_eq!(req(&app,"GET",&format!("/api/label-list/{lid}"),Some(token),Value::Null).await.0,404);
+        assert_eq!(req(&app,"DELETE",&format!("/api/label-preset/{pid}"),Some(token),Value::Null).await.0,204);
+        let saved=labels_pg::set(&client,1,bid).await.unwrap();
+        assert_eq!(saved["label_preset"]["deleted"],true);
         std::fs::remove_dir_all(&media_root).unwrap();
         assert_eq!(req(&app,"DELETE",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET",&format!("/api/item/{fresh}"),Some(token),Value::Null).await.0,404);

@@ -4,19 +4,19 @@ use axum::{extract::{Path,Query},http::{HeaderMap,StatusCode},routing::{get,post
 use rusqlite::{params,Connection,OptionalExtension,types::Value as Sql};
 use serde::Deserialize;
 use serde_json::{json,Value};
-const NUM:&[(&str,f64)]=&[("page_width",1.0),("page_height",1.0),("page_margin_top",0.0),("page_margin_right",0.0),("page_margin_bottom",0.0),("page_margin_left",0.0),("cell_width",1.0),("cell_height",1.0),("cell_pad_top",0.0),("cell_pad_right",0.0),("cell_pad_bottom",0.0),("cell_pad_left",0.0),("barcode_text_gap",0.0),("barcode_size",1.0),("font_size_min",1.0),("font_size_max",1.0),("font_size_step",0.1),("line_height_factor",0.5)];
+pub(crate) const NUM:&[(&str,f64)]=&[("page_width",1.0),("page_height",1.0),("page_margin_top",0.0),("page_margin_right",0.0),("page_margin_bottom",0.0),("page_margin_left",0.0),("cell_width",1.0),("cell_height",1.0),("cell_pad_top",0.0),("cell_pad_right",0.0),("cell_pad_bottom",0.0),("cell_pad_left",0.0),("barcode_text_gap",0.0),("barcode_size",1.0),("font_size_min",1.0),("font_size_max",1.0),("font_size_step",0.1),("line_height_factor",0.5)];
 fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
-fn boolean(v:&Value,k:&str)->Result<bool,ApiError>{
+pub(crate) fn boolean(v:&Value,k:&str)->Result<bool,ApiError>{
     match v{Value::Bool(b)=>Ok(*b),_ if v==&json!(0)||v==&json!("0")=>Ok(false),_ if v==&json!(1)||v==&json!("1")=>Ok(true),_=>Err(invalid(k,"Ожидается логическое значение"))}
 }
-fn num(v:&Value,k:&str,min:f64)->Result<f64,ApiError>{
+pub(crate) fn num(v:&Value,k:&str,min:f64)->Result<f64,ApiError>{
     v.as_f64().or_else(||v.as_str()?.parse().ok()).filter(|n|n.is_finite()&&*n>=min&&*n<=100000.0).ok_or_else(||invalid(k,"Некорректное число"))
 }
 fn preset_query()->String{
     let extra=NUM.iter().map(|(n,_)|format!(",'{n}',p.{n}")).collect::<String>();
     format!("SELECT json_object('id',p.id,'title',p.title,'user_id',p.user_id,'is_system',json(CASE WHEN p.is_system THEN 'true' ELSE 'false' END),'show_text',json(CASE WHEN p.show_text THEN 'true' ELSE 'false' END),'barcode_position',p.barcode_position,'font_id',p.font_id,'font',CASE WHEN f.id IS NOT NULL THEN json_object('id',f.id,'name',f.name,'key',f.key) END,'user',CASE WHEN u.id IS NOT NULL THEN json_object('id',u.id,'name',u.name,'email',u.email) END,'created_at',CAST(p.created_at AS TEXT),'updated_at',CAST(p.updated_at AS TEXT),'deleted',json(CASE WHEN p.deleted_at IS NULL THEN 'false' ELSE 'true' END){extra}) FROM label_preset p LEFT JOIN font f ON f.id=p.font_id LEFT JOIN \"user\" u ON u.id=p.user_id AND u.deleted_at IS NULL WHERE (p.user_id=?1 OR p.is_system=1)")
 }
-fn layout(mut v:Value)->Value{
+pub(crate) fn layout(mut v:Value)->Value{
     // Invalid imported presets remain visible and editable but cannot be used
     // to generate blank labels until corrected.
     let(cols,rows)=crate::label_pdf::checked_grid(&v).unwrap_or((0,0));

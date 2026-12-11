@@ -341,6 +341,53 @@ async fn thumb(State(s):State<PgState>,Path((key,hash)):Path<(String,String)>,h:
     tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
     crate::thumbnails::preview(storage,key,hash,v).await
 }
+// Native label catalog. All mutations share the per-owner transaction lock.
+async fn label_listing(s:PgState,h:HeaderMap,presets:bool,page:Option<u32>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::labels_pg::listing(&tx,o,presets,page).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn presets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{label_listing(s,h,true,Some(f.page.unwrap_or(1))).await}
+async fn sets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{label_listing(s,h,false,Some(f.page.unwrap_or(1))).await}
+async fn all_sets(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{label_listing(s,h,false,None).await}
+async fn label_detail(s:PgState,h:HeaderMap,id:i64,presets:bool)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=if presets{super::labels_pg::preset(&tx,o,id,false).await?}else{super::labels_pg::set(&tx,o,id).await?};
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
+}
+async fn get_preset(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{label_detail(s,h,id,true).await}
+async fn get_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{label_detail(s,h,id,false).await}
+async fn save_label(s:PgState,h:HeaderMap,id:Option<i64>,presets:bool,body:Value)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let agent=auth::agent(&h);
+    let v=if presets{super::labels_pg::save_preset(&tx,o,id,body,&agent).await?}else{super::labels_pg::save_set(&tx,o,id,body,&agent).await?};
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn create_preset(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>)>{Ok((StatusCode::CREATED,save_label(s,h,None,true,v).await?))}
+async fn update_preset(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(v):Json<Value>)->Result<Json<Value>>{save_label(s,h,Some(id),true,v).await}
+async fn create_set(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>)>{Ok((StatusCode::CREATED,save_label(s,h,None,false,v).await?))}
+async fn update_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(v):Json<Value>)->Result<Json<Value>>{save_label(s,h,Some(id),false,v).await}
+async fn delete_label(s:PgState,h:HeaderMap,id:i64,presets:bool)->Result<StatusCode>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let agent=auth::agent(&h);
+    if presets{super::labels_pg::remove_preset(&tx,o,id,&agent).await?}else{super::labels_pg::remove_set(&tx,o,id,&agent).await?}
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
+}
+async fn delete_preset(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<StatusCode>{delete_label(s,h,id,true).await}
+async fn delete_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<StatusCode>{delete_label(s,h,id,false).await}
+async fn create_blank(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>)>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::labels_pg::blank(&tx,o,v,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((StatusCode::CREATED,Json(v)))
+}
+async fn label_link(s:PgState,h:HeaderMap,id:i64,k:String,target:i64,attach:bool)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::labels_pg::link(&tx,o,id,&k,target,attach).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn attach_label(State(s):State<PgState>,h:HeaderMap,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>>{label_link(s,h,id,k,target,true).await}
+async fn detach_label(State(s):State<PgState>,h:HeaderMap,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>>{label_link(s,h,id,k,target,false).await}
+
 pub(super) fn router(profile:Value,owner:i64,admin:i64)->Router{router_with_storage(profile,owner,admin,None)}
 pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>)->Router{
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage};
@@ -361,6 +408,9 @@ pub(super) fn router_with_storage(profile:Value,owner:i64,admin:i64,storage:Opti
         .route("/image/{kind}/{id}/image/{image}",axum::routing::delete(image_remove))
         .route("/image/{kind}/{id}/image/reorder",post(image_reorder))
         .route("/vendor/{id}/logo",post(vendor_logo).delete(vendor_logo_remove).layer(DefaultBodyLimit::max(21*1024*1024)))
+        .route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
+        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/blank",post(create_blank))
+        .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/{kind}/{target}",post(attach_label).delete(detach_label))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
         .with_state(state.clone());
     Router::new().nest("/api",api).route("/files/images/src/{filename}",get(original)).route("/files/images/src/thumb/{key}/{hash}",get(thumb)).with_state(state)
