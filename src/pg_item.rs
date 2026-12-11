@@ -105,7 +105,7 @@ pub(super) async fn movement(c:&Transaction<'_>,actor:i64,o:i64,id:i64,title:&st
     c.execute("INSERT INTO public.stock_operation_item(operation_id,item_id,owner_id,item_title,quantity,before,after,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",&[&op,&id,&o,&title,&delta,&before,&after]).await.map_err(err)?;
     Ok(())
 }
-async fn norm_journal(c:&Transaction<'_>,o:i64,id:i64,title:&str,old_q:i64,new_q:i64,old:&[Setting],next:&[Setting],initial:bool,agent:&str)->Result<()>{
+async fn norm_journal(c:&Transaction<'_>,actor:i64,o:i64,id:i64,title:&str,old_q:i64,new_q:i64,old:&[Setting],next:&[Setting],initial:bool,agent:&str)->Result<()>{
     let mut replenish=Vec::new();let mut writeoff=Vec::new();
     for x in next{
         let b=if initial{Decimal::ZERO}else if let Some(p)=old.iter().find(|p|p.pid==x.pid){total(old_q,p)?}else{continue};
@@ -115,7 +115,7 @@ async fn norm_journal(c:&Transaction<'_>,o:i64,id:i64,title:&str,old_q:i64,new_q
     }
     let comment=if initial{"Заведение карточки"}else{"Изменение нормы"};
     for(dir,rows)in [("replenish",replenish),("writeoff",writeoff)]{
-        if !rows.is_empty(){native::record(c,o,dir,Some(comment),None,rows,agent).await?;}
+        if !rows.is_empty(){native::record_as(c,actor,o,dir,Some(comment),None,rows,agent).await?;}
     }Ok(())
 }
 async fn conflicts(c:&Transaction<'_>,o:i64,id:i64)->Result<Value>{
@@ -125,12 +125,19 @@ async fn conflicts(c:&Transaction<'_>,o:i64,id:i64)->Result<Value>{
     Ok(if result.is_empty(){json!([])}else{json!(result)})
 }
 pub(super) async fn save(c:&Transaction<'_>,actor:i64,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
-    if let Some(id)=id{
-        if super::access_pg::owner(c,actor,"item",id).await?!=actor{return super::access_pg::rename(c,actor,"item",id,&body,agent).await}
-        write_pg::catalog_lock(c,actor,true).await?;
-    }
-    let o=if id.is_none(){super::access_pg::new_item_owner(c,actor,&body).await?}else{actor};
-    if actor!=o{crate::access::shared_item_fields(&body)?;}
+    let o=if let Some(id)=id{
+        if super::access_pg::owner(c,actor,"item",id).await?!=actor{
+            if !crate::access::catalog_update(&body){return super::access_pg::rename(c,actor,"item",id,&body,agent).await}
+            super::access_pg::catalog_update_owner(c,actor,id,&body).await?
+        }else{write_pg::catalog_lock(c,actor,true).await?;actor}
+    }else{
+        let o=super::access_pg::new_item_owner(c,actor,&body).await?;
+        if actor!=o{
+            let store=number(&body["store_id"],"store_id",1)?.ok_or(ApiError::Forbidden)?;
+            match super::access_pg::authorize(c,actor,"store",store,"catalog").await{Ok(_)=>{},Err(ApiError::Forbidden)=>crate::access::shared_item_fields(&body)?,Err(e)=>return Err(e)}
+        }
+        o
+    };
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{catalog_pg::payload(c,o,"item",id).await?}else{Value::Null};
     let old=if let Some(id)=id{native::settings(c,o,id).await?}else{Vec::new()};
@@ -179,9 +186,9 @@ pub(super) async fn save(c:&Transaction<'_>,actor:i64,id:Option<i64>,body:Value,
         if id.is_some(){movement(c,actor,o,item_id,&title,old_qty,quantity.unwrap_or(1),"Изменение количества").await?}
         else if let Some(n)=quantity{movement(c,actor,o,item_id,&title,0,n,"Заведение карточки").await?}
     }else if id.is_none()&&!next.is_empty(){
-        norm_journal(c,o,item_id,&title,0,quantity.unwrap_or(1),&old,&next,true,agent).await?;
+        norm_journal(c,actor,o,item_id,&title,0,quantity.unwrap_or(1),&old,&next,true,agent).await?;
     }else if !old.is_empty()&&!next.is_empty()&&map.contains_key("partial_norms"){
-        norm_journal(c,o,item_id,&title,old_qty,quantity.unwrap_or(1),&old,&next,false,agent).await?;
+        norm_journal(c,actor,o,item_id,&title,old_qty,quantity.unwrap_or(1),&old,&next,false,agent).await?;
     }
     let mut result=catalog_pg::item_detail(c,actor,item_id).await?;
     if actor==o{result["data"]["conflicts"]=conflicts(c,o,item_id).await?;}

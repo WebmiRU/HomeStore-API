@@ -113,7 +113,21 @@ async fn http_shared_reads_never_enable_mutations(){
     let(status,v)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"codes":["shareditemcode01","shareditemcode02"]})).await;
     assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["quantity"],2);assert_eq!(v["data"]["codes"],json!(["shareditemcode01","shareditemcode02"]));
     assert_eq!(state.db.lock().unwrap().query_row("SELECT actor_id,owner_id FROM audit_log WHERE item_id=?1 AND action='item.updated' ORDER BY id DESC LIMIT 1",[new],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(2,1));
+    assert_eq!(req(&app,"GET",&format!("/api/access/catalog/{root}"),Value::Null).await.0,403);
+    {
+        let c=state.db.lock().unwrap();
+        c.execute("INSERT INTO category(id,user_id,title) VALUES(999,1,'Owner reference')",[]).unwrap();
+        save(&c,1,Some(id),json!({"rights":["view","modify","create","catalog"]}),"test").unwrap();
+    }
+    let(status,v)=req(&app,"GET",&format!("/api/access/catalog/{root}"),Value::Null).await;
+    assert_eq!(status,200,"{v}");assert!(v["data"]["categories"].as_array().unwrap().iter().any(|c|c["id"]==999&&c.get("items_count").is_none()));
+    let(status,v)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"category_id":999})).await;
+    assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["category_id"],999);
+    assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"category_id":999,"quantity":999})).await.0,403);
+    let(status,v)=req(&app,"POST","/api/item",json!({"title":"Catalog item","store_id":root,"category_id":999,"quantity":1})).await;
+    assert_eq!(status,201,"{v}");assert_eq!(v["data"]["payload"]["category_id"],999);
     remove(&state.db.lock().unwrap(),1,id,"test").unwrap();
+    assert_eq!(req(&app,"GET",&format!("/api/access/catalog/{root}"),Value::Null).await.0,404);
     assert_eq!(req(&app,"GET","/api/item/1",Value::Null).await.0,404);
     assert_eq!(req(&app,"GET","/api/code/search?q=0123456789012",Value::Null).await.0,404);
 }

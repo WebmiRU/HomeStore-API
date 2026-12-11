@@ -114,7 +114,7 @@ pub(super) struct Entry{ pub id:i64,pub title:String,pub code:String,pub before:
 pub(super) async fn record(tx:&Transaction<'_>,owner:i64,direction:&str,comment:Option<&str>,source:Option<i64>,entries:Vec<Entry>,agent:&str)->Result<Value>{
     record_as(tx,owner,owner,direction,comment,source,entries,agent).await
 }
-async fn record_as(tx:&Transaction<'_>,actor:i64,owner:i64,direction:&str,comment:Option<&str>,source:Option<i64>,entries:Vec<Entry>,agent:&str)->Result<Value>{
+pub(super) async fn record_as(tx:&Transaction<'_>,actor:i64,owner:i64,direction:&str,comment:Option<&str>,source:Option<i64>,entries:Vec<Entry>,agent:&str)->Result<Value>{
     if entries.is_empty(){return Err(bad("Нет изменений остатка"))}
     let op:i64=tx.query_one("INSERT INTO public.stock_operation(user_id,direction,comment,reversed_operation_id,created_at,updated_at)
         VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&actor,&direction,&comment,&source]).await.map_err(db_error)?.get(0);

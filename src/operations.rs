@@ -204,7 +204,11 @@ pub(crate) fn persist_partial(c:&Connection,o:i64,id:i64,after:i64,remaining:Has
     for(pid,r)in remaining{c.execute("INSERT INTO item_partial_remaining(item_id,property_id,remaining,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(item_id,property_id) DO UPDATE SET remaining=excluded.remaining,updated_at=CURRENT_TIMESTAMP",params![id,pid,real(r)?])?;}
     update(c,o,id,after)
 }
+#[allow(dead_code)]
 pub(crate) fn norm_journal(c:&Connection,o:i64,id:i64,title:&str,old_q:i64,new_q:i64,old:&[Setting],next:&[Setting],initial:bool,agent:&str)->Result<(),ApiError>{
+    norm_journal_as(c,o,o,id,title,old_q,new_q,old,next,initial,agent)
+}
+pub(crate) fn norm_journal_as(c:&Connection,actor:i64,o:i64,id:i64,title:&str,old_q:i64,new_q:i64,old:&[Setting],next:&[Setting],initial:bool,agent:&str)->Result<(),ApiError>{
     let mut replenish=Vec::new();let mut writeoff=Vec::new();
     for x in next{
         let b=if initial{Decimal::ZERO}else if let Some(p)=old.iter().find(|p|p.pid==x.pid){total(old_q,p)?}else{continue};
@@ -214,7 +218,7 @@ pub(crate) fn norm_journal(c:&Connection,o:i64,id:i64,title:&str,old_q:i64,new_q
         if a>b{replenish.push(row)}else{writeoff.push(row)}
     }
     let comment=if initial{"Заведение карточки"}else{"Изменение нормы"};
-    for (direction,rows) in [("replenish",replenish),("writeoff",writeoff)]{if !rows.is_empty(){record(c,o,direction,Some(comment),None,rows,agent)?;}}
+    for (direction,rows) in [("replenish",replenish),("writeoff",writeoff)]{if !rows.is_empty(){record_as(c,actor,o,direction,Some(comment),None,rows,agent)?;}}
     Ok(())
 }
 fn direction_weight(rows:&[(Row,Option<i64>)])->Result<&'static str,ApiError>{

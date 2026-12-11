@@ -105,6 +105,10 @@ async fn grants(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=super::access_pg::listing(&tx,o,None).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
+async fn catalog_choices(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::access_pg::catalog_choices(&tx,o,id).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 async fn warehouse_grants(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=super::access_pg::listing(&tx,o,Some(id)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
@@ -577,7 +581,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user",get(users).post(create_user)).route("/user/all",get(all_users)).route("/user/{id}",get(user_detail).put(update_user).delete(delete_user))
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
-        .route("/access",get(grants).post(create_grant)).route("/access/warehouse/{id}",get(warehouse_grants)).route("/access/{id}",axum::routing::put(update_grant).delete(delete_grant))
+        .route("/access",get(grants).post(create_grant)).route("/access/warehouse/{id}",get(warehouse_grants)).route("/access/catalog/{id}",get(catalog_choices)).route("/access/{id}",axum::routing::put(update_grant).delete(delete_grant))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
         .fallback(crate::web::not_implemented).method_not_allowed_fallback(crate::web::not_implemented)
         .with_state(state.clone());

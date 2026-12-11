@@ -88,11 +88,19 @@ fn conflicts(c:&Connection,o:i64,id:i64)->ApiResult{
     Ok(if result.is_empty(){json!([])}else{json!(result)})
 }
 fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
-    if let Some(id)=id{
-        if crate::access::owner(c,actor,"item",id)?!=actor{return crate::access::rename(c,actor,"item",id,&body,agent)}
-    }
-    let o=if id.is_none(){crate::access::new_item_owner(c,actor,&body)?}else{actor};
-    if actor!=o{crate::access::shared_item_fields(&body)?;}
+    let o=if let Some(id)=id{
+        if crate::access::owner(c,actor,"item",id)?!=actor{
+            if !crate::access::catalog_update(&body){return crate::access::rename(c,actor,"item",id,&body,agent)}
+            crate::access::catalog_update_owner(c,actor,id,&body)?
+        }else{actor}
+    }else{
+        let o=crate::access::new_item_owner(c,actor,&body)?;
+        if actor!=o{
+            let store=number(&body["store_id"],"store_id",1)?.ok_or(ApiError::Forbidden)?;
+            if crate::access::authorize(c,actor,"store",store,"catalog").is_err(){crate::access::shared_item_fields(&body)?;}
+        }
+        o
+    };
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{payload(c,o,"item",id)?}else{Value::Null};
     let old=if let Some(id)=id{crate::operations::settings(c,o,id)?}else{Vec::new()};
@@ -140,9 +148,9 @@ fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult
         if id.is_some(){movement(c,actor,o,item_id,&title,old_qty,quantity.unwrap_or(1),"Изменение количества")?}
         else if let Some(n)=quantity{movement(c,actor,o,item_id,&title,0,n,"Заведение карточки")?}
     }else if id.is_none()&&!next.is_empty(){
-        crate::operations::norm_journal(c,o,item_id,&title,0,quantity.unwrap_or(1),&old,&next,true,agent)?;
+        crate::operations::norm_journal_as(c,actor,o,item_id,&title,0,quantity.unwrap_or(1),&old,&next,true,agent)?;
     }else if !old.is_empty()&&!next.is_empty()&&map.contains_key("partial_norms"){
-        crate::operations::norm_journal(c,o,item_id,&title,old_qty,quantity.unwrap_or(1),&old,&next,false,agent)?;
+        crate::operations::norm_journal_as(c,actor,o,item_id,&title,old_qty,quantity.unwrap_or(1),&old,&next,false,agent)?;
     }
     let mut r=item_detail(c,o,item_id)?;
     if actor==o{

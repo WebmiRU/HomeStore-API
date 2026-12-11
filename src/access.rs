@@ -46,7 +46,7 @@ pub(crate) fn owner(c:&Connection,actor:i64,kind:&str,id:i64)->Result<i64,ApiErr
 pub(crate) fn authorize(c:&Connection,actor:i64,kind:&str,id:i64,right:&str)->Result<i64,ApiError>{
     let actual=owner(c,actor,kind,id)?;
     if actual==actor||right=="view"{return Ok(actual)}
-    if !matches!(right,"create"|"edit"|"delete"|"modify"){return Err(ApiError::Forbidden)}
+    if !matches!(right,"create"|"edit"|"delete"|"modify"|"catalog"){return Err(ApiError::Forbidden)}
     let tree=TREE.replace("AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')",
         "AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value=?3)");
     let q=format!("{tree} SELECT EXISTS(SELECT 1 FROM {kind} e WHERE e.id=?2 AND {})",predicate(kind,"e"));
@@ -61,6 +61,8 @@ pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value
     if authorize(c,actor,kind,id,"modify").is_ok(){
         v["can_edit"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("edit"));
     }
+    if authorize(c,actor,kind,id,"catalog").is_ok(){v["can_catalog"]=json!(true);}
+    else{v["can_catalog"]=json!(false);}
     if kind=="item"{v["can_stock"]=json!(authorize(c,actor,kind,id,"edit").is_ok());}
     if matches!(kind,"store"|"warehouse")&&authorize(c,actor,kind,id,"create").is_ok(){
         v["can_create"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("create"));
@@ -134,6 +136,56 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
     if kind=="item"{let mut v=crate::item_detail(c,o,id)?;capabilities(c,actor,kind,id,&mut v["data"]);Ok(v)}
     else{let mut v=crate::catalog::records(c,o,kind)?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Internal)?;capabilities(c,actor,kind,id,&mut v);Ok(json!({"data":v}))}
 }
+// Catalog access is explicitly granted; existing view/create/modify grants
+// do not silently acquire access to the owner's whole reference catalog.
+pub(crate) fn catalog_update(body:&Value)->bool{
+    ["category_id","vendor_id","properties","partial_properties","partial_norms","partial_actual","release_code_on_writeoff"].iter().any(|k|body.get(*k).is_some())
+}
+pub(crate) fn catalog_update_fields(body:&Value)->Result<(),ApiError>{
+    let allowed=["title","title_print","store_id","category_id","vendor_id","codes","code","properties","partial_properties","partial_norms","partial_actual","release_code_on_writeoff","quantity","images"];
+    if body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?.keys().any(|k|!allowed.contains(&k.as_str())){return Err(bad("payload","Недопустимое поле"))}
+    Ok(())
+}
+pub(crate) fn needs_stock(body:&Value,before:&Value)->bool{
+    body.get("quantity").is_some()||body.get("release_code_on_writeoff").is_some()||
+    ["partial_properties","partial_norms","partial_actual"].iter().any(|k|body.get(*k).is_some())||
+    (before["partial_writeoff"]==true&&body.get("properties").is_some())||
+    (before["release_code_on_writeoff"]==true&&(body.get("codes").is_some()||body.get("code").is_some()))
+}
+pub(crate) fn catalog_update_owner(c:&Connection,actor:i64,id:i64,body:&Value)->Result<i64,ApiError>{
+    catalog_update_fields(body)?;
+    let o=authorize(c,actor,"item",id,"modify")?;
+    authorize(c,actor,"item",id,"catalog")?;
+    let before=crate::payload(c,o,"item",id)?;
+    let dest=if let Some(v)=body.get("store_id"){
+        let dest=crate::item_write::number(v,"store_id",1)?.ok_or(ApiError::Forbidden)?;
+        if authorize(c,actor,"store",dest,"modify")?!=o{return Err(ApiError::Forbidden)}
+        authorize(c,actor,"store",dest,"catalog")?;dest
+    }else{before["store_id"].as_i64().ok_or(ApiError::Forbidden)?};
+    if needs_stock(body,&before){authorize(c,actor,"item",id,"edit")?;authorize(c,actor,"store",dest,"edit")?;}
+    Ok(o)
+}
+pub(crate) fn sanitize_catalog(kind:&str,mut rows:Vec<Value>)->Vec<Value>{
+    // Definitions only: no inventory totals, descriptions of unrelated
+    // goods, category images, vendor logos or usage counts.
+    let allowed:&[&str]=match kind{
+        "category"=>&["id","user_id","title","parent_id","parent","created_at","updated_at"],
+        "vendor"=>&["id","user_id","title","created_at","updated_at"],
+        "property"=>&["id","user_id","title","type","type_label","group_id","unit_id","dictionary_id","unit","group","dictionary","created_at","updated_at"],
+        "dictionary"=>&["id","user_id","title","values","values_count","created_at","updated_at"],
+        _=>&[]
+    };
+    for row in &mut rows{if let Some(m)=row.as_object_mut(){m.retain(|k,_|allowed.contains(&k.as_str()));}}
+    rows
+}
+pub(crate) fn catalog_choices(c:&Connection,actor:i64,id:i64)->ApiResult{
+    let o=authorize(c,actor,"store",id,"catalog")?;
+    let mut result=json!({});
+    for(kind,key)in [("category","categories"),("vendor","vendors"),("property","properties"),("dictionary","dictionaries")]{
+        result[key]=json!(sanitize_catalog(kind,crate::catalog::records(c,o,kind)?));
+    }
+    Ok(json!({"data":result}))
+}
 pub(crate) fn store_destination(parent:Option<i64>,warehouse:Option<i64>)->Result<(&'static str,i64),ApiError>{
     match (parent,warehouse){(Some(p),None)=>Ok(("store",p)),(None,Some(w))=>Ok(("warehouse",w)),(None,None)=>Err(ApiError::Forbidden),_=>Err(bad("parent_id","Выберите склад или родительское хранилище"))}
 }
@@ -187,9 +239,9 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
     Ok(json!({"data":rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
 pub(crate) fn rights(v:&Value)->Result<String,ApiError>{
-    let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=5).ok_or_else(||bad("rights","Выберите права доступа"))?;
-    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"|"delete"|"create"|"modify"))){return Err(bad("rights","Доступны просмотр, складские операции, создание, редактирование и удаление"))}
-    Ok(json!(["view","edit","delete","create","modify"].into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
+    let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=6).ok_or_else(||bad("rights","Выберите права доступа"))?;
+    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"|"delete"|"create"|"modify"|"catalog"))){return Err(bad("rights","Доступны просмотр, складские операции, создание, редактирование, удаление и справочники"))}
+    Ok(json!(["view","edit","delete","create","modify","catalog"].into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
     let rights=rights(&v["rights"])?;
@@ -213,13 +265,14 @@ fn remove(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
     c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,'access_grant.deleted',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,json!({"entity_type":"access_grant","entity_id":id,"snapshot":v}).to_string(),agent])?;
     c.execute("DELETE FROM access_grant WHERE id=?1 AND owner_id=?2",params![id,o])?;Ok(Value::Null)
 }
+async fn choices(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|catalog_choices(c,o,id)).await}
 async fn list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|listing(c,o,None)).await}
 async fn warehouse(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,Some(id))).await}
 async fn create(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|save(c,o,None,v,&agent)).await?)))}
 async fn update(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|save(c,o,Some(id),v,&agent)).await?))}
 async fn delete(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{let agent=auth::agent(&h);writes::run(a,move|c,o|remove(c,o,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/access",get(list).post(create)).route("/access/warehouse/{id}",get(warehouse)).route("/access/{id}",put(update).delete(delete))
+    Router::new().route("/access",get(list).post(create)).route("/access/warehouse/{id}",get(warehouse)).route("/access/catalog/{id}",get(choices)).route("/access/{id}",put(update).delete(delete))
 }
 #[cfg(test)]
 #[path="tests/access.rs"]
