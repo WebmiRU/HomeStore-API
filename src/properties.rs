@@ -59,9 +59,18 @@ pub(crate) fn partial(c:&Connection,owner:i64,id:i64,quantity:i64)->Result<Vec<V
         let (pid,step,full,sort,title,short,long,raw,rem)=row?;
         let Some(norm)=raw.as_deref().and_then(numeric).filter(|v|*v>0.0)else{continue};
         let remaining=rem.unwrap_or(norm);
-        let total=if quantity<=0{0.0}else{norm*(quantity-1) as f64+remaining.max(0.0)};
-        if !total.is_finite()||!remaining.is_finite(){return Err(ApiError::Internal)}
-        // Display only; stock mutation and exact decimal parity are separate work.
+        let approximate=if quantity<=0{0.0}else{norm*(quantity-1) as f64+remaining.max(0.0)};
+        if !approximate.is_finite()||!remaining.is_finite(){return Err(ApiError::Internal)}
+        // Display the same decimal total as stock mutations, rather than a
+        // floating point artifact the user cannot submit back as an amount.
+        // Fall back for legacy imported values outside the supported precision.
+        let total=if quantity<=0{0.0}else{
+            use crate::operations::{dec,mul,add,real};
+            let exact=raw.as_deref().and_then(|s|dec(s).ok()).and_then(|n|mul(n,quantity-1).ok())
+                .and_then(|n|dec(&remaining.max(0.0).to_string()).ok().and_then(|r|add(n,r).ok()))
+                .and_then(|n|real(n).ok());
+            exact.unwrap_or(approximate)
+        };
         out.push(json!({"property_id":pid,"step":step,"is_full_reason":full,"sort":sort,"property_title":title,
             "unit_short":short,"unit_full":long,"norm":norm,"remaining":remaining,"total":total,"available":total}));
     }

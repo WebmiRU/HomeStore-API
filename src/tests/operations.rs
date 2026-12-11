@@ -172,3 +172,16 @@ fn two_consumable_properties_are_changed_together_or_not_at_all(){
     assert_eq!(before(&tx),(Decimal::from(20),Decimal::from(10)));
     tx.commit().unwrap();
 }
+
+#[test]
+fn displayed_consumable_total_matches_decimal_stock_math(){
+    let c=crate::tests::fixture();
+    c.execute_batch("UPDATE item SET quantity=3 WHERE id=1;
+        UPDATE item_property SET value='0.1' WHERE item_id=1 AND property_id=1;
+        UPDATE item_partial_remaining SET remaining=0.1 WHERE item_id=1 AND property_id=1;").unwrap();
+    let partial=crate::properties::partial(&c,1,1,3).unwrap();
+    assert_eq!(partial[0]["total"],json!(0.3));
+    assert_eq!(partial[0]["available"],json!(0.3));
+    let s=settings(&c,1,1).unwrap();
+    assert_eq!(total(3,&s[0]).unwrap(),dec("0.3").unwrap());
+}
