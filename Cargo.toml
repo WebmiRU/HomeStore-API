@@ -39,7 +39,8 @@ tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 strip = true
-lto = "thin"
+# Avoid compiler crashes during Windows release packaging; keep opt-level = 3.
+lto = "off"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation","Win32_Graphics_Gdi","Win32_Security","Win32_System_Console","Win32_System_LibraryLoader","Win32_System_Threading","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
