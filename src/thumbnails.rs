@@ -24,8 +24,24 @@ fn render(b:&[u8],w:u32,h:u32,cover:bool)->Result<Vec<u8>,ApiError>{
     thumb.write_to(&mut out,image::ImageFormat::WebP).map_err(|_|ApiError::Internal)?;
     Ok(out.into_inner())
 }
+fn valid_key(key:&str,hash:&str)->bool{
+    hash.len()==64&&hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))&&!key.is_empty()&&key.len()<=40&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')
+}
+pub(crate) async fn legacy_redirect(Path((key,hash)):Path<(String,String)>)->Result<axum::response::Redirect,ApiError>{
+    if !valid_key(&key,&hash){return Err(ApiError::Missing)}
+    Ok(axum::response::Redirect::temporary(&format!("/files/images/src/thumb/{key}/{hash}")))
+}
+fn cached_mime(b:&[u8])->Option<&'static str>{
+    if b.len()>=16&&&b[4..8]==b"ftyp"&&matches!(&b[8..12],b"avif"|b"avis"){return Some("image/avif")}
+    match image::guess_format(b).ok()?{
+        image::ImageFormat::WebP=>Some("image/webp"),
+        image::ImageFormat::Jpeg=>Some("image/jpeg"),
+        image::ImageFormat::Png=>Some("image/png"),
+        _=>None,
+    }
+}
 pub(crate) async fn get(Scoped(a):Scoped,Path((key,hash)):Path<(String,String)>)->Result<Response,ApiError>{
-    if hash.len()!=64||!hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))||key.len()>40||!key.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'){return Err(ApiError::Missing)}
+    if !valid_key(&key,&hash){return Err(ApiError::Missing)}
     let root=a.image_root.clone().ok_or(ApiError::Missing)?;
     let k=key.clone();let h=hash.clone();
     let v=a.read(move|c,o|{
@@ -40,9 +56,15 @@ pub(crate) async fn get(Scoped(a):Scoped,Path((key,hash)):Path<(String,String)>)
     let data=tokio::task::spawn_blocking(move||{
         let path=v["path"].as_str().ok_or(ApiError::Internal)?;
         let mime=v["mime"].as_str().ok_or(ApiError::Internal)?;
+        // Reuse cached previews produced by the Go backend before decoding originals.
+        if mime!="image/svg+xml" {
+            if let Ok(b)=read(&root,&format!("images/thumbnails/{key}/{hash}")){
+                if let Some(m)=cached_mime(&b){return Ok((b,m.into()))}
+            }
+        }
         // Legacy AVIF and SVG are served unmodified; no heavy decoder or renderer.
         if !matches!(mime,"image/jpeg"|"image/png"|"image/webp"|"image/gif"){
-            if matches!(mime,"image/avif"|"image/svg+xml"|"image/bmp"|"image/x-icon"|"image/vnd.microsoft.icon"){return Ok((read(&root,path)?,mime.to_owned()))}
+            if mime=="image/svg+xml"{return Ok((read(&root,path)?,mime.to_owned()))}
             return Err(ApiError::Missing)
         }
         let cache=format!("images/rust-thumbnails/{key}/{hash}.webp");
@@ -51,7 +73,7 @@ pub(crate) async fn get(Scoped(a):Scoped,Path((key,hash)):Path<(String,String)>)
         if let Ok(b)=read(&root,&cache){return Ok((b,"image/webp".into()))}
         let b=read(&root,path)?;
         let w=v["w"].as_u64().ok_or(ApiError::Internal)? as u32;let h=v["h"].as_u64().ok_or(ApiError::Internal)? as u32;
-        let thumb=match render(&b,w,h,v["crop"]=="cover"){Ok(t)=>t,Err(ApiError::Missing)=>return Ok((b,mime.to_owned())),Err(e)=>return Err(e)};
+        let thumb=render(&b,w,h,v["crop"]=="cover")?;
         image_write::store_file(&root,&cache,&thumb)?;
         Ok((thumb,"image/webp".into()))
     }).await.map_err(|_|ApiError::Internal)??;

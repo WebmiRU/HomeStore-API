@@ -167,7 +167,7 @@ export function useThumbnail() {
 
       const width = intrinsicWidth(image, crop)
 
-      if (width > 0) candidates.push({ url: originalUrl, width })
+      candidates.push({ url: originalUrl, width: Math.max(1, width) })
     }
 
     for (const factor of FACTORS) {

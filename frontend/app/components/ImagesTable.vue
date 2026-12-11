@@ -222,6 +222,8 @@ function onThumbError(event: Event, img: ImageResponse) {
     return
   }
   el.dataset.fallback = '1'
+  el.removeAttribute('srcset')
+  el.removeAttribute('sizes')
   el.src = img.url
 }
 

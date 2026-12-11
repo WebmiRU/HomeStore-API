@@ -71,7 +71,7 @@ pub(crate) fn store_file(root:&FsPath,key:&str,data:&[u8])->Result<(),ApiError>{
     if result.is_err(){let _=fs::remove_file(tmp);return Err(ApiError::Internal)}Ok(())
 }
 fn image_row(c:&Connection,id:i64)->ApiResult{
-    c.query_row("SELECT json_object('id',id,'url','/files/'||path,'sha256',sha256,'mime',mime,'width',width,'height',height,'size',size,'original_name',original_name,'alt',NULL,'weight',NULL,'created_at',CAST(created_at AS TEXT),'thumbs',NULL) FROM image WHERE id=?1",[id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
+    c.query_row("SELECT json_object('id',id,'url','/files/'||path,'sha256',sha256,'mime',mime,'width',width,'height',height,'size',size,'original_name',original_name,'alt',NULL,'weight',NULL,'created_at',CAST(created_at AS TEXT),'thumbs',CASE WHEN mime IN('image/png','image/jpeg','image/webp','image/gif') AND width>0 AND height>0 THEN json_object('cover',min(width,height),'contain',max(width,height)) ELSE NULL END) FROM image WHERE id=?1",[id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
 }
 fn alt(v:&Value)->Result<Option<String>,ApiError>{
     if v.is_null(){return Ok(None)}

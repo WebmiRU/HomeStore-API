@@ -424,7 +424,9 @@ fn router(app: App) -> Router {
         .route("/files/images/src/{filename}",get(media::original))
         .route("/files/images/src/thumb/{key}/{hash}",get(thumbnails::get));
     if app.frontend.is_some() {
-        root = root.route("/health", get(health)).fallback(web::frontend);
+        root = root.route("/health", get(health))
+            .route("/image/{key}/{hash}",get(thumbnails::legacy_redirect))
+            .fallback(web::frontend);
     } else {
         root = root.route("/", get(|| async { Html(include_str!("scanner.html")) })).merge(api.clone());
     }

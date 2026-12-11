@@ -141,7 +141,7 @@ const candidates = computed<string[]>(() => {
   return [...new Set([variants.value.src ?? '', image.url ?? ''])].filter((url) => url !== '')
 })
 
-const srcset = computed<string>(() => variants.value.srcset)
+const srcset = computed<string>(() => attempt.value === 0 ? variants.value.srcset : '')
 const sizes = computed<string>(() => variants.value.sizes)
 
 /**
