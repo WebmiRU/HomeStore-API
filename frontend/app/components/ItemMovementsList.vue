@@ -102,8 +102,10 @@
               <span v-for="row in partialsOf(op)" :key="'balance-'+row.id" class="mvlist__partial">
                 {{ row.property_title }}: {{ row.property_before ?? '—' }} → {{ row.property_after ?? '—' }}
               </span>
-              <span v-else-if="balanceOf(op)">{{ balanceOf(op) }}</span>
-              <span v-else>—</span>
+              <template v-if="!partialsOf(op).length">
+                <span v-if="balanceOf(op)">{{ balanceOf(op) }}</span>
+                <span v-else>—</span>
+              </template>
             </td>
             <!--
               Кто провёл операцию — ссылкой на его карточку. Имя само по себе
