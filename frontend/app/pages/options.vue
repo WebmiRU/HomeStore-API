@@ -12,7 +12,7 @@
       </div>
     </div>
 
-    <TabBar :tabs="tabs" class="options-tabs" />
+    <TabBar :tabs="tabs" wrap class="options-tabs" />
 
     <p v-if="!systemTab" class="options-hint">
       {{ t('options_page.hint') }}
@@ -509,13 +509,17 @@ watch(systemAllowed, fillFromOptions)
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-width: 860px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .page-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 0;
 }
 
@@ -527,11 +531,13 @@ watch(systemAllowed, fillFromOptions)
 
 .page-header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
 .options-tabs {
+  min-width: 0;
   margin-bottom: 0;
 }
 
@@ -542,6 +548,8 @@ watch(systemAllowed, fillFromOptions)
 }
 
 .options-card {
+  min-width: 0;
+  box-sizing: border-box;
   padding: 16px;
   background: var(--bg-sunken);
   border: 1px solid var(--border);

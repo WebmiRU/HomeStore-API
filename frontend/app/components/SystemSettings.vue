@@ -265,6 +265,8 @@ label:has(> input[type='checkbox']) {
 
 .system-card,
 .profile {
+  min-width: 0;
+  box-sizing: border-box;
   border: 1px solid var(--border);
   background: var(--bg-sunken);
   border-radius: 6px;
@@ -306,17 +308,28 @@ select {
   border-radius: 4px;
   padding: 8px;
   font: inherit;
+  width: 100%;
+  box-sizing: border-box;
   min-width: 0;
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 14px;
 }
 .head {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: space-between;
   align-items: center;
+}
+.head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .system-card, .profile { padding: 12px; }
 }
 .save {
   align-self: flex-start;
