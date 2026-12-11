@@ -95,3 +95,10 @@ Purge route implemented (135/138): owner-only trashed records, atomic batch, no 
 All 138 route signatures now have handlers, including three PDF routes. Pure Go DataMatrix vector generation, page/cell geometry, one-module quiet zone, adaptive Cyrillic TrueType text and embedded preserved font resources, scoped label-list/orphan selection, preview limit/count headers, audit. Standard Helvetica/Courier/Times map to Unicode DejaVu analogues; unsupported CID/Type1/symbol fonts and unrepresentable layouts/text return explicit errors rather than wrong output. New barcode/fpdf dependency checksums and CI are pending. PDF scanner/physical print comparison, real PostgreSQL schema, data import, S3 and release acceptance remain; 138 handlers is not 100% functional parity.
 
 CI 48195107328 / 48195106912 confirmed purge and native binaries (135 routes). CI 48195633518 stopped at go mod tidy diff; downloaded dependency hashes are now committed exactly as emitted by Go. Added independent PDF verification: render at 300 DPI with Poppler, decode DataMatrix using ZXing-C++, extract Cyrillic text and confirm A4. Also added authenticated PDF generation to actual portable binary smoke test. These are CI-only dependencies. New CI pending.
+
+## PostgreSQL 19, 2026-12-11
+
+- CI 48872037137: Go unit/repository, fixture PostgreSQL/SQLite live parity, logical backup/restore, DataMatrix decoder and CGO-free builds passed.
+- CI 48872485327: frozen Laravel migrations with original Hunspell and schema-only replay on clean PostgreSQL 19 passed.
+- CI 48873972716: clean Go initialization, catalog, bootstrap, repeated initialization, atomic/concurrent stock writeoff, audit and Cyrillic search passed.
+- CI 48874129230: extends the isolated initialization test with rejection of unrelated databases, full 34-table archive, image roundtrip via simulated S3 HTTP service, and failed-restore rollback; pending at documentation time. Real external S3 and production-data migration are not certified by these tests.
