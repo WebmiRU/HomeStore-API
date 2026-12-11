@@ -19,6 +19,7 @@ mod migrations;
 mod options;
 mod audit;
 mod backup;
+mod system;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -428,6 +429,7 @@ fn router(app: App) -> Router {
         .merge(codes::routes())
         .merge(options::routes())
         .merge(audit::routes())
+        .merge(system::routes())
         .merge(label_pdf::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)
@@ -498,7 +500,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if new_config{
         use std::io::Write;
         if let Some(parent)=args.config.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
-        let data=serde_json::to_vec_pretty(&config)?;
+        let data=serde_json::to_vec_pretty(&system::initial_config(&config,args.port))?;
         // Publish only a fully written file, do not overwrite existing config.
         let temp=args.config.with_extension(format!("json.{}.tmp",std::process::id()));
         let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
@@ -515,7 +517,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path.canonicalize()?)
     } else { None };
     let app = App { db: Arc::new(Mutex::new(db)), owner, port: args.port, frontend, image_root, request_token:None, login_limit:Default::default() };
-    axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    let runtime=system::Runtime::new(&args.config,&path,config.admin_user_id,owner,args.port,app.image_root.clone())?;
+    axum::serve(listener, router(app).layer(axum::Extension(runtime))).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
 

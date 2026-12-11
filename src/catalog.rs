@@ -18,11 +18,11 @@ fn many(c: &Connection, sql: &str, owner: i64) -> Result<Vec<Value>, ApiError> {
 pub(crate) fn user(c: &Connection, owner: i64) -> ApiResult {
     one(c, r#"SELECT json_object('id',id,'name',name,'email',email,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'avatar_url',NULL,'avatar_sha',NULL) FROM "user" WHERE id=?1 AND id=?2 AND deleted_at IS NULL"#,owner,owner)?.ok_or(ApiError::Missing)
 }
-async fn session(State(a):State<App>) -> Result<Json<Value>,ApiError> {
+async fn session(State(a):State<App>,runtime:Option<axum::Extension<crate::system::Runtime>>) -> Result<Json<Value>,ApiError> {
     if a.owner==0 {return Ok(Json(json!({"single_user_mode":false,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":false,"thumbnails_available":true,"thumbnail_prefix":"/files/images/src/thumb"})))}
-    a.read(move|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":false,"thumbnails_available":true,"thumbnail_prefix":"/files/images/src/thumb"}))).await
+    let admin_available=runtime.is_some_and(|r|r.0.is_admin(a.owner));
+    a.read(move|c,o| Ok(json!({"single_user_mode":true,"user":user(c,o)?,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":admin_available,"thumbnails_available":true,"thumbnail_prefix":"/files/images/src/thumb"}))).await
 }
-async fn access() -> Json<Value> { Json(json!({"allowed":false})) }
 async fn profile(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>) -> Result<Json<Value>,ApiError> {
     a.read(move |c,o| if id==o {Ok(json!({"data":user(c,o)?}))} else {Err(ApiError::Missing)}).await
 }
@@ -151,7 +151,7 @@ async fn values(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>)->Result<Json<Va
 }
 pub(crate) fn routes()->Router<App>{
     Router::new()
-        .route("/system/session",get(session)).route("/system/access",get(access))
+        .route("/system/session",get(session))
         .route("/user/{id}",get(profile))
         .route("/category/{id}/properties",get(category_properties))
         .route("/dictionary/{id}/values",get(values).post(crate::entities::create_value))
