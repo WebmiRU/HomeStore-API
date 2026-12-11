@@ -3,6 +3,44 @@ use axum::{extract::{Request,State},http::{header,Method,StatusCode},response::{
 use serde_json::json;
 use std::{io,path::{Component,Path,PathBuf}};
 
+// Presentation only: keep canonical paths intact for filesystem access.
+#[cfg(any(windows,test))]
+fn friendly_windows_path(path:&str)->std::borrow::Cow<'_,str>{
+    if let Some(unc)=path.strip_prefix(r"\\?\UNC\"){
+        return std::borrow::Cow::Owned(format!(r"\\{unc}"));
+    }
+    if let Some(rest)=path.strip_prefix(r"\\?\"){
+        let b=rest.as_bytes();
+        if b.len()>=3&&b[0].is_ascii_alphabetic()&&b[1]==b':'&&b[2]==b'\\'{
+            return std::borrow::Cow::Borrowed(rest);
+        }
+    }
+    std::borrow::Cow::Borrowed(path)
+}
+pub(crate) fn display_path(path:&Path)->String{
+    let text=path.to_string_lossy();
+    #[cfg(windows)]
+    {friendly_windows_path(&text).into_owned()}
+    #[cfg(not(windows))]
+    {text.into_owned()}
+}
+
+#[cfg(test)]
+mod path_tests{
+    use super::*;
+    #[test]
+    fn only_display_prefixes_are_removed(){
+        for(input,expected)in [
+            (r"\\?\C:\Users\Test\data\frontend",r"C:\Users\Test\data\frontend"),
+            (r"\\?\UNC\server\share\frontend",r"\\server\share\frontend"),
+            (r"C:\Users\Test",r"C:\Users\Test"),
+            (r"\\server\share",r"\\server\share"),
+            (r"\\?\Volume{abc}\data",r"\\?\Volume{abc}\data"),
+            ("/tmp/frontend","/tmp/frontend"),
+        ]{assert_eq!(friendly_windows_path(input),expected);}
+    }
+}
+
 pub(crate) async fn not_implemented()->Response{
     (StatusCode::NOT_IMPLEMENTED,Json(json!({"message":"Rust endpoint not yet migrated"}))).into_response()
 }

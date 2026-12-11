@@ -572,7 +572,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.quit||args.background{return Err(bad_input("Desktop feature is not enabled").into())}
     #[cfg(all(windows,feature="desktop"))]
     let _instance=match desktop::acquire(&config_path,args.background)?{Some(i)=>i,None=>return Ok(())};
-    println!("Loading configuration: {}",config_path.display());
+    println!("Loading configuration: {}",web::display_path(&config_path));
     let (mut config,new_config) = match fs::read(&config_path) {
         Ok(bytes) => (serde_json::from_slice::<Config>(&bytes)?,false),
         Err(e) if e.kind()==io::ErrorKind::NotFound && args.db.is_none() =>
@@ -624,10 +624,10 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
         file.write_all(&data)?;file.sync_all()?;drop(file);
         let result=fs::hard_link(&temp,&config_path);let _=fs::remove_file(&temp);result?;
-        println!("Created config: {}",config_path.display());
+        println!("Created config: {}",web::display_path(&config_path));
     }
     let frontend = web::find_frontend(args.frontend)?;
-    if let Some(path) = &frontend { println!("Nuxt frontend: {}", path.display()); }
+    if let Some(path) = &frontend { println!("Nuxt frontend: {}", web::display_path(path)); }
     else { warnln!("Nuxt not built; using built-in scanner"); }
     let image_root = if config.images.kind=="local" {
         let path=config_path.parent().unwrap_or(FsPath::new(".")).join(config.images.path);
