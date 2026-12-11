@@ -303,20 +303,26 @@ async fn create(Scoped(a):Scoped,Extension(r):Extension<Runtime>,Json(opt):Json<
             BackupTarget::Local(dir)=>{fs::create_dir_all(dir).map_err(io_error)?;dir.clone()},
             BackupTarget::S3(_)=>std::env::temp_dir(),
         };
-        let db=a.db.lock().map_err(|_|ApiError::Internal)?;let tx=db.unchecked_transaction()?;
-        auth::check_actor(&tx,a.owner,a.request_token.as_deref())?;
-        let time:String=tx.query_row("SELECT strftime('%Y%m%dT%H%M%SZ','now')",[],|row|row.get(0))?;
-        let name=format!("homestore-{time}-{}.zip",item_write::fresh_code()?);
         let temp=dir.join(format!(".backup-{}.tmp",item_write::fresh_code()?));
         let result=(||->Result<Value>{
-            let mut opts=fs::OpenOptions::new();opts.read(true).write(true).create_new(true);
-            #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
-            let mut file=opts.open(&temp).map_err(io_error)?;
-            let m=backup::create(&tx,r.0.images.as_deref(),cfg,opt,&mut file)?;
-            file.sync_all().map_err(io_error)?;
-            if file.metadata().map_err(io_error)?.len()>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив слишком большой"))}
-            let size=file.metadata().map_err(io_error)?.len();
-            drop(file);tx.commit()?;drop(db);
+            // The archive is a consistent SQLite snapshot. Release both the
+            // transaction and mutex before waiting on a remote upload.
+            let (name,m,size)={
+                let db=a.db.lock().map_err(|_|ApiError::Internal)?;
+                let tx=db.unchecked_transaction()?;
+                auth::check_actor(&tx,a.owner,a.request_token.as_deref())?;
+                let time:String=tx.query_row("SELECT strftime('%Y%m%dT%H%M%SZ','now')",[],|row|row.get(0))?;
+                let name=format!("homestore-{time}-{}.zip",item_write::fresh_code()?);
+                let mut opts=fs::OpenOptions::new();opts.read(true).write(true).create_new(true);
+                #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
+                let mut file=opts.open(&temp).map_err(io_error)?;
+                let m=backup::create(&tx,r.0.images.as_deref(),cfg,opt,&mut file)?;
+                file.sync_all().map_err(io_error)?;
+                let size=file.metadata().map_err(io_error)?.len();
+                if size>backup::MAX_ARCHIVE as u64{return Err(invalid("backup","Архив слишком большой"))}
+                drop(file);tx.commit()?;
+                (name,m,size)
+            };
             match target{
                 BackupTarget::Local(dir)=>fs::rename(&temp,dir.join(&name)).map_err(io_error)?,
                 BackupTarget::S3(profile)=>crate::s3::S3::new(&profile)?.put(&format!("backups/{name}"),fs::File::open(&temp).map_err(io_error)?,size)?,
