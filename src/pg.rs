@@ -87,7 +87,7 @@ pub(crate) async fn probe(profile:Value,expected:Value)->Result<Value>{
         let database:String=row.get(0);let version:String=row.get(1);let readonly:String=row.get(2);
         if readonly!="on"{return Err(bad("Проверка требует режим только чтения"))}
         let mut actual=BTreeMap::<String,BTreeSet<String>>::new();
-        for row in client.query("SELECT table_name::text,column_name::text FROM information_schema.columns WHERE table_schema='public' AND is_generated='NEVER'",&[]).await.map_err(|_|bad("Не удалось прочитать схему PostgreSQL"))?{
+        for row in client.query("SELECT c.table_name::text,c.column_name::text FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name WHERE c.table_schema='public' AND t.table_type='BASE TABLE' AND c.is_generated='NEVER'",&[]).await.map_err(|_|bad("Не удалось прочитать схему PostgreSQL"))?{
             actual.entry(row.get(0)).or_default().insert(row.get(1));
         }
         let mut result=compare(&expected,&actual);
@@ -120,13 +120,16 @@ mod tests{
     #[tokio::test]
     async fn probe_real_postgres_fixture(){
         if std::env::var("HOMESTORE_TEST_POSTGRES").as_deref()!=Ok("1"){return}
-        let p=profile();let(c,connection)=config(&p).unwrap().connect(tokio_postgres::NoTls).await.unwrap();
+        let p=profile();let mut setup=config(&p).unwrap();setup.options("-c default_transaction_read_only=off");
+        let(c,connection)=setup.connect(tokio_postgres::NoTls).await.unwrap();
         let driver=tokio::spawn(async move{let _=connection.await;});
         // Only the disposable CI database. The probe itself never executes DDL.
-        c.batch_execute("SET default_transaction_read_only=off; CREATE TABLE IF NOT EXISTS public.probe_fixture(id bigint PRIMARY KEY,title text)").await.unwrap();
+        c.batch_execute("CREATE TABLE IF NOT EXISTS public.probe_fixture(id bigint PRIMARY KEY,title text)").await.unwrap();
         drop(c);driver.abort();
         let result=probe(p.clone(),json!({"probe_fixture":["id","title"]})).await.unwrap();
         assert_eq!(result["ok"],true);assert_eq!(result["columns_match"],true);assert_eq!(result["read_only"],true);
+        let mut wrong=p.clone();wrong["password"]=json!("wrong-password");
+        assert!(probe(wrong,json!({})).await.is_err());
         let result=probe(p,json!({"probe_fixture":["id","missing"]})).await.unwrap();
         assert_eq!(result["columns_match"],false);assert_eq!(result["missing_columns"],json!(["probe_fixture.missing"]));
     }

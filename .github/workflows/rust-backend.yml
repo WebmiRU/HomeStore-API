@@ -71,3 +71,26 @@ jobs:
       - run: npm run generate
         working-directory: frontend
       - run: test -s frontend/.output/public/index.html
+  postgres-probe:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: homestore
+          POSTGRES_PASSWORD: probe-password
+          POSTGRES_DB: homestore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U homestore -d homestore"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Test real PostgreSQL connection and schema probe
+        env:
+          HOMESTORE_TEST_POSTGRES: '1'
+        run: cargo +stable test pg::tests::probe_real_postgres_fixture -- --nocapture
