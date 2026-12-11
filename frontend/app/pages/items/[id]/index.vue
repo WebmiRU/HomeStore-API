@@ -199,7 +199,7 @@
             v-model="images"
             entity="item"
             :entity-id="Number(id)"
-            :readonly="!fullEdit"
+            :readonly="!canEdit"
           />
         </section>
 

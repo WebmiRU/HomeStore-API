@@ -15,6 +15,10 @@ fn target(c:&Connection,o:i64,k:&str,id:i64)->Result<(),ApiError>{
     let k=kind(k)?;
     if !c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {k} WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL)"),params![id,o],|r|r.get::<_,bool>(0))?{return Err(ApiError::Missing)}Ok(())
 }
+fn mutation_owner(c:&Connection,actor:i64,k:&str,id:i64)->Result<i64,ApiError>{
+    if matches!(k,"item"|"store"|"warehouse"){crate::access::authorize(c,actor,k,id,"modify")}
+    else{target(c,actor,k,id)?;Ok(actor)}
+}
 pub(crate) fn visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
     if c.query_row("SELECT EXISTS(SELECT 1 FROM rust_image_upload WHERE user_id=?1 AND image_id=?2)",params![o,id],|r|r.get::<_,bool>(0))?{return Ok(true)}
     if c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?2 AND avatar_id=?1 AND deleted_at IS NULL)",params![id,o],|r|r.get::<_,bool>(0))?{return Ok(true)}
@@ -138,12 +142,12 @@ async fn upload_body(a:App,r:Option<Extension<crate::system::Runtime>>,h:HeaderM
     }
     let(name,bytes)=file.ok_or_else(||bad("file","Файл не выбран"))?;
     let meta=tokio::task::spawn_blocking({let b=bytes.clone();move||inspect(&b)}).await.map_err(|_|ApiError::Internal)??;
-    let v=writes::run(a,move|c,o|{
-        if let Some((k,id))=&target_entity{target(c,o,k,*id)?;}
-        let img=persist_in(c,o,&storage,&name,&bytes,meta)?;
+    let v=writes::run(a,move|c,actor|{
+        let o=if let Some((k,id))=&target_entity{mutation_owner(c,actor,k,*id)?}else{actor};
+        let img=persist_in(c,actor,&storage,&name,&bytes,meta)?;
         let iid=img["id"].as_i64().ok_or(ApiError::Internal)?;
         if let Some((k,id))=target_entity{
-            let added=attach(c,o,&k,id,iid,None,&agent)?;
+            let added=attach_as(c,actor,o,&k,id,iid,None,&agent)?;
             Ok(json!({"data":attached(c,o,&k,id,iid)?,"attached":added,"duplicates_removed":0}))
         }else{Ok(json!({"data":img}))}
     }).await?;
@@ -153,22 +157,22 @@ async fn upload(Scoped(a):Scoped,r:Option<Extension<crate::system::Runtime>>,h:H
 async fn upload_link(Scoped(a):Scoped,r:Option<Extension<crate::system::Runtime>>,Path((k,id)):Path<(String,i64)>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>),ApiError>{upload_body(a,r,h,m,Some((k,id))).await}
 async fn edit(Scoped(a):Scoped,Path((k,id,img)):Path<(String,i64,i64)>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>,ApiError>{
     let agent=auth::agent(&h);let desc=alt(&body["alt"])?;
-    Ok(Json(writes::run(a,move|c,o|{target(c,o,&k,id)?;
+    Ok(Json(writes::run(a,move|c,actor|{let o=mutation_owner(c,actor,&k,id)?;
         if c.execute(&format!("UPDATE image_m2m_{k} SET alt=?1,updated_at=CURRENT_TIMESTAMP WHERE {k}_id=?2 AND image_id=?3"),params![desc,id,img])?==0{return Err(ApiError::Missing)}
-        audit(c,o,&k,id,"image.alt_updated",json!({"image_id":img,"alt":desc}),&agent)?;
+        audit_as(c,actor,o,&k,id,"image.alt_updated",json!({"image_id":img,"alt":desc}),&agent)?;
         Ok(json!({"data":attached(c,o,&k,id,img)?}))
     }).await?))
 }
 async fn remove(Scoped(a):Scoped,Path((k,id,img)):Path<(String,i64,i64)>,h:HeaderMap)->Result<StatusCode,ApiError>{
     let agent=auth::agent(&h);
-    writes::run(a,move|c,o|{target(c,o,&k,id)?;
-        if c.execute(&format!("DELETE FROM image_m2m_{k} WHERE {k}_id=?1 AND image_id=?2"),params![id,img])?>0{audit(c,o,&k,id,"image.detached",json!({"image_id":img}),&agent)?;}
+    writes::run(a,move|c,actor|{let o=mutation_owner(c,actor,&k,id)?;
+        if c.execute(&format!("DELETE FROM image_m2m_{k} WHERE {k}_id=?1 AND image_id=?2"),params![id,img])?>0{audit_as(c,actor,o,&k,id,"image.detached",json!({"image_id":img}),&agent)?;}
         Ok(Value::Null)
     }).await?;Ok(StatusCode::NO_CONTENT)
 }
 async fn reorder(Scoped(a):Scoped,Path((k,id)):Path<(String,i64)>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>,ApiError>{
     let agent=auth::agent(&h);
-    Ok(Json(writes::run(a,move|c,o|{target(c,o,&k,id)?;
+    Ok(Json(writes::run(a,move|c,actor|{let o=mutation_owner(c,actor,&k,id)?;
         let mut order=Vec::new();let mut seen=HashSet::new();
         let existing=media::images(c,o,&k,id)?.iter().filter_map(|v|v["id"].as_i64()).collect::<Vec<_>>();
         for v in body["ids"].as_array().filter(|v|v.len()<=10000).ok_or_else(||bad("ids","Некорректный список"))?{
@@ -176,7 +180,7 @@ async fn reorder(Scoped(a):Scoped,Path((k,id)):Path<(String,i64)>,h:HeaderMap,Js
         }
         for n in existing{if seen.insert(n){order.push(n)}}
         for (i,n) in order.iter().enumerate(){c.execute(&format!("UPDATE image_m2m_{k} SET weight=?1,updated_at=CURRENT_TIMESTAMP WHERE {k}_id=?2 AND image_id=?3"),params![i as i64,id,n])?;}
-        audit(c,o,&k,id,"image.reordered",json!({"ids":order}),&agent)?;Ok(json!({"ids":order}))
+        audit_as(c,actor,o,&k,id,"image.reordered",json!({"ids":order}),&agent)?;Ok(json!({"ids":order}))
     }).await?))
 }
 fn set_logo(c:&Connection,o:i64,id:i64,logo:Option<i64>,agent:&str)->ApiResult{

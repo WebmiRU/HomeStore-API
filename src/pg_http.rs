@@ -309,24 +309,24 @@ async fn delete_item(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Re
 async fn upload_body(s:PgState,h:HeaderMap,m:Multipart,entity:Option<(String,i64)>)->Result<(StatusCode,Json<Value>)>{
     let storage=s.storage.clone().ok_or(ApiError::Missing)?;
     let(mut c,o,t)=s.scoped(&h).await?;let(name,b)=super::media_pg::multipart(m).await?;
-    let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     let v=super::media_pg::upload(&tx,o,storage,name,b,entity.as_ref().map(|(k,id)|(k.as_str(),*id)),&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((if v["attached"]==false{StatusCode::OK}else{StatusCode::CREATED},Json(v)))
 }
 async fn upload(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>)>{upload_body(s,h,m,None).await}
 async fn upload_link(State(s):State<PgState>,Path((k,id)):Path<(String,i64)>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>)>{upload_body(s,h,m,Some((k,id))).await}
 async fn image_edit(State(s):State<PgState>,Path((k,id,img)):Path<(String,i64,i64)>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     let v=super::media_pg::edit(&tx,o,&k,id,img,body,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 async fn image_remove(State(s):State<PgState>,Path((k,id,img)):Path<(String,i64,i64)>,h:HeaderMap)->Result<StatusCode>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     super::media_pg::remove(&tx,o,&k,id,img,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
 }
 async fn image_reorder(State(s):State<PgState>,Path((k,id)):Path<(String,i64)>,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     let v=super::media_pg::reorder(&tx,o,&k,id,body,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }

@@ -13,6 +13,14 @@ async fn target(c:&impl GenericClient,o:i64,k:&str,id:i64)->Result<()>{
     if !matches!(k,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Missing)}
     write_pg::reference(c,o,k,Some(id)).await
 }
+async fn mutation_owner(tx:&Transaction<'_>,actor:i64,k:&str,id:i64)->Result<i64>{
+    let o=if matches!(k,"item"|"store"|"warehouse"){super::access_pg::owner(tx,actor,k,id).await?}else{actor};
+    write_pg::catalog_lock(tx,o,true).await?;
+    if matches!(k,"item"|"store"|"warehouse"){
+        if super::access_pg::authorize(tx,actor,k,id,"modify").await?!=o{return Err(ApiError::Forbidden)}
+    }else{target(tx,o,k,id).await?;}
+    Ok(o)
+}
 pub(super) async fn audit(c:&impl GenericClient,o:i64,k:&str,id:i64,action:&str,v:Value,agent:&str)->Result<()>{audit_as(c,o,o,k,id,action,v,agent).await}
 pub(super) async fn audit_as(c:&impl GenericClient,actor:i64,o:i64,k:&str,id:i64,action:&str,mut v:Value,agent:&str)->Result<()>{
     if !matches!(k,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Missing)}
@@ -49,28 +57,28 @@ pub(super) async fn persist(c:&Transaction<'_>,o:i64,storage:media::ImageStore,n
 async fn attached(c:&impl GenericClient,o:i64,k:&str,id:i64,img:i64)->Result<Value>{
     catalog_pg::images(c,o,k,id).await?.into_iter().find(|r|r["id"].as_i64()==Some(img)).ok_or(ApiError::Missing)
 }
-pub(super) async fn upload(c:&Transaction<'_>,o:i64,storage:media::ImageStore,name:String,data:Vec<u8>,entity:Option<(&str,i64)>,agent:&str)->Result<Value>{
-    if let Some((k,id))=entity{target(c,o,k,id).await?;}
-    let v=persist(c,o,storage,name,data).await?;
+pub(super) async fn upload(c:&Transaction<'_>,actor:i64,storage:media::ImageStore,name:String,data:Vec<u8>,entity:Option<(&str,i64)>,agent:&str)->Result<Value>{
+    let o=if let Some((k,id))=entity{mutation_owner(c,actor,k,id).await?}else{write_pg::catalog_lock(c,actor,true).await?;actor};
+    let v=persist(c,actor,storage,name,data).await?;
     if let Some((k,id))=entity{
         let iid=v["id"].as_i64().ok_or(ApiError::Internal)?;
-        let added=write_pg::attach(c,o,k,id,iid,None,agent).await?;
+        let added=write_pg::attach_as(c,actor,o,k,id,iid,None,agent).await?;
         Ok(json!({"data":attached(c,o,k,id,iid).await?,"attached":added,"duplicates_removed":0}))
     }else{Ok(json!({"data":v}))}
 }
-pub(super) async fn edit(c:&Transaction<'_>,o:i64,k:&str,id:i64,img:i64,body:Value,agent:&str)->Result<Value>{
-    target(c,o,k,id).await?;let desc=image_write::alt(&body["alt"])?;
+pub(super) async fn edit(c:&Transaction<'_>,actor:i64,k:&str,id:i64,img:i64,body:Value,agent:&str)->Result<Value>{
+    let o=mutation_owner(c,actor,k,id).await?;let desc=image_write::alt(&body["alt"])?;
     if c.execute(&format!("UPDATE public.image_m2m_{k} SET alt=$1,updated_at=CURRENT_TIMESTAMP WHERE {k}_id=$2 AND image_id=$3"),&[&desc,&id,&img]).await.map_err(err)?==0{return Err(ApiError::Missing)}
-    audit(c,o,k,id,"image.alt_updated",json!({"image_id":img,"alt":desc}),agent).await?;
+    audit_as(c,actor,o,k,id,"image.alt_updated",json!({"image_id":img,"alt":desc}),agent).await?;
     Ok(json!({"data":attached(c,o,k,id,img).await?}))
 }
-pub(super) async fn remove(c:&Transaction<'_>,o:i64,k:&str,id:i64,img:i64,agent:&str)->Result<()>{
-    target(c,o,k,id).await?;
-    if c.execute(&format!("DELETE FROM public.image_m2m_{k} WHERE {k}_id=$1 AND image_id=$2"),&[&id,&img]).await.map_err(err)?>0{audit(c,o,k,id,"image.detached",json!({"image_id":img}),agent).await?;}
+pub(super) async fn remove(c:&Transaction<'_>,actor:i64,k:&str,id:i64,img:i64,agent:&str)->Result<()>{
+    let o=mutation_owner(c,actor,k,id).await?;
+    if c.execute(&format!("DELETE FROM public.image_m2m_{k} WHERE {k}_id=$1 AND image_id=$2"),&[&id,&img]).await.map_err(err)?>0{audit_as(c,actor,o,k,id,"image.detached",json!({"image_id":img}),agent).await?;}
     Ok(())
 }
-pub(super) async fn reorder(c:&Transaction<'_>,o:i64,k:&str,id:i64,body:Value,agent:&str)->Result<Value>{
-    target(c,o,k,id).await?;
+pub(super) async fn reorder(c:&Transaction<'_>,actor:i64,k:&str,id:i64,body:Value,agent:&str)->Result<Value>{
+    let o=mutation_owner(c,actor,k,id).await?;
     let existing=catalog_pg::images(c,o,k,id).await?.iter().filter_map(|v|v["id"].as_i64()).collect::<Vec<_>>();
     let mut order=Vec::new();let mut seen=std::collections::HashSet::new();
     for v in body["ids"].as_array().filter(|v|v.len()<=10000).ok_or_else(||bad("ids","Некорректный список"))?{
@@ -78,7 +86,7 @@ pub(super) async fn reorder(c:&Transaction<'_>,o:i64,k:&str,id:i64,body:Value,ag
     }
     for n in existing{if seen.insert(n){order.push(n)}}
     for(i,n)in order.iter().enumerate(){c.execute(&format!("UPDATE public.image_m2m_{k} SET weight=$1,updated_at=CURRENT_TIMESTAMP WHERE {k}_id=$2 AND image_id=$3"),&[&(i as i64),&id,n]).await.map_err(err)?;}
-    audit(c,o,k,id,"image.reordered",json!({"ids":order}),agent).await?;Ok(json!({"ids":order}))
+    audit_as(c,actor,o,k,id,"image.reordered",json!({"ids":order}),agent).await?;Ok(json!({"ids":order}))
 }
 pub(super) async fn logo(c:&Transaction<'_>,o:i64,id:i64,img:Option<i64>,agent:&str)->Result<Value>{
     let before:Option<i64>=c.query_opt("SELECT logo_id FROM public.vendor WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",&[&id,&o]).await.map_err(err)?.ok_or(ApiError::Missing)?.get(0);

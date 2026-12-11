@@ -46,7 +46,7 @@ pub(super) async fn image_visible(c:&impl GenericClient,o:i64,id:i64)->Result<bo
     Ok(false)
 }
 pub(super) async fn attach(c:&Transaction<'_>,o:i64,k:&str,id:i64,img:i64,alt:Option<String>,agent:&str)->Result<bool>{attach_as(c,o,o,k,id,img,alt,agent).await}
-async fn attach_as(c:&Transaction<'_>,actor:i64,o:i64,k:&str,id:i64,img:i64,alt:Option<String>,agent:&str)->Result<bool>{
+pub(super) async fn attach_as(c:&Transaction<'_>,actor:i64,o:i64,k:&str,id:i64,img:i64,alt:Option<String>,agent:&str)->Result<bool>{
     if !matches!(k,"item"|"store"|"category"|"warehouse"){return Err(ApiError::Missing)}
     reference(c,o,k,Some(id)).await?;
     if !image_visible(c,actor,img).await?{return Err(bad("images","Изображение недоступно"))}

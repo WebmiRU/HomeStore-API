@@ -53,7 +53,7 @@
             v-model="images"
             entity="warehouse"
             :entity-id="Number(id)"
-            :readonly="!fullEdit"
+            :readonly="!canEdit"
           />
         </section>
 

@@ -81,6 +81,22 @@ async fn http_shared_reads_never_enable_mutations(){
     }
     let(status,v)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"title":"Renamed shared"})).await;
     assert_eq!(status,200,"{v}");assert_eq!(v["data"]["payload"]["title"],"Renamed shared");assert_eq!(v["data"]["can_edit"],true);assert_eq!(v["data"]["can_stock"],false);
+    {
+        let c=state.db.lock().unwrap();
+        c.execute_batch("INSERT INTO image(id,path,sha256,mime) VALUES(999,'images/src/test.svg','test','image/svg+xml');").unwrap();
+        c.execute("INSERT INTO image_m2m_item(item_id,image_id,weight) VALUES(?1,999,0)",[new]).unwrap();
+        save(&c,1,Some(id),json!({"rights":["view","edit"]}),"test").unwrap();
+    }
+    let photo=format!("/api/image/item/{new}/image/999");
+    assert_eq!(req(&app,"PATCH",&format!("{photo}/alt"),json!({"alt":"Denied"})).await.0,403);
+    {
+        let c=state.db.lock().unwrap();
+        save(&c,1,Some(id),json!({"rights":["view","modify"]}),"test").unwrap();
+    }
+    assert_eq!(req(&app,"PATCH",&format!("{photo}/alt"),json!({"alt":"Shared image"})).await.0,200);
+    assert_eq!(req(&app,"POST",&format!("/api/image/item/{new}/image/reorder"),json!({"ids":[999]})).await.0,200);
+    assert_eq!(req(&app,"DELETE",&photo,Value::Null).await.0,204);
+    assert_eq!(state.db.lock().unwrap().query_row("SELECT actor_id,owner_id FROM audit_log WHERE item_id=?1 AND action='image.detached'",[new],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(2,1));
     assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"quantity":999})).await.0,422);
     let(status,moved)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":root})).await;
     assert_eq!(status,200,"{moved}");assert_eq!(moved["data"]["payload"]["store_id"],root);assert_eq!(moved["data"]["payload"]["quantity"],2);
