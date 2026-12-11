@@ -24,14 +24,8 @@ pub(crate) async fn original(auth::Scoped(a):auth::Scoped,Path(filename):Path<St
     let key=format!("images/src/{filename}");
     let find=key.clone();
     let result=a.read(move|c,o|{
-        let sql=r#"SELECT mime FROM image i WHERE i.path=?2 AND (
-        EXISTS(SELECT 1 FROM rust_image_upload p WHERE p.image_id=i.id AND p.user_id=?1) OR
-        EXISTS(SELECT 1 FROM "user" u WHERE u.avatar_id=i.id AND u.deleted_at IS NULL) OR
-        EXISTS(SELECT 1 FROM image_m2m_item p JOIN item e ON e.id=p.item_id WHERE p.image_id=i.id AND e.user_id=?1 AND e.deleted_at IS NULL) OR
-        EXISTS(SELECT 1 FROM image_m2m_store p JOIN store e ON e.id=p.store_id WHERE p.image_id=i.id AND e.user_id=?1 AND e.deleted_at IS NULL) OR
-        EXISTS(SELECT 1 FROM image_m2m_category p JOIN category e ON e.id=p.category_id WHERE p.image_id=i.id AND e.user_id=?1 AND e.deleted_at IS NULL) OR
-        EXISTS(SELECT 1 FROM image_m2m_warehouse p JOIN warehouse e ON e.id=p.warehouse_id WHERE p.image_id=i.id AND e.user_id=?1 AND e.deleted_at IS NULL))"#;
-        let mime=c.query_row(sql,params![o,find],|r|r.get::<_,String>(0)).optional()?.ok_or(ApiError::Missing)?;
+        let (id,mime)=c.query_row("SELECT id,mime FROM image WHERE path=?1",[find],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?.ok_or(ApiError::Missing)?;
+        if !crate::image_write::read_visible(c,o,id)?{return Err(ApiError::Missing)}
         Ok(serde_json::json!(mime))
     }).await;
     let mime=match result{Ok(v)=>v.0.as_str().unwrap_or("").to_owned(),Err(e)=>return e.into_response()};

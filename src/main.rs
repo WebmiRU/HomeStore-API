@@ -21,6 +21,7 @@ mod audit;
 mod backup;
 mod system;
 mod users;
+mod access;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -237,19 +238,18 @@ fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
         return Err(ApiError::Bad("Invalid code length"));
     }
     let (a, b, d) = candidates(code);
-    let mut stmt = c.prepare_cached(
-        r#"SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id,
+    let query=format!(r#"{tree}SELECT c.code,c.user_id,c.item_id,c.store_id,c.label_list_id,
         CAST((SELECT max(o.created_at) FROM stock_operation_item r JOIN stock_operation o ON o.id=r.operation_id
           WHERE r.item_id=c.item_id AND o.direction='replenish' AND o.reversed_at IS NULL) AS TEXT)
         FROM code c
         LEFT JOIN item i ON i.id=c.item_id
         LEFT JOIN store s ON s.id=c.store_id
         WHERE c.code IN (?2,?3,?4)
-        AND ((i.user_id=?1 AND i.deleted_at IS NULL)
-          OR (s.user_id=?1 AND s.deleted_at IS NULL)
+        AND (({item})
+          OR ({store})
           OR (c.item_id IS NULL AND c.store_id IS NULL AND c.user_id=?1))
-        ORDER BY CASE WHEN c.user_id=?1 THEN 0 ELSE 1 END,c.id DESC"#,
-    )?;
+        ORDER BY CASE WHEN c.user_id=?1 THEN 0 ELSE 1 END,c.id DESC"#,tree=access::TREE,item=access::predicate("item","i"),store=access::predicate("store","s"));
+    let mut stmt=c.prepare_cached(&query)?;
     let rows = stmt.query_map(params![owner, a, b, d], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?,
             r.get::<_, Option<i64>>(2)?, r.get::<_, Option<i64>>(3)?,
@@ -260,15 +260,17 @@ fn lookup(c: &Connection, owner: i64, code: &str) -> ApiResult {
     let mut blank = None;
     for (matched, user, item, store, label, last_replenished) in rows {
         if let Some(id) = store {
-            let mut p=payload(c,owner,"store",id)?;
-            p["images"]=json!(media::images(c,owner,"store",id)?);
+            let actual=access::owner(c,owner,"store",id)?;
+            let mut p=payload(c,actual,"store",id)?;
+            p["images"]=json!(media::images(c,actual,"store",id)?);
             return Ok(json!({"data":{"code":matched,"user_id":user,"type":"store","payload":p}}));
         }
         if let Some(id) = item {
             if seen.insert(id) {
-                let mut p=payload(c,owner,"item",id)?;
-                p["images"]=json!(media::images(c,owner,"item",id)?);
-                p["partial"]=json!(properties::partial(c,owner,id,p["quantity"].as_i64().unwrap_or(1))?);
+                let actual=access::owner(c,owner,"item",id)?;
+                let mut p=payload(c,actual,"item",id)?;
+                p["images"]=json!(media::images(c,actual,"item",id)?);
+                p["partial"]=json!(properties::partial(c,actual,id,p["quantity"].as_i64().unwrap_or(1))?);
                 matches.push((last_replenished,json!({"code":matched,"user_id":user,"type":"item","payload":p})));
             }
         } else if blank.is_none() {
@@ -318,13 +320,16 @@ struct Page { page: Option<u32>, per_page: Option<u32>, category_id: Option<i64>
 fn items(c: &Connection, owner: i64, page: u32, limit: u32, filters: (Option<i64>,Option<i64>,Option<i64>)) -> ApiResult {
     let (category,vendor,store) = filters;
     let where_clause = " AND (?2 IS NULL OR i.category_id IN (WITH RECURSIVE tree(id) AS (SELECT id FROM category WHERE id=?2 AND user_id=?1 AND deleted_at IS NULL UNION SELECT c.id FROM category c JOIN tree t ON c.parent_id=t.id WHERE c.user_id=?1 AND c.deleted_at IS NULL) SELECT id FROM tree)) AND (?3 IS NULL OR i.vendor_id=?3) AND (?4 IS NULL OR i.store_id=?4)";
-    let total: i64 = c.query_row(&format!("SELECT count(*) FROM item i WHERE i.user_id=?1 AND i.deleted_at IS NULL{where_clause}"), params![owner,category,vendor,store], |r| r.get(0))?;
-    let mut stmt = c.prepare(&format!("{ITEM}{where_clause} ORDER BY i.id DESC LIMIT ?5 OFFSET ?6"))?;
+    let visible=access::predicate("item","i");
+    let total: i64 = c.query_row(&format!("{}SELECT count(*) FROM item i WHERE {visible}{where_clause}",access::TREE), params![owner,category,vendor,store], |r| r.get(0))?;
+    let item_query=ITEM.replace("i.user_id=?1 AND i.deleted_at IS NULL",&visible);
+    let mut stmt = c.prepare(&format!("{}{item_query}{where_clause} ORDER BY i.id DESC LIMIT ?5 OFFSET ?6",access::TREE))?;
     let offset = i64::from(page - 1) * i64::from(limit);
     let rows = stmt.query_map(params![owner,category,vendor,store,limit,offset], |r| r.get::<_,String>(0))?;
     let mut out = Vec::new();
     for row in rows {
-        out.push(catalog::item_resource(c, owner, parse_json(row?)?)?);
+        let p=parse_json(row?)?;let actual=p["user_id"].as_i64().ok_or(ApiError::Internal)?;
+        let mut r=catalog::item_resource(c,actual,p)?;if actual!=owner{access::readonly(&mut r)}out.push(r);
     }
     Ok(catalog::pagination(out, page, limit, total))
 }
@@ -336,7 +341,7 @@ fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
     if words.is_empty() { return Ok(json!({"data":[]})); }
     let mut hits: Vec<(&str, i64, f64, f64)> = Vec::new();
     for kind in ["item","store"] {
-        let sql=format!("SELECT id,title FROM {kind} WHERE user_id=?1 AND deleted_at IS NULL");
+        let sql=format!("{}SELECT e.id,e.title FROM {kind} e WHERE {}",access::TREE,access::predicate(kind,"e"));
         let mut stmt=c.prepare(&sql)?;
         let rows=stmt.query_map([owner],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?;
         for row in rows {
@@ -350,8 +355,8 @@ fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
     hits.sort_by(|a,b|b.2.total_cmp(&a.2).then(b.3.total_cmp(&a.3)).then(a.0.cmp(b.0)).then(a.1.cmp(&b.1)));
     let mut out=Vec::with_capacity(hits.len());
     for (kind,id,rank,sim) in hits {
-        let mut p=payload(c,owner,kind,id)?;
-        p["images"]=json!(media::images(c,owner,kind,id)?);
+        let actual=access::owner(c,owner,kind,id)?;let mut p=payload(c,actual,kind,id)?;
+        p["images"]=json!(media::images(c,actual,kind,id)?);
         p["rights"]=json!(["view"]);p["is_owner"]=json!(true);p["can_edit"]=json!(false);p["can_delete"]=json!(false);
         let sql=format!("SELECT code FROM code WHERE {kind}_id=?1 ORDER BY sort,id LIMIT 1");
         p["code"]=json!(c.query_row(&sql,[id],|r|r.get::<_,String>(0)).optional()?);
@@ -360,17 +365,23 @@ fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
     Ok(json!({"data":out}))
 }
 
+fn scan_rights(v:&mut Value,owner:i64){
+    if !v.is_object(){return}
+    if v["user_id"].as_i64()==Some(owner){
+        v["rights"]=json!(["view","edit","delete"]);v["can_edit"]=json!(true);v["can_delete"]=json!(true);v["is_owner"]=json!(true);
+    }else{access::readonly(v)}
+}
 async fn code_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| {let mut r=lookup(c,owner,&q.q)?;if r["data"]["payload"].is_object(){r["data"]["payload"]["rights"]=json!(["view","edit","delete"]);r["data"]["payload"]["can_edit"]=json!(true);r["data"]["payload"]["can_delete"]=json!(true);}if let Some(rows)=r["matches"].as_array_mut(){for v in rows{v["payload"]["rights"]=json!(["view","edit","delete"]);v["payload"]["can_edit"]=json!(true);v["payload"]["can_delete"]=json!(true);}}Ok(r)}).await
+    app.read(move |c, owner| {let mut r=lookup(c,owner,&q.q)?;if let Some(v)=r.get_mut("data").and_then(|v|v.get_mut("payload")){scan_rights(v,owner)};if let Some(rows)=r["matches"].as_array_mut(){for v in rows{scan_rights(&mut v["payload"],owner)}}Ok(r)}).await
 }
 async fn detail_api(auth::Scoped(app): auth::Scoped, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| {let mut r=item_detail(c, owner, id)?;item_write::capability(c,owner,&mut r["data"])?;Ok(r)}).await
+    app.read(move |c, owner| {let actual=access::owner(c,owner,"item",id)?;let mut r=item_detail(c,actual,id)?;if actual==owner{item_write::capability(c,owner,&mut r["data"])?;}else{access::readonly(&mut r["data"]);}Ok(r)}).await
 }
 async fn list_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Page>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| {let mut r=items(c, owner, q.page.unwrap_or(1).max(1), q.per_page.unwrap_or(10).clamp(1,100), (q.category_id,q.vendor_id,q.store_id))?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{item_write::capability(c,owner,v)?;}}Ok(r)}).await
+    app.read(move |c, owner| {let mut r=items(c,owner,q.page.unwrap_or(1).max(1),q.per_page.unwrap_or(10).clamp(1,100),(q.category_id,q.vendor_id,q.store_id))?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{if v["payload"]["user_id"].as_i64()==Some(owner){item_write::capability(c,owner,v)?;}else{access::readonly(v)}}}Ok(r)}).await
 }
 async fn search_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
-    app.read(move |c, owner| {let mut r=search(c,owner,&q.q)?; if let Some(rows)=r["data"].as_array_mut(){for v in rows {v["payload"]["rights"]=json!(["view","edit","delete"]);v["payload"]["can_edit"]=json!(true);v["payload"]["can_delete"]=json!(true);}}Ok(r)}).await
+    app.read(move |c, owner| {let mut r=search(c,owner,&q.q)?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{scan_rights(&mut v["payload"],owner);}}Ok(r)}).await
 }
 async fn health() -> Json<Value> {
     Json(json!({"status":"ok","version":"0.1.0","backend":"rust","read_only":false}))
@@ -433,6 +444,7 @@ fn router(app: App) -> Router {
         .merge(audit::routes())
         .merge(system::routes())
         .merge(users::routes())
+        .merge(access::routes())
         .merge(label_pdf::routes())
         .merge(auth::routes())
         .fallback(web::not_implemented)

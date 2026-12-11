@@ -1,0 +1,97 @@
+//! Warehouse sharing, initially view-only. Keep mutation owner checks intact.
+//! Derive membership from the active tree, not stale warehouse_root_id values.
+use super::{App,ApiError,ApiResult,auth::{self,Scoped},parse_json,writes};
+use axum::{Json,Router,extract::Path,http::{HeaderMap,StatusCode},routing::{get,put}};
+use rusqlite::{Connection,OptionalExtension,params};
+use serde_json::{json,Value};
+pub(crate) const TREE:&str=r#"WITH RECURSIVE granted(owner_id,warehouse_id) AS (
+    SELECT g.owner_id,g.entity_id FROM access_grant g
+    JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL
+    JOIN "user" u ON u.id=g.owner_id AND u.deleted_at IS NULL
+    WHERE g.user_id=?1 AND g.entity_type='warehouse' AND g.owner_id<>?1
+      AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')
+), shared_store(owner_id,id) AS (
+    SELECT s.user_id,s.id FROM store s JOIN granted g ON g.owner_id=s.user_id AND g.warehouse_id=s.warehouse_id
+       WHERE s.parent_id IS NULL AND s.deleted_at IS NULL
+    UNION
+    SELECT s.user_id,s.id FROM store s JOIN shared_store t ON t.id=s.parent_id AND t.owner_id=s.user_id WHERE s.deleted_at IS NULL
+) "#;
+fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
+pub(crate) fn predicate(kind:&str,alias:&str)->String{
+    let shared=match kind{
+        "item"=>format!("EXISTS(SELECT 1 FROM shared_store ss WHERE ss.id={alias}.store_id AND ss.owner_id={alias}.user_id)"),
+        "store"=>format!("EXISTS(SELECT 1 FROM shared_store ss WHERE ss.id={alias}.id AND ss.owner_id={alias}.user_id)"),
+        "warehouse"=>format!("EXISTS(SELECT 1 FROM granted ss WHERE ss.warehouse_id={alias}.id AND ss.owner_id={alias}.user_id)"),
+        _=>"0".into(),
+    };
+    format!("({alias}.user_id=?1 OR {shared}) AND {alias}.deleted_at IS NULL")
+}
+pub(crate) fn owner(c:&Connection,actor:i64,kind:&str,id:i64)->Result<i64,ApiError>{
+    if !matches!(kind,"item"|"store"|"warehouse"){return Err(ApiError::Missing)}
+    // Fast path for the overwhelmingly common private warehouse case.
+    let actual=c.query_row(&format!("SELECT user_id FROM {kind} WHERE id=?1 AND deleted_at IS NULL"),[id],|r|r.get::<_,Option<i64>>(0)).optional()?.flatten().ok_or(ApiError::Missing)?;
+    if actual==actor{return Ok(actual)}
+    c.query_row(&format!("{TREE} SELECT e.user_id FROM {kind} e WHERE e.id=?2 AND {}",predicate(kind,"e")),params![actor,id],|r|r.get(0)).optional()?.ok_or(ApiError::Missing)
+}
+pub(crate) fn readonly(v:&mut Value){
+    v["rights"]=json!(["view"]);v["is_owner"]=json!(false);v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);
+}
+pub(crate) fn shared(c:&Connection,actor:i64,kind:&str)->Result<Vec<(i64,i64)>,ApiError>{
+    let sql=match kind{"warehouse"=>format!("{TREE} SELECT owner_id,warehouse_id FROM granted ORDER BY owner_id,warehouse_id"),"store"=>format!("{TREE} SELECT owner_id,id FROM shared_store ORDER BY owner_id,id"),_=>return Ok(Vec::new())};
+    let mut s=c.prepare(&sql)?;
+    let rows=s.query_map([actor],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(rows)
+}
+pub(crate) fn image_read(c:&Connection,actor:i64,id:i64)->Result<bool,ApiError>{
+    for kind in ["item","store","warehouse"]{
+        let q=format!("{TREE} SELECT EXISTS(SELECT 1 FROM image_m2m_{kind} p JOIN {kind} e ON e.id=p.{kind}_id WHERE p.image_id=?2 AND {})",predicate(kind,"e"));
+        if c.query_row(&q,params![actor,id],|r|r.get::<_,bool>(0))?{return Ok(true)}
+    }Ok(false)
+}
+const GRANTS:&str=r#"SELECT json_object('id',g.id,'entity_type',g.entity_type,'entity_id',g.entity_id,'warehouse',json_object('id',w.id,'title',w.title),'user',json_object('id',u.id,'name',u.name,'email',u.email),'rights',json(g.rights),'created_at',CAST(g.created_at AS TEXT),'updated_at',CAST(g.updated_at AS TEXT)) FROM access_grant g JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN "user" u ON u.id=g.user_id AND u.deleted_at IS NULL WHERE g.owner_id=?1 AND g.entity_type='warehouse'"#;
+fn grant(c:&Connection,o:i64,id:i64)->ApiResult{
+    c.query_row(&format!("{GRANTS} AND g.id=?2"),params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
+}
+fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
+    if let Some(id)=wh{crate::item_write::reference(c,o,"warehouse",Some(id))?;}
+    let mut s=c.prepare(&format!("{GRANTS} AND (?2 IS NULL OR g.entity_id=?2) ORDER BY g.id"))?;
+    let rows=s.query_map(params![o,wh],|r|r.get::<_,String>(0))?;
+    Ok(json!({"data":rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?}))
+}
+fn rights(v:&Value)->Result<String,ApiError>{
+    let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=4).ok_or_else(||bad("rights","Выберите права доступа"))?;
+    if a.iter().any(|x|x.as_str()!=Some("view")){return Err(bad("rights","В Rust пока доступен только просмотр общих складов"))}
+    Ok("[\"view\"]".into())
+}
+fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
+    let rights=rights(&v["rights"])?;
+    let before=if let Some(id)=id{grant(c,o,id)?}else{Value::Null};
+    let id=if let Some(id)=id{
+        c.execute("UPDATE access_grant SET rights=?1,updated_at=CURRENT_TIMESTAMP WHERE owner_id=?2 AND id=?3",params![rights,o,id])?;id
+    }else{
+        let warehouse=crate::item_write::number(&v["warehouse_id"],"warehouse_id",1)?.ok_or_else(||bad("warehouse_id","Выберите склад"))?;
+        let user=crate::item_write::number(&v["user_id"],"user_id",1)?.filter(|u|*u!=o).ok_or_else(||bad("user_id","Выберите другого пользователя"))?;
+        crate::item_write::reference(c,o,"warehouse",Some(warehouse))?;auth::active(c,user)?;
+        if c.query_row("SELECT EXISTS(SELECT 1 FROM access_grant WHERE owner_id=?1 AND entity_type='warehouse' AND entity_id=?2 AND user_id=?3)",params![o,warehouse,user],|r|r.get::<_,bool>(0))?{return Err(bad("user_id","Доступ уже выдан"))}
+        c.execute("INSERT INTO access_grant(owner_id,user_id,entity_type,entity_id,rights,created_at,updated_at) VALUES(?1,?2,'warehouse',?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,user,warehouse,rights])?;c.last_insert_rowid()
+    };
+    let after=grant(c,o,id)?;
+    writes::audit(c,"access_grant",o,id,if before.is_null(){"created"}else{"updated"},if before.is_null(){json!({"snapshot":after})}else{json!({"changes":writes::changes(&before,&after)})},agent)?;
+    Ok(json!({"data":after}))
+}
+fn remove(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
+    let v=grant(c,o,id)?;
+    // No FK to a deleted grant in the audit row.
+    c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,'access_grant.deleted',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,json!({"entity_type":"access_grant","entity_id":id,"snapshot":v}).to_string(),agent])?;
+    c.execute("DELETE FROM access_grant WHERE id=?1 AND owner_id=?2",params![id,o])?;Ok(Value::Null)
+}
+async fn list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|listing(c,o,None)).await}
+async fn warehouse(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,Some(id))).await}
+async fn create(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|save(c,o,None,v,&agent)).await?)))}
+async fn update(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|save(c,o,Some(id),v,&agent)).await?))}
+async fn delete(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{let agent=auth::agent(&h);writes::run(a,move|c,o|remove(c,o,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)}
+pub(crate) fn routes()->Router<App>{
+    Router::new().route("/access",get(list).post(create)).route("/access/warehouse/{id}",get(warehouse)).route("/access/{id}",put(update).delete(delete))
+}
+#[cfg(test)]
+#[path="tests/access.rs"]
+mod tests;

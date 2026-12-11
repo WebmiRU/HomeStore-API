@@ -47,3 +47,7 @@
 
 # Obsolete pre-reorganization Cargo project
 /rust/Cargo.lock
+
+# Local Rust listener and temporary configuration
+/*.rust-listen
+/*.json.*.tmp

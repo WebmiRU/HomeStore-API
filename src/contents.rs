@@ -50,9 +50,11 @@ fn assemble(id:i64,nodes:&mut HashMap<i64,Node>,children:&HashMap<i64,Vec<i64>>,
     }
     Ok(Some(n))
 }
-fn contents(c:&Connection,o:i64,id:i64,warehouse:bool)->ApiResult{
+fn contents(c:&Connection,o:i64,id:i64,warehouse:bool)->ApiResult{contents_scoped(c,o,id,warehouse,false)}
+fn contents_scoped(c:&Connection,o:i64,id:i64,warehouse:bool,shared:bool)->ApiResult{
     let kind=if warehouse{"warehouse"}else{"store"};let name=title(c,o,id,kind)?;
-    let tree=if warehouse{WAREHOUSE_TREE}else{STORE_TREE};
+    let source=if warehouse{WAREHOUSE_TREE}else{STORE_TREE};
+    let filtered;if shared{filtered=source.replace("WHERE s.user_id=?1)","WHERE s.user_id=?1 AND s.deleted_at IS NULL)").replace("WHERE warehouse_id=?2 AND user_id=?1","WHERE warehouse_id=?2 AND parent_id IS NULL AND user_id=?1");}else{filtered=source.into();}let tree=filtered.as_str();
     let mut pics=images(c,o,"store",&format!("{}, targets AS (SELECT id FROM tree)",tree.trim_end()),id)?;
     let mut item_pics=images(c,o,"item",&format!("{}, targets AS (SELECT i.id FROM item i JOIN tree t ON t.id=i.store_id WHERE i.user_id=?1 AND i.deleted_at IS NULL)",tree.trim_end()),id)?;
     let mut s=c.prepare(&format!("{tree}SELECT s.id,s.title,s.parent_id,s.deleted_at IS NOT NULL FROM store s JOIN tree t ON t.id=s.id ORDER BY s.id"))?;
@@ -72,9 +74,9 @@ fn contents(c:&Connection,o:i64,id:i64,warehouse:bool)->ApiResult{
     }else{assemble(id,&mut nodes,&children,&mut seen,0)?.ok_or(ApiError::Missing)?};
     Ok(json!({"data":result}))
 }
-async fn store(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|contents(c,o,id,false)).await}
-async fn warehouse(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|contents(c,o,id,true)).await}
-async fn items(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|all_items(c,o,id)).await}
+async fn store(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|{let actual=crate::access::owner(c,o,"store",id)?;contents_scoped(c,actual,id,false,actual!=o)}).await}
+async fn warehouse(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|{let actual=crate::access::owner(c,o,"warehouse",id)?;contents_scoped(c,actual,id,true,actual!=o)}).await}
+async fn items(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|{let actual=crate::access::owner(c,o,"store",id)?;all_items(c,actual,id)}).await}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/store/{id}/contents",get(store)).route("/store/{id}/contents/items",get(items)).route("/warehouse/{id}/contents",get(warehouse))
 }

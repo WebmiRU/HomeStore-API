@@ -107,10 +107,27 @@ pub(crate) fn records(c:&Connection,o:i64,kind:&str)->Result<Vec<Value>,ApiError
     if kind=="property"{for v in &mut list{v["type_label"]=json!(properties::label(v["type"].as_str().unwrap_or("")));}}
     Ok(list)
 }
+fn visible_records(c:&Connection,actor:i64,kind:&str)->Result<Vec<Value>,ApiError>{
+    let mut result=records(c,actor,kind)?;
+    for v in &mut result{entity_rights(v,kind)}
+    if matches!(kind,"store"|"warehouse"){
+        let mut owners:HashMap<i64,HashSet<i64>>=HashMap::new();
+        for(o,id)in crate::access::shared(c,actor,kind)?{owners.entry(o).or_default().insert(id);}
+        for(o,ids)in owners{
+            for mut v in records(c,o,kind)?{
+                if v["id"].as_i64().is_some_and(|id|ids.contains(&id)){
+                    crate::access::readonly(&mut v);result.push(v)
+                }
+            }
+        }
+        result.sort_by_key(|v|v["id"].as_i64().unwrap_or(0));
+    }
+    Ok(result)
+}
 #[derive(Deserialize)]
 struct Pages{page:Option<u32>,per_page:Option<u32>}
 async fn all(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>)->Result<Json<Value>,ApiError>{
-    a.read(move|c,o|{let mut rows=records(c,o,&kind)?;for row in &mut rows{entity_rights(row,&kind);}Ok(json!({"data":rows}))}).await
+    a.read(move|c,o|{let rows=visible_records(c,o,&kind)?;Ok(json!({"data":rows}))}).await
 }
 async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Query<Pages>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|{
@@ -123,8 +140,8 @@ async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Quer
 }
 async fn detail(auth::Scoped(a):auth::Scoped,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|{
-        let mut v=records(c,o,&kind)?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
-        entity_rights(&mut v,&kind);Ok(json!({"data":v}))
+        let v=visible_records(c,o,&kind)?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+        Ok(json!({"data":v}))
     }).await
 }
 async fn category_properties(auth::Scoped(a):auth::Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{

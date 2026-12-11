@@ -46,7 +46,7 @@ pub(crate) async fn get(Scoped(a):Scoped,Path((key,hash)):Path<(String,String)>)
     let k=key.clone();let h=hash.clone();
     let v=a.read(move|c,o|{
         let (id,path,mime):(i64,String,String)=c.query_row("SELECT id,path,mime FROM image WHERE sha256=?1",[&h],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(ApiError::Missing)?;
-        if !image_write::visible(c,o,id)?{return Err(ApiError::Missing)}
+        if !image_write::read_visible(c,o,id)?{return Err(ApiError::Missing)}
         let filename=path.strip_prefix("images/src/").filter(|p|media::valid_filename(p)).ok_or(ApiError::Missing)?;
         if !filename.starts_with(&h){return Err(ApiError::Missing)}
         let (w,h,crop):(u32,u32,String)=c.query_row("SELECT width,height,crop FROM thumbnail WHERE key=?1",[k],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(ApiError::Missing)?;

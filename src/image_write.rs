@@ -22,6 +22,9 @@ pub(crate) fn visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
         if c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM image_m2m_{k} p JOIN {k} e ON e.id=p.{k}_id WHERE p.image_id=?1 AND e.user_id=?2 AND e.deleted_at IS NULL)"),params![id,o],|r|r.get::<_,bool>(0))?{return Ok(true)}
     }Ok(false)
 }
+pub(crate) fn read_visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
+    Ok(visible(c,o,id)?||crate::access::image_read(c,o,id)?)
+}
 pub(crate) struct Meta{mime:&'static str,ext:&'static str,w:Option<u32>,h:Option<u32>}
 fn safe_svg(data:&[u8])->Result<(),ApiError>{
     let invalid=||bad("file","Недопустимый или небезопасный SVG");
