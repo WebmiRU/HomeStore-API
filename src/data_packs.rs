@@ -810,3 +810,21 @@ fn workshop_demo_is_valid_and_repeatable(){
     assert_eq!(bundle_preview(&c,1,&b).unwrap()["match"],11);
     assert_eq!(bundle_preview(&c,2,&b).unwrap()["create"],11);
 }
+
+#[test]
+fn category_image_pack_rejects_tampering_and_missing_dependencies(){
+    let svg=br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>"#;
+    let r=PackImage{path:vec!["Media".into()],hash:image_hash(svg),name:"sample.svg".into(),alt:Some("Icon".into()),data:svg.iter().map(|b|format!("{b:02x}")).collect()};
+    let b=Bundle{categories:Some(vec![vec!["Media".into()]]),category_images:Some(vec![r.clone()]),..Bundle::default()};
+    let decoded=bundle_decode(&bundle_encode(b.clone()).unwrap()).unwrap();
+    assert_eq!(decoded.count(),2);
+    assert_eq!(image_plan(&[r.clone()],&BTreeMap::new())["create"],1);
+    let mut existing=BTreeMap::new();existing.insert((r.path.clone(),r.hash.clone()),r.alt.clone());
+    assert_eq!(image_plan(&[r.clone()],&existing)["match"],1);
+    let mut changed=r.clone();changed.alt=Some("Different".into());
+    assert_eq!(image_plan(&[changed],&existing)["conflict"],1);
+    let mut broken=b.clone();broken.category_images.as_mut().unwrap()[0].hash="0".repeat(64);
+    assert!(bundle_encode(broken).is_err());
+    let mut broken=b;broken.categories=None;
+    assert!(bundle_encode(broken).is_err());
+}

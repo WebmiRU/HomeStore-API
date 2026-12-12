@@ -1,5 +1,6 @@
 """HTTP contracts for portable data packs on both engines."""
 import copy
+import hashlib
 import io
 import json
 import urllib.error
@@ -104,7 +105,7 @@ def exercise_packs(request):
     }
     def bundle_zip(b):
         return archive("homestore-bundle-pack-v1",
-                       [k for k in ["categories", "catalog", "locations"] if k in b],
+                       [k for k in ["categories", "catalog", "locations", "category_images"] if k in b],
                        "data/bundle.json", b, sum(len(v) for v in b.values()))
     checked("bundle", bundle_zip(bundle), 3)
     conflict = copy.deepcopy(bundle)
@@ -131,4 +132,27 @@ def exercise_packs(request):
         assert manifest["entities"] == ["categories", "catalog", "locations"]
         assert manifest["count"] == 11
     checked("bundle", workshop, 11)
-    print("Catalog/location/bundle pack imports, conflicts, selection and demo previews passed.", flush=True)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>'
+    image = {"path": ["Pack media"], "hash": hashlib.sha256(svg).hexdigest(),
+             "name": "sample.svg", "alt": "Pack icon", "data": svg.hex()}
+    media_bundle = {"categories": [["Pack media"]], "category_images": [image]}
+    checked("bundle", bundle_zip(media_bundle), 2)
+    exported_media = request("/api/data-packs/bundle?categories=true&category_images=true")
+    with zipfile.ZipFile(io.BytesIO(exported_media)) as z:
+        records = json.loads(z.read("data/bundle.json"))["category_images"]
+        assert image in records, records
+    assert post("bundle/preview", exported_media)["conflict"] == 0
+    tampered = copy.deepcopy(media_bundle)
+    tampered["category_images"][0]["hash"] = "0" * 64
+    conflicting = copy.deepcopy(media_bundle)
+    conflicting["category_images"][0]["alt"] = "Different alt"
+    assert post("bundle/preview", bundle_zip(conflicting))["conflict"] == 1
+    for invalid in [tampered, conflicting]:
+        try:
+            post("bundle/import", bundle_zip(invalid))
+        except urllib.error.HTTPError as e:
+            assert e.code == 422, (e.code, e.read())
+        else:
+            raise AssertionError("Invalid media bundle accepted")
+    assert post("bundle/preview", bundle_zip(media_bundle))["match"] == 2
+    print("Catalog/location/bundle pack imports, conflicts, selection, media and demo previews passed.", flush=True)
