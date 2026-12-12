@@ -47,7 +47,10 @@ pub(crate) fn codes(c:&Connection,o:i64,id:i64,input:&Value,release:bool)->Resul
         let s=x.as_str().ok_or_else(||invalid("codes","Expected a string"))?.trim();
         if s.is_empty(){continue}
         if !(8..=256).contains(&s.len()){return Err(invalid("codes","Invalid code length"))}
-        if seen.insert(s.to_owned()){wanted.push(s.to_owned())}
+        // UUID spellings refer to the same physical label. Preserve the
+        // original spelling of an existing row, but do not count aliases twice.
+        let key=crate::candidates(s).2;
+        if seen.insert(key){wanted.push(s.to_owned())}
     }
     if wanted.is_empty()&&!release{wanted.push(fresh_code()?)}
     let mut stmt=c.prepare("SELECT id,code FROM code WHERE item_id=?1 ORDER BY sort,id")?;
@@ -57,9 +60,9 @@ pub(crate) fn codes(c:&Connection,o:i64,id:i64,input:&Value,release:bool)->Resul
         let (a,b,d)=candidates(code);
         let conflict:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM code c JOIN store s ON s.id=c.store_id WHERE s.user_id=?1 AND s.deleted_at IS NULL AND c.code IN (?2,?3,?4))",params![o,a,b,d],|r|r.get(0))?;
         if conflict{return Err(invalid("codes","Код уже привязан к хранилищу"))}
-        if let Some((n,_))=old.iter().find(|(n,s)|s==code&&!used.contains(n)){
+        if let Some((n,_))=old.iter().find(|(n,s)|crate::candidates(s).2==d&&!used.contains(n)){
             used.insert(*n);c.execute("UPDATE code SET sort=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND item_id=?3",params![sort as i64,n,id])?;
-        }else if let Some(n)=c.query_row("SELECT id FROM code WHERE user_id=?1 AND code=?2 AND item_id IS NULL AND store_id IS NULL ORDER BY id DESC LIMIT 1",params![o,code],|r|r.get::<_,i64>(0)).optional()?{
+        }else if let Some(n)=c.query_row("SELECT id FROM code WHERE user_id=?1 AND code IN(?2,?3,?4) AND item_id IS NULL AND store_id IS NULL ORDER BY CASE WHEN code=?2 THEN 0 ELSE 1 END,id DESC LIMIT 1",params![o,a,b,d],|r|r.get::<_,i64>(0)).optional()?{
             c.execute("UPDATE code SET item_id=?1,sort=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3",params![id,sort as i64,n])?;
         }else{
             c.execute("INSERT INTO code(code,item_id,user_id,sort,created_at,updated_at) VALUES(?1,?2,?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![code,id,o,sort as i64])?;
