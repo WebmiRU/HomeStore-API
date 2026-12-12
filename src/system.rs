@@ -41,7 +41,8 @@ pub(crate) fn configured_port(path:&Path,listen:Option<&str>)->io::Result<u16>{
     if let Some(s)=listen{
         let (_,port)=s.rsplit_once(':').ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Invalid listen address"))?;
         let port=port.parse::<u16>().ok().filter(|n|*n>0).ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Invalid listen port"))?;
-        if port==8081&&explicit!=Some(port){return Ok(8082)}
+        let initialized=fs::read(path).ok().and_then(|bytes|serde_json::from_slice::<Value>(&bytes).ok()).is_some_and(|v|v["setup_completed"]==true);
+        if port==8081&&explicit!=Some(port)&&!initialized{return Ok(8082)}
         return Ok(port)
     }
     Ok(8082)
