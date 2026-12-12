@@ -118,6 +118,10 @@ class LabelListModule extends FetchFactory<any> {
     return blob as unknown as Blob
   }
 
+  async attachBatch(labelListId: number, itemIds: number[], storeIds: number[]): Promise<void> {
+    await this.call('POST', `${this.baseUrl}/${labelListId}/attach-batch`, { item_ids: itemIds, store_ids: storeIds }, { retry: 0 })
+  }
+
   async attachItem(labelListId: number, itemId: number): Promise<void> {
     await this.call('POST', `${this.baseUrl}/${labelListId}/item/${itemId}`)
   }
