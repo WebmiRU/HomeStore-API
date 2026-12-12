@@ -92,7 +92,7 @@ const tabs = computed(() => {
   return base
 })
 
-const canEdit = computed(() => warehouse.value?.rights?.includes('edit') ?? false)
+const canEdit = computed(() => warehouse.value?.rights?.includes('modify') ?? false)
 
 const activeTab = computed(() => {
   const q = route.query.tab

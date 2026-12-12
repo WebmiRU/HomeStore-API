@@ -233,7 +233,7 @@ const allSelected = computed(
 )
 
 function canEdit(r: FulltextSearchResult): boolean {
-  return r.payload.rights?.includes('edit') ?? false
+  return r.payload.rights?.includes('modify') ?? false
 }
 
 function isSelected(r: FulltextSearchResult): boolean {

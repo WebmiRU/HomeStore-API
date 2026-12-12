@@ -159,7 +159,7 @@ const columns = computed(() => [
 ])
 
 const rightsOf = (store: StoreResponse): AccessRight[] => store.rights ?? []
-const canEdit = (store: StoreResponse): boolean => rightsOf(store).includes('edit')
+const canEdit = (store: StoreResponse): boolean => rightsOf(store).includes('modify')
 const canDelete = (store: StoreResponse): boolean => rightsOf(store).includes('delete')
 
 function toggleAll() {

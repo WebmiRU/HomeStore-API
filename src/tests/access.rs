@@ -46,7 +46,7 @@ async fn http_shared_reads_never_enable_mutations(){
     assert_eq!(req(&app,"DELETE","/api/item/1",Value::Null).await.0,403);
     {
         let c=state.db.lock().unwrap();
-        save(&c,1,Some(id),json!({"rights":["view","edit"]}),"test").unwrap();
+        save(&c,1,Some(id),json!({"rights":["view","replenish","writeoff","correct","return"]}),"test").unwrap();
     }
     assert_eq!(req(&app,"DELETE","/api/item/1",Value::Null).await.0,403);
     {
@@ -85,7 +85,7 @@ async fn http_shared_reads_never_enable_mutations(){
         let c=state.db.lock().unwrap();
         c.execute_batch("INSERT INTO image(id,path,sha256,mime) VALUES(999,'images/src/test.svg','test','image/svg+xml');").unwrap();
         c.execute("INSERT INTO image_m2m_item(item_id,image_id,weight) VALUES(?1,999,0)",[new]).unwrap();
-        save(&c,1,Some(id),json!({"rights":["view","edit"]}),"test").unwrap();
+        save(&c,1,Some(id),json!({"rights":["view","replenish","writeoff","correct","return"]}),"test").unwrap();
     }
     let photo=format!("/api/image/item/{new}/image/999");
     assert_eq!(req(&app,"PATCH",&format!("{photo}/alt"),json!({"alt":"Denied"})).await.0,403);
@@ -134,4 +134,13 @@ async fn http_shared_reads_never_enable_mutations(){
     assert_eq!(req(&app,"DELETE",&format!("/api/item/{new}"),Value::Null).await.0,404);
     assert_eq!(state.db.lock().unwrap().query_row("SELECT user_id,quantity FROM item WHERE id=?1 AND deleted_at IS NULL",[new],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(1,2));
     assert_eq!(req(&app,"GET","/api/code/search?q=0123456789012",Value::Null).await.0,404);
+}
+
+#[test]
+fn current_grant_vocabulary_is_unambiguous(){
+    assert!(rights(&json!(["view","edit"])).is_err());
+    let v=canonical_grant(json!({"rights":["view","edit"]})).unwrap();
+    assert_eq!(v["rights"],json!(["view","replenish","writeoff","correct","return"]));
+    assert_eq!(canonical_grant(json!({"rights":["view","modify"]})).unwrap()["rights"],json!(["view","modify"]));
+    assert!(rights(&json!(["view","modify","replenish"])).is_ok());
 }

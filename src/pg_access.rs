@@ -38,7 +38,7 @@ pub(super) async fn owner(c:&impl GenericClient,actor:i64,k:&str,id:i64)->Result
 pub(super) async fn authorize(c:&impl GenericClient,actor:i64,k:&str,id:i64,right:&str)->Result<i64>{
     let o=owner(c,actor,k,id).await?;
     if o==actor||right=="view"{return Ok(o)}
-    if !matches!(right,"edit"|"delete"|"create"|"modify"|"catalog")&&!crate::access::STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
+    if !matches!(right,"delete"|"create"|"modify"|"catalog")&&!crate::access::STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
     let tree=TREE.replace("g.rights @> '[\"view\"]'::jsonb","g.rights @> '[\"view\"]'::jsonb AND (g.rights @> jsonb_build_array($3::text) OR (g.rights @> '[\"edit\"]'::jsonb AND $3::text IN ('replenish','writeoff','correct','return')))");
     let sql=format!("{tree} SELECT EXISTS(SELECT 1 FROM public.{k} e WHERE e.id=$2 AND {})",predicate(k,"e"));
     if c.query_one(&sql,&[&actor,&id,&right]).await.map_err(err)?.get::<_,bool>(0){Ok(o)}else{Err(ApiError::Forbidden)}
@@ -152,16 +152,20 @@ pub(super) async fn capabilities(c:&impl GenericClient,actor:i64,k:&str,id:i64,v
         Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e),
     }
     match authorize(c,actor,k,id,"modify").await{
-        Ok(_)=>{v["can_edit"]=json!(true);v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!("edit"));},
+        Ok(_)=>{v["can_edit"]=json!(true);v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!("modify"));},
         Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e)
     }
     v["can_catalog"]=match authorize(c,actor,k,id,"catalog").await{Ok(_)=>json!(true),Err(ApiError::Forbidden)=>json!(false),Err(e)=>return Err(e)};
-    if k=="item"{
+    if v["can_catalog"]==true{v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!("catalog"));}
+    {
         let mut flags=[false;4];
         for (index,right) in crate::access::STOCK_RIGHTS.into_iter().enumerate(){
             flags[index]=match authorize(c,actor,k,id,right).await{Ok(_)=>true,Err(ApiError::Forbidden)=>false,Err(e)=>return Err(e)};
         }
         crate::access::stock_flags(v,flags);
+        for (right,allowed) in crate::access::STOCK_RIGHTS.into_iter().zip(flags){
+            if allowed{v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!(right));}
+        }
     }
     if matches!(k,"store"|"warehouse"){
         match authorize(c,actor,k,id,"create").await{
@@ -196,12 +200,12 @@ pub(super) async fn image_read(c:&impl GenericClient,actor:i64,id:i64)->Result<b
 const GRANTS:&str=r#"SELECT jsonb_build_object('id',g.id,'entity_type',g.entity_type,'entity_id',g.entity_id,'warehouse',jsonb_build_object('id',w.id,'title',w.title),'user',jsonb_build_object('id',u.id,'name',u.name,'email',u.email),'rights',g.rights,'created_at',g.created_at::text,'updated_at',g.updated_at::text)::text FROM public.access_grant g JOIN public.warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN public."user" u ON u.id=g.user_id AND u.deleted_at IS NULL WHERE g.owner_id=$1 AND g.entity_type='warehouse'"#;
 async fn grant(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
     let row=c.query_opt(&format!("{GRANTS} AND g.id=$2"),&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
-    crate::parse_json(row.get(0))
+    crate::access::canonical_grant(crate::parse_json(row.get(0))?)
 }
 pub(super) async fn listing(c:&impl GenericClient,o:i64,wh:Option<i64>)->Result<Value>{
     if let Some(id)=wh{write_pg::reference(c,o,"warehouse",Some(id)).await?}
     let rows=c.query(&format!("{GRANTS} AND ($2::bigint IS NULL OR g.entity_id=$2) ORDER BY g.id"),&[&o,&wh]).await.map_err(err)?;
-    Ok(json!({"data":rows.into_iter().map(|r|crate::parse_json(r.get(0))).collect::<Result<Vec<_>>>()?}))
+    Ok(json!({"data":rows.into_iter().map(|r|crate::access::canonical_grant(crate::parse_json(r.get(0))?)).collect::<Result<Vec<_>>>()?}))
 }
 pub(super) async fn save(c:&Transaction<'_>,o:i64,id:Option<i64>,v:Value,agent:&str)->Result<Value>{
     let rights=crate::access::rights(&v["rights"])?;

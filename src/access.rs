@@ -54,7 +54,7 @@ pub(crate) fn stock_flags(v:&mut Value,flags:[bool;4]){
 pub(crate) fn authorize(c:&Connection,actor:i64,kind:&str,id:i64,right:&str)->Result<i64,ApiError>{
     let actual=owner(c,actor,kind,id)?;
     if actual==actor||right=="view"{return Ok(actual)}
-    if !matches!(right,"create"|"edit"|"delete"|"modify"|"catalog")&&!STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
+    if !matches!(right,"create"|"delete"|"modify"|"catalog")&&!STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
     let tree=TREE.replace("AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')",
         "AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value=?3 OR (value='edit' AND ?3 IN ('replenish','writeoff','correct','return')))");
     let q=format!("{tree} SELECT EXISTS(SELECT 1 FROM {kind} e WHERE e.id=?2 AND {})",predicate(kind,"e"));
@@ -68,11 +68,15 @@ pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value
     readonly(v);
     if authorize(c,actor,kind,id,"delete").is_ok(){v["rights"]=json!(["view","delete"]);v["can_delete"]=json!(true);}
     if authorize(c,actor,kind,id,"modify").is_ok(){
-        v["can_edit"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("edit"));
+        v["can_edit"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("modify"));
     }
-    if authorize(c,actor,kind,id,"catalog").is_ok(){v["can_catalog"]=json!(true);}
+    if authorize(c,actor,kind,id,"catalog").is_ok(){v["can_catalog"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("catalog"));}
     else{v["can_catalog"]=json!(false);}
-    if kind=="item"{stock_flags(v,STOCK_RIGHTS.map(|right|authorize(c,actor,kind,id,right).is_ok()));}
+    let flags=STOCK_RIGHTS.map(|right|authorize(c,actor,kind,id,right).is_ok());
+    stock_flags(v,flags);
+    for (right,allowed) in STOCK_RIGHTS.into_iter().zip(flags){
+        if allowed{v["rights"].as_array_mut().unwrap().push(json!(right));}
+    }
     if matches!(kind,"store"|"warehouse")&&authorize(c,actor,kind,id,"create").is_ok(){
         v["can_create"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("create"));
     }
@@ -239,16 +243,25 @@ pub(crate) fn image_read(c:&Connection,actor:i64,id:i64)->Result<bool,ApiError>{
 }
 const GRANTS:&str=r#"SELECT json_object('id',g.id,'entity_type',g.entity_type,'entity_id',g.entity_id,'warehouse',json_object('id',w.id,'title',w.title),'user',json_object('id',u.id,'name',u.name,'email',u.email),'rights',json(g.rights),'created_at',CAST(g.created_at AS TEXT),'updated_at',CAST(g.updated_at AS TEXT)) FROM access_grant g JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN "user" u ON u.id=g.user_id AND u.deleted_at IS NULL WHERE g.owner_id=?1 AND g.entity_type='warehouse'"#;
 fn grant(c:&Connection,o:i64,id:i64)->ApiResult{
-    c.query_row(&format!("{GRANTS} AND g.id=?2"),params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
+    let v=c.query_row(&format!("{GRANTS} AND g.id=?2"),params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)?;
+    canonical_grant(v)
 }
 fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
     if let Some(id)=wh{crate::item_write::reference(c,o,"warehouse",Some(id))?;}
     let mut s=c.prepare(&format!("{GRANTS} AND (?2 IS NULL OR g.entity_id=?2) ORDER BY g.id"))?;
     let rows=s.query_map(params![o,wh],|r|r.get::<_,String>(0))?;
-    Ok(json!({"data":rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?}))
+    Ok(json!({"data":rows.map(|r|canonical_grant(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?}))
+}
+pub(crate) const RIGHTS:[&str;9]=["view","create","modify","catalog","replenish","writeoff","correct","return","delete"];
+// Stored pre-release grants/backups may contain edit (stock only). Normalize
+// at the read boundary; the current API never emits or accepts that token.
+pub(crate) fn canonical_grant(mut v:Value)->ApiResult{
+    let a=v["rights"].as_array().ok_or(ApiError::Internal)?;
+    let legacy=a.iter().any(|x|x.as_str()==Some("edit"));
+    v["rights"]=json!(RIGHTS.into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))||(legacy&&STOCK_RIGHTS.contains(r))).collect::<Vec<_>>());
+    Ok(v)
 }
 pub(crate) fn rights(v:&Value)->Result<String,ApiError>{
-    const RIGHTS:[&str;10]=["view","edit","delete","create","modify","catalog","replenish","writeoff","correct","return"];
     let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=RIGHTS.len()).ok_or_else(||bad("rights","Выберите права доступа"))?;
     if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!x.as_str().is_some_and(|s|RIGHTS.contains(&s))){return Err(bad("rights","Неизвестное право доступа или отсутствует просмотр"))}
     Ok(json!(RIGHTS.into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())

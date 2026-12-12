@@ -133,7 +133,7 @@ const saving = ref(false)
 const images = ref<ImageResponse[]>([])
 const storeEntity = ref<StoreResponse | null>(null)
 
-const canEdit = computed(() => storeEntity.value?.rights?.includes('edit') ?? false)
+const canEdit = computed(() => storeEntity.value?.rights?.includes('modify') ?? false)
 
 /**
  * Позиция «текущее значение удалено» в селекте склада.
@@ -229,7 +229,7 @@ async function load() {
     form.parent_id = store.parent_id
     form.code = store.code ?? ''
     images.value = store.images ?? []
-    warehouseOptions.value = store.is_owner !== false ? warehouses : warehouses.filter(w => w.user_id === store.user_id && w.rights.includes('edit'))
+    warehouseOptions.value = store.is_owner !== false ? warehouses : warehouses.filter(w => w.user_id === store.user_id && w.rights.includes('modify'))
 
     // Строим дерево для селекта, исключая текущее хранилище
     const excluded = new Set<number>([store.id])

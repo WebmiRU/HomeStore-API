@@ -287,7 +287,7 @@ const quantityInput = ref('')
 const images = ref<ImageResponse[]>([])
 const itemEntity = ref<ItemResponse | null>(null)
 
-const canEdit = computed(() => itemEntity.value?.rights?.includes('edit') ?? false)
+const canEdit = computed(() => itemEntity.value?.rights?.includes('modify') ?? false)
 const fullEdit = computed(() => canEdit.value && itemEntity.value?.is_owner !== false)
 const canCorrect = computed(() => itemEntity.value?.can_correct ?? (itemEntity.value?.is_owner !== false && fullEdit.value))
 const canEditRefs = computed(() => fullEdit.value || (canEdit.value && itemEntity.value?.can_catalog === true))

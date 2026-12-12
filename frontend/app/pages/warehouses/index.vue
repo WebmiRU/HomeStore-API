@@ -93,7 +93,7 @@ const columns = computed(() => [
 ])
 
 const rightsOf = (w: WarehouseResponse): AccessRight[] => w.rights ?? []
-const canEdit = (w: WarehouseResponse): boolean => rightsOf(w).includes('edit')
+const canEdit = (w: WarehouseResponse): boolean => rightsOf(w).includes('modify')
 const canDelete = (w: WarehouseResponse): boolean => rightsOf(w).includes('delete')
 
 async function loadWarehouses(page?: number) {

@@ -921,7 +921,7 @@ mod tests{
         assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","return"]})).await.0,200);
         assert_eq!(req(&app,"POST","/api/operation",Some(other_token),stock_body.clone()).await.0,403);
         assert_eq!(req(&app,"POST",&format!("/api/stock-operation/{opid}/reverse"),Some(other_token),reversal).await.0,201);
-        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","edit"]})).await.0,200);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","replenish","writeoff","correct","return"]})).await.0,200);
         assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=200",&[]).await.unwrap().get::<_,i64>(0),before);
         assert_eq!(req(&app,"POST","/api/operation/correction",Some(other_token),json!({"payload":[{"item_id":200,"quantity":before+1}]})).await.0,201);
         assert_eq!(req(&app,"POST","/api/operation/correction",Some(token),json!({"payload":[{"item_id":200,"quantity":before}]})).await.0,201);
@@ -960,7 +960,7 @@ mod tests{
         let image_path=format!("/api/image/item/{new}/image/{photo}");
         assert_eq!(req(&app,"PATCH",&format!("{image_path}/alt"),Some(other_token),json!({"alt":"Shared image"})).await.0,200);
         assert_eq!(req(&app,"POST",&format!("/api/image/item/{new}/image/reorder"),Some(other_token),json!({"ids":[photo]})).await.0,200);
-        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","edit"]})).await.0,200);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","replenish","writeoff","correct","return"]})).await.0,200);
         assert_eq!(req(&app,"DELETE",&image_path,Some(other_token),Value::Null).await.0,403);
         assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","modify"]})).await.0,200);
         assert_eq!(req(&app,"DELETE",&image_path,Some(other_token),Value::Null).await.0,204);

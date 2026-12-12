@@ -7,12 +7,8 @@ import type { PropertyResponse } from './property'
 import type { DictionaryResponse } from './dictionary'
 export type CatalogChoices = { categories: CategoryResponse[]; vendors: VendorResponse[]; properties: PropertyResponse[]; dictionaries: DictionaryResponse[] }
 
-export type AccessRight = 'view' | 'create' | 'edit' | 'delete' | 'modify' | 'catalog' | 'replenish' | 'writeoff' | 'correct' | 'return'
+export type AccessRight = 'view' | 'create'  | 'delete' | 'modify' | 'catalog' | 'replenish' | 'writeoff' | 'correct' | 'return'
 export const STOCK_RIGHTS = ['replenish','writeoff','correct','return'] as const
-/** Legacy edit means all four stock operations, never metadata editing. */
-export function expandAccessRights(rights: AccessRight[]): AccessRight[] {
-  return Array.from(new Set(rights.flatMap(r => r === 'edit' ? [...STOCK_RIGHTS] : [r])))
-}
 export const ACCESS_PRESETS: Record<'observer'|'keeper'|'editor'|'manager', AccessRight[]> = {
   observer: ['view'],
   keeper: ['view','replenish','writeoff'],

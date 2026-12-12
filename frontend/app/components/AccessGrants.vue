@@ -141,7 +141,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
 import { useCurrentUser } from '~/composables/useCurrentUser'
-import { expandAccessRights, ACCESS_PRESETS, type AccessGrantResponse, type AccessRight } from '~/repository/modules/access'
+import { ACCESS_PRESETS, type AccessGrantResponse, type AccessRight } from '~/repository/modules/access'
 import type { UserProfileResponse } from '~/repository/modules/userProfile'
 import type { WarehouseResponse } from '~/repository/modules/warehouse'
 
@@ -208,7 +208,7 @@ function toggleFormRight(right: AccessRight) {
 }
 
 function normalizeRights(rights: AccessRight[]): AccessRight[] {
-  return expandAccessRights(rights)
+  return Array.from(new Set(rights))
 }
 const presets = computed(() => [
   { key: 'observer' as const, label: t('access_rights.preset_observer') },

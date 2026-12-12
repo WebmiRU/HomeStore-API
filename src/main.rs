@@ -459,7 +459,7 @@ fn scan_rights(c:&Connection,v:&mut Value,owner:i64,kind:&str){
     if !v.is_object(){return}
     if v["user_id"].as_i64()==Some(owner){
         if kind=="item"{access::stock_flags(v,[true;4]);}
-        v["rights"]=json!(["view","edit","delete"]);v["can_edit"]=json!(true);v["can_delete"]=json!(true);v["is_owner"]=json!(true);
+        v["rights"]=json!(["view","modify","catalog","replenish","writeoff","correct","return","delete"]);v["can_edit"]=json!(true);v["can_delete"]=json!(true);v["is_owner"]=json!(true);
     }else if let Some(id)=v["id"].as_i64(){access::capabilities(c,owner,kind,id,v)}else{access::readonly(v)}
 }
 async fn code_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
