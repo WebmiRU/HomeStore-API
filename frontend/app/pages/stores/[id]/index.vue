@@ -8,7 +8,7 @@
     <template v-else>
       <TabBar :tabs="tabs" class="edit-tabs" />
 
-      <form @submit.prevent="save" class="edit-form">
+      <form @submit.prevent="save" class="edit-form" :inert="saving">
         <section v-if="activeTab === 'main'" class="tab-section">
           <label class="field">
             <span class="field-label">{{ t('form.title') }}</span>
@@ -67,6 +67,7 @@
               :readonly="!canEdit"
               @keydown="onKeydown"
             />
+            <small v-if="canEdit && !storeEntity?.code && !form.code.trim()">{{ t('stores.auto_code_hint') }}</small>
           </label>
         </section>
 
@@ -249,8 +250,15 @@ async function load() {
   }
 }
 
+function generatedCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6]! & 15) | 64
+  bytes[8] = (bytes[8]! & 63) | 128
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-')
+}
 async function save() {
-  if (!canEdit.value && !canMove.value) return
+  if (saving.value || (!canEdit.value && !canMove.value)) return
   const original=storeEntity.value
   if(!original)return
   const moved=form.warehouse_id!==(original.warehouse_id??null)||form.parent_id!==original.parent_id
@@ -261,12 +269,20 @@ async function save() {
   if(!canEdit.value&&!moved)return
   saving.value = true
   try {
+    // Repair older code-less locations on an ordinary save. A deliberately
+    // cleared existing code remains an explicit removal.
+    const code = form.code.trim() || (!original.code && canEdit.value ? generatedCode() : null)
     const data={
-      ...(canEdit.value ? {title:form.title,title_print:form.title_print||null,code:form.code.trim()||null} : {}),
+      ...(canEdit.value ? {
+        ...(form.title !== original.title ? {title:form.title} : {}),
+        ...((form.title_print||null) !== (original.title_print??null) ? {title_print:form.title_print||null} : {}),
+        ...(code !== (original.code??null) ? {code} : {}),
+      } : {}),
       ...(moved ? {warehouse_id:form.warehouse_id,parent_id:form.parent_id} : {}),
     }
     const saved=await $api.store.update(Number(id),data)
     storeEntity.value=saved
+    form.code=saved.code??''
     $notify.add(t('form.saved', { title: t('stores.one') }), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })
