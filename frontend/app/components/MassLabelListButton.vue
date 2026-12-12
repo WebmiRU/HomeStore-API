@@ -1,6 +1,6 @@
 <template>
   <div class="mass-btn-wrap" ref="rootEl">
-    <button v-if="totalCount > 0" class="mass-btn" @click.stop="toggle">
+    <button v-if="totalCount > 0" class="mass-btn" :disabled="busy !== null" @click.stop="toggle">
       {{ t('label_lists.add_to_labels', { count: totalCount }) }}
     </button>
 
@@ -14,7 +14,7 @@
           v-for="list in lists"
           :key="list.id"
           class="mass-item"
-          :class="{ disabled: busy === list.id }"
+          :class="{ disabled: busy !== null }"
           @click="addToList(list)"
         >
           <span class="mass-item-title">{{ list.title }}</span>
@@ -25,7 +25,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { formatApiError } from '~/composables/formatApiError'
 import type { LabelListResponse } from '~/repository/modules/labelList'
 
 const props = defineProps<{
@@ -45,47 +46,50 @@ const open = ref(false)
 const loading = ref(true)
 const lists = ref<LabelListResponse[]>([])
 const busy = ref<number | null>(null)
+let generation = 0
+let alive = true
+watch(() => [props.itemIds.join(','), props.storeIds.join(',')], () => { open.value = false; generation++ }, {flush:'sync'})
 
 const totalCount = computed(() => props.itemIds.length + props.storeIds.length)
 
 function toggle() {
+  if (busy.value !== null) return
   if (open.value) {
     open.value = false
     return
   }
   open.value = true
-  if (lists.value.length === 0) {
-    loadLists()
-  }
+  void loadLists()
 }
 
 async function loadLists() {
+  const current = ++generation
   loading.value = true
+  lists.value = []
   try {
-    lists.value = await $api.labelList.all()
+    const result = await $api.labelList.all()
+    if (alive && generation === current) lists.value = result
   } catch {
     $notify.add(t('label_lists.load_failed'), { type: 'error', timer: 5 })
   } finally {
-    loading.value = false
+    if (generation === current) loading.value = false
   }
 }
 
 async function addToList(list: LabelListResponse) {
-  if (busy.value !== null) return
+  if (busy.value !== null || !open.value || loading.value || !totalCount.value) return
+  const items = [...props.itemIds]
+  const stores = [...props.storeIds]
+  const current = generation
   busy.value = list.id
 
   try {
-    for (const itemId of props.itemIds) {
-      await $api.labelList.attachItem(list.id, itemId)
-    }
-    for (const storeId of props.storeIds) {
-      await $api.labelList.attachStore(list.id, storeId)
-    }
+    await $api.labelList.attachBatch(list.id, items, stores)
     $notify.add(t('label_lists.added_to', { title: list.title }), { type: 'success' })
     open.value = false
-    emit('done')
-  } catch {
-    $notify.add(t('label_lists.add_failed'), { type: 'error', timer: 5 })
+    if (alive && generation === current) emit('done')
+  } catch (err) {
+    $notify.add(formatApiError(err, t('label_lists.add_failed')), { type: 'error', timer: 10 })
   } finally {
     busy.value = null
   }
@@ -102,6 +106,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  alive = false
+  generation++
   document.removeEventListener('click', onClickOutside)
 })
 </script>
