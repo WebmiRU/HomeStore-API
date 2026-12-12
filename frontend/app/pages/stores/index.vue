@@ -5,6 +5,7 @@
       <div class="page-header-actions">
         <MassLabelListButton :item-ids="[]" :store-ids="selectedIds" @done="clearSelection" />
         <NuxtLink to="/stores/create" class="btn-add">{{ t('stores.add') }}</NuxtLink>
+        <NuxtLink :to="{ path: '/stores/create', query: { series: '1' } }" class="btn-add">{{ t('stores.series_create') }}</NuxtLink>
       </div>
     </div>
 
