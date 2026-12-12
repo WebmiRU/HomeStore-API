@@ -11,15 +11,6 @@
           <input v-model="form.title" type="text" class="field-input" maxlength="500" required />
         </label>
 
-        <label class="field">
-          <span class="field-label">{{ t('access_rights.user') }}</span>
-          <select v-model.number="form.user_id" class="field-select" required>
-            <option :value="null" disabled>{{ t('placeholders.pick') }}</option>
-            <option v-for="u in users" :key="u.id" :value="u.id"
-              >{{ u.name }} ({{ u.email }})</option
-            >
-          </select>
-        </label>
 
         <div class="form-actions">
           <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
@@ -42,9 +33,8 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, onMounted } from 'vue'
+import { reactive, ref } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
-import type { UserProfileResponse } from '~/repository/modules/userProfile'
 import type { ImageResponse } from '~/repository/modules/image'
 
 const { $api, $notify } = useNuxtApp()
@@ -52,7 +42,6 @@ const { t } = useI18n()
 const router = useRouter()
 
 const saving = ref(false)
-const users = ref<UserProfileResponse[]>([])
 
 const tabs = computed(() => [
   { key: 'main', label: t('warehouses.main_tab') },
@@ -77,27 +66,13 @@ function imagesPayload(): { id: number; alt?: string | null }[] {
 
 const form = reactive({
   title: '',
-  user_id: null as number | null,
 })
 
-async function loadUsers() {
-  try {
-    users.value = await $api.userProfile.all()
-  } catch (err: any) {
-    $notify.add(formatApiError(err, t('team.load_failed')), { type: 'error', timer: 10 })
-  }
-}
-
 async function save() {
-  if (form.user_id === null) {
-    $notify.add(t('access_rights.pick_user'), { type: 'warning', timer: 5 })
-    return
-  }
   saving.value = true
   try {
     const created = await $api.warehouse.create({
       title: form.title,
-      user_id: form.user_id,
       images: imagesPayload(),
     })
     $notify.add(t('form.created', { title: t('warehouses.one') }), { type: 'success' })
@@ -109,7 +84,6 @@ async function save() {
   }
 }
 
-onMounted(loadUsers)
 </script>
 
 <style scoped>

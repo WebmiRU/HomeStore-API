@@ -85,7 +85,7 @@
     </div>
 
     <div class="item-card__where">
-      <span v-if="item.user" class="item-card__owner">
+      <span v-if="item.user && !singleUserMode" class="item-card__owner">
         <span
           class="owner-name"
           :class="item.user.id === myUserId ? 'owner--me' : 'owner--other'"
@@ -141,6 +141,7 @@ type CardItem = {
 }
 
 const { t, tp } = useI18n()
+const singleUserMode = useState<boolean>('single-user-mode', () => false)
 
 const props = withDefaults(
   defineProps<{

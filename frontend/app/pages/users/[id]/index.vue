@@ -24,7 +24,7 @@
               <button
                 type="button"
                 class="btn-avatar"
-                :disabled="uploading"
+                :disabled="uploading || !canEditProfile"
                 @click="avatarInput?.click()"
               >
                 {{ uploading ? t('form.loading') : t('team.avatar_upload') }}
@@ -34,15 +34,15 @@
 
           <label class="field">
             <span class="field-label">{{ t('common.name') }}</span>
-            <input v-model="form.name" type="text" class="field-input" maxlength="255" required />
+            <input v-model="form.name" :readonly="!canEditProfile" type="text" class="field-input" maxlength="255" required />
           </label>
 
           <label class="field">
             <span class="field-label">E-mail</span>
-            <input v-model="form.email" type="email" class="field-input" maxlength="255" required />
+            <input v-model="form.email" :readonly="!canEditProfile" type="email" class="field-input" maxlength="255" required />
           </label>
 
-          <label class="field">
+          <label v-if="canEditProfile" class="field">
             <span class="field-label">{{ t('team.new_password') }}</span>
             <input
               v-model="form.password"
@@ -61,8 +61,8 @@
         </section>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
-          <NuxtLink to="/users" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
+          <button v-if="canEditProfile" type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
+          <NuxtLink :to="singleUserMode ? '/' : '/users'" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
           <button
             v-if="isMe && !singleUserMode"
             type="button"
@@ -94,6 +94,8 @@ const { currentUserId, setCurrentUserId } = useCurrentUser()
 const { profile, setProfile, clear: clearProfile } = useUserProfile()
 
 const isMe = computed(() => currentUserId.value !== null && currentUserId.value === id)
+const { allowed } = useSystemAccess()
+const canEditProfile = computed(() => isMe.value || allowed.value)
 
 const tabs = computed(() => [
   { key: 'main', label: t('form.main') },
@@ -160,6 +162,7 @@ async function load() {
 }
 
 async function save() {
+  if (!canEditProfile.value) return
   saving.value = true
   try {
     const updated = await $api.userProfile.update(id, {

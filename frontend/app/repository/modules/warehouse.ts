@@ -70,7 +70,6 @@ class WarehouseModule extends FetchFactory<any> {
 
   async create(data: {
     title: string
-    user_id: number
     /**
      * Фото, загруженные до создания: сущности ещё не было, привязать их было
      * не к чему, и теперь они перечисляются здесь — сервер привяжет их в той
@@ -83,7 +82,7 @@ class WarehouseModule extends FetchFactory<any> {
     return unwrapped as WarehouseResponse
   }
 
-  async update(id: number, data: { title?: string; user_id?: number }): Promise<WarehouseResponse> {
+  async update(id: number, data: { title?: string }): Promise<WarehouseResponse> {
     const result = await this.call('PUT', `${this.baseUrl}/${id}`, data)
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as WarehouseResponse

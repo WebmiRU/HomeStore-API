@@ -31,6 +31,7 @@ export function useOptions() {
   const loaded = computed(() => state.value !== null)
 
   const systemAllowed = useState<boolean>('system-admin-allowed', () => false)
+  const singleUserMode = useState<boolean>('single-user-mode', () => false)
   const hidden = computed(() => new Set(options.value.menu_hidden))
 
   async function load(): Promise<void> {
@@ -77,7 +78,7 @@ export function useOptions() {
   const visibleTree = computed<NavEntry[]>(() => {
     const order = options.value.menu_order
     const visible = navTree.filter(
-      (entry) => !isHidden(entry.key) && (entry.key !== 'backups' || systemAllowed.value),
+      (entry) => !isHidden(entry.key) && (entry.key !== 'backups' || systemAllowed.value) && (entry.key !== 'team' || !singleUserMode.value),
     )
     const shown = (keys: string[]) =>
       sortNavKeys(

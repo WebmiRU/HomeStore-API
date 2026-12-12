@@ -22,22 +22,9 @@
             />
           </label>
 
-          <label class="field">
-            <span class="field-label">{{ t('access_rights.user') }}</span>
-            <select
-              v-model.number="form.user_id"
-              class="field-select"
-              required
-              :disabled="!fullEdit"
-            >
-              <option v-for="u in users" :key="u.id" :value="u.id"
-                >{{ u.name }} ({{ u.email }})</option
-              >
-            </select>
-          </label>
 
           <div class="form-actions">
-            <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{
+            <button v-if="canEdit" type="submit" class="btn-save" :disabled="saving">{{
               t('form.save')
             }}</button>
             <NuxtLink to="/warehouses" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
@@ -72,14 +59,12 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
-import { useCurrentUser } from '~/composables/useCurrentUser'
-import type { UserProfileResponse } from '~/repository/modules/userProfile'
 import type { WarehouseResponse } from '~/repository/modules/warehouse'
 import type { ImageResponse } from '~/repository/modules/image'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
-const { currentUserId } = useCurrentUser()
+const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const route = useRoute()
 
 const id = route.params.id as string
@@ -87,22 +72,20 @@ const id = route.params.id as string
 const loading = ref(true)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
-const users = ref<UserProfileResponse[]>([])
 const warehouse = ref<WarehouseResponse | null>(null)
 /** Фотографии склада: правятся вкладкой «Изображения», как у предмета. */
 const images = ref<ImageResponse[]>([])
 
 const form = reactive({
   title: '',
-  user_id: null as number | null,
 })
 
 const tabs = computed(() => {
   const base = [{ key: 'main', label: t('warehouses.main_tab') }]
-  const isOwner = currentUserId.value !== null && warehouse.value?.user_id === currentUserId.value
+  const isOwner = warehouse.value?.is_owner === true
   base.push({ key: 'contents', label: t('warehouses.contents_tab') })
   base.push({ key: 'images', label: t('warehouses.images_tab') })
-  if (isOwner) {
+  if (isOwner && !singleUserMode.value) {
     base.push({ key: 'rights', label: t('warehouses.rights_tab') })
   }
   base.push({ key: 'stats', label: t('warehouses.stats_tab') })
@@ -110,7 +93,6 @@ const tabs = computed(() => {
 })
 
 const canEdit = computed(() => warehouse.value?.rights?.includes('edit') ?? false)
-const fullEdit = computed(() => canEdit.value && warehouse.value?.is_owner !== false)
 
 const activeTab = computed(() => {
   const q = route.query.tab
@@ -124,15 +106,10 @@ async function load() {
   loading.value = true
   loadError.value = null
   try {
-    const [warehouseResult, usersList] = await Promise.all([
-      $api.warehouse.get(Number(id)),
-      $api.userProfile.all(),
-    ])
+    const warehouseResult = await $api.warehouse.get(Number(id))
     warehouse.value = warehouseResult
     images.value = warehouseResult.images ?? []
     form.title = warehouseResult.title
-    form.user_id = warehouseResult.user_id
-    users.value = usersList
   } catch (err: any) {
     loadError.value = err?.data?.error || err?.message || String(err)
   } finally {
@@ -141,11 +118,11 @@ async function load() {
 }
 
 async function save() {
+  if (!canEdit.value) return
   saving.value = true
   try {
     await $api.warehouse.update(Number(id), {
       title: form.title,
-      ...(fullEdit.value ? { user_id: form.user_id ?? undefined } : {}),
     })
     $notify.add(t('form.saved', { title: t('warehouses.one') }), { type: 'success' })
   } catch (err: any) {

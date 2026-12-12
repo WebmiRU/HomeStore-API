@@ -132,6 +132,8 @@ const form = reactive({
 })
 
 const warehouseOptions = ref<WarehouseResponse[]>([])
+watch(() => form.warehouse_id, id => { if (id !== null) form.parent_id = null })
+watch(() => form.parent_id, id => { if (id !== null) form.warehouse_id = null })
 
 /**
  * Фото для отправки: только те, что действительно загружены.
@@ -193,10 +195,7 @@ async function load() {
   try {
     const [stores, warehouses] = await Promise.all([$api.store.list(), $api.warehouse.all()])
     warehouseOptions.value = warehouses
-    const canCreateIn = (s: StoreResponse): boolean => {
-      if (!s.warehouse_id) return true
-      return warehouses.some((w) => w.can_create && w.id === s.warehouse_id)
-    }
+    const canCreateIn = (s: StoreResponse): boolean => s.can_create === true
     const tree = buildTree(stores.filter(canCreateIn))
     parentOptions.value = flattenTree(tree)
   } catch (err: any) {

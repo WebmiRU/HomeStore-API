@@ -72,6 +72,7 @@ import { useCurrentUser } from '~/composables/useCurrentUser'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const { isOwner } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
@@ -81,7 +82,7 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const meta = ref<{ current_page: number; last_page: number }>({ current_page: 0, last_page: 0 })
 
-const showOwnerColumn = computed(() => warehouses.value.some((w) => w.user && w.user.id))
+const showOwnerColumn = computed(() => !singleUserMode.value && warehouses.value.some((w) => w.user && w.user.id))
 
 const columns = computed(() => [
   { key: 'id', label: 'ID' },

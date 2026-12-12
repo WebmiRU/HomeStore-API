@@ -262,6 +262,7 @@ const { $api, $notify } = useNuxtApp()
 // Настройка «клик по ссылке»: переход на страницу объекта или отбор в списке.
 const { options } = useOptions()
 const { t } = useI18n()
+const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const { isOwner } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
@@ -371,7 +372,7 @@ const someSelected = computed(() => selected.value.size > 0)
 const allSelected = computed(
   () => items.value.length > 0 && items.value.every((i) => selected.value.has(i.payload.id)),
 )
-const showOwnerColumn = computed(() => items.value.some((i) => i.payload.user && i.payload.user.id))
+const showOwnerColumn = computed(() => !singleUserMode.value && items.value.some((i) => i.payload.user && i.payload.user.id))
 
 const columns = computed(() => [
   { key: 'id', label: 'ID' },

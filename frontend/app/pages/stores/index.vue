@@ -102,6 +102,7 @@ import { useCurrentUser } from '~/composables/useCurrentUser'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const { isOwner } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
@@ -146,7 +147,7 @@ const someSelected = computed(() => selected.value.size > 0)
 const allSelected = computed(
   () => pageList.value.length > 0 && pageList.value.every((n) => selected.value.has(n.store.id)),
 )
-const showOwnerColumn = computed(() => flatList.value.some((n) => n.store.user && n.store.user.id))
+const showOwnerColumn = computed(() => !singleUserMode.value && flatList.value.some((n) => n.store.user && n.store.user.id))
 
 const columns = computed(() => [
   { key: 'id', label: 'ID' },

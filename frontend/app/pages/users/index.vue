@@ -2,7 +2,7 @@
   <div class="users-page">
     <div class="page-header">
       <h3 class="page-title">{{ t('team.users_title') }}</h3>
-      <NuxtLink to="/users/create" class="btn-add">{{ t('common.add') }}</NuxtLink>
+      <NuxtLink v-if="allowed" to="/users/create" class="btn-add">{{ t('common.add') }}</NuxtLink>
     </div>
 
     <IndexTable
@@ -24,13 +24,14 @@
       <template #actions="{ row: u }">
         <NuxtLink
           :to="`/users/${u.id}`"
-          class="action-link action-edit"
+          :class="allowed || u.id === currentUserId ? 'action-link action-edit' : 'action-link action-view'"
           :title="t('common.edit')"
           :aria-label="t('common.edit')"
         >
-          <img src="/img/icon/edit.svg" class="action-icon" alt="" />
+          <img :src="allowed || u.id === currentUserId ? '/img/icon/edit.svg' : '/img/icon/view.svg'" class="action-icon" alt="" />
         </NuxtLink>
         <a
+          v-if="allowed && u.id !== currentUserId"
           href="#"
           class="action-link action-del"
           :title="t('common.delete')"
@@ -51,6 +52,8 @@ import type { UserProfileResponse } from '~/repository/modules/userProfile'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const { allowed } = useSystemAccess()
+const { currentUserId } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
 
@@ -100,6 +103,7 @@ function formatDate(iso: string): string {
 }
 
 async function deleteUser(id: number) {
+  if (!allowed.value || id === currentUserId.value) return
   if (!confirm(t('team.delete_confirm'))) return
   try {
     await $api.userProfile.delete(id)

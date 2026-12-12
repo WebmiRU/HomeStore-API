@@ -24,7 +24,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
       localStorage.setItem('home-store-user-id', String(session.user.id))
       id.value = session.user.id
       allowed.value = session.admin_available !== false && !readOnly.value
-      if (to.path === '/login') return navigateTo('/', { replace: true })
+      if (to.path === '/login' || to.path === '/access' || to.path === '/users' || to.path === '/users/create' || (to.path.startsWith('/users/') && to.path !== `/users/${session.user.id}`)) return navigateTo('/', { replace: true })
       return
     }
   } catch {

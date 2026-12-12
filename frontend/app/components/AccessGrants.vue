@@ -44,7 +44,7 @@
                   <input
                     type="checkbox"
                     :checked="effectiveRightsFor(grant).includes(opt.key)"
-                    :disabled="savingRow === grant.id"
+                    :disabled="savingRow !== null"
                     @click.prevent="toggleRight(grant, opt.key)"
                   />
                   <span>{{ opt.label }}</span>
@@ -148,14 +148,14 @@ const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
 const { currentUserId } = useCurrentUser()
 
-const rightOptions: { key: AccessRight; label: string }[] = [
+const rightOptions = computed<{ key: AccessRight; label: string }[]>(() => [
   { key: 'view', label: t('access_rights.view') },
   { key: 'create', label: t('access_rights.create') },
   { key: 'edit', label: t('access_rights.stock') },
   { key: 'modify', label: t('access_rights.edit') },
   { key: 'catalog', label: t('access_rights.catalog') },
   { key: 'delete', label: t('access_rights.delete') },
-]
+])
 
 const loading = ref(true)
 const error = ref<string | null>(null)
