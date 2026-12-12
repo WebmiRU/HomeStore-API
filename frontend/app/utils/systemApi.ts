@@ -44,6 +44,7 @@ export type SettingsResponse = {
   active_driver: string
   active_single_user_mode: boolean
   active_urls: string[]
+  network_addresses: string[]
 }
 export type BackupJob = {
   id: string
