@@ -410,6 +410,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { scanActor, enqueueScan, completeScan, type QueuedScan } from '~/utils/scanBuffer'
 import type {
   CodeMatch,
@@ -499,7 +500,7 @@ onMounted(() => {
 const activeMode = ref<Mode>(savedMode.value)
 
 watch(savedMode, (next) => {
-  if (!scanning.value && !submitting.value && !scanList.value.some(e => !e.done)) activeMode.value = next
+  if (!scanning.value && !submitting.value && !scanQueue.value.length && !scanList.value.some(e => !e.done) && !currentAmbiguity.value) activeMode.value = next
 })
 
 const found = ref<FoundResult | null>(null)
@@ -530,7 +531,39 @@ const scanHold = ref(false)
 const scanBusy = computed(() => scanning.value || scanQueue.value.length > 0)
 let alive = true
 let searchGeneration = 0
-onBeforeUnmount(() => { alive = false; searchGeneration++ })
+function hasUnfinishedScans() {
+  return submitting.value || scanning.value || scanQueue.value.length > 0 ||
+    !!currentAmbiguity.value || scanList.value.some(entry => !entry.done)
+}
+function warnOnUnload(event: BeforeUnloadEvent) {
+  if (!hasUnfinishedScans()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onMounted(() => window.addEventListener('beforeunload', warnOnUnload))
+onBeforeUnmount(() => {
+  alive = false
+  searchGeneration++
+  window.removeEventListener('beforeunload', warnOnUnload)
+})
+onBeforeRouteLeave(to => {
+  // Authentication redirects must never be blocked by stale inventory state.
+  if (to.path === '/login') {
+    scanQueue.value = []
+    return true
+  }
+  if (submitting.value) {
+    $notify.add(t('main.submitting'), { type: 'warning' })
+    return false
+  }
+  if (!hasUnfinishedScans()) return true
+  if (!window.confirm(t('main.scan_leave_confirm'))) return false
+  // Invalidate a pending lookup before leaving; do not replay a queued
+  // scan under a different mode when the page is opened again.
+  searchGeneration++
+  scanQueue.value = []
+  return true
+})
 
 // Комментарий на всю операцию: пользователь сканирует пачку кодов и объясняет
 // её одним текстом — «куда списали». После отправки очищается: следующая пачка
