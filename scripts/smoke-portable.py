@@ -25,14 +25,18 @@ def main():
     binary = parser.parse_args().binary.resolve()
     with tempfile.TemporaryDirectory(prefix="homestore-rust-smoke-") as tmp:
         root = Path(tmp)
-        install = root / "install"
+        install = root / "HomeStore тест install"
         install.mkdir()
         executable = install / binary.name
         shutil.copy2(binary, executable)
         for directory in ("frontend", "fonts"):
             shutil.copytree(binary.parent / "data" / directory, install / "data" / directory)
+        # Exercise the actual shipped language files when present.
+        packaged_locales = binary.parent / "data/locales"
+        if packaged_locales.is_dir():
+            shutil.copytree(packaged_locales, install / "data/locales")
         # Start from another working directory; portable config must stay with EXE.
-        cwd = root / "different-cwd"
+        cwd = root / "другой working dir"
         cwd.mkdir()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -121,6 +125,8 @@ def main():
                 assert not (install / "config.json").exists()
                 assert js("/api/setup", {"locale":"ru","single_user_mode":True,"database":"sqlite","storage":"local"})["ok"]
                 wait_ready()
+                assert not (cwd / "config.json").exists()
+                assert not (cwd / "data").exists()
                 assert (install / "config.json").is_file()
                 assert (install / "data" / "database.sqlite").is_file()
                 assert not (cwd / "config.json").exists()
