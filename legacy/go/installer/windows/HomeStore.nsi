@@ -93,6 +93,9 @@ Section "$(Core)" SEC_CORE
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\HomeStore" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "DisplayName" "HomeStore"
+  !ifdef APPVERSION
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "DisplayVersion" "${APPVERSION}"
+  !endif
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "DisplayIcon" "$INSTDIR\HomeStore.exe,0"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeStore" "NoModify" 1
