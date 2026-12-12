@@ -475,7 +475,7 @@ interface EntryPart {
 }
 
 const { $api, $notify } = useNuxtApp()
-const { t, tp } = useI18n()
+const { t, tp, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -1230,7 +1230,7 @@ async function submitList() {
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('ru-RU')
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(locale.value)
 }
 
 // Hardware and direct scan links use the same FIFO. Stop on network errors
