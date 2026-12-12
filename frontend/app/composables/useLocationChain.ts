@@ -10,29 +10,50 @@ export type ChainCrumb =
 // Кэш обновляется раз в минуту, чтобы данные о складах не устаревали
 // в течение длинной сессии (например, после правок в БД).
 const storeById = ref<Map<number, StoreResponse>>(new Map())
-let loaded = false
 let loadedAt = 0
 let loadingPromise: Promise<void> | null = null
+let sessionIdentity = ''
+let generation = 0
 
 const CACHE_TTL_MS = 60_000
 
+function identity(): string {
+  if (!import.meta.client) return ''
+  return localStorage.getItem('home-store-token') ?? ('local:' + (localStorage.getItem('home-store-user-id') ?? ''))
+}
+
+export function invalidateLocationCache() {
+  generation++
+  storeById.value = new Map()
+  loadedAt = 0
+  loadingPromise = null
+}
+
 async function ensureStores($api: any, force = false): Promise<void> {
-  if (loaded && !force && Date.now() - loadedAt < CACHE_TTL_MS) return
+  const session = identity()
+  if (session !== sessionIdentity) {
+    invalidateLocationCache()
+    sessionIdentity = session
+  }
+  if (!force && loadedAt && Date.now() - loadedAt < CACHE_TTL_MS) return
   if (!loadingPromise) {
+    const current = generation
     loadingPromise = (async () => {
       try {
         const stores = (await $api.store.list()) as StoreResponse[]
+        if (current !== generation || session !== identity()) return
         const map = new Map<number, StoreResponse>()
         for (const s of stores) map.set(s.id, s)
         storeById.value = map
-        loaded = true
         loadedAt = Date.now()
       } catch {
-        // Не удалось обновить дерево — используем то, что уже загружено.
-        loaded = true
-        loadedAt = Date.now()
+        // Never retain potentially revoked paths after a failed refresh.
+        if (current === generation) {
+          storeById.value = new Map()
+          loadedAt = 0
+        }
       } finally {
-        loadingPromise = null
+        if (current === generation) loadingPromise = null
       }
     })()
   }
@@ -49,8 +70,10 @@ export function useLocationChain() {
     storeId: number | null | undefined,
     includeSelf = true,
   ): Promise<ChainCrumb[]> {
-    if (storeId == null) return []
+    if (storeId == null || !import.meta.client) return []
+    const session = identity()
     await ensureStores($api)
+    if (session !== identity() || session !== sessionIdentity) return []
     let store = storeById.value.get(storeId)
     if (!store) return []
 
@@ -58,6 +81,7 @@ export function useLocationChain() {
     // кэш устарел (до правки БД). Принудительно обновляем и пробуем ещё раз.
     if (store.warehouse_id != null && !store.warehouse) {
       await ensureStores($api, true)
+      if (session !== identity() || session !== sessionIdentity) return []
       store = storeById.value.get(storeId)
       if (!store) return []
     }
