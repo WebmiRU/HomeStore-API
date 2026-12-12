@@ -116,7 +116,7 @@ def run(binary):
                     page.goto(origin + "/stores")
                     page.get_by_role("link", name="Create series", exact=True).click()
                     expect(page.get_by_role("tab", name="Series")).to_have_attribute("aria-selected", "true")
-                    count = page.locator('input[type="number"]')
+                    count = page.locator('.series-fields input[type="number"]')
                     expect(count).to_have_value("1")
                     preset = next(p for p in page.request.get(origin + "/api/label-preset").json()["data"]
                                   if 1 <= p["labels_per_sheet"] <= 100)
@@ -128,7 +128,7 @@ def run(binary):
                     page.locator(".series-fields input[type=text]").first.fill("Browser shelf {51}")
                     count.fill(str(int(step) * 2))
                     page.locator(".series-fields input[type=text]").last.fill("Browser shelf labels")
-                    page.get_by_role("tab", name="Main", exact=True).click()
+                    page.get_by_role("tab", name="Main parameters", exact=True).click()
                     page.get_by_role("tab", name="Series", exact=True).click()
                     expect(count).to_have_value(str(int(step) * 2))
                     page.get_by_role("button", name="Create series", exact=True).click()
@@ -138,7 +138,7 @@ def run(binary):
                     assert label_list["title"] == "Browser shelf labels"
                     assert len(label_list["stores"]) == int(step) * 2
                     assert all(s["code"] for s in label_list["stores"])
-                    assert label_list["stores"][0]["title"] == "Browser shelf 51"
+                    assert {s["title"] for s in label_list["stores"]} == {f"Browser shelf {i}" for i in range(51, 51 + int(step) * 2)}
                     browser.close()
                 print("Browser smoke passed: first-run English, mobile viewport, repeated scans, cancelled navigation, unknown code, network recovery and committed balance.")
             finally:
