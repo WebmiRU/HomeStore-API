@@ -1281,7 +1281,7 @@
   "team.block_confirm": "Block login and revoke all sessions? Data and other users' access will be preserved.",
   "team.unblock_confirm": "Allow login again? Old sessions will remain revoked.",
   "team.recovery": "System account recovery",
-  "team.recovery_hint": "Deleted accounts and counts of active objects they own. Recovery restores the owner while keeping login blocked. Ownership transfer is not implemented yet.",
+  "team.recovery_hint": "Deleted accounts and counts of active objects they own. Restore without enabling login or transfer owned data to a new owner.",
   "team.load_recovery": "Show deleted accounts",
   "team.no_deleted": "No deleted accounts.",
   "team.recovery_truncated": "Showing the first 500 deleted accounts.",
@@ -1292,5 +1292,11 @@
   "team.ownership_summary": "Active objects:\nWarehouses: {warehouse}; stores: {store}; items: {item}\nCategories: {category}; vendors: {vendor}; units: {unit}\nProperty groups: {property_group}; properties: {property}; dictionaries: {dictionary}\nLabel presets: {label_preset}; label sets: {label_list}\nObjects in trash: {trash}\nCodes: {codes}; incoming grants: {incoming_grants}; outgoing grants: {outgoing_grants}\nMovement rows: {movement_rows}",
   "team.current_password": "Current root password",
   "team.recovery_reason": "Recovery reason",
-  "team.first_password_hint": "Leave empty only when setting the first password in local mode."
+  "team.first_password_hint": "Leave empty only when setting the first password in local mode.",
+  "team.transfer": "Transfer ownership",
+  "team.transfer_hint": "Transfer all owned data of a deleted account to an active user with no owned data. No merge is performed. Movement history is preserved; old personal audit stays with the former owner.",
+  "team.transfer_target": "Recipient",
+  "team.transfer_blocker": "Transfer blocked",
+  "team.transfer_reason": "Transfer reason",
+  "team.transfer_confirm": "I confirm transfer of all objects and revocation of old grants and temporary upload access. The deleted account will not be activated."
 }

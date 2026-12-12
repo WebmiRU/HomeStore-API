@@ -21,6 +21,7 @@ export type UserProfileResponse = {
   updated_at: string
 }
 
+export type TransferPlan = {source_id:number; target_id:number; counts:Record<string,number>; allowed:boolean; blockers:string[]}
 export type DeletedUser = { id:number; name:string; email:string; deleted_at:string; warehouses:number; stores:number; items:number }
 
 type PaginatedResponse<T> = {
@@ -103,6 +104,12 @@ class UserProfileModule extends FetchFactory<any> {
     return (result as any).data
   }
 
+  async transferPreview(id:number,target_id:number):Promise<TransferPlan>{
+    return await this.call('POST', `${this.baseUrl}/${id}/transfer-preview`, {target_id}) as TransferPlan
+  }
+  async transfer(id:number,target_id:number,expected:TransferPlan,password:string,reason:string,confirm_revoke:boolean){
+    return await this.call('POST', `${this.baseUrl}/${id}/transfer`, {target_id,expected,password,reason,confirm_revoke})
+  }
   async recovery():Promise<{data:DeletedUser[];truncated:boolean}> {
     return await this.call('GET', `${this.baseUrl}/recovery`) as any
   }

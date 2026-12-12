@@ -56,9 +56,36 @@
         <strong>{{ u.name }} ({{ u.email }})</strong>
         <span>{{ t('team.owned_counts', {warehouses:u.warehouses,stores:u.stores,items:u.items}) }}</span>
         <button type="button" :disabled="busy" @click="showOwnership(u.id)">{{ t('team.ownership_preview') }}</button>
+        <button type="button" :disabled="busy" @click="openTransfer(u.id)">{{ t('team.transfer') }}</button>
         <button type="button" :disabled="busy" @click="restoreUser(u.id)">{{ t('team.restore_blocked') }}</button>
       </div>
     </section>
+    <dialog ref="transferDialog" @close="clearTransfer">
+      <form @submit.prevent="applyTransfer">
+        <h3>{{ t('team.transfer') }}</h3>
+        <p>{{ t('team.transfer_hint') }}</p>
+        <label>{{ t('team.transfer_target') }}
+          <select v-model.number="transferTarget" @change="transferPlan=null;transferConfirmed=false" :disabled="busy">
+            <option :value="0">—</option>
+            <option v-for="u in recipients" :key="u.id" :value="u.id">{{u.name}} ({{u.email}})</option>
+          </select>
+        </label>
+        <button type="button" :disabled="busy || !transferTarget" @click="loadTransfer">{{t('team.ownership_preview')}}</button>
+        <template v-if="transferPlan">
+          <div v-for="(n,k) in transferPlan.counts" :key="k">{{k}}: {{n}}</div>
+          <p v-for="b in transferPlan.blockers" :key="b">{{t('team.transfer_blocker')}}: {{b}}</p>
+          <template v-if="transferPlan.allowed">
+            <label>{{t('team.current_password')}} <input v-model="transferPassword" type="password" autocomplete="current-password" maxlength="72" required /></label>
+            <label>{{t('team.transfer_reason')}} <input v-model="transferReason" maxlength="255" required /></label>
+            <label><input v-model="transferConfirmed" type="checkbox" required /> {{t('team.transfer_confirm')}}</label>
+          </template>
+        </template>
+        <div class="recovery-row">
+          <button type="submit" :disabled="busy || !transferPlan?.allowed || !transferConfirmed">{{t('team.transfer')}}</button>
+          <button type="button" :disabled="busy" @click="transferDialog?.close()">{{t('form.cancel')}}</button>
+        </div>
+      </form>
+    </dialog>
     <dialog ref="recoveryDialog" @close="clearRecovery">
       <form @submit.prevent="applyRecovery">
         <h3>{{ t('team.restore_blocked') }}</h3>
@@ -77,7 +104,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
-import type { UserProfileResponse, DeletedUser } from '~/repository/modules/userProfile'
+import type { UserProfileResponse, DeletedUser, TransferPlan } from '~/repository/modules/userProfile'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
@@ -88,6 +115,43 @@ const router = useRouter()
 
 const users = ref<UserProfileResponse[]>([])
 const busy = ref(false)
+const transferDialog=ref<HTMLDialogElement|null>(null)
+const transferSource=ref<number|null>(null)
+const transferTarget=ref(0)
+const recipients=ref<UserProfileResponse[]>([])
+const transferPlan=ref<TransferPlan|null>(null)
+const transferPassword=ref('')
+const transferReason=ref('')
+const transferConfirmed=ref(false)
+function clearTransfer(){
+  transferSource.value=null;transferTarget.value=0;transferPlan.value=null
+  transferPassword.value='';transferReason.value='';transferConfirmed.value=false
+}
+async function openTransfer(id:number){
+  await adminAction(async()=>{
+    clearTransfer();transferSource.value=id
+    recipients.value=(await $api.userProfile.all()).filter(u=>u.id!==id&&!u.blocked_at)
+    transferDialog.value?.showModal()
+  })
+}
+async function loadTransfer(){
+  const id=transferSource.value
+  if(id===null||!transferTarget.value)return
+  await adminAction(async()=>{
+    transferPlan.value=null;transferConfirmed.value=false
+    transferPlan.value=await $api.userProfile.transferPreview(id,transferTarget.value)
+  })
+}
+async function applyTransfer(){
+  const id=transferSource.value,plan=transferPlan.value
+  if(id===null||!plan?.allowed||!transferConfirmed.value)return
+  await adminAction(async()=>{
+    const password=transferPassword.value;transferPassword.value=''
+    await $api.userProfile.transfer(id,transferTarget.value,plan,password,transferReason.value,transferConfirmed.value)
+    transferDialog.value?.close()
+    await fetchRecovery();await loadUsers(meta.value.current_page)
+  })
+}
 const recoveryDialog = ref<HTMLDialogElement|null>(null)
 const recoveryId = ref<number|null>(null)
 const recoveryPassword = ref('')

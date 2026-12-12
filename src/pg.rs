@@ -998,6 +998,15 @@ mod tests{
         let(status,recovered)=req(&app,"POST",&recover_path,Some(token),json!({"password":"test-password","reason":"test recovery"})).await;
         assert_eq!(status,200,"{recovered}");assert!(!recovered["data"]["blocked_at"].is_null());
         assert_eq!(req(&app,"PUT","/api/user/1",Some(token),json!({"password":"new-root-password"})).await.0,422);
+        let(status,recipient)=req(&app,"POST","/api/user",Some(token),json!({"name":"Transfer recipient","email":"transfer-recipient@example.test","password":"fixture-password"})).await;
+        assert_eq!(status,201,"{recipient}");let recipient=recipient["data"]["id"].as_i64().unwrap();
+        let owned=client.query_one("INSERT INTO public.warehouse(user_id,title) VALUES($1,'Transfer test') RETURNING id",&[&uid]).await.unwrap().get::<_,i64>(0);
+        assert_eq!(req(&app,"DELETE",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,204);
+        let(status,plan)=req(&app,"POST",&format!("/api/user/{uid}/transfer-preview"),Some(token),json!({"target_id":recipient})).await;
+        assert_eq!(status,200,"{plan}");assert_eq!(plan["allowed"],true,"{plan}");
+        let(status,result)=req(&app,"POST",&format!("/api/user/{uid}/transfer"),Some(token),json!({"target_id":recipient,"expected":plan,"password":"test-password","reason":"transfer test","confirm_revoke":true})).await;
+        assert_eq!(status,200,"{result}");
+        assert_eq!(client.query_one("SELECT user_id FROM public.warehouse WHERE id=$1",&[&owned]).await.unwrap().get::<_,i64>(0),recipient);
         let payload=json!({"snapshot":{"password":"secret","title":"fixture"},"changes":{"token":["a","b"]}}).to_string();
         client.execute("INSERT INTO public.audit_log(owner_id,actor_id,item_id,action,payload,created_at) VALUES(1,1,41,'item.fixture',$1::text::jsonb,'2026-01-01 10:00:00')",&[&payload]).await.unwrap();
         let(status,log)=req(&app,"GET","/api/audit-log?entity_type=item&entity_id=41&action=item.fixture",Some(token),Value::Null).await;

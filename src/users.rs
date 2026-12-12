@@ -137,6 +137,124 @@ async fn preview_ownership(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id
     let admin=a.owner;
     a.read(move|c,o|ownership_preview(c,o,admin,id)).await
 }
+// Conservative whole-account transfer. Never merge with an existing dataset.
+// The source must remain deleted; the recipient must be active and empty.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TransferTarget{pub(crate) target_id:i64}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TransferConfirmation{
+    pub(crate) target_id:i64,pub(crate) expected:Value,pub(crate) password:String,
+    pub(crate) reason:String,pub(crate) confirm_revoke:bool,
+}
+pub(crate) fn transfer_error(msg:&str)->ApiError{bad("transfer",msg)}
+pub(crate) fn transfer_plan(source:i64,target:i64,counts:Value,blockers:Vec<String>)->Value{
+    json!({"source_id":source,"target_id":target,"counts":counts,"allowed":blockers.is_empty(),"blockers":blockers})
+}
+pub(crate) fn validate_transfer(actor:i64,admin:i64,source:i64,target:i64)->Result<(),ApiError>{
+    if actor!=admin||source==admin{return Err(ApiError::Forbidden)}
+    if source<=0||target<=0||source==target{return Err(transfer_error("Выберите другого действующего пользователя"))}
+    Ok(())
+}
+// Reject any link crossing the source ownership boundary, including legacy
+// inconsistent foreign keys. System label presets are the sole shared exception.
+// SQL comes exclusively from this fixed schema list, not request parameters.
+pub(crate) fn transfer_checks(bind:&str)->Vec<(&'static str,String)>{
+    let mut checks=Vec::new();
+    for (a,af,ao,b,bo,extra) in [
+        ("category","parent_id","user_id","category","user_id",""),
+        ("store","parent_id","user_id","store","user_id",""),
+        ("store","warehouse_id","user_id","warehouse","user_id",""),
+        ("store","warehouse_root_id","user_id","warehouse","user_id",""),
+        ("item","store_id","user_id","store","user_id",""),
+        ("item","category_id","user_id","category","user_id",""),
+        ("item","vendor_id","user_id","vendor","user_id",""),
+        ("property","group_id","user_id","property_group","user_id",""),
+        ("property","unit_id","user_id","unit","user_id",""),
+        ("property","dictionary_id","user_id","dictionary","user_id",""),
+        ("code","item_id","user_id","item","user_id",""),
+        ("code","store_id","user_id","store","user_id",""),
+        ("code","label_list_id","user_id","label_list","user_id",""),
+        ("label_list","label_preset_id","user_id","label_preset","user_id"," AND NOT COALESCE(b.is_system,FALSE)"),
+        ("stock_operation_item","item_id","owner_id","item","user_id",""),
+        ("stock_operation_item","property_id","owner_id","property","user_id",""),
+        ("stock_operation_item","released_code_id","owner_id","code","user_id",""),
+        ("stock_operation_item","source_row_id","owner_id","stock_operation_item","owner_id",""),
+    ]{
+        checks.push((a,format!("SELECT EXISTS(SELECT 1 FROM {a} a LEFT JOIN {b} b ON a.{af}=b.id WHERE a.{af} IS NOT NULL AND ((COALESCE(a.{ao},0)={bind})<>(COALESCE(b.{bo},0)={bind})){extra})")));
+    }
+    for (link,af,a,bf,b) in [
+        ("item_property","item_id","item","property_id","property"),
+        ("item_partial_property","item_id","item","property_id","property"),
+        ("item_partial_remaining","item_id","item","property_id","property"),
+        ("label_list_m2m_item","label_list_id","label_list","item_id","item"),
+        ("label_list_m2m_store","label_list_id","label_list","store_id","store"),
+    ]{
+        checks.push((link,format!("SELECT EXISTS(SELECT 1 FROM {link} l LEFT JOIN {a} a ON a.id=l.{af} LEFT JOIN {b} b ON b.id=l.{bf} WHERE (COALESCE(a.user_id,0)={bind})<>(COALESCE(b.user_id,0)={bind}))")));
+    }
+    checks.push(("dictionary_value",format!("SELECT EXISTS(SELECT 1 FROM item_property ip JOIN item a ON a.id=ip.item_id LEFT JOIN dictionary_value dv ON dv.id=ip.dictionary_value_id LEFT JOIN dictionary b ON b.id=dv.dictionary_id WHERE ip.dictionary_value_id IS NOT NULL AND (COALESCE(a.user_id,0)={bind})<>(COALESCE(b.user_id,0)={bind}))")));
+    checks.push(("mixed_stock_operation",format!("SELECT EXISTS(SELECT 1 FROM stock_operation_item a JOIN stock_operation_item b ON b.operation_id=a.operation_id WHERE a.owner_id={bind} AND COALESCE(b.owner_id,0)<>{bind})")));
+    checks.push(("system_label",format!("SELECT EXISTS(SELECT 1 FROM label_preset WHERE user_id={bind} AND is_system)")));
+    checks.push(("foreign_grant",format!("SELECT EXISTS(SELECT 1 FROM access_grant g JOIN warehouse w ON w.id=g.entity_id WHERE g.entity_type='warehouse' AND w.user_id={bind} AND g.owner_id<>{bind})")));
+    checks
+}
+fn transfer_preview(c:&Connection,actor:i64,admin:i64,source:i64,target:i64)->ApiResult{
+    validate_transfer(actor,admin,source,target)?;
+    let source_deleted:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NOT NULL)",[source],|r|r.get(0))?;
+    let target_active:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL)",[target],|r|r.get(0))?;
+    let mut blockers=Vec::new();
+    if !source_deleted{blockers.push("source_not_deleted".into())}
+    if !target_active{blockers.push("target_not_active".into())}
+    let mut counts=serde_json::Map::new();
+    let mut target_nonempty=false;
+    for (key,table,column) in OWNED_TABLES.iter().map(|&t|(t,t,"user_id")).chain([
+        ("codes","code","user_id"),("movement_rows","stock_operation_item","owner_id"),
+        ("upload_access","rust_image_upload","user_id"),("outgoing_grants","access_grant","owner_id")
+    ]){
+        let sql=format!("SELECT count(*) FROM {table} WHERE {column}=?1");
+        let n:i64=c.query_row(&sql,[source],|r|r.get(0))?;
+        counts.insert(key.into(),json!(n));
+        target_nonempty|=c.query_row(&sql,[target],|r|r.get::<_,i64>(0))?>0;
+    }
+    let incoming:i64=c.query_row("SELECT count(*) FROM access_grant WHERE user_id=?1",[source],|r|r.get(0))?;
+    counts.insert("incoming_grants".into(),json!(incoming));
+    if target_nonempty{blockers.push("target_not_empty".into())}
+    for (key,sql) in transfer_checks("?1"){
+        if c.query_row(&sql,[source],|r|r.get::<_,bool>(0))?{blockers.push(format!("cross_owner:{key}"))}
+    }
+    Ok(transfer_plan(source,target,Value::Object(counts),blockers))
+}
+fn transfer(c:&Connection,actor:i64,admin:i64,source:i64,p:TransferConfirmation,agent:&str)->ApiResult{
+    validate_transfer(actor,admin,source,p.target_id)?;
+    let reason=recovery_reason(&p.reason)?;
+    require_password(&p.password,root_password(c,actor)?.as_deref())?;
+    if !p.confirm_revoke{return Err(transfer_error("Подтвердите отзыв прежних разрешений"))}
+    let plan=transfer_preview(c,actor,admin,source,p.target_id)?;
+    if plan!=p.expected||plan["allowed"]!=true{return Err(transfer_error("План изменился или перенос невозможен; обновите предпросмотр"))}
+    for &table in OWNED_TABLES{
+        c.execute(&format!("UPDATE {table} SET user_id=?2,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1"),params![source,p.target_id])?;
+    }
+    c.execute("UPDATE code SET user_id=?2,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1",params![source,p.target_id])?;
+    c.execute("UPDATE stock_operation_item SET owner_id=?2 WHERE owner_id=?1",params![source,p.target_id])?;
+    c.execute("DELETE FROM access_grant WHERE owner_id=?1 OR user_id=?1",[source])?;
+    c.execute("DELETE FROM rust_image_upload WHERE user_id=?1",[source])?;
+    c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1 AND revoked_at IS NULL",[source])?;
+    let data=json!({"source_id":source,"target_id":p.target_id,"reason":reason,"counts":plan["counts"],"old_grants_revoked":true});
+    audit(c,actor,source,"ownership_transferred",data.clone(),agent)?;
+    audit(c,actor,p.target_id,"ownership_received",data,agent)?;
+    Ok(json!({"data":plan}))
+}
+async fn preview_transfer(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,Json(p):Json<TransferTarget>)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    let admin=a.owner;a.read(move|c,o|transfer_preview(c,o,admin,id,p.target_id)).await
+}
+async fn apply_transfer(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap,Json(p):Json<TransferConfirmation>)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    if !a.login_limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
+    let admin=a.owner;let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|transfer(c,o,admin,id,p,&agent)).await?))
+}
 fn recovery_rows(c:&Connection)->ApiResult{
     let mut q=c.prepare(r#"SELECT json_object('id',u.id,'name',u.name,'email',u.email,'deleted_at',CAST(u.deleted_at AS TEXT),'warehouses',(SELECT count(*) FROM warehouse WHERE user_id=u.id AND deleted_at IS NULL),'stores',(SELECT count(*) FROM store WHERE user_id=u.id AND deleted_at IS NULL),'items',(SELECT count(*) FROM item WHERE user_id=u.id AND deleted_at IS NULL)) FROM "user" u WHERE u.deleted_at IS NOT NULL ORDER BY u.id LIMIT 501"#)?;
     let rows=q.query_map([],|r|r.get::<_,String>(0))?.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
@@ -211,6 +329,8 @@ pub(crate) fn routes()->Router<App>{
         .route("/user/{id}",get(detail).put(update).delete(delete))
         .route("/user/recovery",get(recovery_list))
         .route("/user/{id}/ownership-preview",get(preview_ownership))
+        .route("/user/{id}/transfer-preview",post(preview_transfer))
+        .route("/user/{id}/transfer",post(apply_transfer))
         .route("/user/{id}/recover",post(recovery_apply))
         .route("/user/{id}/blocked",axum::routing::put(block))
         .route("/user/{id}/avatar",post(avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
