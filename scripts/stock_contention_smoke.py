@@ -67,6 +67,7 @@ def exercise_stock_contention(js, restart=None):
     exercise_request_replay(js, restart)
     exercise_trash_integrity(js)
     exercise_stale_card_and_label_batch(js)
+    exercise_store_series(js)
     return item_id
 
 
@@ -398,3 +399,62 @@ def exercise_stale_card_and_label_batch(js):
         assert [row["payload"]["id"] for row in result["items"]] == [iid]
         assert [row["id"] for row in result["stores"]] == [shelf]
     print("Stale-card and atomic label batch smoke passed.")
+
+
+def exercise_store_series(js):
+    """Single-store null-code regression and atomic numbered series in both databases."""
+    import uuid
+    def rejected(body, status=422):
+        try:
+            js("store/series", body)
+        except HTTPError as exc:
+            assert exc.code == status, (exc.code, exc.read())
+        else:
+            raise AssertionError(f"Invalid series accepted: {body}")
+
+    a = js("store", {"title": "Auto-code null", "code": None})["data"]
+    b = js("store", {"title": "Auto-code empty", "code": ""})["data"]
+    for row in (a, b):
+        assert uuid.UUID(row["code"]), row
+        scan = js("code/search?q=" + row["code"])
+        assert scan["type"] == "store" and scan["payload"]["id"] == row["id"], scan
+    assert a["code"] != b["code"]
+    custom = js("store", {"title": "Explicit code", "code": "series-explicit-code"})["data"]
+    assert custom["code"] == "series-explicit-code"
+
+    preset = next(p for p in js("label-preset")["data"] if 1 <= p["labels_per_sheet"] <= 100)
+    sheet = preset["labels_per_sheet"]
+    label_title = "Series smoke " + uuid.uuid4().hex[:8]
+    base = {"title": "Shelf {51}", "title_print": "S-{51}", "parent_id": a["id"],
+            "count": sheet * 2, "label_preset_id": preset["id"], "label_list_title": label_title}
+    before = len(js("store/all")["data"])
+    before_labels = len(js("label-list/all")["data"])
+    rejected({**base, "title": "Shelf without counter"})
+    rejected({**base, "title": "Shelf {51} {52}"})
+    if sheet > 1:
+        rejected({**base, "count": sheet + 1})
+    # Failure after creating the label list/store must roll back both.
+    rejected({**base, "images": [{"id": 999999999}]})
+    assert len(js("store/all")["data"]) == before
+    assert len(js("label-list/all")["data"]) == before_labels
+
+    result = js("store/series", base)["data"]
+    ids = result["store_ids"]
+    assert len(ids) == sheet * 2 and len(set(ids)) == len(ids)
+    assert result["label_list_id"]
+    rows = [js(f"store/{sid}")["data"] for sid in ids]
+    assert [r["title"] for r in rows] == [f"Shelf {i}" for i in range(51, 51 + len(ids))]
+    assert [r["title_print"] for r in rows] == [f"S-{i}" for i in range(51, 51 + len(ids))]
+    assert all(r["parent_id"] == a["id"] and uuid.UUID(r["code"]) for r in rows)
+    assert len({r["code"] for r in rows}) == len(ids)
+    linked = js(f"label-list/{result['label_list_id']}")["data"]
+    assert linked["title"] == label_title and linked["label_preset_id"] == preset["id"]
+    assert {r["id"] for r in linked["stores"]} == set(ids)
+    assert not linked["items"] and linked["codes_count"] == 0
+    before = len(js("store/all")["data"])
+    rejected(base)  # duplicate set title must not create even one location
+    assert len(js("store/all")["data"]) == before
+    plain = js("store/series", {"title": "Drawer {0}", "count": 3})["data"]
+    assert plain["label_list_id"] is None
+    assert [js(f"store/{sid}")["data"]["title"] for sid in plain["store_ids"]] == ["Drawer 0", "Drawer 1", "Drawer 2"]
+    print("Store series passed: generated and explicit codes, start counter, sheet multiples, inherited fields, atomic failure and linked labels.")
