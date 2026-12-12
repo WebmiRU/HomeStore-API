@@ -143,7 +143,7 @@ function rightLabel(r:AccessRight){
   const labels:Record<AccessRight,ReturnType<typeof t>>={
     view:t('access_rights.view'), create:t('access_rights.create'), modify:t('access_rights.edit'),
     move:t('access_rights.move'), catalog:t('access_rights.catalog'), replenish:t('access_rights.replenish'),
-    writeoff:t('access_rights.writeoff'),correct:t('access_rights.correct'),return:t('access_rights.return'),delete:t('access_rights.delete'),manage_access:t('access_rights.manage_access')
+    writeoff:t('access_rights.writeoff'),correct:t('access_rights.correct'),return:t('access_rights.return'),delete:t('access_rights.delete'),restore:t('access_rights.restore'),manage_access:t('access_rights.manage_access')
   }
   return labels[r]
 }

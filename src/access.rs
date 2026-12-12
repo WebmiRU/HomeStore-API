@@ -292,7 +292,7 @@ fn history(c:&Connection,actor:i64,page:u32)->ApiResult{
 }
 async fn history_list(Scoped(a):Scoped,axum::extract::Query(p):axum::extract::Query<HistoryQuery>)->Result<Json<Value>,ApiError>{a.read(move|c,o|history(c,o,p.page.unwrap_or(1))).await}
 async fn incoming_list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|incoming(c,o)).await}
-pub(crate) const RIGHTS:[&str;11]=["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete","manage_access"];
+pub(crate) const RIGHTS:[&str;12]=["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete","restore","manage_access"];
 // Stored pre-release grants/backups may contain edit (stock only). Normalize
 // at the read boundary; the current API never emits or accepts that token.
 pub(crate) fn canonical_grant(mut v:Value)->ApiResult{

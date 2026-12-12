@@ -892,6 +892,16 @@ mod tests{
         assert_eq!(incoming["data"][0]["warehouse"]["id"],300);
         assert_eq!(incoming["data"][0]["rights"],json!(["view"]));
         assert_eq!(status,201,"{grant}");let gid=grant["data"]["id"].as_i64().unwrap();
+        let deleted=client.query_one("INSERT INTO public.item(user_id,title,store_id,deleted_at) SELECT 1,'Shared trash test',id,CURRENT_TIMESTAMP FROM public.store WHERE warehouse_id=300 AND deleted_at IS NULL ORDER BY id LIMIT 1 RETURNING id",&[]).await.unwrap().get::<_,i64>(0);
+        let path="/api/trash/shared-item";
+        assert_eq!(req(&app,"GET",path,Some(other_token),Value::Null).await.1["meta"]["total"],0);
+        assert_eq!(req(&app,"POST","/api/trash/shared-item/restore",Some(other_token),json!({"ids":[deleted]})).await.0,403);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","restore"]})).await.0,200);
+        assert_eq!(req(&app,"GET",path,Some(other_token),Value::Null).await.1["data"][0]["id"],deleted);
+        assert_eq!(req(&app,"POST","/api/trash/shared-item/purge",Some(other_token),json!({"ids":[deleted]})).await.0,403);
+        assert_eq!(req(&app,"POST","/api/trash/shared-item/restore",Some(other_token),json!({"ids":[deleted]})).await.1["restored"],1);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view"]})).await.0,200);
+        client.execute("DELETE FROM public.item WHERE id=$1",&[&deleted]).await.unwrap();
         let(status,delegate_recipient)=req(&app,"POST","/api/user",Some(token),json!({"name":"Delegate recipient","email":"delegate-recipient@example.test","password":"fixture-password"})).await;
         assert_eq!(status,201,"{delegate_recipient}");let delegate_recipient=delegate_recipient["data"]["id"].as_i64().unwrap();
         let(status,dl)=req(&app,"POST","/api/login",None,json!({"email":"delegate-recipient@example.test","password":"fixture-password"})).await;

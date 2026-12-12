@@ -8,6 +8,8 @@ export type TrashEntry = {
   title: string
   deleted_at: string
   deleted_date: string | null
+  owner_id?:number
+  owner_name?:string|null
 }
 
 type PaginatedResponse<T> = {

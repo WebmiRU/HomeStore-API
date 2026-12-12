@@ -49,3 +49,22 @@ fn account_restore_must_use_privileged_recovery(){
     c.execute("UPDATE \"user\" SET deleted_at=CURRENT_TIMESTAMP WHERE id=2",[]).unwrap();
     assert!(matches!(restore(&c,1,true,"user",vec![2],"test"),Err(ApiError::Forbidden)));
 }
+
+#[test]
+fn shared_trash_requires_restore_permission_and_active_parent(){
+    let mut c=db();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'Shared'); INSERT INTO store(id,user_id,title,warehouse_id,warehouse_root_id) VALUES(10,1,'Shelf',10,10); UPDATE item SET store_id=10 WHERE id=1; INSERT INTO store(id,user_id,title,parent_id,warehouse_root_id,deleted_at) VALUES(11,1,'Deleted shelf',10,10,CURRENT_TIMESTAMP); INSERT INTO item(id,user_id,title,store_id,deleted_at) VALUES(3,1,'Hidden child',11,CURRENT_TIMESTAMP); INSERT INTO access_grant(id,owner_id,user_id,entity_type,entity_id,rights) VALUES(1,1,2,'warehouse',10,'[\"view\",\"delete\"]');").unwrap();
+    assert_eq!(counts(&c,2,false).unwrap()["counts"]["shared-item"],0);
+    assert!(matches!(restore(&c,2,false,"shared-item",vec![1],"test"),Err(ApiError::Forbidden)));
+    c.execute("UPDATE access_grant SET rights='[\"view\",\"restore\"]'",[]).unwrap();
+    assert_eq!(counts(&c,2,false).unwrap()["counts"]["shared-item"],1);
+    assert_eq!(listing(&c,2,false,"shared-item",1).unwrap()["can_purge"],false);
+    assert!(matches!(purge(&c,2,"shared-item",vec![1],"test"),Err(ApiError::Forbidden)));
+    assert!(matches!(restore(&c,2,false,"shared-item",vec![1,3],"test"),Err(ApiError::Forbidden)));
+    assert_eq!(restore(&c,2,false,"shared-store",vec![11],"test").unwrap()["restored"],1);
+    assert_eq!(restore(&c,2,false,"shared-item",vec![1,3],"test").unwrap()["restored"],2);
+    assert_eq!(c.query_row("SELECT actor_id FROM audit_log WHERE action='item.restored' ORDER BY id DESC LIMIT 1",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(c.query_row("SELECT owner_id FROM audit_log WHERE action='item.restored' ORDER BY id DESC LIMIT 1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    c.execute_batch("UPDATE item SET deleted_at=CURRENT_TIMESTAMP WHERE id=1; DELETE FROM access_grant WHERE id=1;").unwrap();
+    assert!(matches!(restore(&c,2,false,"shared-item",vec![1],"test"),Err(ApiError::Forbidden)));
+}

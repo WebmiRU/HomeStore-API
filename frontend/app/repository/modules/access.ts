@@ -7,13 +7,13 @@ import type { PropertyResponse } from './property'
 import type { DictionaryResponse } from './dictionary'
 export type CatalogChoices = { categories: CategoryResponse[]; vendors: VendorResponse[]; properties: PropertyResponse[]; dictionaries: DictionaryResponse[] }
 
-export type AccessRight = 'view' | 'create'  | 'delete' | 'modify' | 'move' | 'catalog' | 'replenish' | 'writeoff' | 'correct' | 'return' | 'manage_access'
+export type AccessRight = 'view' | 'create'  | 'delete' | 'modify' | 'move' | 'catalog' | 'replenish' | 'writeoff' | 'correct' | 'return' | 'restore' | 'manage_access'
 export const STOCK_RIGHTS = ['replenish','writeoff','correct','return'] as const
 export const ACCESS_PRESETS: Record<'observer'|'keeper'|'editor'|'manager', AccessRight[]> = {
   observer: ['view'],
   keeper: ['view','replenish','writeoff','move'],
   editor: ['view','create','modify','catalog'],
-  manager: ['view','create','modify','move','catalog','delete',...STOCK_RIGHTS],
+  manager: ['view','create','modify','move','catalog','delete','restore',...STOCK_RIGHTS],
 }
 
 export type AccessGrantResponse = {

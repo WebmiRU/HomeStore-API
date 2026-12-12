@@ -1383,5 +1383,8 @@
   "access_rights.history_created": "Доступ выдан",
   "access_rights.history_updated": "Права изменены",
   "access_rights.history_revoked": "Доступ отозван",
-  "access_rights.history_parent_revoked": "Отозвано вследствие изменения исходного разрешения."
+  "access_rights.history_parent_revoked": "Отозвано вследствие изменения исходного разрешения.",
+  "access_rights.restore": "Восстановление из корзины",
+  "trash.shared_store": "Общие хранилища",
+  "trash.shared_item": "Общие товары"
 }

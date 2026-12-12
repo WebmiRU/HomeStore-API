@@ -34,7 +34,7 @@
           {{ t('trash.restore') }}
         </button>
         <button
-          v-if="canPurge"
+          v-if="canPurge && !activeSection.startsWith('shared-')"
           type="button"
           class="btn-purge"
           :disabled="!selected.size || busy"
@@ -62,7 +62,7 @@
             <td class="cb-col">
               <input type="checkbox" :checked="selected.has(e.id)" @change="toggleOne(e.id)" />
             </td>
-            <td :data-label="t('common.title')">{{ e.title }}</td>
+            <td :data-label="t('common.title')">{{ e.title }} <small v-if="e.owner_name">({{e.owner_name}})</small></td>
             <td :data-label="t('list_common.deleted')">{{ e.deleted_date ?? '—' }}</td>
           </tr>
         </tbody>
@@ -116,6 +116,8 @@ const sections = [
   { key: 'warehouse', label: t('access_sections.warehouses') },
   { key: 'store', label: t('access_sections.stores') },
   { key: 'item', label: t('access_sections.items') },
+  { key: 'shared-store', label: t('trash.shared_store') },
+  { key: 'shared-item', label: t('trash.shared_item') },
   { key: 'category', label: t('nav.categories') },
   { key: 'vendor', label: t('nav.vendors') },
   { key: 'unit', label: t('properties.unit_short') },
@@ -139,7 +141,7 @@ const counts = ref<Record<string, number>>({})
  * нулями и тут же менялись на настоящие значения.
  */
 const tabs = computed(() =>
-  sections.map((section) => {
+  sections.filter(s=>!s.key.startsWith('shared-') || Number(counts.value[s.key])>0 || route.query.tab===s.key).map((section) => {
     const count = counts.value[section.key]
 
     return {
@@ -191,6 +193,7 @@ async function load(page?: number) {
     // записей там другие, и «удалить совсем» ушло бы не туда.
     selected.value = new Set()
   } catch (err: any) {
+    entries.value=[];selected.value=new Set();canPurge.value=false
     error.value = formatApiError(err, t('trash.load_failed'))
   } finally {
     loading.value = false

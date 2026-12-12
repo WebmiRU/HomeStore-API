@@ -1384,3 +1384,6 @@ export type TranslationKey =
   | "access_rights.history_updated"
   | "access_rights.history_revoked"
   | "access_rights.history_parent_revoked"
+  | "access_rights.restore"
+  | "trash.shared_store"
+  | "trash.shared_item"

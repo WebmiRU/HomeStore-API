@@ -20,13 +20,54 @@ fn condition(k:&str,admin:bool)->&'static str{
 }
 pub(crate) fn title(k:&str)->&'static str{match k{"unit"=>"x.title_short||' — '||x.title_full","user"=>"x.name||' (#'||x.id||')'",_=>"COALESCE(x.title,'#'||x.id)"}}
 fn selection(k:&str,admin:bool)->Result<String,ApiError>{Ok(format!("FROM {} x WHERE x.deleted_at IS NOT NULL AND {}",table(k)?,condition(k,admin)))}
+// Shared trash deliberately exposes only a deleted item/store whose immediate
+// parent is still reachable through the active, restore-authorized warehouse tree.
+// Deleted warehouses and disconnected descendants remain owner-only.
+pub(crate) fn shared_kind(k:&str)->Option<&'static str>{match k{"shared-item"=>Some("item"),"shared-store"=>Some("store"),_=>None}}
+pub(crate) fn shared_predicate(k:&str)->&'static str{
+    if k=="item"{"EXISTS(SELECT 1 FROM shared_store s WHERE s.id=x.store_id AND s.owner_id=x.user_id)"}
+    else{"((x.parent_id IS NOT NULL AND EXISTS(SELECT 1 FROM shared_store s WHERE s.id=x.parent_id AND s.owner_id=x.user_id)) OR (x.parent_id IS NULL AND EXISTS(SELECT 1 FROM granted g WHERE g.warehouse_id=x.warehouse_id AND g.owner_id=x.user_id)))"}
+}
+fn shared_sql(k:&str)->(String,String){
+    let tree=crate::access::TREE.replace("AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')","AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='restore')");
+    let from=format!("FROM {k} x WHERE x.user_id<>?1 AND x.deleted_at IS NOT NULL AND {}",shared_predicate(k));
+    (tree,from)
+}
+fn shared_count(c:&Connection,o:i64,k:&str)->Result<i64,ApiError>{
+    let(tree,from)=shared_sql(k);
+    Ok(c.query_row(&format!("{tree} SELECT count(*) {from}"),[o],|r|r.get(0))?)
+}
+fn shared_listing(c:&Connection,o:i64,k:&str,page:u32)->ApiResult{
+    let(tree,from)=shared_sql(k);
+    let total=shared_count(c,o,k)?;
+    let mut stmt=c.prepare(&format!("{tree} SELECT x.id,{},CAST(x.deleted_at AS TEXT),strftime('%d.%m.%Y %H:%M',x.deleted_at),x.user_id,(SELECT name FROM \"user\" WHERE id=x.user_id) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT 50 OFFSET ?2",title(k)))?;
+    let data=stmt.query_map(params![o,i64::from(page-1)*50],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"deleted_date":r.get::<_,Option<String>>(3)?,"owner_id":r.get::<_,i64>(4)?,"owner_name":r.get::<_,Option<String>>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut v=catalog::pagination(data,page,50,total);v["can_purge"]=json!(false);Ok(v)
+}
+fn shared_owner(c:&Connection,actor:i64,k:&str,id:i64)->Result<i64,ApiError>{
+    let(tree,from)=shared_sql(k);
+    c.query_row(&format!("{tree} SELECT x.user_id {from} AND x.id=?2"),params![actor,id],|r|r.get(0)).optional()?.ok_or(ApiError::Forbidden)
+}
+fn shared_restore(c:&Connection,actor:i64,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
+    let owners=ids.iter().map(|id|shared_owner(c,actor,k,*id)).collect::<Result<Vec<_>,_>>()?;
+    let mut restored=0i64;let mut failed=Map::new();
+    for(id,owner)in ids.into_iter().zip(owners){
+        if shared_owner(c,actor,k,id)?!=owner{return Err(ApiError::Forbidden)}
+        let result=restore_as(c,actor,owner,false,k,vec![id],agent)?;
+        restored+=result["restored"].as_i64().unwrap_or(0);
+        if let Some(errors)=result["failed"].as_object(){failed.extend(errors.clone());}
+    }
+    Ok(json!({"restored":restored,"failed":failed}))
+}
 fn counts(c:&Connection,o:i64,admin:bool)->ApiResult{
     let sql=SECTIONS.iter().map(|(k,_)|Ok(format!("SELECT '{k}',count(*) {}",selection(k,admin)?))).collect::<Result<Vec<_>,ApiError>>()?.join(" UNION ALL ");
     let mut s=c.prepare(&sql)?;let mut result=Map::new();
     for row in s.query_map([o],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?{let(k,n)=row?;result.insert(k,json!(n));}
+    for(k,table)in [("shared-item","item"),("shared-store","store")]{result.insert(k.into(),json!(shared_count(c,o,table)?));}
     Ok(json!({"counts":result}))
 }
 fn listing(c:&Connection,o:i64,admin:bool,k:&str,page:u32)->ApiResult{
+    if let Some(k)=shared_kind(k){return shared_listing(c,o,k,page.max(1))}
     let from=selection(k,admin)?;
     let total=c.query_row(&format!("SELECT count(*) {from}"),[o],|r|r.get::<_,i64>(0))?;
     let sql=format!("SELECT x.id,{},CAST(x.deleted_at AS TEXT),strftime('%d.%m.%Y %H:%M',x.deleted_at) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT 50 OFFSET ?2",title(k));
@@ -55,11 +96,15 @@ fn restore_guard(c:&Connection,o:i64,k:&str,id:i64)->Result<Option<&'static str>
     };
     Ok(if exists(c,q,o,id)?{Some("Сначала восстановите родительскую запись")}else{None})
 }
-fn audit(c:&Connection,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->Result<(),ApiError>{
+fn audit(c:&Connection,actor:i64,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->Result<(),ApiError>{
     let kind=k.replace('-',"_");
-    c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,'127.0.0.1',?4,CURRENT_TIMESTAMP)",params![o,format!("{kind}.{action}"),json!({"entity_type":kind,"entity_id":id,"snapshot":{"id":id,"title":title}}).to_string(),agent])?;Ok(())
+    c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)",params![actor,o,format!("{kind}.{action}"),json!({"entity_type":kind,"entity_id":id,"snapshot":{"id":id,"title":title}}).to_string(),agent])?;Ok(())
 }
 fn restore(c:&Connection,o:i64,admin:bool,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
+    if let Some(k)=shared_kind(k){return shared_restore(c,o,k,ids,agent)}
+    restore_as(c,o,o,admin,k,ids,agent)
+}
+fn restore_as(c:&Connection,actor:i64,o:i64,admin:bool,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
     // Accounts must use the dedicated password-confirmed recovery endpoint.
     if k=="user"{return Err(ApiError::Forbidden)}
     let t=table(k)?;let scope=condition(k,admin);let mut restored=0;let mut failed=Map::new();
@@ -73,7 +118,7 @@ fn restore(c:&Connection,o:i64,admin:bool,k:&str,ids:Vec<i64>,agent:&str)->ApiRe
             if let Some(reason)=restore_guard(c,o,k,id)?{blocked.push((id,name,reason));continue}
             c.execute_batch("SAVEPOINT trash_row")?;
             match c.execute(&format!("UPDATE {t} AS x SET deleted_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE x.id=?2 AND x.deleted_at IS NOT NULL AND {scope}"),params![o,id]){
-                Ok(n)=>{if n>0{audit(c,o,k,id,&name,"restored",agent)?;restored+=1;progress=true;}c.execute_batch("RELEASE trash_row")?;},
+                Ok(n)=>{if n>0{audit(c,actor,o,k,id,&name,"restored",agent)?;restored+=1;progress=true;}c.execute_batch("RELEASE trash_row")?;},
                 Err(rusqlite::Error::SqliteFailure(e,_)) if e.code==rusqlite::ErrorCode::ConstraintViolation=>{
                     c.execute_batch("ROLLBACK TO trash_row; RELEASE trash_row")?;
                     failed.insert(name,json!("Название уже занято или нарушены связи"));
@@ -131,6 +176,7 @@ fn purge_guard(c:&Connection,o:i64,k:&str,id:i64)->Result<(),ApiError>{
     Ok(())
 }
 fn purge(c:&Connection,o:i64,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
+    if shared_kind(k).is_some(){return Err(ApiError::Forbidden)}
     let t=table(k)?;if k=="user"{return Err(ApiError::Forbidden)}
     // Never rely on cascades when an imported schema has disabled FK checks.
     if !c.query_row("PRAGMA foreign_keys",[],|r|r.get::<_,bool>(0))?{return Err(bad("ids","Окончательное удаление требует проверки внешних ключей"))}
@@ -145,7 +191,7 @@ fn purge(c:&Connection,o:i64,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
             _=>{}
         }
         let n=c.execute(&format!("DELETE FROM {t} AS x WHERE x.id=?2 AND x.deleted_at IS NOT NULL AND {}",condition(k,false)),params![o,id])?;
-        if n>0{audit(c,o,k,id,&name,"purged",agent)?;titles.push(name)}
+        if n>0{audit(c,o,o,k,id,&name,"purged",agent)?;titles.push(name)}
     }
     Ok(json!({"purged":titles.len(),"titles":titles}))
 }
