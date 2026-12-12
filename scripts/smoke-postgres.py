@@ -173,11 +173,20 @@ def run(binary):
                         raw = json.dumps(table).encode()
                     new.writestr(n, raw)
             js(f"item/{item}", {"quantity": 9}, "PUT")
-            rejected(lambda: request("/api/system/backups/restore?confirm=replace", out.getvalue(), "POST", "application/zip"), 422)
-            assert js(f"item/{item}")["data"]["payload"]["quantity"] == 9
+            for path, body in (
+                ("/api/system/backups/restore", archive),
+                ("/api/system/backups/restore?confirm=replace", out.getvalue()),
+                ("/api/system/backups/restore?confirm=replace", b"not a ZIP"),
+            ):
+                rejected(lambda: request(path, body, "POST", "application/zip"), 422)
+                assert js(f"item/{item}")["data"]["payload"]["quantity"] == 9
+                assert request(img["url"]) == svg
             (root / "data/files" / key).unlink()
             result = json.loads(request("/api/system/backups/restore?confirm=replace", archive, "POST", "application/zip"))
             assert result["data_restored"]
+            assert js(f"item/{item}")["data"]["payload"]["quantity"] == 7
+            assert request(img["url"]) == svg
+            start("postgres")
             assert js(f"item/{item}")["data"]["payload"]["quantity"] == 7
             assert request(img["url"]) == svg
             exercise_stock_contention(js)
