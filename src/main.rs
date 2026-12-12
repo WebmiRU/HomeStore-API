@@ -115,7 +115,7 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(about = "HomeStore Rust")]
+#[command(about = "HomeStore Rust", version)]
 struct Args {
     #[arg(long)]
     config: Option<PathBuf>,
