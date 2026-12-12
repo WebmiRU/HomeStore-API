@@ -58,12 +58,13 @@ pub(crate) fn save_owned(c:&Connection,actor:i64,o:i64,t:&str,id:Option<i64>,bod
         }else{
             c.execute("INSERT INTO store(user_id,title,title_print,parent_id,warehouse_id,warehouse_root_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,title,print,parent,warehouse,root])?;c.last_insert_rowid()
         };
-        if let Some(v)=map.get("code"){
+        if id.is_none()&&map.get("code").is_none_or(|v|v.is_null()||v.as_str().is_some_and(|s|s.trim().is_empty())){bind(c,o,next,&fresh_code()?)?}
+        else if let Some(v)=map.get("code"){
             if v.is_null()||v.as_str()==Some(""){
                 c.execute("UPDATE code SET store_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE store_id=?1 AND label_list_id IS NOT NULL",[next])?;
                 c.execute("DELETE FROM code WHERE store_id=?1",[next])?;
             }else{bind(c,o,next,v.as_str().ok_or_else(||invalid("code","Invalid code"))?)?}
-        }else if id.is_none(){bind(c,o,next,&fresh_code()?)?}
+        }
         next
     }else{
         let kind=field("type").as_str().filter(|k|matches!(*k,"string"|"int"|"float"|"bool"|"dictionary")).ok_or_else(||invalid("type","Invalid property type"))?;
