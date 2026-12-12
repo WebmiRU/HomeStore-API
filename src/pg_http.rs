@@ -558,6 +558,12 @@ async fn thumb(State(s):State<PgState>,Path((key,hash)):Path<(String,String)>,h:
     crate::thumbnails::preview(storage,key,hash,v).await
 }
 // Native label catalog. All mutations share the per-owner transaction lock.
+
+async fn label_choices(State(s):State<PgState>,h:HeaderMap,Query(q):Query<crate::labels::ChoicesQuery>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::labels_pg::choices(&tx,o,q).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 async fn label_listing(s:PgState,h:HeaderMap,presets:bool,page:Option<u32>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=super::labels_pg::listing(&tx,o,presets,page).await?;
@@ -864,7 +870,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/image/{kind}/{id}/image/reorder",post(image_reorder))
         .route("/vendor/{id}/logo",post(vendor_logo).delete(vendor_logo_remove).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
-        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/shared",get(shared_label_sets)).route("/label-list/blank",post(create_blank))
+        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/choices",get(label_choices)).route("/label-list/shared",get(shared_label_sets)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/attach-batch",post(attach_label_batch)).route("/label-list/{id}/{kind}/{target}",post(attach_label).delete(detach_label))
         .route("/label/generate",post(generate_labels)).route("/label-list/{id}/generate",get(generate_set)).route("/label-list/shared/{id}/generate",get(generate_shared_set)).route("/code/orphans/preview",get(orphan_preview))
         .route("/trash/counts",get(trash_counts)).route("/trash/{section}",get(trash_list)).route("/trash/{section}/restore",post(trash_restore)).route("/trash/{section}/purge",post(trash_purge))
