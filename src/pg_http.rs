@@ -595,6 +595,13 @@ async fn label_link(s:PgState,h:HeaderMap,id:i64,k:String,target:i64,attach:bool
     let v=super::labels_pg::link(&tx,o,id,&k,target,attach).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
+async fn attach_label_batch(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(v):Json<Value>)->Result<Json<Value>>{
+    let targets=crate::labels::batch_targets(&v)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    for(k,target)in &targets{super::labels_pg::link(&tx,o,id,k,*target,true).await?;}
+    tx.commit().await.map_err(|_|ApiError::Internal)?;
+    Ok(Json(json!({"attached":targets.len()})))
+}
 async fn attach_label(State(s):State<PgState>,h:HeaderMap,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>>{label_link(s,h,id,k,target,true).await}
 async fn detach_label(State(s):State<PgState>,h:HeaderMap,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>>{label_link(s,h,id,k,target,false).await}
 
@@ -851,7 +858,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/vendor/{id}/logo",post(vendor_logo).delete(vendor_logo_remove).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
         .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/shared",get(shared_label_sets)).route("/label-list/blank",post(create_blank))
-        .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/{kind}/{target}",post(attach_label).delete(detach_label))
+        .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/attach-batch",post(attach_label_batch)).route("/label-list/{id}/{kind}/{target}",post(attach_label).delete(detach_label))
         .route("/label/generate",post(generate_labels)).route("/label-list/{id}/generate",get(generate_set)).route("/label-list/shared/{id}/generate",get(generate_shared_set)).route("/code/orphans/preview",get(orphan_preview))
         .route("/trash/counts",get(trash_counts)).route("/trash/{section}",get(trash_list)).route("/trash/{section}/restore",post(trash_restore)).route("/trash/{section}/purge",post(trash_purge))
         .route("/user",get(users).post(create_user)).route("/user/all",get(all_users)).route("/user/{id}",get(user_detail).put(update_user).delete(delete_user))
