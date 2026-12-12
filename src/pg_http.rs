@@ -454,6 +454,12 @@ async fn option_put(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)-
     let v=super::options_pg::save(&tx,o,body,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
+async fn create_store_series(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;
+    super::session::check_actor(&tx,o,t.as_deref()).await?;
+    let v=super::write_pg::create_series(&tx,o,body,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok((StatusCode::CREATED,Json(v)))
+}
 async fn create_entity(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;super::session::check_actor(&tx,o,t.as_deref()).await?;
     let v=super::write_pg::save(&tx,o,&kind,None,body,&auth::agent(&h)).await?;
@@ -849,6 +855,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/font/all",get(fonts)).route("/font",get(fonts))
         .route("/category/{id}/properties",get(category_properties)).route("/dictionary/{id}/values",get(dictionary_values).post(create_value))
         .route("/dictionary/{dict}/values/{id}",axum::routing::put(update_value).delete(delete_value))
+        .route("/store/series",post(create_store_series))
         .route("/store/{id}/contents",get(store_contents)).route("/store/{id}/contents/items",get(store_items)).route("/warehouse/{id}/contents",get(warehouse_contents))
         .route("/image",post(upload).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/image/{kind}/{id}",post(upload_link).get(crate::thumbnails::legacy_redirect).layer(DefaultBodyLimit::max(21*1024*1024)))
