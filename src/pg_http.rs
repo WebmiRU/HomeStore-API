@@ -102,6 +102,46 @@ async fn detail(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
 }
 // Category packs share the same strict format and path planner with SQLite.
+async fn locations_pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::LocationIndex>{
+    let ws=tx.query("SELECT id,title FROM public.warehouse WHERE user_id=$1 AND deleted_at IS NULL",&[&o]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|(r.get(0),r.get(1))).collect();
+    let ss=tx.query("SELECT id,parent_id,warehouse_id,warehouse_root_id,title,title_print FROM public.store WHERE user_id=$1 AND deleted_at IS NULL",&[&o]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|(r.get(0),r.get(1),r.get(2),r.get(3),r.get(4),r.get(5))).collect();
+    crate::data_packs::locations_index(ws,ss)
+}
+async fn locations_pack_export(State(s):State<PgState>,h:HeaderMap)->Result<Response>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let rows=locations_pack_rows(&tx,o).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    crate::data_packs::locations_download(rows)
+}
+async fn locations_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    let rows=crate::data_packs::locations_decode(&body)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let plan=crate::data_packs::locations_plan(&rows,&locations_pack_rows(&tx,o).await?);
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
+async fn locations_pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    use crate::data_packs::{locations_decode,locations_plan,location_parent};
+    let rows=locations_decode(&body)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::write_pg::catalog_lock(&tx,o,true).await?;
+    let mut existing=locations_pack_rows(&tx,o).await?;
+    let plan=locations_plan(&rows,&existing);
+    if plan["conflict"]!=0{return Err(ApiError::Validation("pack".into(),"Location conflicts: existing records would change".into()))}
+    let agent=auth::agent(&h);
+    for x in rows{
+        if existing.contains_key(&x.key()){continue}
+        let(table,id)=if x.path.is_empty(){
+            let id:i64=tx.query_one("INSERT INTO public.warehouse(user_id,title,created_at,updated_at) VALUES($1,$2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&x.warehouse]).await.map_err(|_|ApiError::Internal)?.get(0);
+            ("warehouse",id)
+        }else{
+            let(parent,warehouse,_)=location_parent(&x,&existing)?;
+            let id=super::write_pg::save_store(&tx,o,None,&json!({"title":x.path.last(),"title_print":x.print_title,"parent_id":parent,"warehouse_id":warehouse}),&Value::Null).await?;
+            ("store",id)
+        };
+        super::write_pg::audit(&tx,table,o,id,"created",json!({"snapshot":{"id":id,"record":x},"source":"location-pack"}),&agent).await?;
+        existing.insert(x.key(),(id,x));
+    }
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
 async fn catalog_pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::CatalogIndex>{
     use crate::data_packs::{CatalogRow,catalog_sql,catalog_index};
     let rows=tx.query(&catalog_sql(true),&[&o]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|(r.get(0),CatalogRow{kind:r.get(1),name:r.get(2),detail:r.get(3),group:r.get(4),unit:r.get(5),dictionary:r.get(6)})).collect();
@@ -777,6 +817,9 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/data-packs/categories",get(pack_export))
+        .route("/data-packs/locations",get(locations_pack_export))
+        .route("/data-packs/locations/preview",post(locations_pack_preview).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
+        .route("/data-packs/locations/import",post(locations_pack_import).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/data-packs/catalog",get(catalog_pack_export))
         .route("/data-packs/catalog/preview",post(catalog_pack_preview).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/data-packs/catalog/import",post(catalog_pack_import).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))

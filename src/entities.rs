@@ -9,7 +9,7 @@ fn row(c:&Connection,o:i64,t:&str,id:i64)->ApiResult{
     let sql=format!("SELECT json_object('id',id,'user_id',user_id,'title',title,'created_at',CAST(created_at AS TEXT),'updated_at',CAST(updated_at AS TEXT),'deleted_at',CAST(deleted_at AS TEXT){fields}) FROM {t} WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL");
     c.query_row(&sql,params![id,o],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
 }
-fn bind(c:&Connection,o:i64,id:i64,code:&str)->Result<(),ApiError>{
+pub(crate) fn bind(c:&Connection,o:i64,id:i64,code:&str)->Result<(),ApiError>{
     let code=code.trim();
     if !(8..=256).contains(&code.len()){return Err(invalid("code","Invalid code length"))}
     let(a,b,d)=super::candidates(code);

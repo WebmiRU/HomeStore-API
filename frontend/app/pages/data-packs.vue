@@ -5,8 +5,10 @@
     <label>{{t('packs.kind')}} <select v-model="kind" :disabled="busy" @change="resetPlan">
       <option value="categories">{{t('packs.categories')}}</option>
       <option value="catalog">{{t('packs.catalog')}}</option>
+      <option value="locations">{{t('packs.locations')}}</option>
     </select></label>
     <p v-if="kind==='catalog'">{{t('packs.catalog_scope')}}</p>
+    <p v-if="kind==='locations'">{{t('packs.locations_scope')}}</p>
     <section>
       <h4>{{ t('packs.export') }}</h4>
       <button :disabled="busy" @click="download">{{ t('packs.download') }}</button>
@@ -36,14 +38,15 @@
 <script setup lang="ts">
 const { t } = useI18n()
 type Plan = { total:number; create:number; match:number; conflict?:number; entries:{path:string[];action:'create'|'match'|'conflict'}[] }
-const kind=ref<'categories'|'catalog'>('categories')
+const kind=ref<'categories'|'catalog'|'locations'>('categories')
 function resetPlan(){plan.value=null;confirmed.value=false;error.value='';message.value=''}
 function displayPath(path:string[]){
+  if(kind.value==='locations')return [t(path[0]==='warehouse'?'packs.warehouse':'packs.free'),...path.slice(1)].join(' / ')
   if(kind.value!=='catalog')return path.join(' / ')
   const names:Record<string,string>={unit:t('packs.unit'),vendor:t('packs.vendor'),property_group:t('packs.property_group'),dictionary:t('packs.dictionary'),dictionary_value:t('packs.dictionary_value'),property:t('packs.property')}
   return [names[path[0]??'']??path[0],...path.slice(1)].join(' / ')
 }
-function endpoint(action:'preview'|'import'){return kind.value==='catalog'?'catalog/'+action:action}
+function endpoint(action:'preview'|'import'){return kind.value==='categories'?action:kind.value+'/'+action}
 const file = ref<File|null>(null)
 const plan = ref<Plan|null>(null)
 const busy = ref(false)

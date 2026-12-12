@@ -1414,3 +1414,7 @@ export type TranslationKey =
   | "packs.dictionary"
   | "packs.dictionary_value"
   | "packs.property"
+  | "packs.locations"
+  | "packs.locations_scope"
+  | "packs.warehouse"
+  | "packs.free"

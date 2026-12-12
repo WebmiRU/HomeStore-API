@@ -270,8 +270,155 @@ async fn apply_catalog(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<Val
     let rows=catalog_decode(&body)?;let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|catalog_import(c,o,rows,&agent)).await?))
 }
+const LOCATION_FORMAT:&str="homestore-location-pack-v1";
+const LOCATION_ENTRY:&str="data/locations.json";
+#[derive(Clone,Debug,Deserialize,Serialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LocationRow{
+    pub(crate) warehouse:Option<String>,
+    pub(crate) path:Vec<String>,
+    pub(crate) print_title:Option<String>,
+}
+pub(crate) type LocationIndex=BTreeMap<Vec<String>,(i64,LocationRow)>;
+pub(crate) type WarehouseRows=Vec<(i64,String)>;
+pub(crate) type StoreRows=Vec<(i64,Option<i64>,Option<i64>,Option<i64>,String,Option<String>)>;
+impl LocationRow{
+    pub(crate) fn key(&self)->Vec<String>{
+        let mut key=if let Some(w)=&self.warehouse{vec!["warehouse".into(),w.clone()]}else{vec!["free".into()]};
+        key.extend(self.path.clone());key
+    }
+}
+fn locations_validate(mut rows:Vec<LocationRow>)->Result<Vec<LocationRow>>{
+    if rows.len()>MAX_ROWS{return Err(bad("Too many locations"))}
+    for x in &rows{
+        if x.path.len()>MAX_DEPTH||x.path.iter().any(|s|!valid_name(s,500))||
+            x.warehouse.as_ref().is_some_and(|s|!valid_name(s,500))||
+            (x.path.is_empty()&&(x.warehouse.is_none()||x.print_title.is_some()))||
+            x.print_title.as_ref().is_some_and(|s|!valid_name(s,500)){return Err(bad("Invalid location"))}
+    }
+    let keys=rows.iter().map(LocationRow::key).collect::<BTreeSet<_>>();
+    if keys.len()!=rows.len(){return Err(bad("Duplicate location path"))}
+    for x in &rows{
+        if x.path.len()>1||(x.path.len()==1&&x.warehouse.is_some()){
+            let mut k=x.key();k.pop();
+            if !keys.contains(&k){return Err(bad("Missing location parent"))}
+        }
+    }
+    rows.sort_by(|a,b|a.key().len().cmp(&b.key().len()).then_with(||a.key().cmp(&b.key())));Ok(rows)
+}
+pub(crate) fn locations_decode(bytes:&[u8])->Result<Vec<LocationRow>>{
+    if bytes.len()>MAX_BYTES{return Err(bad("Pack too large"))}
+    let mut z=ZipArchive::new(Cursor::new(bytes)).map_err(|_|bad("Invalid ZIP"))?;
+    if z.len()!=2||z.file_names().collect::<BTreeSet<_>>()!=BTreeSet::from([MANIFEST,LOCATION_ENTRY]){return Err(bad("Unsupported location entries"))}
+    let m:CatalogManifest=serde_json::from_slice(&entry(&mut z,MANIFEST,8192)?).map_err(|_|bad("Invalid location manifest"))?;
+    if m.format!=LOCATION_FORMAT||m.entities!=["warehouse","store"]{return Err(bad("Unsupported location format"))}
+    let rows:Vec<LocationRow>=serde_json::from_slice(&entry(&mut z,LOCATION_ENTRY,MAX_BYTES)?).map_err(|_|bad("Invalid location data"))?;
+    if rows.len()!=m.count{return Err(bad("Location count mismatch"))}
+    locations_validate(rows)
+}
+fn locations_encode(rows:Vec<LocationRow>)->Result<Vec<u8>>{
+    let rows=locations_validate(rows)?;
+    let raw=serde_json::to_vec(&rows).map_err(|_|ApiError::Internal)?;
+    if raw.len()>MAX_BYTES{return Err(bad("Location data too large"))}
+    let m=CatalogManifest{format:LOCATION_FORMAT.into(),entities:vec!["warehouse".into(),"store".into()],count:rows.len()};
+    let mut z=ZipWriter::new(Cursor::new(Vec::new()));let opt=SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for(name,data)in [(MANIFEST,serde_json::to_vec(&m).map_err(|_|ApiError::Internal)?),(LOCATION_ENTRY,raw)]{
+        z.start_file(name,opt).map_err(|_|ApiError::Internal)?;z.write_all(&data).map_err(|_|ApiError::Internal)?;
+    }
+    let bytes=z.finish().map_err(|_|ApiError::Internal)?.into_inner();
+    if bytes.len()>MAX_BYTES{return Err(bad("Pack too large"))}Ok(bytes)
+}
+pub(crate) fn locations_download(index:LocationIndex)->Result<Response>{
+    let bytes=locations_encode(index.into_values().map(|(_,r)|r).collect())?;
+    Ok(([("content-type","application/zip"),("content-disposition","attachment; filename=homestore-locations.zip")],bytes).into_response())
+}
+// Active owner-only tree. Reject missing parents, cycles, stale roots and
+// ambiguous names rather than interpreting them as a different location.
+pub(crate) fn locations_index(warehouses:WarehouseRows,stores:StoreRows)->Result<LocationIndex>{
+    let ws=warehouses.into_iter().collect::<BTreeMap<_,_>>();
+    let ss=stores.into_iter().map(|(id,p,w,r,t,print)|(id,(p,w,r,t,print))).collect::<BTreeMap<_,_>>();
+    let mut index=BTreeMap::new();
+    for (&id,title) in &ws{
+        let row=LocationRow{warehouse:Some(title.clone()),path:vec![],print_title:None};
+        if index.insert(row.key(),(id,row)).is_some(){return Err(bad("Ambiguous warehouse title"))}
+    }
+    for (&id,(_,_,root,_,print)) in &ss{
+        let mut path=Vec::new();let mut current=id;
+        let warehouse_id=loop{
+            if path.len()>=MAX_DEPTH{return Err(bad("Invalid or too deep location tree"))}
+            let (parent,warehouse,_,title,_)=ss.get(&current).ok_or_else(||bad("Missing store parent"))?;
+            path.push(title.clone());
+            if let Some(p)=parent{
+                if warehouse.is_some(){return Err(bad("Store has two parents"))}
+                current=*p;
+            }else{break *warehouse}
+        };
+        if *root!=warehouse_id{return Err(bad("Inconsistent warehouse root"))}
+        let warehouse=warehouse_id.map(|w|ws.get(&w).cloned().ok_or_else(||bad("Missing warehouse"))).transpose()?;
+        path.reverse();
+        let row=LocationRow{warehouse,path,print_title:print.clone()};
+        if index.insert(row.key(),(id,row)).is_some(){return Err(bad("Ambiguous store path"))}
+    }
+    Ok(index)
+}
+pub(crate) fn locations_plan(rows:&[LocationRow],existing:&LocationIndex)->Value{
+    let mut create=0;let mut matched=0;let mut conflict=0;
+    let entries=rows.iter().map(|r|{
+        let key=r.key();
+        let action=match existing.get(&key){None=>{create+=1;"create"},Some((_,old)) if old==r=>{matched+=1;"match"},Some(_)=>{conflict+=1;"conflict"}};
+        json!({"path":key,"action":action})
+    }).collect::<Vec<_>>();
+    json!({"total":rows.len(),"create":create,"match":matched,"conflict":conflict,"entries":entries})
+}
+pub(crate) fn location_parent(x:&LocationRow,index:&LocationIndex)->Result<(Option<i64>,Option<i64>,Option<i64>)>{
+    let root=x.warehouse.as_ref().map(|w|index.get(&vec!["warehouse".into(),w.clone()]).map(|(id,_)|*id).ok_or_else(||bad("Missing warehouse"))).transpose()?;
+    let parent=if x.path.len()>1{let mut key=x.key();key.pop();Some(index.get(&key).ok_or_else(||bad("Missing store parent"))?.0)}else{None};
+    Ok((parent,if parent.is_none(){root}else{None},root))
+}
+fn locations_rows(c:&Connection,o:i64)->Result<LocationIndex>{
+    let mut w=c.prepare("SELECT id,title FROM warehouse WHERE user_id=?1 AND deleted_at IS NULL")?;
+    let warehouses=w.query_map([o],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<WarehouseRows>>()?;
+    let mut s=c.prepare("SELECT id,parent_id,warehouse_id,warehouse_root_id,title,title_print FROM store WHERE user_id=?1 AND deleted_at IS NULL")?;
+    let stores=s.query_map([o],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?.collect::<rusqlite::Result<StoreRows>>()?;
+    locations_index(warehouses,stores)
+}
+fn locations_import(c:&Connection,o:i64,rows:Vec<LocationRow>,agent:&str)->ApiResult{
+    let mut existing=locations_rows(c,o)?;let plan=locations_plan(&rows,&existing);
+    if plan["conflict"]!=0{return Err(bad("Location conflicts: existing records would change"))}
+    for x in rows{
+        if existing.contains_key(&x.key()){continue}
+        let (table,id)=if x.path.is_empty(){
+            c.execute("INSERT INTO warehouse(user_id,title,created_at,updated_at) VALUES(?1,?2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,x.warehouse])?;
+            ("warehouse",c.last_insert_rowid())
+        }else{
+            let(parent,warehouse,root)=location_parent(&x,&existing)?;
+            c.execute("INSERT INTO store(user_id,title,title_print,parent_id,warehouse_id,warehouse_root_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,x.path.last(),x.print_title,parent,warehouse,root])?;
+            let id=c.last_insert_rowid();
+            crate::entities::bind(c,o,id,&crate::item_write::fresh_code()?)?;
+            ("store",id)
+        };
+        writes::audit(c,table,o,id,"created",json!({"snapshot":{"id":id,"record":x},"source":"location-pack"}),agent)?;
+        existing.insert(x.key(),(id,x));
+    }Ok(plan)
+}
+async fn export_locations(Scoped(a):Scoped)->Result<Response>{
+    let rows=a.read(|c,o|Ok(json!(locations_rows(c,o)?.into_values().collect::<Vec<_>>()))).await?;
+    let rows:Vec<(i64,LocationRow)>=serde_json::from_value(rows.0).map_err(|_|ApiError::Internal)?;
+    locations_download(rows.into_iter().map(|(id,r)|(r.key(),(id,r))).collect())
+}
+async fn inspect_locations(Scoped(a):Scoped,body:Bytes)->Result<Json<Value>>{
+    let rows=locations_decode(&body)?;
+    a.read(move|c,o|Ok(locations_plan(&rows,&locations_rows(c,o)?))).await
+}
+async fn apply_locations(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<Value>>{
+    let rows=locations_decode(&body)?;let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|locations_import(c,o,rows,&agent)).await?))
+}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/data-packs/categories",get(export))
+        .route("/data-packs/locations",get(export_locations))
+        .route("/data-packs/locations/preview",post(inspect_locations).layer(DefaultBodyLimit::max(MAX_BYTES)))
+        .route("/data-packs/locations/import",post(apply_locations).layer(DefaultBodyLimit::max(MAX_BYTES)))
         .route("/data-packs/catalog",get(export_catalog))
         .route("/data-packs/catalog/preview",post(inspect_catalog).layer(DefaultBodyLimit::max(MAX_BYTES)))
         .route("/data-packs/catalog/import",post(apply_catalog).layer(DefaultBodyLimit::max(MAX_BYTES)))
@@ -333,5 +480,38 @@ mod catalog_tests{
         assert!(catalog_import(&tx,1,rows,"test").is_err());drop(tx);
         assert_eq!(c.query_row("SELECT title_full FROM unit WHERE id=?1",[unit],|r|r.get::<_,String>(0)).unwrap(),"Different");
         assert_eq!(c.query_row("SELECT count(*) FROM audit_log WHERE owner_id=1 AND payload LIKE '%catalog-pack%'",[],|r|r.get::<_,i64>(0)).unwrap(),7);
+    }
+}
+
+#[cfg(test)]
+mod location_tests{
+    use super::*;
+    #[test]fn location_roundtrip_rebuilds_tree_and_generates_codes(){
+        let mut c=crate::tests::fixture();
+        c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(90,2,'Pack warehouse'); INSERT INTO store(id,user_id,title,title_print,warehouse_id,warehouse_root_id) VALUES(90,2,'Pack shelf','Shelf label',90,90); INSERT INTO store(id,user_id,title,parent_id,warehouse_root_id) VALUES(91,2,'Pack box',90,90); INSERT INTO store(id,user_id,title) VALUES(92,2,'Pack free');").unwrap();
+        let source=locations_rows(&c,2).unwrap();
+        let rows=locations_decode(&locations_encode(source.into_values().map(|(_,r)|r).collect()).unwrap()).unwrap();
+        assert_eq!(rows.len(),4);
+        let tx=c.transaction().unwrap();
+        assert_eq!(locations_import(&tx,1,rows.clone(),"test").unwrap()["create"],4);tx.commit().unwrap();
+        let target=locations_rows(&c,1).unwrap();
+        assert_eq!(locations_plan(&rows,&target)["match"],4);
+        let root=target[&vec!["warehouse".into(),"Pack warehouse".into()]].0;
+        let shelf=target[&vec!["warehouse".into(),"Pack warehouse".into(),"Pack shelf".into()]].0;
+        let box_id=target[&vec!["warehouse".into(),"Pack warehouse".into(),"Pack shelf".into(),"Pack box".into()]].0;
+        assert_ne!(root,90);
+        assert_eq!(c.query_row("SELECT parent_id FROM store WHERE id=?1",[box_id],|r|r.get::<_,i64>(0)).unwrap(),shelf);
+        assert_eq!(c.query_row("SELECT warehouse_root_id FROM store WHERE id=?1",[box_id],|r|r.get::<_,i64>(0)).unwrap(),root);
+        assert_eq!(c.query_row("SELECT count(*) FROM code WHERE user_id=1 AND store_id IN(?1,?2)",params![shelf,box_id],|r|r.get::<_,i64>(0)).unwrap(),2);
+        let tx=c.transaction().unwrap();assert_eq!(locations_import(&tx,1,rows.clone(),"test").unwrap()["create"],0);tx.commit().unwrap();
+        c.execute("UPDATE store SET title_print='Different' WHERE id=?1",[shelf]).unwrap();
+        assert_eq!(locations_plan(&rows,&locations_rows(&c,1).unwrap())["conflict"],1);
+        let tx=c.transaction().unwrap();assert!(locations_import(&tx,1,rows,"test").is_err());drop(tx);
+        assert_eq!(c.query_row("SELECT title_print FROM store WHERE id=?1",[shelf],|r|r.get::<_,String>(0)).unwrap(),"Different");
+    }
+    #[test]fn location_index_rejects_cycles_and_foreign_parents(){
+        assert!(locations_index(vec![],vec![(1,Some(1),None,None,"Loop".into(),None)]).is_err());
+        assert!(locations_index(vec![],vec![(1,Some(2),None,None,"Missing".into(),None)]).is_err());
+        assert!(locations_index(vec![(1,"W".into())],vec![(1,None,Some(1),None,"Stale".into(),None)]).is_err());
     }
 }
