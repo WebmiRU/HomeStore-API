@@ -189,7 +189,7 @@ def run(binary):
             start("postgres")
             assert js(f"item/{item}")["data"]["payload"]["quantity"] == 7
             assert request(img["url"]) == svg
-            exercise_stock_contention(js)
+            exercise_stock_contention(js, lambda: start("postgres"))
             settings = js("system/settings")["config"]
             settings["database"]["driver"] = "sqlite"
             assert js("system/settings", settings, "PUT")["restart_required"]
