@@ -347,7 +347,7 @@ def main():
                 assert js(journal_path)["meta"]["total"] == journal_count
                 assert bottle_total() == 20
                 print("Portable smoke: first launch, local font, ordinary/partial stock, reversals, norm change, PDF, backup/restore passed.")
-                exercise_stock_contention(lambda path, data=None, method=None: js("/api/" + path, data, method))
+                exercise_stock_contention(lambda path, data=None, method=None: js("/api/" + path, data, method), restart)
                 exercise_s3(request, js, iid, restart, install)
             finally:
                 proc.terminate()
