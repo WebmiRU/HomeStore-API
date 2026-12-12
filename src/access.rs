@@ -266,6 +266,13 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
     let rows=s.query_map(params![o,wh],|r|r.get::<_,String>(0))?;
     Ok(json!({"data":rows.map(|r|canonical_grant(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
+// Only effective incoming grants: same active warehouse/owner checks as TREE.
+fn incoming(c:&Connection,actor:i64)->ApiResult{
+    let mut stmt=c.prepare(r#"SELECT json_object('id',g.id,'warehouse',json_object('id',w.id,'title',w.title),'owner',json_object('id',u.id,'name',u.name),'rights',json(g.rights),'created_at',CAST(g.created_at AS TEXT),'updated_at',CAST(g.updated_at AS TEXT)) FROM access_grant g JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN "user" u ON u.id=g.owner_id AND u.deleted_at IS NULL WHERE g.user_id=?1 AND g.owner_id<>?1 AND g.entity_type='warehouse' AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') ORDER BY w.title,g.id"#)?;
+    let rows=stmt.query_map([actor],|r|r.get::<_,String>(0))?;
+    Ok(json!({"data":rows.map(|r|canonical_grant(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?}))
+}
+async fn incoming_list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|incoming(c,o)).await}
 pub(crate) const RIGHTS:[&str;10]=["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete"];
 // Stored pre-release grants/backups may contain edit (stock only). Normalize
 // at the read boundary; the current API never emits or accepts that token.
@@ -309,7 +316,7 @@ async fn create(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(Statu
 async fn update(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|save(c,o,Some(id),v,&agent)).await?))}
 async fn delete(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{let agent=auth::agent(&h);writes::run(a,move|c,o|remove(c,o,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/access",get(list).post(create)).route("/access/warehouse/{id}",get(warehouse)).route("/access/catalog/{id}",get(choices)).route("/access/{id}",put(update).delete(delete))
+    Router::new().route("/access",get(list).post(create)).route("/access/incoming",get(incoming_list)).route("/access/warehouse/{id}",get(warehouse)).route("/access/catalog/{id}",get(choices)).route("/access/{id}",put(update).delete(delete))
 }
 #[cfg(test)]
 #[path="tests/access.rs"]

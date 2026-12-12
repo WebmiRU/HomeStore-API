@@ -171,3 +171,19 @@ fn moving_between_warehouses_requires_both_grants_and_same_owner(){
     rename(&c,2,"item",1,&json!({"store_id":10}),"test").unwrap();
     assert_eq!(crate::payload(&c,1,"item",1).unwrap()["store_id"],10);
 }
+
+#[test]
+fn incoming_access_is_recipient_scoped_and_reflects_revocation(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'Shared');").unwrap();
+    let grant=save(&c,1,None,json!({"warehouse_id":10,"user_id":2,"rights":["view","move"]}),"test").unwrap()["data"]["id"].as_i64().unwrap();
+    let v=incoming(&c,2).unwrap();
+    assert_eq!(v["data"][0]["owner"]["id"],1);
+    assert_eq!(v["data"][0]["warehouse"]["id"],10);
+    assert_eq!(v["data"][0]["rights"],json!(["view","move"]));
+    assert!(v["data"][0]["owner"].get("email").is_none());
+    assert_eq!(incoming(&c,1).unwrap()["data"],json!([]));
+    assert!(matches!(remove(&c,2,grant,"test"),Err(ApiError::Missing)));
+    remove(&c,1,grant,"test").unwrap();
+    assert_eq!(incoming(&c,2).unwrap()["data"],json!([]));
+}

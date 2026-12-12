@@ -1362,5 +1362,12 @@
   "access_rights.preset_manager": "Manager",
   "access_rights.preset_hint": "A preset fills the checkboxes. Every permission can be changed individually. Access management stays with the owner.",
   "access_rights.operation_denied": "You do not have permission for the selected stock operation.",
-  "access_rights.move": "Move items and storage locations"
+  "access_rights.move": "Move items and storage locations",
+  "access_rights.incoming": "Access shared with me",
+  "access_rights.outgoing": "Access I have granted",
+  "access_rights.refresh": "Refresh",
+  "access_rights.inheritance": "Warehouse permissions are inherited by its active nested storage locations and items. Only effective grants are listed; the owner controls them.",
+  "access_rights.no_incoming": "No incoming grants.",
+  "access_rights.owner": "Owner",
+  "access_rights.changed_at": "Updated"
 }

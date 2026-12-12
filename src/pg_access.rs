@@ -220,6 +220,10 @@ pub(super) async fn listing(c:&impl GenericClient,o:i64,wh:Option<i64>)->Result<
     let rows=c.query(&format!("{GRANTS} AND ($2::bigint IS NULL OR g.entity_id=$2) ORDER BY g.id"),&[&o,&wh]).await.map_err(err)?;
     Ok(json!({"data":rows.into_iter().map(|r|crate::access::canonical_grant(crate::parse_json(r.get(0))?)).collect::<Result<Vec<_>>>()?}))
 }
+pub(super) async fn incoming(c:&impl GenericClient,actor:i64)->Result<Value>{
+    let rows=c.query(r#"SELECT jsonb_build_object('id',g.id,'warehouse',jsonb_build_object('id',w.id,'title',w.title),'owner',jsonb_build_object('id',u.id,'name',u.name),'rights',g.rights,'created_at',g.created_at::text,'updated_at',g.updated_at::text)::text FROM public.access_grant g JOIN public.warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN public."user" u ON u.id=g.owner_id AND u.deleted_at IS NULL WHERE g.user_id=$1 AND g.owner_id<>$1 AND g.entity_type='warehouse' AND g.rights @> '["view"]'::jsonb ORDER BY w.title,g.id"#,&[&actor]).await.map_err(err)?;
+    Ok(json!({"data":rows.into_iter().map(|r|crate::access::canonical_grant(crate::parse_json(r.get(0))?)).collect::<Result<Vec<_>>>()?}))
+}
 pub(super) async fn save(c:&Transaction<'_>,o:i64,id:Option<i64>,v:Value,agent:&str)->Result<Value>{
     let rights=crate::access::rights(&v["rights"])?;
     let before=if let Some(id)=id{grant(c,o,id).await?}else{Value::Null};

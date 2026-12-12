@@ -27,6 +27,15 @@ export type AccessGrantResponse = {
   updated_at: string
 }
 
+export type IncomingGrant = {
+  id:number
+  warehouse:{id:number;title:string}
+  owner:{id:number;name:string}
+  rights:AccessRight[]
+  created_at:string
+  updated_at:string
+}
+
 class AccessModule extends FetchFactory<any> {
   private readonly baseUrl = '/access'
 
@@ -36,6 +45,11 @@ class AccessModule extends FetchFactory<any> {
 
   async list(): Promise<AccessGrantResponse[]> {
     const result = await this.call('GET', this.baseUrl)
+    return (result as any)?.data ?? result
+  }
+
+  async incoming(): Promise<IncomingGrant[]> {
+    const result = await this.call('GET', `${this.baseUrl}/incoming`)
     return (result as any)?.data ?? result
   }
 
