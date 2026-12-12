@@ -1,7 +1,7 @@
 //! Atomic scan operations, including partial stock and coded writeoff.
 use super::{ApiError,ApiResult,auth::{self,Scoped},writes,payload,candidates,access};
 use axum::{extract::Path,http::{HeaderMap,StatusCode},Json};
-use rusqlite::{params,Connection};
+use rusqlite::{params,Connection,OptionalExtension};
 use rust_decimal::{Decimal,prelude::ToPrimitive};
 use serde_json::{json,Value};
 use std::collections::{BTreeMap,HashMap};
