@@ -158,6 +158,7 @@ fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult
     else if !next.is_empty(){quantity=Some(next_q);}
     c.execute("UPDATE item SET quantity=?1,release_code_on_writeoff=?2,partial_writeoff=?3 WHERE id=?4 AND user_id=?5",params![quantity,release,!next.is_empty(),item_id,o])?;
     if let Some(v)=map.get("images"){crate::image_write::attach_input_as(c,actor,o,"item",item_id,v,agent)?;}
+    if let Some(v)=map.get("label_list_ids"){if id.is_some(){return Err(ApiError::Bad("Label list IDs require item creation"))}crate::labels::attach_created(c,actor,o,"item",item_id,v)?;}
     let after=payload(c,o,"item",item_id)?;
     let action=if id.is_some(){"updated"}else{"created"};
     let data=if id.is_some(){let mut changes=writes::changes(&before,&after);if map.contains_key("properties"){changes["properties_changed"]=json!(true)}if map.contains_key("partial_properties"){changes["partial_settings_changed"]=json!(true)}if map.contains_key("partial_norms"){changes["partial_norms"]=body["partial_norms"].clone()}if map.contains_key("codes")||map.contains_key("code"){changes["codes_changed"]=json!(true)}json!({"changes":changes})}else{json!({"snapshot":after})};
