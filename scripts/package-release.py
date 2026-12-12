@@ -6,8 +6,9 @@ import json
 import os
 from pathlib import Path
 import platform
-import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import tomllib
 import zipfile
@@ -120,8 +121,11 @@ def main():
     parser.add_argument("--fonts", type=Path, default=ROOT / "resources/fonts")
     parser.add_argument("--output", type=Path, default=ROOT / "build/releases")
     parser.add_argument("--verify", type=Path)
+    parser.add_argument("--smoke", action="store_true", help="Test the executable extracted from the newly built ZIP")
     args = parser.parse_args()
     if args.verify:
+        if args.smoke:
+            parser.error('--smoke is for a newly built distribution')
         verify(args.verify)
         print(f"Verified {args.verify}")
         return
@@ -131,6 +135,19 @@ def main():
     commit = os.environ.get("GITHUB_SHA", "unknown")
     path = archive(args.binary, args.frontend, args.fonts, args.output, version, commit)
     print(f"Clean distribution: {path}\nSHA-256: {digest(path)}")
+    if args.smoke:
+        # Run the existing production API smoke on the actual extracted
+        # distribution rather than on the intermediate build directory.
+        manifest = verify(path)
+        with tempfile.TemporaryDirectory(prefix="homestore-release-smoke-") as tmp:
+            root = Path(tmp)
+            with zipfile.ZipFile(path) as z:
+                z.extractall(root)
+            executable = root / ("HomeStore.exe" if manifest["platform"] == "windows" else "homestore")
+            if os.name != "nt":
+                executable.chmod(0o755)
+            subprocess.run([sys.executable, "-u", str(ROOT / "scripts/smoke-portable.py"), str(executable)], check=True)
+
 
 
 if __name__ == "__main__":
