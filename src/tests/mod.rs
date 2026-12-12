@@ -231,15 +231,18 @@ async fn lan_guard_allows_only_configured_host_and_same_origin(){
     use tower::ServiceExt;
     use axum::{body::Body,http::Request};
     let ip="192.168.1.10".parse().unwrap();
-    let app=router_network(App{db:Arc::new(Mutex::new(fixture())),owner:0,port:8082,frontend:None,image_root:None,request_token:None,login_limit:Default::default()},Some(ip));
+    for owner in [0,1]{
+    let app=router_network(App{db:Arc::new(Mutex::new(fixture())),owner,port:8082,frontend:None,image_root:None,request_token:None,login_limit:Default::default()},Some(ip));
+    let allowed=if owner==0{401}else{200};
     for(host,origin,status) in [
-        ("192.168.1.10:8082","http://192.168.1.10:8082",401),
+        ("192.168.1.10:8082","http://192.168.1.10:8082",allowed),
         ("192.168.1.11:8082","http://192.168.1.11:8082",403),
         ("evil.example:8082","http://evil.example:8082",403),
         ("192.168.1.10:8082","http://evil.example",403),
-        ("127.0.0.1:8082","http://127.0.0.1:8082",401),
+        ("127.0.0.1:8082","http://127.0.0.1:8082",allowed),
     ]{
         let res=app.clone().oneshot(Request::builder().uri("/api/item/1").header("host",host).header("origin",origin).body(Body::empty()).unwrap()).await.unwrap();
-        assert_eq!(res.status().as_u16(),status,"{host} {origin}");
+        assert_eq!(res.status().as_u16(),status,"{host} {origin} owner={owner}");
+    }
     }
 }

@@ -1395,11 +1395,12 @@
   "system.network_local": "This computer only",
   "system.network_lan": "Local network",
   "system.lan_ip": "Private IPv4 address of this computer",
-  "system.lan_warning": "HTTP is unencrypted. Use a trusted local network only; do not forward the port to the Internet. Login is required; you may need to allow the port in your firewall manually. Restart after saving.",
+  "system.lan_warning": "HTTP is unencrypted. Use a trusted local network only; do not forward the port to the Internet. You may need to allow the port in your firewall manually. Restart after saving.",
   "system.active_urls": "Active connection addresses",
   "setup.network": "Connection",
   "setup.network_local": "This computer only",
   "setup.network_lan": "Local network",
   "setup.lan_ip": "Private IPv4 address of this computer",
-  "setup.lan_warning": "LAN HTTP is unencrypted. Trusted LAN only; never forward the port to the Internet. Initial setup always runs locally."
+  "setup.lan_warning": "LAN HTTP is unencrypted. Trusted LAN only; never forward the port to the Internet. Initial setup always runs locally.",
+  "setup.lan_no_login": "In single-user mode anyone who can reach the server has full access without a password. Use a trusted network and do not expose the port to the internet."
 }

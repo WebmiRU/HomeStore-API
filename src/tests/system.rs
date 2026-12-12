@@ -50,7 +50,7 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["config"]["console_colors"],false);
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["console_colors"],false);
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":"false"}"#)).await.0,422);
-    for address in ["192.168.1.10","0.0.0.0","8.8.8.8"]{
+    for address in ["0.0.0.0","8.8.8.8"]{
         assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"lan_ip":address}).to_string())).await.0,422);
     }
     assert!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["lan_ip"].is_null());
@@ -142,4 +142,29 @@ fn lan_addresses_are_explicit_and_private(){
     assert_eq!(lan_address(None).unwrap(),None);
     for ip in ["192.168.1.10","10.0.0.5","172.16.0.2"]{assert!(lan_address(Some(ip)).unwrap().is_some());}
     for ip in ["0.0.0.0","127.0.0.1","8.8.8.8","169.254.1.1","::1","localhost","172.32.0.1"]{assert!(lan_address(Some(ip)).is_err(),"{ip}");}
+}
+
+#[test]
+fn single_user_and_lan_preferences_are_independent(){
+    let dir=std::env::temp_dir().join(format!("homestore-lan-settings-{}",item_write::fresh_code().unwrap()));
+    fs::create_dir_all(dir.join("data/files")).unwrap();
+    let config=dir.join("config.json");let db=dir.join("data/database.sqlite");
+    fs::write(&config,serde_json::to_vec(&defaults(8082)).unwrap()).unwrap();
+    let mut conn=crate::open_db(&db).unwrap();
+    crate::migrations::apply(&mut conn).unwrap();
+    crate::migrations::seed_local(&mut conn).unwrap();
+    assert!(!password_ready(&conn,1).unwrap());
+    let mut runtime=Runtime::new(&config,&db,1,1,8082,Some(dir.join("data/files").canonicalize().unwrap())).unwrap();
+    // Simulate an already bound private interface, so CI does not depend on
+    // a specific LAN address actually being assigned to its host.
+    runtime.set_lan(Some("192.168.1.10".parse().unwrap()));
+    let response=save_settings_common(&runtime,None,json!({"single_user_mode":true,"lan_ip":"192.168.1.10"})).unwrap();
+    assert_eq!(response["config"]["single_user_mode"],true);
+    assert_eq!(response["config"]["lan_ip"],"192.168.1.10");
+    assert_eq!(response["active_urls"],json!(["http://127.0.0.1:8082/","http://192.168.1.10:8082/"]));
+    let response=save_settings_common(&runtime,None,json!({"lan_ip":null})).unwrap();
+    assert_eq!(response["config"]["single_user_mode"],true);
+    assert!(response["config"]["lan_ip"].is_null());
+    assert_eq!(response["restart_required"],true);
+    drop(conn);drop(runtime);fs::remove_dir_all(dir).unwrap();
 }

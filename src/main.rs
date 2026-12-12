@@ -639,8 +639,10 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     // modify the destination. PostgreSQL never opens the configured SQLite file.
     let mut listener=match setup_listener{Some(l)=>l,None=>setup::Listener::bind(port).await?};
     let lan=system::lan_address(config.lan_ip.as_deref()).map_err(|_|bad_input("Invalid LAN IPv4 address"))?;
-    if lan.is_some()&&(config.single_user_mode||args.owner.is_some()){
-        return Err(bad_input("LAN requires multi-user password login; disable lan_ip before using --owner").into())
+    // Normal single-user mode is independent of the listener. The CLI
+    // owner override remains a local-only diagnostic/development option.
+    if lan.is_some()&&args.owner.is_some(){
+        return Err(bad_input("Disable lan_ip before using the --owner override").into())
     }
     let sqlite=if postgres{None}else{
     let path=match args.db.as_ref(){
@@ -676,7 +678,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if let Some((db,_))=&sqlite{
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL)", [owner], |r| r.get(0))?;
     if owner>0 && !exists { return Err(bad_input("Owner does not exist in this database").into()); }
-    if lan.is_some()&&!system::password_ready(db,config.admin_user_id).map_err(|_|bad_input("Cannot verify administrator password"))?{
+    if lan.is_some()&&owner==0&&!system::password_ready(db,config.admin_user_id).map_err(|_|bad_input("Cannot verify administrator password"))?{
         return Err(bad_input("LAN requires an active administrator with a password").into())
     }
     // Fail early on an incompatible schema rather than silently creating tables.
@@ -690,7 +692,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e|bad_input(&match e{ApiError::Validation(_,s)=>s,_=>"PostgreSQL startup validation failed".into()}))?;
         println!("PostgreSQL 19 schema ready");
     }
-    println!("HomeStore Rust: http://127.0.0.1:{} ({} read-write, {})",port,if postgres{"PostgreSQL"}else{"SQLite"},if owner>0{"local single-user"}else{"password login"});
+    println!("HomeStore Rust: http://127.0.0.1:{} ({} read-write, {})",port,if postgres{"PostgreSQL"}else{"SQLite"},if owner>0{"single-user, no login"}else{"password login"});
     if new_config{
         use std::io::Write;
         if let Some(parent)=config_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
@@ -724,6 +726,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         if frontend.is_none(){return Err(bad_input("LAN requires the built frontend").into())}
         listener.enable_lan(ip,port).await?;
         println!("HomeStore LAN: http://{ip}:{port}/ (unencrypted HTTP; trusted local network only)");
+        if owner>0{warnln!("LAN single-user mode: any device able to reach the server has full access without a password.");}
     }
     let router=if let Some((db,path))=sqlite{
         let app=App{db:Arc::new(Mutex::new(db)),owner,port,frontend,image_root,request_token:None,login_limit:Default::default()};

@@ -96,7 +96,6 @@ async fn configure(s:&Setup,input:Input)->Result<()>{
     // Never use a missing config as permission to overwrite an existing DB.
     if !absent(&db_path(&s.config))?{return Err(bad("database","Найдена существующая SQLite. Восстановите config.json; база не изменена."))}
     let lan=crate::system::lan_address(input.lan_ip.as_deref())?;
-    if lan.is_some()&&input.single_user_mode{return Err(bad("lan_ip","Сетевой режим требует входа по паролю"))}
     if let Some(ip)=lan{
         let probe=tokio::net::TcpListener::bind((ip,s.port)).await.map_err(|_|bad("lan_ip","Адрес недоступен или порт занят"))?;
         drop(probe);

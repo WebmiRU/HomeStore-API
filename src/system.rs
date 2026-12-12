@@ -310,7 +310,6 @@ fn save_settings_common(r:&Runtime,a:Option<&App>,body:Value)->Result<Value>{
         if let Some(v)=body.get("lan_ip"){
             if !v.is_null()&&!v.is_string(){return Err(invalid("lan_ip","Некорректный адрес"))}
             let ip=lan_address(v.as_str())?;
-            if ip.is_some()&&old["single_user_mode"]!=false{return Err(invalid("lan_ip","Сначала включите многопользовательский режим"))}
             if let Some(ip)=ip{
                 let port=local_port(&old["listen"])?;
                 if Some(ip)!=r.0.lan||port!=r.0.port{
@@ -319,7 +318,6 @@ fn save_settings_common(r:&Runtime,a:Option<&App>,body:Value)->Result<Value>{
             }
             old["lan_ip"]=json!(ip.map(|ip|ip.to_string()));
         }
-        if old["single_user_mode"]==true&&lan_address(old["lan_ip"].as_str())?.is_some(){return Err(invalid("lan_ip","Отключите сетевой режим перед переходом к одному пользователю"))}
         if let Some(v)=body.get("backup"){
             let mut next=old["backup"].clone();overlay(&mut next,v.clone());
             let _:backup::Options=options(&next)?;

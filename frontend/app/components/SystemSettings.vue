@@ -29,7 +29,7 @@
           <label class="field"><span>{{t('system.network_mode')}}</span>
             <select :value="config.lan_ip===null?'local':'lan'" @change="changeNetwork">
               <option value="local">{{t('system.network_local')}}</option>
-              <option value="lan" :disabled="config.single_user_mode">{{t('system.network_lan')}}</option>
+              <option value="lan">{{t('system.network_lan')}}</option>
             </select>
           </label>
           <label v-if="config.lan_ip!==null" class="field"><span>{{t('system.lan_ip')}}</span>
@@ -241,6 +241,7 @@ const pgProfileReady = computed(() => {
 const sslModes = ['disable', 'prefer', 'require', 'verify-full']
 const activeUrls=ref<string[]>([])
 const storedLan=ref<string|null>(null)
+const storedSingle=ref(true)
 function changeNetwork(e:Event){
   if(config.value)config.value.lan_ip=(e.target as HTMLSelectElement).value==='lan'?'':null
 }
@@ -256,6 +257,7 @@ function apply(response: SettingsResponse) {
   config.value = response.config
   activeUrls.value=response.active_urls??[]
   storedLan.value=response.config.lan_ip??null
+  storedSingle.value=response.config.single_user_mode
   storedPostgres.value = JSON.stringify(response.config.database.postgres)
   pgCheck.value = null
   pgTransferMessage.value = ''
@@ -369,7 +371,8 @@ async function load() {
 }
 async function save() {
   if (!config.value) return
-  if (config.value.lan_ip && config.value.lan_ip!==storedLan.value && !window.confirm(t('system.lan_warning')))return
+  if(config.value.lan_ip && config.value.lan_ip!==storedLan.value && !window.confirm(t('system.lan_warning')))return
+  if(config.value.lan_ip && config.value.single_user_mode && (config.value.lan_ip!==storedLan.value || !storedSingle.value) && !window.confirm(t('system.network_warning')))return
   if (config.value.database.driver !== activeDriver.value && !window.confirm(t('system.db_switch_confirm'))) return
   busy.value = true
   error.value = ''
