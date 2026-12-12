@@ -42,6 +42,12 @@
         <label><input v-model="confirmed" type="checkbox" :disabled="busy" /> {{ t('packs.confirm') }}</label>
         <button :disabled="busy || !confirmed || !plan.create || !!plan.conflict" @click="apply">{{ t('packs.apply') }}</button>
       </div>
+      <div v-if="phase" role="status" aria-live="polite">
+        <p>{{t(phase==='upload'?'packs.uploading':phase==='preview'?'packs.preparing_preview':'packs.committing')}}</p>
+        <progress v-if="phase==='upload' && uploadPercent!==null" :value="uploadPercent" max="100" />
+        <progress v-else />
+        <button v-if="cancelPreview" @click="cancelPreview()">{{t('packs.cancel_preview')}}</button>
+      </div>
       <p v-if="message" role="status">{{ message }}</p>
       <p v-if="error" role="alert" class="pack-error">{{ error }}</p>
     </section>
@@ -76,6 +82,9 @@ function endpoint(action:'preview'|'import'){return kind.value==='categories'?ac
 const file = ref<File|null>(null)
 const plan = ref<Plan|null>(null)
 const busy = ref(false)
+const phase=ref<null|'upload'|'preview'|'commit'>(null)
+const uploadPercent=ref<number|null>(null)
+const cancelPreview=shallowRef<null|(()=>void)>(null)
 const confirmed = ref(false)
 const error = ref('')
 const message = ref('')
@@ -94,10 +103,37 @@ async function request(path:string, body?:File) {
   }
   return response
 }
+// Only read-only previews can be aborted; a submitted import may already commit.
+function uploadPack(path:string,body:File,preview:boolean):Promise<Plan>{
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest()
+    xhr.open('POST','/api/data-packs/'+path)
+    const token=localStorage.getItem('home-store-token')
+    if(token)xhr.setRequestHeader('Authorization','Bearer '+token)
+    xhr.setRequestHeader('Content-Type','application/zip')
+    phase.value='upload';uploadPercent.value=0
+    if(preview)cancelPreview.value=()=>xhr.abort()
+    xhr.upload.onprogress=e=>{
+      uploadPercent.value=e.lengthComputable?Math.min(100,Math.round(e.loaded*100/e.total)):null
+    }
+    xhr.upload.onload=()=>{phase.value=preview?'preview':'commit';uploadPercent.value=null}
+    xhr.onload=()=>{
+      let result:any
+      try{result=JSON.parse(xhr.responseText)}catch{reject(new Error('HTTP '+xhr.status));return}
+      if(xhr.status>=200&&xhr.status<300)resolve(result as Plan)
+      else reject(new Error(result.message??'HTTP '+xhr.status))
+    }
+    xhr.onerror=()=>reject(new Error(t(preview?'packs.preview_network_error':'packs.import_network_error')))
+    xhr.onabort=()=>reject(new DOMException('Aborted','AbortError'))
+    xhr.send(body)
+  })
+}
 async function perform(fn:()=>Promise<void>) {
   busy.value=true;error.value='';message.value=''
-  try { await fn() } catch(e) { error.value=e instanceof Error?e.message:String(e) }
-  finally { busy.value=false }
+  try { await fn() } catch(e) {
+    if(!(e instanceof DOMException && e.name==='AbortError'))error.value=e instanceof Error?e.message:String(e)
+  }
+  finally { busy.value=false;phase.value=null;uploadPercent.value=null;cancelPreview.value=null }
 }
 async function download() {
   await perform(async()=>{
@@ -113,7 +149,7 @@ async function loadDemo(key:string){
   await perform(async()=>{
     const blob=await (await request('demo/'+key)).blob()
     file.value=new File([blob],'homestore-'+key+'.zip',{type:'application/zip'})
-    plan.value=await (await request(endpoint('preview'),file.value)).json()
+    plan.value=await uploadPack(endpoint('preview'),file.value,true)
   })
 }
 async function inspect() {
@@ -122,7 +158,7 @@ async function inspect() {
   plan.value=null;confirmed.value=false
   await perform(async()=>{
     if(selected.size>4*1024*1024)throw new Error(t('packs.too_large'))
-    plan.value=await (await request(endpoint('preview'),selected)).json()
+    plan.value=await uploadPack(endpoint('preview'),selected,true)
   })
 }
 async function apply() {
@@ -130,7 +166,7 @@ async function apply() {
   if(!selected||!plan.value||!confirmed.value||plan.value.conflict)return
   confirmed.value=false;plan.value=null
   await perform(async()=>{
-    const result:Plan=await (await request(endpoint('import'),selected)).json()
+    const result=await uploadPack(endpoint('import'),selected,false)
     message.value=t('packs.done',{count:result.create})
   })
 }
