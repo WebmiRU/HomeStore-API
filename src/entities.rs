@@ -31,6 +31,12 @@ pub(crate) fn save(c:&Connection,actor:i64,t:&str,id:Option<i64>,body:Value,agen
 }
 // Call only after the shared authorization checks in the same transaction.
 pub(crate) fn save_owned(c:&Connection,actor:i64,o:i64,t:&str,id:Option<i64>,body:Value,agent:&str)->ApiResult{
+    let next=save_record(c,actor,o,t,id,body,agent)?;
+    let mut result=catalog::records(c,o,t)?.into_iter().find(|x|x["id"].as_i64()==Some(next)).ok_or(ApiError::Internal)?;
+    if actor==o{catalog::entity_rights(&mut result,t);}else{crate::access::capabilities(c,actor,t,next,&mut result);}
+    Ok(json!({"data":result}))
+}
+fn save_record(c:&Connection,actor:i64,o:i64,t:&str,id:Option<i64>,body:Value,agent:&str)->Result<i64,ApiError>{
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{row(c,o,t,id)?}else{Value::Null};
     let field=|k:&str|map.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
@@ -92,9 +98,66 @@ pub(crate) fn save_owned(c:&Connection,actor:i64,o:i64,t:&str,id:Option<i64>,bod
     let mut changes=writes::changes(&before,&after);
     if t=="store"&&map.contains_key("code"){changes["codes_changed"]=json!(true);}
     writes::audit_as(c,t,actor,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":changes})}else{json!({"snapshot":after})},agent)?;
-    let mut result=catalog::records(c,o,t)?.into_iter().find(|x|x["id"].as_i64()==Some(next)).ok_or(ApiError::Internal)?;
-    if actor==o{catalog::entity_rights(&mut result,t);}else{crate::access::capabilities(c,actor,t,next,&mut result);}
-    Ok(json!({"data":result}))
+    Ok(next)
+}
+// One transaction covers every store, original code, photo link and optional print set.
+pub(crate) fn series_plan(body:&Value)->Result<(Vec<Value>,Option<i64>,Option<String>),ApiError>{
+    let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
+    if map.contains_key("code"){return Err(invalid("code","Коды серии создаются автоматически"))}
+    let count=body["count"].as_i64().filter(|n|(1..=1000).contains(n)).ok_or_else(||invalid("count","Количество от 1 до 1000"))?;
+    let title=text(&body["title"],"title",true)?.ok_or(ApiError::Internal)?;
+    let print=text(&body["title_print"],"title_print",false)?;
+    let parse=|s:&str,required:bool,k:&str|->Result<Option<(usize,usize,i64)>,ApiError>{
+        let Some(a)=s.find('{')else{
+            if required||s.contains('}') {return Err(invalid(k,"Укажите один счётчик в фигурных скобках, например {51}"))}
+            return Ok(None)
+        };
+        let b=s[a+1..].find('}').map(|b|a+1+b).ok_or_else(||invalid(k,"Неверный счётчик"))?;
+        let digits=&s[a+1..b];
+        if s[..a].contains('}')||s[b+1..].contains(['{','}'])||digits.is_empty()||!digits.bytes().all(|d|d.is_ascii_digit()){
+            return Err(invalid(k,"Укажите один целочисленный счётчик"))
+        }
+        let start=digits.parse::<i64>().ok().filter(|n|*n<=9_007_199_254_740_991-count+1).ok_or_else(||invalid(k,"Слишком большое значение счётчика"))?;
+        Ok(Some((a,b,start)))
+    };
+    let marker=parse(&title,true,"title")?.ok_or(ApiError::Internal)?;
+    let print_marker=match &print{Some(s)=>parse(s,false,"title_print")?,None=>None};
+    let expand=|s:&str,(a,b,start):(usize,usize,i64),offset:i64|format!("{}{}{}",&s[..a],start+offset,&s[b+1..]);
+    let preset=number(&body["label_preset_id"],"label_preset_id",1)?;
+    let label_title=text(&body["label_list_title"],"label_list_title",false)?;
+    let mut rows=Vec::new();
+    for offset in 0..count{
+        let mut row=json!({"title":expand(&title,marker,offset),"title_print":print.as_ref().map(|s|print_marker.map_or_else(||s.clone(),|m|expand(s,m,offset))),"parent_id":body["parent_id"],"warehouse_id":body["warehouse_id"]});
+        if let Some(images)=map.get("images"){row["images"]=images.clone();}
+        rows.push(row);
+    }
+    let label_title=if preset.is_some(){Some(label_title.unwrap_or_else(||format!("{} — {}",rows[0]["title"].as_str().unwrap_or(""),rows.last().and_then(|v|v["title"].as_str()).unwrap_or(""))))}else{None};
+    Ok((rows,preset,label_title))
+}
+pub(crate) fn check_series_sheet(count:usize,preset:&Value)->Result<(),ApiError>{
+    let n=preset["labels_per_sheet"].as_u64().filter(|n|*n>0).ok_or_else(||invalid("label_preset_id","Шаблон не содержит этикеток"))?;
+    if count as u64%n!=0{return Err(invalid("count","Количество должно быть кратно числу этикеток на листе"))}
+    Ok(())
+}
+pub(crate) fn create_series(c:&Connection,actor:i64,body:Value,agent:&str)->ApiResult{
+    let (rows,preset,title)=series_plan(&body)?;
+    let o=crate::access::new_store_owner(c,actor,&rows[0])?;
+    let label=if let Some(p)=preset{
+        if o!=actor{return Err(invalid("label_preset_id","Список этикеток общей серии создаёт владелец хранилища"))}
+        check_series_sheet(rows.len(),&crate::labels::preset(c,o,p,false)?)?;
+        Some(crate::labels::save_set(c,o,None,json!({"title":title,"label_preset_id":p}),agent)?["data"]["id"].as_i64().ok_or(ApiError::Internal)?)
+    }else{None};
+    let mut ids=Vec::new();
+    for row in rows{
+        let id=save_record(c,actor,o,"store",None,row,agent)?;
+        if let Some(l)=label{crate::labels::link(c,o,l,"store",id,true)?;}
+        ids.push(id);
+    }
+    Ok(json!({"data":{"store_ids":ids,"label_list_id":label}}))
+}
+pub(crate) async fn series(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{
+    let agent=auth::agent(&h);
+    Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|create_series(c,o,body,&agent)).await?)))
 }
 #[allow(dead_code)]
 pub(crate) fn delete(c:&Connection,o:i64,t:&str,id:i64,agent:&str)->ApiResult{delete_as(c,o,o,t,id,agent)}
