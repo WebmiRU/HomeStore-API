@@ -146,6 +146,23 @@ pub(super) async fn link(c:&Transaction<'_>,o:i64,id:i64,k:&str,target:i64,attac
     }
     Ok(if attach{json!({"attached":true})}else{json!({"detached":true})})
 }
+
+pub(super) async fn attach_created(c:&Transaction<'_>,actor:i64,o:i64,k:&str,id:i64,v:&Value)->Result<()>{
+    let ids=crate::labels::creation_ids(v)?;
+    if !ids.is_empty()&&actor!=o{return Err(ApiError::Forbidden)}
+    for list in ids{link(c,o,list,k,id,true).await?;}
+    Ok(())
+}
+pub(super) async fn choices(c:&impl GenericClient,o:i64,q:crate::labels::ChoicesQuery)->Result<Value>{
+    let k=q.kind.as_str();
+    if !matches!(k,"item"|"store"){return Err(ApiError::Missing)}
+    if let Some(id)=q.target{
+        if !c.query_one(&format!("SELECT EXISTS(SELECT 1 FROM public.{k} WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL)"),&[&id,&o]).await.map_err(err)?.get::<_,bool>(0){return Err(ApiError::Missing)}
+    }
+    let sql=format!("SELECT l.id,l.title,EXISTS(SELECT 1 FROM public.label_list_m2m_{k} m WHERE m.label_list_id=l.id AND m.{k}_id=$2) FROM public.label_list l WHERE l.user_id=$1 AND l.deleted_at IS NULL ORDER BY l.title,l.id");
+    let rows=c.query(&sql,&[&o,&q.target]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"selected":r.get::<_,bool>(2)})).collect::<Vec<_>>();
+    Ok(json!({"data":rows}))
+}
 pub(super) async fn listing(c:&impl GenericClient,o:i64,presets:bool,page:Option<u32>)->Result<Value>{
     let (query,count)=if presets{
         (format!("{PRESET} AND p.deleted_at IS NULL ORDER BY p.id DESC"),"SELECT count(*) FROM public.label_preset WHERE deleted_at IS NULL AND (user_id=$1 OR is_system)")
