@@ -102,12 +102,13 @@ pub(super) async fn save_store(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Val
     }else{
         c.query_one("INSERT INTO public.store(user_id,title,title_print,parent_id,warehouse_id,warehouse_root_id,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&title,&print,&parent,&warehouse,&root]).await.map_err(err)?.get(0)
     };
-    if let Some(v)=body.get("code"){
+    if id.is_none()&&body.get("code").is_none_or(|v|v.is_null()||v.as_str().is_some_and(|s|s.trim().is_empty())){bind_store(c,o,next,&fresh_code()?).await?}
+    else if let Some(v)=body.get("code"){
         if v.is_null()||v.as_str()==Some(""){
             c.execute("UPDATE public.code SET store_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE store_id=$1 AND label_list_id IS NOT NULL",&[&next]).await.map_err(err)?;
             c.execute("DELETE FROM public.code WHERE store_id=$1",&[&next]).await.map_err(err)?;
         }else{bind_store(c,o,next,v.as_str().ok_or_else(||bad("code","Invalid code"))?).await?}
-    }else if id.is_none(){bind_store(c,o,next,&fresh_code()?).await?}
+    }
     Ok(next)
 }
 async fn save_property(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Value,before:&Value)->Result<i64>{
