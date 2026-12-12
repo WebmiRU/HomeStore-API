@@ -175,6 +175,7 @@ pub(super) async fn save(c:&Transaction<'_>,actor:i64,kind:&str,id:Option<i64>,b
     let before=if let Some(id)=id{let x=snapshot(c,t,o,id).await?;if !x["deleted_at"].is_null(){return Err(ApiError::Missing)}x}else{Value::Null};
     let next=match t{"store"=>save_store(c,o,id,&body,&before).await?,"property"=>save_property(c,o,id,&body,&before).await?,_=>save_simple(c,o,t,id,&body,&before).await?};
     if let Some(v)=body.get("images"){attach_input_as(c,actor,o,t,next,v,agent).await?;}
+    if let Some(v)=body.get("label_list_ids"){if t!="store"||id.is_some(){return Err(ApiError::Bad("Label list IDs require store creation"))}super::labels_pg::attach_created(c,actor,o,t,next,v).await?;}
     let after=snapshot(c,t,o,next).await?;
     audit_as(c,t,actor,o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent).await?;
     if t=="dictionary"{if let Some(values)=body.get("values"){
