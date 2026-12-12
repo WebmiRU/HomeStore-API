@@ -267,6 +267,13 @@ pub(crate) fn begin_archive<W:Write+Seek>(c:&Connection,mut opt:Options,out:W,re
     let mut m=Manifest{format:"homestore-backup-v1".into(),dialect:"sqlite".into(),created:now.clone(),options:opt,tables,sequences:BTreeMap::new(),image_count:0};
     let mut z=ZipWriter::new(out);let mut size=0usize;let mut originals=BTreeMap::new();
     let total=m.tables.len();report("database",0,total)?;
+    // A structurally valid ZIP is not a recoverable backup if the source
+    // already contains broken foreign keys (e.g. a legacy import).
+    // Check within the same read snapshot, before publishing any archive.
+    if let Some((table,rowid,parent))=c.query_row("PRAGMA foreign_key_check",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?))).optional()?{
+        eprintln!("backup refused: foreign key violation in {table} row {rowid:?}, parent {parent}");
+        return Err(bad("В базе нарушены внешние связи; резервная копия остановлена. Исходные данные не изменены"));
+    }
     for(i,t)in m.tables.iter().enumerate(){
         // Images' metadata is bounded separately; large ordinary tables
         // (especially movements/audit) go directly to the ZIP row by row.
