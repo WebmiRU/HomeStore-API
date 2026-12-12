@@ -5,6 +5,7 @@ export type UserProfileResponse = {
   id: number
   name: string
   email: string
+  blocked_at?: string | null
   avatar_url: string | null
   /**
    * sha256 аватара: по нему берётся лёгкая миниатюра. Без него пришлось бы
@@ -19,6 +20,8 @@ export type UserProfileResponse = {
   created_at: string
   updated_at: string
 }
+
+export type DeletedUser = { id:number; name:string; email:string; deleted_at:string; warehouses:number; stores:number; items:number }
 
 type PaginatedResponse<T> = {
   data: T[]
@@ -88,6 +91,20 @@ class UserProfileModule extends FetchFactory<any> {
     const result = await this.call('POST', `${this.baseUrl}/${id}/avatar`, form)
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as UserProfileResponse
+  }
+
+  async setBlocked(id:number, blocked:boolean):Promise<UserProfileResponse> {
+    const result = await this.call('PUT', `${this.baseUrl}/${id}/blocked`, {blocked})
+    return (result as any)?.data ?? result
+  }
+
+  async recovery():Promise<{data:DeletedUser[];truncated:boolean}> {
+    return await this.call('GET', `${this.baseUrl}/recovery`) as any
+  }
+
+  async recover(id:number):Promise<UserProfileResponse> {
+    const result = await this.call('POST', `${this.baseUrl}/${id}/recover`)
+    return (result as any)?.data ?? result
   }
 
   async delete(id: number): Promise<void> {

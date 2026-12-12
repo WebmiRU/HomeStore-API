@@ -93,3 +93,17 @@ pub(super) async fn set_blocked(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,bl
     }
     Ok(json!({"data":session::profile(c,id).await?}))
 }
+
+pub(super) async fn recovery_rows(c:&impl GenericClient)->Result<Value>{
+    let rows=c.query(r#"SELECT jsonb_build_object('id',u.id,'name',u.name,'email',u.email,'deleted_at',u.deleted_at::text,'warehouses',(SELECT count(*) FROM public.warehouse WHERE user_id=u.id AND deleted_at IS NULL),'stores',(SELECT count(*) FROM public.store WHERE user_id=u.id AND deleted_at IS NULL),'items',(SELECT count(*) FROM public.item WHERE user_id=u.id AND deleted_at IS NULL))::text FROM public."user" u WHERE u.deleted_at IS NOT NULL ORDER BY u.id LIMIT 501"#,&[]).await.map_err(err)?;
+    let truncated=rows.len()>500;
+    let data=rows.into_iter().take(500).map(|r|crate::parse_json(r.get(0))).collect::<Result<Vec<_>>>()?;
+    Ok(json!({"data":data,"truncated":truncated}))
+}
+pub(super) async fn recover(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,agent:&str)->Result<Value>{
+    if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    if c.execute("UPDATE public.\"user\" SET deleted_at=NULL,blocked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND deleted_at IS NOT NULL",&[&id]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
+    c.execute("UPDATE public.user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND revoked_at IS NULL",&[&id]).await.map_err(err)?;
+    audit(c,actor,id,"restored",json!({"blocked":true}),agent).await?;
+    Ok(json!({"data":session::profile(c,id).await?}))
+}

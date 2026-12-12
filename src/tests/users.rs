@@ -31,3 +31,18 @@ fn blocking_preserves_ownership_and_revokes_sessions(){
     assert!(auth::active(&c,2).is_ok());
     assert_eq!(c.query_row("SELECT count(*) FROM user_token WHERE user_id=2 AND revoked_at IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
+
+#[test]
+fn deleted_account_recovery_preserves_owner_and_blocks_login(){
+    let c=crate::tests::fixture();
+    c.execute("INSERT INTO warehouse(id,user_id,title) VALUES(88,2,'Recovered')",[]).unwrap();
+    remove(&c,1,2,1,"test").unwrap();
+    let rows=recovery_rows(&c).unwrap();
+    assert!(rows["data"].as_array().unwrap().iter().any(|u|u["id"]==2&&u["warehouses"].as_i64().unwrap()>=1));
+    assert!(matches!(recover(&c,3,1,2,"test"),Err(ApiError::Forbidden)));
+    let user=recover(&c,1,1,2,"test").unwrap();
+    assert!(!user["data"]["blocked_at"].is_null());
+    assert!(auth::active(&c,2).is_err());
+    assert_eq!(c.query_row("SELECT user_id FROM warehouse WHERE id=88",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert!(recover(&c,1,1,2,"test").is_err());
+}

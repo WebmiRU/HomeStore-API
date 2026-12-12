@@ -89,6 +89,29 @@ async fn block(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,
     let admin=a.owner;let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|set_blocked(c,o,admin,id,p.blocked,&agent)).await?))
 }
+fn recovery_rows(c:&Connection)->ApiResult{
+    let mut q=c.prepare(r#"SELECT json_object('id',u.id,'name',u.name,'email',u.email,'deleted_at',CAST(u.deleted_at AS TEXT),'warehouses',(SELECT count(*) FROM warehouse WHERE user_id=u.id AND deleted_at IS NULL),'stores',(SELECT count(*) FROM store WHERE user_id=u.id AND deleted_at IS NULL),'items',(SELECT count(*) FROM item WHERE user_id=u.id AND deleted_at IS NULL)) FROM "user" u WHERE u.deleted_at IS NOT NULL ORDER BY u.id LIMIT 501"#)?;
+    let rows=q.query_map([],|r|r.get::<_,String>(0))?.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
+    let truncated=rows.len()>500;
+    Ok(json!({"data":rows.into_iter().take(500).collect::<Vec<_>>(),"truncated":truncated}))
+}
+fn recover(c:&Connection,actor:i64,admin:i64,id:i64,agent:&str)->ApiResult{
+    if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    // Restore ownership and shares without reactivating old credentials.
+    if c.execute("UPDATE \"user\" SET deleted_at=NULL,blocked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND deleted_at IS NOT NULL",[id])?!=1{return Err(ApiError::Missing)}
+    c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1 AND revoked_at IS NULL",[id])?;
+    audit(c,actor,id,"restored",json!({"blocked":true}),agent)?;
+    Ok(json!({"data":profile(c,id)?}))
+}
+async fn recovery_list(Scoped(a):Scoped,r:Option<Extension<Runtime>>)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    a.read(|c,_|recovery_rows(c)).await
+}
+async fn recovery_apply(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    let admin=a.owner;let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|recover(c,o,admin,id,&agent)).await?))
+}
 fn is_admin(a:&App,r:&Option<Extension<Runtime>>)->bool{r.as_ref().is_some_and(|r|r.0.is_admin(a.owner))}
 #[derive(Deserialize)]struct Page{page:Option<u32>}
 async fn list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,_|listing(c,Some(p.page.unwrap_or(1)))).await}
@@ -134,6 +157,8 @@ async fn avatar(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/user",get(list).post(create)).route("/user/all",get(all))
         .route("/user/{id}",get(detail).put(update).delete(delete))
+        .route("/user/recovery",get(recovery_list))
+        .route("/user/{id}/recover",post(recovery_apply))
         .route("/user/{id}/blocked",axum::routing::put(block))
         .route("/user/{id}/avatar",post(avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
 }

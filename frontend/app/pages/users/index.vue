@@ -20,8 +20,12 @@
         <UserAvatar :user="u" :size="48" lightbox />
       </template>
       <template #cell-name="{ row: u }">{{ u.name }}</template>
+      <template #cell-status="{ row: u }">{{ u.id === currentUserId && allowed ? 'root' : u.blocked_at ? t('team.blocked') : t('team.active') }}</template>
       <template #cell-created_at="{ row: u }">{{ formatDate(u.created_at) }}</template>
       <template #actions="{ row: u }">
+        <button v-if="allowed && u.id !== currentUserId" type="button" :disabled="busy" @click="toggleBlocked(u)">
+          {{ u.blocked_at ? t('team.unblock') : t('team.block') }}
+        </button>
         <NuxtLink
           :to="`/users/${u.id}`"
           :class="allowed || u.id === currentUserId ? 'action-link action-edit' : 'action-link action-view'"
@@ -42,13 +46,25 @@
         </a>
       </template>
     </IndexTable>
+    <section v-if="allowed" class="recovery-panel">
+      <h3>{{ t('team.recovery') }}</h3>
+      <p>{{ t('team.recovery_hint') }}</p>
+      <button type="button" :disabled="busy" @click="loadRecovery">{{ t('team.load_recovery') }}</button>
+      <p v-if="recoveryLoaded && !deleted.length">{{ t('team.no_deleted') }}</p>
+      <p v-if="truncated">{{ t('team.recovery_truncated') }}</p>
+      <div v-for="u in deleted" :key="u.id" class="recovery-row">
+        <strong>{{ u.name }} ({{ u.email }})</strong>
+        <span>{{ t('team.owned_counts', {warehouses:u.warehouses,stores:u.stores,items:u.items}) }}</span>
+        <button type="button" :disabled="busy" @click="restoreUser(u.id)">{{ t('team.restore_blocked') }}</button>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
-import type { UserProfileResponse } from '~/repository/modules/userProfile'
+import type { UserProfileResponse, DeletedUser } from '~/repository/modules/userProfile'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
@@ -58,11 +74,16 @@ const route = useRoute()
 const router = useRouter()
 
 const users = ref<UserProfileResponse[]>([])
+const busy = ref(false)
+const deleted = ref<DeletedUser[]>([])
+const recoveryLoaded = ref(false)
+const truncated = ref(false)
 const columns = computed(() => [
   { key: 'id', label: 'ID' },
   { key: 'avatar', label: t('team.avatar'), class: 'img-col' },
   { key: 'name', label: t('common.name') },
   { key: 'email', label: 'E-mail' },
+  { key: 'status', label: t('team.status') },
   { key: 'created_at', label: t('common.created') },
 ])
 const loading = ref(true)
@@ -102,6 +123,33 @@ function formatDate(iso: string): string {
   })
 }
 
+async function adminAction(action:()=>Promise<void>) {
+  if (!allowed.value || busy.value) return
+  busy.value=true
+  try { await action() }
+  catch(err:any) { $notify.add(formatApiError(err,t('form.save_failed')), {type:'error',timer:10}) }
+  finally { busy.value=false }
+}
+async function toggleBlocked(u:UserProfileResponse) {
+  if (!confirm(t(u.blocked_at ? 'team.unblock_confirm' : 'team.block_confirm'))) return
+  await adminAction(async()=>{
+    await $api.userProfile.setBlocked(u.id,!u.blocked_at)
+    await loadUsers(meta.value.current_page)
+  })
+}
+async function fetchRecovery() {
+  const result=await $api.userProfile.recovery()
+  deleted.value=result.data;truncated.value=result.truncated;recoveryLoaded.value=true
+}
+async function loadRecovery() { await adminAction(fetchRecovery) }
+async function restoreUser(id:number) {
+  if(!confirm(t('team.restore_confirm')))return
+  await adminAction(async()=>{
+    await $api.userProfile.recover(id)
+    await fetchRecovery()
+    await loadUsers(meta.value.current_page)
+  })
+}
 async function deleteUser(id: number) {
   if (!allowed.value || id === currentUserId.value) return
   if (!confirm(t('team.delete_confirm'))) return
@@ -109,6 +157,7 @@ async function deleteUser(id: number) {
     await $api.userProfile.delete(id)
     $notify.add(t('team.delete_done'), { type: 'success' })
     await loadUsers(meta.value.current_page)
+    if (recoveryLoaded.value) await fetchRecovery()
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
   }
@@ -129,6 +178,9 @@ watch(
 </script>
 
 <style scoped>
+.recovery-panel{margin-top:24px;padding:12px;border-top:1px solid var(--border)}
+.recovery-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}
+.recovery-row span{flex:1}
 .page-header {
   display: flex;
   align-items: center;
