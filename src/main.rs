@@ -490,7 +490,13 @@ pub(crate) async fn guard_network(port:u16,has_frontend:bool,lan:Option<std::net
     let host=req.headers().get(header::HOST).and_then(|v|v.to_str().ok()).unwrap_or("");
     if !host.eq_ignore_ascii_case(&format!("127.0.0.1:{}",port)) &&
        !host.eq_ignore_ascii_case(&format!("localhost:{}",port)) &&
-       !lan.is_some_and(|ip|host==format!("{ip}:{port}")) {
+       !lan.is_some_and(|ip|{
+           if !ip.is_unspecified(){return host==format!("{ip}:{port}")}
+           // All interfaces: allow literal IPv4 hosts only, not arbitrary
+           // DNS names (DNS-rebinding protection remains enabled).
+           host.rsplit_once(':').is_some_and(|(address,p)|
+               p.parse::<u16>().ok()==Some(port)&&address.parse::<std::net::Ipv4Addr>().is_ok())
+       }) {
         return (StatusCode::FORBIDDEN,"HomeStore: invalid Host header; use a configured address").into_response();
     }
     let path=req.uri().path();
@@ -645,6 +651,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if lan.is_some()&&args.owner.is_some(){
         return Err(bad_input("Disable lan_ip before using the --owner override").into())
     }
+    if let Some(ip)=lan{listener.enable_lan(ip,port).await?;}
     let sqlite=if postgres{None}else{
     let path=match args.db.as_ref(){
         Some(p)=>p.clone(),
@@ -725,8 +732,10 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(ip)=lan{
         if frontend.is_none(){return Err(bad_input("LAN requires the built frontend").into())}
-        listener.enable_lan(ip,port).await?;
-        println!("HomeStore LAN: http://{ip}:{port}/ (unencrypted HTTP; trusted local network only)");
+        if ip.is_unspecified(){
+            println!("HomeStore LAN: all IPv4 interfaces (unencrypted HTTP; restrict access with firewall)");
+            for addr in system::network_addresses(){println!("HomeStore LAN: http://{addr}:{port}/");}
+        }else{println!("HomeStore LAN: http://{ip}:{port}/ (unencrypted HTTP; trusted local network only)");}
         if owner>0{warnln!("LAN single-user mode: any device able to reach the server has full access without a password.");}
     }
     let router=if let Some((db,path))=sqlite{
