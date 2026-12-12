@@ -710,10 +710,10 @@ async function save(
     }
     const previous = itemEntity.value
     const sharedPayload: typeof payload = {
-      title: form.title,
-      title_print: form.title_print || null,
-      ...(form.store_id !== original.payload.store_id ? {store_id:form.store_id} : {}),
-      ...(canEditCodes.value && codesChanged.value ? { codes: filledCodes() } : {}),
+      ...('title' in payload ? {title:payload.title} : {}),
+      ...('title_print' in payload ? {title_print:payload.title_print} : {}),
+      ...('store_id' in payload ? {store_id:payload.store_id} : {}),
+      ...(canEditCodes.value && 'codes' in payload ? { codes: filledCodes() } : {}),
     }
     if (canEditRefs.value && previous) {
       if (form.category_id !== previous.payload.category_id) sharedPayload.category_id = form.category_id
