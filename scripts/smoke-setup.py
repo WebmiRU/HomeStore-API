@@ -104,6 +104,7 @@ def run(binary):
                                             cwd=root, stdout=stream, stderr=subprocess.STDOUT)
                     try:
                         assert ready("setup")["required"]
+                        assert request("setup")["port"] == port
                         reject("item", None, 503)
                         if engine == "postgres":
                             wrong = dict(body, postgres=dict(profile, password="invalid-password"))
@@ -115,7 +116,20 @@ def run(binary):
                         else:
                             reject("setup", dict(body, admin=dict(name="")), 422)
                             assert not config.exists()
-                        assert request("setup", body)["ok"]
+                        # A real conflicting port must be rejected before any DB is written.
+                        with socket.socket() as occupied:
+                            occupied.bind(("127.0.0.1", 0))
+                            occupied.listen()
+                            reject("setup", dict(body, listen_port=occupied.getsockname()[1]), 422)
+                            assert not config.exists()
+                            assert not (root / "data/database.sqlite").exists()
+                        with socket.socket() as free:
+                            free.bind(("127.0.0.1", 0))
+                            selected = free.getsockname()[1]
+                        assert selected != port
+                        result = request("setup", dict(body, listen_port=selected))
+                        assert result["ok"] and result["port"] == selected, result
+                        origin = f"http://127.0.0.1:{selected}"
                         assert ready("health")["status"] == "ok"
                         assert config.is_file()
                         assert not config.with_suffix(".setup-pending.json").exists()
@@ -123,6 +137,7 @@ def run(binary):
                         assert saved["database"]["driver"] == engine
                         assert saved["images"]["type"] == storage
                         assert saved["locale"] == "en"
+                        assert saved["listen"] == f"127.0.0.1:{selected}"
                         assert saved["single_user_mode"] is False
                         reject("item", None, 401)
                         login = request("login", credentials)
