@@ -3,6 +3,7 @@
 The caller supplies the same JSON API adapter used for its real executable.
 No retries: every accepted request must be reflected in the persisted stock.
 """
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from urllib.error import HTTPError
@@ -63,6 +64,7 @@ def exercise_stock_contention(js):
     print("Concurrent stock smoke passed: 8 replenishments, 2/8 writeoffs, 1/8 reversals.")
     exercise_scan_identity(js)
     exercise_fractional_contention(js)
+    exercise_request_replay(js)
     return item_id
 
 
@@ -191,3 +193,62 @@ def exercise_fractional_contention(js):
     detail = js(f"stock-operation/{op['id']}")["data"]
     assert detail["rows"][0]["remaining"] == 0, detail
     print("Fractional stock contention passed: exact 0.3/0.1 writeoffs and bounded concurrent returns.")
+
+
+def exercise_request_replay(js):
+    """Simulate a lost response and retry, including parallel duplicate sends."""
+    code = "replay-stock-fixture"
+    iid = js("item", {"title": "Replay stock fixture", "quantity": 10,
+                      "codes": [code]})["data"]["payload"]["id"]
+
+    def current():
+        return js(f"item/{iid}")["data"]["payload"]["quantity"]
+
+    def count():
+        return js(f"item/{iid}/movements")["meta"]["total"]
+
+    def rejected(call, duplicate=False):
+        try:
+            call()
+        except HTTPError as exc:
+            body = json.loads(exc.read())
+            assert exc.code == 422, body
+            if duplicate:
+                assert "request_id" in body["errors"], body
+        else:
+            raise AssertionError("Unexpected successful stock replay")
+
+    before = count()
+    key = "a" * 32
+    row = {"code": code, "item_id": iid, "quantity": 2}
+    body = {"type": "operation.writeoff", "payload": [row], "request_id": key}
+    results = parallel(lambda: js("operation", body))
+    accepted = [x for x in results if x is not None]
+    assert len(accepted) == 1, results
+    assert current() == 8 and count() == before + 1
+    rejected(lambda: js("operation", body), duplicate=True)
+    rejected(lambda: js("operation", {**body, "payload": [{**row, "quantity": 1}]}), duplicate=True)
+    assert current() == 8 and count() == before + 1
+
+    # A failed transaction does not consume its identifier.
+    failed = {**body, "request_id": "b" * 32, "payload": [{**row, "quantity": 99}]}
+    rejected(lambda: js("operation", failed))
+    js("operation", {**body, "request_id": failed["request_id"]})
+    assert current() == 6 and count() == before + 2
+    rejected(lambda: js("operation", {**body, "request_id": "bad-id"}))
+    assert current() == 6
+
+    op = accepted[0]["operation"]
+    reverse = {"request_id": "c" * 32,
+               "rows": [{"row_id": op["rows"][0]["id"], "quantity": 1}]}
+    js(f"stock-operation/{op['id']}/reverse", reverse)
+    rejected(lambda: js(f"stock-operation/{op['id']}/reverse", reverse), duplicate=True)
+    assert current() == 7 and count() == before + 3
+
+    correction = {"request_id": "d" * 32, "payload": [{"item_id": iid, "quantity": 9}]}
+    js("operation/correction", correction)
+    rejected(lambda: js("operation/correction", correction), duplicate=True)
+    # A key is scoped to the actor across all three stock endpoints.
+    rejected(lambda: js("operation", {**body, "request_id": correction["request_id"]}), duplicate=True)
+    assert current() == 9 and count() == before + 4
+    print("Stock request replay smoke passed: concurrent duplicate, failed transaction, reversal, correction and cross-route reuse.")
