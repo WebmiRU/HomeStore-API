@@ -110,7 +110,7 @@
         <template #cell-select="{ row: item }">
           <input
             type="checkbox"
-            :checked="selected.has(item.payload.id)"
+            :checked="selected.has(item.payload.id)" :disabled="loading || item.is_owner === false"
             @change="toggleOne(item.payload.id)"
           />
         </template>
@@ -370,10 +370,11 @@ function objectLink(
   return `/items?${filterKey}=${id}`
 }
 
-const selectedIds = computed(() => loading.value ? [] : [...selected.value].filter(id => items.value.some(i => i.payload.id === id && i.is_owner !== false)))
+const selectable = computed(() => items.value.filter(i => i.is_owner !== false).map(i => i.payload.id))
+const selectedIds = computed(() => loading.value ? [] : [...selected.value].filter(id => selectable.value.includes(id)))
 const someSelected = computed(() => selected.value.size > 0)
 const allSelected = computed(
-  () => items.value.length > 0 && items.value.every((i) => selected.value.has(i.payload.id)),
+  () => selectable.value.length > 0 && selectable.value.every(id => selected.value.has(id)),
 )
 const showOwnerColumn = computed(() => !singleUserMode.value && items.value.some((i) => i.payload.user && i.payload.user.id))
 
