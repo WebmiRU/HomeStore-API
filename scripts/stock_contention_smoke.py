@@ -130,4 +130,16 @@ def exercise_scan_identity(js):
     writeoff(shared, ids[1])
     assert card(ids[0])["payload"]["quantity"] == 3
     assert card(ids[1])["payload"]["quantity"] == 2
-    print("Scan identity smoke passed: UUID aliases, physical label release/return, ambiguous barcode and explicit selection.")
+    # A released physical label can be attached to a location by its
+    # alternate spelling. Returning the previous operation must not steal it.
+    op = writeoff(label, iid)
+    location = js("store", {"title": "Physical label location", "code": alias})["data"]["id"]
+    assert scan(label)["data"]["type"] == "store"
+    assert scan(label)["data"]["payload"]["id"] == location
+    js(f"store/{location}", {"code": label}, "PUT")
+    assert scan(alias)["data"]["payload"]["id"] == location
+    rejected(lambda: js(f"stock-operation/{op['id']}/reverse",
+                        {"rows": [{"row_id": op["rows"][0]["id"], "quantity": 1}]}))
+    assert card(iid)["payload"]["quantity"] == 1
+    assert scan(label)["data"]["payload"]["id"] == location
+    print("Scan identity smoke passed: UUID aliases, physical label release/return, ambiguous barcode, explicit selection and reassignment.")
