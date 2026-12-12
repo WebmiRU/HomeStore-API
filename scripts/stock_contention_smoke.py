@@ -26,7 +26,7 @@ def parallel(call, count=8):
         return list(pool.map(worker, range(count)))
 
 
-def exercise_stock_contention(js):
+def exercise_stock_contention(js, restart=None):
     code = "stock-contention-smoke"
     item_id = js("item", {"title": "Concurrent stock fixture", "quantity": 0,
                           "codes": [code]})["data"]["payload"]["id"]
@@ -64,7 +64,7 @@ def exercise_stock_contention(js):
     print("Concurrent stock smoke passed: 8 replenishments, 2/8 writeoffs, 1/8 reversals.")
     exercise_scan_identity(js)
     exercise_fractional_contention(js)
-    exercise_request_replay(js)
+    exercise_request_replay(js, restart)
     return item_id
 
 
@@ -195,7 +195,7 @@ def exercise_fractional_contention(js):
     print("Fractional stock contention passed: exact 0.3/0.1 writeoffs and bounded concurrent returns.")
 
 
-def exercise_request_replay(js):
+def exercise_request_replay(js, restart=None):
     """Simulate a lost response and retry, including parallel duplicate sends."""
     code = "replay-stock-fixture"
     iid = js("item", {"title": "Replay stock fixture", "quantity": 10,
@@ -251,4 +251,9 @@ def exercise_request_replay(js):
     # A key is scoped to the actor across all three stock endpoints.
     rejected(lambda: js("operation", {**body, "request_id": correction["request_id"]}), duplicate=True)
     assert current() == 9 and count() == before + 4
-    print("Stock request replay smoke passed: concurrent duplicate, failed transaction, reversal, correction and cross-route reuse.")
+    if restart is not None:
+        restart()
+        rejected(lambda: js("operation", body), duplicate=True)
+        rejected(lambda: js("operation/correction", correction), duplicate=True)
+        assert current() == 9 and count() == before + 4
+    print("Stock request replay smoke passed: concurrent duplicate, failed transaction, reversal, correction, cross-route reuse and restart.")
