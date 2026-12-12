@@ -1,4 +1,5 @@
 import FetchFactory from '../factory'
+import { submitStock } from '../stockRequest'
 import type { $Fetch } from 'ofetch'
 
 export type StockDirectionValue = 'writeoff' | 'replenish'
@@ -143,7 +144,8 @@ class StockOperationModule extends FetchFactory<any> {
 
   /** Откат: полный или частичный (по строкам и по количеству). */
   async reverse(id: number, data: StockOperationReverseRequest): Promise<StockOperation> {
-    const result = await this.call('POST', `${this.baseUrl}/${id}/reverse`, data)
+    const url = `${this.baseUrl}/${id}/reverse`
+    const result = await submitStock(url, data, body => this.call('POST', url, body, { retry: 0 }))
     return ((result as any)?.data ?? result) as StockOperation
   }
 
