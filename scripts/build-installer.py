@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -121,6 +122,7 @@ def build_installer(makensis, output, binary, public, fonts, icon):
         installer = stage / "HomeStore-Setup.exe"
         subprocess.run([
             makensis, "/INPUTCHARSET", "UTF8",
+            "/DAPPVERSION=" + tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"],
             "/DPAYLOAD_EXE=" + str(payload / "HomeStore.exe"),
             "/DPAYLOAD_FRONTEND=" + str(payload / "data/frontend/*"),
             "/DPAYLOAD_FONTS=" + str(payload / "data/fonts/*"),
