@@ -27,9 +27,17 @@ def find_makensis(explicit=None):
     raise SystemExit("Install NSIS 3.x or pass --makensis PATH")
 
 
+def compiler_crash(message):
+    text = message.lower()
+    return any(marker in text for marker in (
+        "0xc0000005", "status_access_violation",
+        "0xc000001d", "status_illegal_instruction",
+    ))
+
+
 def cargo_release_attempt(opt_level=None):
     icon = binary = None
-    access_violation = False
+    compiler_crashed = False
     env = os.environ.copy()
     if opt_level is not None:
         env["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = opt_level
@@ -44,14 +52,12 @@ def cargo_release_attempt(opt_level=None):
                 event = json.loads(line)
             except ValueError:
                 print(line.rstrip(), flush=True)
-                access_violation |= ("0xc0000005" in line.lower()
-                                     or "STATUS_ACCESS_VIOLATION" in line)
+                compiler_crashed |= compiler_crash(line)
                 continue
             if event.get("reason") == "compiler-message":
                 rendered = event.get("message", {}).get("rendered") or ""
                 sys.stderr.write(rendered)
-                access_violation |= ("0xc0000005" in rendered.lower()
-                                     or "STATUS_ACCESS_VIOLATION" in rendered)
+                compiler_crashed |= compiler_crash(rendered)
             if event.get("reason") == "build-script-executed":
                 path = Path(event["out_dir"]) / "HomeStore-installer.ico"
                 if path.is_file() and "homestore-rust" in event.get("package_id", ""):
@@ -61,13 +67,13 @@ def cargo_release_attempt(opt_level=None):
                     and event.get("executable")):
                 binary = Path(event["executable"])
         status = proc.wait()
-    return status, access_violation, binary, icon
+    return status, compiler_crashed or (status & 0xffffffff) in (0xc0000005, 0xc000001d), binary, icon
 
 
 def build_release():
     for level in (None, "2", "1"):
         if level is not None:
-            print(f"Retrying Rust release with opt-level={level} after compiler access violation",
+            print(f"Retrying Rust release with opt-level={level} after compiler crash",
                   flush=True)
         status, crashed, binary, icon = cargo_release_attempt(level)
         if not status:
@@ -78,7 +84,7 @@ def build_release():
             return binary, icon
         if not crashed:
             break
-    raise SystemExit("Rust desktop build failed. Build in RustRover with --release --features desktop, then use --skip-build.")
+    raise SystemExit("Rust desktop build failed. If the compiler crashed, check rustc -Vv, try cargo +stable and a clean target directory. Package a successfully built release with --skip-build.")
 
 
 def existing_release(binary=None, icon=None):
