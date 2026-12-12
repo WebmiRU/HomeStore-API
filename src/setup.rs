@@ -15,12 +15,13 @@ fn io_error(_:io::Error)->ApiError{bad("setup","Не удалось записа
 struct Input{
     locale:String,single_user_mode:bool,database:String,storage:String,
     #[serde(default)] lan_ip:Option<String>,
+    #[serde(default)] listen_port:Option<u16>,
     #[serde(default)] postgres:Value,
     #[serde(default)] s3:Value,
     #[serde(default)] admin:Value,
 }
 #[derive(Clone)]
-struct Setup{config:PathBuf,frontend:Option<PathBuf>,port:u16,done:watch::Sender<bool>,gate:Arc<Mutex<()>>}
+struct Setup{config:PathBuf,frontend:Option<PathBuf>,port:u16,done:watch::Sender<bool>,gate:Arc<Mutex<()>>,reserved:Arc<Mutex<Option<Listener>>>}
 fn parent(p:&Path)->&Path{p.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."))}
 fn db_path(p:&Path)->PathBuf{parent(p).join("data/database.sqlite")}
 fn pending_path(p:&Path)->PathBuf{p.with_extension("setup-pending.json")}
@@ -86,9 +87,9 @@ fn write_pending(path:&Path,cfg:&Value)->Result<()>{
     if let Err(e)=f.write_all(&bytes).and_then(|_|f.sync_all()){drop(f);let _=fs::remove_file(path);return Err(io_error(e))}
     Ok(())
 }
-async fn configure(s:&Setup,input:Input)->Result<()>{
+async fn configure(s:&Setup,input:Input)->Result<Option<Listener>>{
     if !absent(&s.config)?{return Err(bad("setup","Программа уже настроена"))}
-    if recover(&s.config).await?{return Ok(())}
+    if recover(&s.config).await?{return Ok(None)}
     if !web::valid_locale(&input.locale)||(!matches!(input.locale.as_str(),"ru"|"en")&&!s.frontend.as_ref().is_some_and(|p|web::locale_data(p,&input.locale).is_some())){
         return Err(bad("locale","Неизвестный язык"))
     }
@@ -96,17 +97,21 @@ async fn configure(s:&Setup,input:Input)->Result<()>{
     // Never use a missing config as permission to overwrite an existing DB.
     if !absent(&db_path(&s.config))?{return Err(bad("database","Найдена существующая SQLite. Восстановите config.json; база не изменена."))}
     let lan=crate::system::lan_address(input.lan_ip.as_deref())?;
-    if let Some(ip)=lan{
-        // The setup listener already occupies loopback; check the remaining
-        // assigned IPv4 addresses before committing an all-interface setup.
-        let addresses=if ip.is_unspecified(){
-            tokio::task::spawn_blocking(crate::system::network_addresses).await.map_err(|_|ApiError::Internal)?
-        }else{vec![ip]};
-        for address in addresses{
-            let probe=tokio::net::TcpListener::bind((address,s.port)).await.map_err(|_|bad("lan_ip","Адрес недоступен или порт занят"))?;
+    let port=input.listen_port.unwrap_or(s.port);
+    if port==0{return Err(bad("listen_port","Порт должен быть от 1 до 65535"))}
+    // Reserve the actual final sockets for a changed port, before touching
+    // either database. On the existing port the wizard owns loopback;
+    // never probe wildcard by binding it over that socket or bind every
+    // enumerated (possibly inactive or virtual) interface separately.
+    let reserved=if port!=s.port{
+        Some(Listener::bind_for(port,lan).await.map_err(|e|bad("listen_port",&format!("Не удалось открыть порт {port}: {e}")))?)
+    }else{
+        if let Some(ip)=lan.filter(|ip|!ip.is_unspecified()){
+            let probe=tokio::net::TcpListener::bind((ip,port)).await.map_err(|e|bad("lan_ip",&format!("Не удалось открыть {ip}:{port}: {e}")))?;
             drop(probe);
         }
-    }
+        None
+    };
     let mut c=Config{single_user_mode:input.single_user_mode,admin_user_id:1,lan_ip:lan.map(|ip|ip.to_string()),..Config::default()};
     c.database.driver=input.database;
     c.images.kind=input.storage;
@@ -134,7 +139,7 @@ async fn configure(s:&Setup,input:Input)->Result<()>{
         if test.is_err()||read.as_deref().ok()!=Some(b"HomeStore".as_slice())||remove.is_err(){return Err(bad("storage","Локальное хранилище недоступно"))}
     }
     fs::create_dir_all(parent(&s.config)).map_err(io_error)?;
-    let mut cfg=crate::system::initial_config(&c,s.port);
+    let mut cfg=crate::system::initial_config(&c,port);
     cfg["setup_id"]=json!(id);cfg["setup_completed"]=json!(true);cfg["locale"]=json!(input.locale);
     let pending=pending_path(&s.config);
     let locale=input.locale;let single=input.single_user_mode;let admin=input.admin;
@@ -171,15 +176,18 @@ async fn configure(s:&Setup,input:Input)->Result<()>{
         }
     }
     publish_config(&s.config,&pending)?;
-    Ok(())
+    Ok(reserved)
 }
 async fn complete(State(s):State<Setup>,Json(input):Json<Input>)->Result<Json<Value>>{
     let _guard=s.gate.lock().await;
-    configure(&s,input).await?;
+    let reserved=configure(&s,input).await?;
+    let saved:Value=serde_json::from_slice(&fs::read(&s.config).map_err(io_error)?).map_err(|_|ApiError::Internal)?;
+    let port=crate::system::configured_port(&s.config,saved["listen"].as_str()).map_err(io_error)?;
+    *s.reserved.lock().await=reserved;
     let _=s.done.send(true);
-    Ok(Json(json!({"ok":true})))
+    Ok(Json(json!({"ok":true,"port":port})))
 }
-async fn status()->Json<Value>{Json(json!({"required":true}))}
+async fn status(State(s):State<Setup>)->Json<Value>{Json(json!({"required":true,"port":s.port}))}
 async fn addresses()->Json<Value>{Json(tokio::task::spawn_blocking(crate::system::network_options).await.unwrap_or_else(|_|json!(["0.0.0.0"])))}
 async fn not_ready()->Response{(StatusCode::SERVICE_UNAVAILABLE,Json(json!({"status":"setup","required":true}))).into_response()}
 async fn ui(State(s):State<Setup>,req:Request)->Response{
@@ -203,7 +211,18 @@ impl Listener {
     }
 }
 impl Listener{
+    pub(crate) async fn bind_for(port:u16,lan:Option<std::net::Ipv4Addr>)->io::Result<Self>{
+        if lan.is_some_and(|ip|ip.is_unspecified()){
+            return Ok(Self(Arc::new(tokio::net::TcpListener::bind(("0.0.0.0",port)).await?),None))
+        }
+        let mut listener=Self::bind(port).await?;
+        if let Some(ip)=lan{listener.enable_lan(ip,port).await?;}
+        Ok(listener)
+    }
+    pub(crate) fn port(&self)->io::Result<u16>{Ok(self.0.local_addr()?.port())}
     pub(crate) async fn enable_lan(&mut self,ip:std::net::Ipv4Addr,port:u16)->io::Result<()>{
+        if self.0.local_addr()?.ip()==ip&&self.port()?==port{return Ok(())}
+        if self.1.as_ref().and_then(|s|s.local_addr().ok()).is_some_and(|a|a.ip()==ip&&a.port()==port){return Ok(())}
         if ip.is_unspecified(){
             // The wizard held a loopback socket. After its graceful shutdown
             // release that socket before binding the wildcard on the same port.
@@ -236,20 +255,22 @@ impl axum::serve::Listener for Listener {
     }
     fn local_addr(&self)->io::Result<Self::Addr>{self.0.local_addr()}
 }
-pub(crate) async fn serve(listener:Listener,config:PathBuf,frontend:Option<PathBuf>,port:u16)->io::Result<()>{
+pub(crate) async fn serve(listener:Listener,config:PathBuf,frontend:Option<PathBuf>,port:u16)->io::Result<Option<Listener>>{
     match recover(&config).await{
-        Ok(true)=>return Ok(()),
+        Ok(true)=>return Ok(None),
         Ok(false)=>{},
         Err(_)=>return Err(io::Error::other("Interrupted setup could not be recovered safely; restore the target connection or config.setup-pending.json. No database was reset."))
     }
     let (done,mut rx)=watch::channel(false);
-    let s=Setup{config,frontend,port,done,gate:Arc::new(Mutex::new(()))};
+    let reserved=Arc::new(Mutex::new(None));
+    let s=Setup{config,frontend,port,done,gate:Arc::new(Mutex::new(())),reserved:reserved.clone()};
     let router=Router::new().route("/api/setup",get(status).post(complete)).route("/api/setup/addresses",get(addresses))
         .route("/api/health",get(not_ready)).route("/health",get(not_ready))
         .fallback(ui).layer(axum::extract::DefaultBodyLimit::max(64*1024))
         .layer(middleware::from_fn_with_state(s.clone(),guard)).with_state(s);
     println!("HomeStore initial setup: http://127.0.0.1:{port}/");
-    axum::serve(listener,router).with_graceful_shutdown(async move{let _=rx.wait_for(|done|*done).await;}).await
+    axum::serve(listener,router).with_graceful_shutdown(async move{let _=rx.wait_for(|done|*done).await;}).await?;
+    let result=reserved.lock().await.take();Ok(result)
 }
 
 #[cfg(test)]
