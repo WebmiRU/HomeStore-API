@@ -185,6 +185,25 @@ pub(super) async fn save(c:&Transaction<'_>,actor:i64,kind:&str,id:Option<i64>,b
     if actor!=o{super::access_pg::capabilities(c,actor,t,next,&mut result).await?;}
     Ok(json!({"data":result}))
 }
+pub(super) async fn create_series(c:&Transaction<'_>,actor:i64,body:Value,agent:&str)->Result<Value>{
+    let (rows,preset,title)=crate::entities::series_plan(&body)?;
+    let o=super::access_pg::new_store_owner(c,actor,&rows[0]).await?;
+    let label=if let Some(p)=preset{
+        if o!=actor{return Err(bad("label_preset_id","Список этикеток общей серии создаёт владелец хранилища"))}
+        crate::entities::check_series_sheet(rows.len(),&super::labels_pg::preset(c,o,p,false).await?)?;
+        Some(super::labels_pg::save_set(c,o,None,json!({"title":title,"label_preset_id":p}),agent).await?["data"]["id"].as_i64().ok_or(ApiError::Internal)?)
+    }else{None};
+    let mut ids=Vec::new();
+    for row in rows{
+        let id=save_store(c,o,None,&row,&Value::Null).await?;
+        if let Some(v)=row.get("images"){attach_input_as(c,actor,o,"store",id,v,agent).await?;}
+        let after=snapshot(c,"store",o,id).await?;
+        audit_as(c,"store",actor,o,id,"created",json!({"snapshot":after}),agent).await?;
+        if let Some(l)=label{super::labels_pg::link(c,o,l,"store",id,true).await?;}
+        ids.push(id);
+    }
+    Ok(json!({"data":{"store_ids":ids,"label_list_id":label}}))
+}
 async fn value_row(c:&impl GenericClient,o:i64,dict:i64,id:i64)->Result<Value>{
     let r=c.query_opt("SELECT jsonb_build_object('id',v.id,'dictionary_id',v.dictionary_id,'title',v.title,'created_at',v.created_at::text,'updated_at',v.updated_at::text)::text FROM public.dictionary_value v JOIN public.dictionary d ON d.id=v.dictionary_id WHERE d.user_id=$1 AND d.id=$2 AND v.id=$3 AND d.deleted_at IS NULL AND v.deleted_at IS NULL",&[&o,&dict,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
     crate::parse_json(r.get(0))
