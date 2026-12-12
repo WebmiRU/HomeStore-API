@@ -14,12 +14,17 @@ import urllib.error
 import zipfile
 import io
 import os
+import sys
 from s3_smoke import exercise_s3
 from pack_smoke import exercise_packs
 from stock_contention_smoke import exercise_stock_contention
 
 
 def main():
+    # Windows CI redirects stdout to a legacy code page; diagnostic paths can be Unicode.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     binary = parser.parse_args().binary.resolve()
