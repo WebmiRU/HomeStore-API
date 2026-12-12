@@ -68,6 +68,7 @@ def exercise_stock_contention(js, restart=None):
     exercise_trash_integrity(js)
     exercise_stale_card_and_label_batch(js)
     exercise_store_series(js)
+    exercise_card_membership(js)
     return item_id
 
 
@@ -458,3 +459,40 @@ def exercise_store_series(js):
     assert plain["label_list_id"] is None
     assert [js(f"store/{sid}")["data"]["title"] for sid in plain["store_ids"]] == ["Drawer 0", "Drawer 1", "Drawer 2"]
     print("Store series passed: generated and explicit codes, start counter, sheet multiples, inherited fields, atomic failure and linked labels.")
+
+
+def exercise_card_membership(js):
+    """Membership choices and transactional creation for all printable card types."""
+    import uuid
+    preset = js("label-preset")["data"][0]["id"]
+    marker = uuid.uuid4().hex[:8]
+    lists = [js("label-list", {"title": f"Membership {marker}-{i}", "label_preset_id": preset})["data"]["id"] for i in range(2)]
+    def choices(kind, target=None):
+        path = "label-list/choices?kind=" + kind
+        if target is not None:
+            path += f"&target={target}"
+        return {r["id"]: r["selected"] for r in js(path)["data"]}
+    for kind in ("store", "item"):
+        assert not any(choices(kind).values())
+        body = {"title": f"Membership {kind} {marker}", "label_list_ids": [*lists, lists[0]]}
+        if kind == "item":
+            body.update(quantity=1, codes=[f"membership-{marker}"])
+        created = js(kind, body)["data"]
+        target = created["payload"]["id"] if kind == "item" else created["id"]
+        assert all(choices(kind, target)[i] for i in lists)
+        js(f"label-list/{lists[0]}/{kind}/{target}", None, "DELETE")
+        assert not choices(kind, target)[lists[0]] and choices(kind, target)[lists[1]]
+        js(f"label-list/{lists[0]}/{kind}/{target}", {})
+        assert all(choices(kind, target)[i] for i in lists)
+        count = js(kind)["meta"]["total"]
+        try:
+            js(kind, {**body, "label_list_ids": [lists[0], 999999999]})
+        except HTTPError as exc:
+            assert exc.code == 404, (exc.code, exc.read())
+        else:
+            raise AssertionError("Creation with missing label list accepted")
+        assert js(kind)["meta"]["total"] == count
+    series = js("store/series", {"title": f"Membership {marker} {{1}}", "count": 2, "label_list_ids": lists})["data"]
+    for sid in series["store_ids"]:
+        assert all(choices("store", sid)[i] for i in lists)
+    print("Card membership smoke passed: owner choices, attach/detach, duplicate selection, atomic creation and series membership.")
