@@ -26,7 +26,7 @@
         @apply="applyNormDecision"
       />
 
-      <form @submit.prevent="save()" class="edit-form">
+      <form @submit.prevent="save()" class="edit-form" :inert="saving">
         <section v-if="activeTab === 'main'" class="tab-section">
           <label class="field">
             <span class="field-label">{{ t('form.title') }}</span>
@@ -504,10 +504,7 @@ const codesChanged = computed(
 function normalizedCodes(list: string[]): string {
   // Разделитель нужен, чтобы «ab» + «c» и «a» + «bc» не сравнились как
   // равные: без него это один и тот же ключ от двух разных списков.
-  return list
-    .map((c) => c.trim())
-    .filter((c) => c !== '')
-    .join('|')
+  return JSON.stringify(list.map(c => c.trim()).filter(c => c !== ''))
 }
 
 /** Коды, которые действительно поедут на сервер: без пустых строк. */
@@ -630,7 +627,7 @@ async function save(
   $normDecisions: Record<number, 'recalculate' | 'keep' | 'custom'> = {},
   $normActual?: { quantity: number; properties: Record<number, number> },
 ) {
-  if (!canEdit.value && !canMove.value) return
+  if (saving.value || loading.value || (!canEdit.value && !canMove.value)) return
   const original = itemEntity.value
   if (!original) return
   if (form.store_id !== original.payload.store_id && !canMove.value) {
@@ -656,6 +653,7 @@ async function save(
       partial_properties?: ItemPartialPropertyInput[]
       partial_norms?: Record<number, 'recalculate' | 'keep' | 'custom'>
       partial_actual?: { quantity: number; properties: Record<number, number> }
+      expected_stock?: { quantity: number | null; codes: string[]; release_code_on_writeoff: boolean }
     } = {
       title: form.title,
       title_print: form.title_print || null,
@@ -676,8 +674,26 @@ async function save(
       payload.partial_actual = $normActual
     }
     const qty = String(quantityInput.value).trim()
-    if (qty !== '') {
-      payload.quantity = Number(qty)
+    const nextQuantity = qty === '' ? null : Number(qty)
+    // Only send changed fields. A metadata save must not overwrite stock
+    // or restore a code released by another client since the card was opened.
+    for (const key of ['title','title_print','store_id','category_id','vendor_id'] as const) {
+      if ((payload[key] ?? null) === (original.payload[key] ?? null)) delete payload[key]
+    }
+    if (!codesChanged.value) delete payload.codes
+    if (releaseCodeOnWriteoff.value === originalReleaseCodeOnWriteoff.value) delete payload.release_code_on_writeoff
+    if (JSON.stringify(properties.value) === JSON.stringify(toPropertyInputs(original.properties))) delete payload.properties
+    const baselinePartial = (original.partial ?? []).map(row => ({ property_id: row.property_id, step: row.step, is_full_reason: row.is_full_reason, sort: row.sort }))
+    if (JSON.stringify(partialProperties.value) === JSON.stringify(baselinePartial)) delete payload.partial_properties
+    if (!releaseCodeOnWriteoff.value && !originalReleaseCodeOnWriteoff.value && nextQuantity !== (original.payload.quantity ?? null)) {
+      if (nextQuantity !== null && (!Number.isSafeInteger(nextQuantity) || nextQuantity < 0)) {
+        $notify.add(t('main.quantity_hint'), {type:'warning'})
+        return
+      }
+      payload.quantity = nextQuantity
+    }
+    if (fullEdit.value && ('quantity' in payload || 'codes' in payload || 'release_code_on_writeoff' in payload || 'partial_norms' in payload || 'partial_actual' in payload || 'partial_properties' in payload || ('properties' in payload && original.payload.partial_writeoff))) {
+      payload.expected_stock = { quantity: original.payload.quantity ?? null, codes: [...(original.codes ?? [])], release_code_on_writeoff: original.payload.release_code_on_writeoff ?? false }
     }
     const previous = itemEntity.value
     const sharedPayload: typeof payload = {
@@ -695,7 +711,9 @@ async function save(
       if (canEditNorms.value && Object.keys($normDecisions).length) sharedPayload.partial_norms = $normDecisions
       if (canEditNorms.value && $normActual) sharedPayload.partial_actual = $normActual
     }
-    const saved = await $api.item.update(Number(id), fullEdit.value ? payload : sharedPayload)
+    const patch = fullEdit.value ? payload : sharedPayload
+    if (!Object.keys(patch).length) return
+    const saved = await $api.item.update(Number(id), patch)
     itemEntity.value = saved
     $notify.add(t('form.saved', { title: t('items.one') }), { type: 'success' })
     notifyCodeConflicts(saved)
@@ -724,6 +742,13 @@ async function save(
     const savedCodes = saved.codes ?? []
     codes.value = savedCodes.length ? [...savedCodes] : ['']
     originalCodes.value = [...codes.value]
+    releaseCodeOnWriteoff.value = saved.payload.release_code_on_writeoff ?? false
+    originalReleaseCodeOnWriteoff.value = releaseCodeOnWriteoff.value
+    form.title = saved.payload.title
+    form.title_print = saved.payload.title_print ?? ''
+    form.store_id = saved.payload.store_id
+    form.category_id = saved.payload.category_id
+    form.vendor_id = saved.payload.vendor_id ?? null
 
     const savedQuantity = saved.payload?.quantity
     quantityInput.value = savedQuantity != null ? String(savedQuantity) : ''
