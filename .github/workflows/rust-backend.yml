@@ -30,10 +30,12 @@ jobs:
       - run: python scripts/test-package-release.py
       - run: python scripts/build-portable.py --skip-build --output build/portable
       - if: runner.os == 'Windows'
+        name: Package and test clean Windows distribution
         timeout-minutes: 8
-        run: python -u scripts/smoke-portable.py build/portable/HomeStore.exe
+        run: python -u scripts/package-release.py --binary build/portable/HomeStore.exe --smoke
       - if: runner.os == 'Linux'
-        run: python scripts/smoke-portable.py build/portable/homestore
+        name: Package and test clean Linux distribution
+        run: python -u scripts/package-release.py --binary build/portable/homestore --smoke
       - if: runner.os == 'Linux'
         name: Test real private IPv4 listener in both user modes
         timeout-minutes: 5
@@ -66,12 +68,6 @@ jobs:
             build/portable/HomeStore-Setup.exe
             build/portable/HomeStore-Setup.exe.sha256
           if-no-files-found: error
-      - if: runner.os == 'Windows'
-        name: Create clean Windows distribution
-        run: python scripts/package-release.py --binary build/portable/HomeStore.exe
-      - if: runner.os == 'Linux'
-        name: Create clean Linux distribution
-        run: python scripts/package-release.py --binary build/portable/homestore
       - uses: actions/upload-artifact@v4
         with:
           name: HomeStore-Portable-${{ runner.os }}
