@@ -25,6 +25,8 @@ export type LabelListResponse = {
   codes_count?: number
 }
 
+export type LabelListChoice = { id: number; title: string; selected: boolean }
+
 export type LabelListCreateData = {
   title: string
   label_preset_id: number
@@ -103,6 +105,11 @@ class LabelListModule extends FetchFactory<any> {
 
   async delete(id: number): Promise<void> {
     await this.call('DELETE', `${this.baseUrl}/${id}`)
+  }
+
+  async choices(kind: 'item' | 'store', target?: number): Promise<LabelListChoice[]> {
+    const result = await this.call('GET', `${this.baseUrl}/choices`, undefined, { params: { kind, target } })
+    return (result as any)?.data ?? result
   }
 
   async all(): Promise<LabelListResponse[]> {
