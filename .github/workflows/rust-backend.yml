@@ -36,6 +36,12 @@ jobs:
       - if: runner.os == 'Linux'
         name: Package and test clean Linux distribution
         run: python -u scripts/package-release.py --binary build/portable/homestore --smoke
+      - if: runner.os == 'Windows'
+        name: Test isolated Go-to-Rust migration
+        run: python -u scripts/smoke-go-migration.py build/portable/HomeStore.exe
+      - if: runner.os == 'Linux'
+        name: Test isolated Go-to-Rust migration
+        run: python -u scripts/smoke-go-migration.py build/portable/homestore
       - if: runner.os == 'Linux'
         name: Test real private IPv4 listener in both user modes
         timeout-minutes: 5
