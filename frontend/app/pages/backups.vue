@@ -137,6 +137,7 @@ const progressFailed = computed(() => retryable.includes(selectedJob.value?.stat
 let timer: ReturnType<typeof setInterval> | undefined
 let polling = false
 let disposed = false
+let jobGeneration = 0
 const completedSteps = computed(() => stages.filter((s) => {
   const p = progress.value[s]
   return p !== undefined && p.done >= p.total
@@ -164,9 +165,12 @@ function showError(e: unknown) {
   error.value = e instanceof Error ? e.message : t('system.error')
 }
 async function list() {
-  entries.value = await systemJSON<BackupEntry[]>('backups')
+  const generation = jobGeneration
+  const next = await systemJSON<BackupEntry[]>('backups')
+  if (!disposed && generation === jobGeneration) entries.value = next
 }
 async function reload() {
+  if (blocked.value || disposed) return
   busy.value = true
   error.value = ''
   try {
@@ -194,29 +198,33 @@ async function load() {
   }
 }
 async function pollJobs() {
-  if (polling || disposed) return
+  if (polling || disposed || busy.value) return
+  const generation = jobGeneration
   polling = true
   try {
     const wasActive = hasActive.value
     const next = await systemJSON<BackupJob[]>('backups/jobs')
-    if (disposed) return
+    if (disposed || generation !== jobGeneration || busy.value) return
     jobs.value = next
     if (!next.some(job => job.id === selected.value)) {
       selected.value = next.find(job => active.includes(job.status))?.id ?? next[0]?.id ?? null
     }
     if (wasActive && !hasActive.value) await list()
   } catch (e) {
-    if (!disposed) showError(e)
+    if (!disposed && generation === jobGeneration && !busy.value) showError(e)
   } finally {
     polling = false
   }
 }
 function selectJob(job: BackupJob) {
+  if (disposed) return
+  jobGeneration++
   jobs.value = [job, ...jobs.value.filter(old => old.id !== job.id)]
   selected.value = job.id
 }
 async function create() {
-  if (blocked.value) return
+  if (blocked.value || disposed) return
+  jobGeneration++
   busy.value = true
   error.value = ''
   message.value = ''
@@ -230,11 +238,13 @@ async function create() {
   }
 }
 async function jobAction(action: 'cancel' | 'retry') {
-  if (!selectedJob.value || busy.value) return
+  const job = selectedJob.value
+  if (!job || busy.value || disposed || (action === 'cancel' ? !job.can_cancel : !retryable.includes(job.status) || hasActive.value)) return
+  jobGeneration++
   busy.value = true
   error.value = ''
   try {
-    selectJob(await systemJSON<BackupJob>('backups/jobs/' + encodeURIComponent(selectedJob.value.id) + '/' + action, { method: 'POST' }))
+    selectJob(await systemJSON<BackupJob>('backups/jobs/' + encodeURIComponent(job.id) + '/' + action, { method: 'POST' }))
   } catch (e) {
     showError(e)
   } finally {
@@ -243,11 +253,14 @@ async function jobAction(action: 'cancel' | 'retry') {
   }
 }
 async function download(entry: BackupEntry) {
+  if (blocked.value || disposed) return
   busy.value = true
   error.value = ''
   try {
     const r = await systemRequest('backups/' + encodeURIComponent(entry.name))
-    const url = URL.createObjectURL(await r.blob())
+    const blob = await r.blob()
+    if (disposed) return
+    const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
     a.download = entry.name
@@ -266,7 +279,12 @@ function chooseFile(e: Event) {
   confirmed.value = false
 }
 async function restore() {
-  if (!file.value || !confirmed.value || !window.confirm(t('system.confirm_restore'))) return
+  if (blocked.value || disposed || !file.value || !confirmed.value || !window.confirm(t('system.confirm_restore'))) return
+  const archive = file.value
+  const config = restoreConfig.value
+  // Never reuse a previous confirmation after an uncertain restore result.
+  confirmed.value = false
+  jobGeneration++
   busy.value = true
   error.value = ''
   message.value = ''
@@ -275,10 +293,10 @@ async function restore() {
       data_restored: boolean
       config_saved: boolean
       reauthenticate: boolean
-    }>('backups/restore?confirm=replace&restore_config=' + restoreConfig.value, {
+    }>('backups/restore?confirm=replace&restore_config=' + config, {
       method: 'POST',
       headers: { 'Content-Type': 'application/zip' },
-      body: file.value,
+      body: archive,
     })
     if (r.data_restored) {
       window.alert(
