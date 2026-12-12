@@ -57,7 +57,7 @@ async fn logout(State(s):State<PgState>,h:HeaderMap)->Result<Response>{
     Ok((StatusCode::NO_CONTENT,[(header::SET_COOKIE,"homestore_rust_media=; HttpOnly; SameSite=Strict; Path=/files/images/src/; Max-Age=0")]).into_response())
 }
 async fn health(State(s):State<PgState>)->Result<Json<Value>>{
-    let _c=s.connect().await?;Ok(Json(json!({"status":"ok","version":"0.1.0","backend":"rust","database":"postgres","read_only":false})))
+    let _c=s.connect().await?;Ok(Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION"),"backend":"rust","database":"postgres","read_only":false})))
 }
 async fn session_info(State(s):State<PgState>)->Result<Json<Value>>{
     if s.owner==0{return Ok(Json(json!({"single_user_mode":false,"read_only":false,"catalog_write":true,"stock_write":true,"admin_available":false,"thumbnails_available":s.storage.is_some(),"thumbnail_prefix":"/files/images/src/thumb"})))}
