@@ -63,6 +63,7 @@ pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Val
             authorize(tx,actor,k,id,"move").await?;
             let(kind,dest)=crate::access::store_destination(parent,warehouse)?;
             if authorize(tx,actor,kind,dest,"move").await?!=o{return Err(ApiError::Forbidden)}
+            if !crate::access::movement_only(k,body){authorize(tx,actor,kind,dest,"modify").await?;}
         }
         write_pg::save_store(tx,o,Some(id),body,&before).await?;
         codes_changed=body.get("code").is_some();
@@ -75,6 +76,8 @@ pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Val
             if Some(dest)!=before["store_id"].as_i64(){
                 authorize(tx,actor,k,id,"move").await?;
                 if authorize(tx,actor,"store",dest,"move").await?!=o{return Err(ApiError::Forbidden)}
+                if !crate::access::movement_only(k,body){authorize(tx,actor,"store",dest,"modify").await?;}
+                if before["release_code_on_writeoff"]==true&&(body.get("code").is_some()||body.get("codes").is_some()){authorize(tx,actor,"store",dest,"correct").await?;}
             }
             Some(dest)
         }else{before["store_id"].as_i64()};
@@ -113,6 +116,7 @@ pub(super) async fn catalog_update_owner(tx:&Transaction<'_>,actor:i64,id:i64,bo
         if Some(dest)!=before["store_id"].as_i64(){
             authorize(tx,actor,"item",id,"move").await?;
             if authorize(tx,actor,"store",dest,"move").await?!=o{return Err(ApiError::Forbidden)}
+            authorize(tx,actor,"store",dest,"modify").await?;
         }
         authorize(tx,actor,"store",dest,"catalog").await?;dest
     }else{before["store_id"].as_i64().ok_or(ApiError::Forbidden)?};
