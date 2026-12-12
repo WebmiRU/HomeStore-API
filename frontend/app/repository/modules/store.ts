@@ -126,6 +126,20 @@ class StoreModule extends FetchFactory<any> {
     return unwrapped as StoreResponse
   }
 
+  async createSeries(data: {
+    title: string
+    title_print?: string | null
+    count: number
+    label_preset_id?: number | null
+    label_list_title?: string | null
+    parent_id?: number | null
+    warehouse_id?: number | null
+    images?: { id: number; alt?: string | null }[]
+  }): Promise<{ store_ids: number[]; label_list_id: number | null }> {
+    const result = await this.call('POST', '/store/series', data, { retry: 0 })
+    return (result as any)?.data ?? result
+  }
+
   async update(
     id: number,
     data: {
