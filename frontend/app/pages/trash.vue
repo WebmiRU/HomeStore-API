@@ -15,6 +15,7 @@
           type="checkbox"
           :checked="allSelected"
           :indeterminate.prop="someSelected && !allSelected"
+          :disabled="loading || busy"
           @change="toggleAll"
         />
         {{ t('trash.select_all') }}
@@ -28,7 +29,7 @@
           type="button"
           v-if="activeSection !== 'user'"
           class="btn-restore"
-          :disabled="!selected.size || busy"
+          :disabled="!selected.size || busy || loading"
           @click="restoreSelected"
         >
           {{ t('trash.restore') }}
@@ -37,7 +38,7 @@
           v-if="canPurge && !activeSection.startsWith('shared-')"
           type="button"
           class="btn-purge"
-          :disabled="!selected.size || busy"
+          :disabled="!selected.size || busy || loading"
           @click="purgeSelected"
         >
           {{ t('trash.purge') }}
@@ -60,7 +61,7 @@
         <tbody>
           <tr v-for="e in entries" :key="e.id">
             <td class="cb-col">
-              <input type="checkbox" :checked="selected.has(e.id)" @change="toggleOne(e.id)" />
+              <input type="checkbox"  :disabled="loading || busy" :checked="selected.has(e.id)" @change="toggleOne(e.id)" />
             </td>
             <td :data-label="t('common.title')">{{ e.title }} <small v-if="e.owner_name">({{e.owner_name}})</small></td>
             <td :data-label="t('list_common.deleted')">{{ e.deleted_date ?? '—' }}</td>
@@ -161,7 +162,9 @@ const selected = ref<Set<number>>(new Set())
 const loading = ref(true)
 const error = ref<string | null>(null)
 const busy = ref(false)
-const canPurge = ref(true)
+const canPurge = ref(false)
+let loadGeneration = 0
+const loadedSection = ref<string | null>(null)
 const meta = ref<{ current_page: number; last_page: number; total: number }>({
   current_page: 0,
   last_page: 0,
@@ -174,15 +177,24 @@ const allSelected = computed(
 const someSelected = computed(() => entries.value.some((e) => selected.value.has(e.id)))
 
 async function load(page?: number) {
+  const generation = ++loadGeneration
+  const section = activeSection.value
   loading.value = true
   error.value = null
+  entries.value = []
+  selected.value = new Set()
+  canPurge.value = false
+  loadedSection.value = null
   try {
     // Счётчики обновляем на каждой загрузке: они меняются после
     // восстановления, удаления и перехода на другую вкладку.
-    counts.value = await $api.trash.counts()
-
-    const result = await $api.trash.list(activeSection.value, page)
+    const [nextCounts, result] = await Promise.all([
+      $api.trash.counts(), $api.trash.list(section, page),
+    ])
+    if (generation !== loadGeneration || section !== activeSection.value) return
+    counts.value = nextCounts
     entries.value = result.data
+    loadedSection.value = section
     meta.value = {
       current_page: result.meta.current_page,
       last_page: result.meta.last_page,
@@ -193,10 +205,11 @@ async function load(page?: number) {
     // записей там другие, и «удалить совсем» ушло бы не туда.
     selected.value = new Set()
   } catch (err: any) {
+    if (generation !== loadGeneration) return
     entries.value=[];selected.value=new Set();canPurge.value=false
     error.value = formatApiError(err, t('trash.load_failed'))
   } finally {
-    loading.value = false
+    if (generation === loadGeneration) loading.value = false
   }
 }
 
@@ -205,6 +218,7 @@ function goToPage(page: number) {
 }
 
 function toggleOne(id: number) {
+  if (loading.value || busy.value || loadedSection.value !== activeSection.value || !entries.value.some(e => e.id === id)) return
   const next = new Set(selected.value)
 
   if (next.has(id)) {
@@ -217,16 +231,19 @@ function toggleOne(id: number) {
 }
 
 function toggleAll() {
+  if (loading.value || busy.value || loadedSection.value !== activeSection.value) return
   selected.value = allSelected.value ? new Set() : new Set(entries.value.map((e) => e.id))
 }
 
 async function restoreSelected() {
-  const ids = [...selected.value]
+  const section = activeSection.value
+  if (loading.value || busy.value || loadedSection.value !== section) return
+  const ids = [...selected.value].filter(id => entries.value.some(e => e.id === id))
   if (ids.length === 0) return
 
   busy.value = true
   try {
-    const result = await $api.trash.restore(activeSection.value, ids)
+    const result = await $api.trash.restore(section, ids)
     const refused = Object.keys(result.failed ?? {})
 
     if (result.restored > 0) {
@@ -249,7 +266,7 @@ async function restoreSelected() {
       )
     }
 
-    await load(meta.value.current_page)
+    await load(Number(route.query.page) || 1)
   } catch (err: any) {
     $notify.add(formatApiError(err, t('trash.restore_failed')), { type: 'error', timer: 10 })
   } finally {
@@ -258,19 +275,22 @@ async function restoreSelected() {
 }
 
 async function purgeSelected() {
-  const ids = [...selected.value]
+  const section = activeSection.value
+  if (loading.value || busy.value || loadedSection.value !== section) return
+  const ids = [...selected.value].filter(id => entries.value.some(e => e.id === id))
   if (ids.length === 0) return
 
   // Явное подтверждение с числом: восстановить потом будет нечего, а из
   // каскадов выживают не все — удаление хранилища уносит вложенные.
+  if (!canPurge.value || section === 'user' || section.startsWith('shared-')) return
   if (!confirm(t('trash.purge_confirm', { count: ids.length }))) return
 
   busy.value = true
   try {
-    const result = await $api.trash.purge(activeSection.value, ids)
+    const result = await $api.trash.purge(section, ids)
 
     $notify.add(t('trash.purged', { count: result.purged }), { type: 'success' })
-    await load(meta.value.current_page)
+    await load(Number(route.query.page) || 1)
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
   } finally {
@@ -283,6 +303,7 @@ onMounted(() => load(Number(route.query.page) || 1))
 watch(
   () => [route.query.tab, route.query.page],
   () => load(Number(route.query.page) || 1),
+  { flush: 'sync' },
 )
 </script>
 
