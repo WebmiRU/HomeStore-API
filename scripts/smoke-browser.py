@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Real Chromium browser acceptance on a disposable portable installation."""
+import argparse
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright, expect
+
+
+def run(binary):
+    with tempfile.TemporaryDirectory(prefix="homestore-browser-") as tmp:
+        root = Path(tmp)
+        executable = root / binary.name
+        shutil.copy2(binary, executable)
+        for directory in ("frontend", "fonts"):
+            shutil.copytree(binary.parent / "data" / directory, root / "data" / directory)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        origin = f"http://127.0.0.1:{port}"
+        with (root / "server.log").open("wb") as stream:
+            proc = subprocess.Popen([str(executable), "--console", "--port", str(port)],
+                                    cwd=root, stdout=stream, stderr=subprocess.STDOUT)
+            try:
+                for _ in range(160):
+                    if proc.poll() is not None:
+                        raise AssertionError("Server exited before setup")
+                    try:
+                        with urllib.request.urlopen(origin + "/api/setup", timeout=1) as r:
+                            if r.status == 200:
+                                break
+                    except OSError:
+                        time.sleep(.25)
+                else:
+                    raise AssertionError("Setup startup timeout")
+
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(headless=True)
+                    context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+                    page = context.new_page()
+                    page.set_default_timeout(20000)
+                    page.goto(origin + "/setup.html")
+                    # Wait for the default dictionary and available languages.
+                    expect(page.locator("#submit")).not_to_have_text("")
+                    page.select_option("#locale", "en")
+                    expect(page.locator("#submit")).to_have_text("Check and start")
+                    page.locator("#submit").click()
+                    expect(page.locator(".mode-btn--search")).to_have_text("Search", timeout=60000)
+                    expect(page.locator(".mode-btn--writeoff")).to_be_enabled()
+                    code = "4607131330097"
+                    response = page.request.post(origin + "/api/item", data={"title": "Browser fixture", "quantity": 10, "codes": [code]})
+                    assert response.ok, response.text()
+                    iid = response.json()["data"]["payload"]["id"]
+
+                    def scan(value):
+                        # Deliver physical key events and explicit scanner suffix.
+                        page.evaluate("document.activeElement?.blur()")
+                        for digit in value:
+                            page.keyboard.press(digit)
+                        page.keyboard.press("Enter")
+
+                    page.locator(".mode-btn--writeoff").click()
+                    expect(page.locator(".mode-btn--writeoff.mode-btn--active")).to_be_visible()
+                    scan(code)
+                    scan(code)
+                    expect(page.locator(".scan-row__count")).to_have_value("2")
+                    # An unknown scan must not delete the pending batch.
+                    scan("9999999999999")
+                    expect(page.locator(".scan-queue-status")).to_have_count(0)
+                    expect(page.locator(".scan-row__count")).to_have_value("2")
+                    # Simulate a real connection interruption at the browser.
+                    pattern = "**/api/code/search?**"
+                    page.route(pattern, lambda route: route.abort("failed"))
+                    scan(code)
+                    resume = page.get_by_role("button", name="Resume processing")
+                    expect(resume).to_be_visible(timeout=30000)
+                    expect(page.locator(".scan-row__count")).to_have_value("2")
+                    page.unroute(pattern)
+                    resume.click()
+                    expect(page.locator(".scan-row__count")).to_have_value("3")
+                    expect(page.locator(".scan-queue-status")).to_have_count(0)
+                    page.locator(".scan-submit").click()
+                    expect(page.locator(".scan-row--done")).to_have_count(1)
+                    expect(page.locator(".scan-row__residue")).to_contain_text("7")
+                    card = page.request.get(origin + f"/api/item/{iid}").json()["data"]
+                    assert card["payload"]["quantity"] == 7
+                    # Verify that a new browser session still sees server state.
+                    other = browser.new_page(viewport={"width": 1280, "height": 800})
+                    other.goto(origin + "/")
+                    expect(other.locator(".mode-btn--search")).to_be_visible(timeout=30000)
+                    other.locator(".mode-btn--search").click()
+                    other.evaluate("document.activeElement?.blur()")
+                    for digit in code:
+                        other.keyboard.press(digit)
+                    other.keyboard.press("Enter")
+                    expect(other.locator(".found")).to_contain_text("Browser fixture")
+                    browser.close()
+                print("Browser smoke passed: first-run English, mobile viewport, repeated scans, unknown code, network recovery and committed balance.")
+            finally:
+                proc.terminate()
+                proc.wait(timeout=20)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    run(parser.parse_args().binary.resolve())
