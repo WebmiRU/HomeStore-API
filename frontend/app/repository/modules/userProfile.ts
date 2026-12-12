@@ -21,7 +21,7 @@ export type UserProfileResponse = {
   updated_at: string
 }
 
-export type TransferPlan = {source_id:number; target_id:number; counts:Record<string,number>; allowed:boolean; blockers:string[]}
+export type TransferPlan = {source_id:number; target_id:number; counts:Record<string,number>; target_counts:Record<string,number>; allowed:boolean; blockers:string[]}
 export type DeletedUser = { id:number; name:string; email:string; deleted_at:string; warehouses:number; stores:number; items:number }
 
 type PaginatedResponse<T> = {

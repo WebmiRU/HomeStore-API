@@ -82,13 +82,29 @@ fn existing_root_password_cannot_be_replaced_without_confirmation(){
 }
 
 #[test]
-fn transfer_deleted_owner_to_empty_account_preserves_ids_and_actor(){
+fn transfer_deleted_owner_to_existing_account_preserves_ids_and_actor(){
     let mut c=crate::tests::fixture();
     c.execute("INSERT INTO \"user\"(id,name,email) VALUES(3,'Recipient','recipient@example.test')",[]).unwrap();
     c.execute("UPDATE \"user\" SET password=?1 WHERE id=1",[bcrypt::hash("root-test",4).unwrap()]).unwrap();
     c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(92,2,'Owned'); INSERT INTO store(id,user_id,title,warehouse_id,warehouse_root_id) VALUES(92,2,'Box',92,92); INSERT INTO item(id,user_id,title,store_id,quantity) VALUES(92,2,'Part',92,5); INSERT INTO code(code,user_id,item_id) VALUES('transfer-code',2,92); INSERT INTO stock_operation(id,user_id,direction) VALUES(92,2,'replenish'); INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity) VALUES(92,92,2,'Part',5); INSERT INTO access_grant(owner_id,user_id,entity_type,entity_id,rights) VALUES(2,1,'warehouse',92,'[\"view\"]');").unwrap();
     remove(&c,1,2,1,"test").unwrap();
     assert!(matches!(transfer_preview(&c,2,1,2,3),Err(ApiError::Forbidden)));
+    // Recipient already owns a warehouse; a name collision blocks transfer,
+    // a distinct name leaves both records intact.
+    c.execute("INSERT INTO warehouse(id,user_id,title) VALUES(93,3,'Owned')",[]).unwrap();
+    let conflict=transfer_preview(&c,1,1,2,3).unwrap();
+    assert_eq!(conflict["allowed"],false);
+    assert!(conflict["blockers"].as_array().unwrap().iter().any(|b|b=="conflict:warehouse"));
+    c.execute("UPDATE warehouse SET title='Existing' WHERE id=93",[]).unwrap();
+    c.execute("INSERT INTO item(id,user_id,title,store_id) VALUES(93,3,'Foreign',92)",[]).unwrap();
+    let cross=transfer_preview(&c,1,1,2,3).unwrap();
+    assert_eq!(cross["allowed"],false);
+    assert!(cross["blockers"].as_array().unwrap().iter().any(|b|b=="cross_owner:item"));
+    c.execute("DELETE FROM item WHERE id=93",[]).unwrap();
+    c.execute("INSERT INTO code(code,user_id) VALUES('transfer-code',3)",[]).unwrap();
+    let code_conflict=transfer_preview(&c,1,1,2,3).unwrap();
+    assert!(code_conflict["blockers"].as_array().unwrap().iter().any(|b|b=="conflict:codes"));
+    c.execute("DELETE FROM code WHERE user_id=3",[]).unwrap();
     let plan=transfer_preview(&c,1,1,2,3).unwrap();
     assert_eq!(plan["allowed"],true,"{plan}");
     let payload=|expected:Value|TransferConfirmation{target_id:3,expected,password:"root-test".into(),reason:"transfer test".into(),confirm_revoke:true};
@@ -97,6 +113,15 @@ fn transfer_deleted_owner_to_empty_account_preserves_ids_and_actor(){
         assert!(transfer(&tx,1,1,2,payload(Value::Null),"test").is_err());
     }
     assert_eq!(c.query_row("SELECT user_id FROM item WHERE id=92",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    // A failure late in the transaction must undo owner changes and revocations.
+    c.execute_batch("CREATE TRIGGER fail_transfer_audit BEFORE INSERT ON audit_log WHEN NEW.action='user.ownership_received' BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+    {
+        let tx=c.transaction().unwrap();
+        assert!(transfer(&tx,1,1,2,payload(plan.clone()),"test").is_err());
+    }
+    assert_eq!(c.query_row("SELECT user_id FROM item WHERE id=92",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(c.query_row("SELECT count(*) FROM access_grant WHERE owner_id=2",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    c.execute_batch("DROP TRIGGER fail_transfer_audit").unwrap();
     {
         let tx=c.transaction().unwrap();
         transfer(&tx,1,1,2,payload(plan),"test").unwrap();
@@ -108,5 +133,7 @@ fn transfer_deleted_owner_to_empty_account_preserves_ids_and_actor(){
     assert_eq!(c.query_row("SELECT owner_id FROM stock_operation_item WHERE item_id=92",[],|r|r.get::<_,i64>(0)).unwrap(),3);
     assert_eq!(c.query_row("SELECT user_id FROM stock_operation WHERE id=92",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert_eq!(c.query_row("SELECT count(*) FROM access_grant WHERE owner_id=2 OR user_id=2",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT user_id FROM warehouse WHERE id=93",[],|r|r.get::<_,i64>(0)).unwrap(),3);
+    assert_eq!(transfer_preview(&c,1,1,2,3).unwrap()["allowed"],false);
     assert!(profile(&c,2).is_err());
 }

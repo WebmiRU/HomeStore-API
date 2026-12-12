@@ -137,8 +137,8 @@ async fn preview_ownership(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id
     let admin=a.owner;
     a.read(move|c,o|ownership_preview(c,o,admin,id)).await
 }
-// Conservative whole-account transfer. Never merge with an existing dataset.
-// The source must remain deleted; the recipient must be active and empty.
+// Whole-account transfer: existing recipient objects are never overwritten or merged.
+// The source must remain deleted; the recipient must be active and conflict-free.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TransferTarget{pub(crate) target_id:i64}
@@ -149,8 +149,8 @@ pub(crate) struct TransferConfirmation{
     pub(crate) reason:String,pub(crate) confirm_revoke:bool,
 }
 pub(crate) fn transfer_error(msg:&str)->ApiError{bad("transfer",msg)}
-pub(crate) fn transfer_plan(source:i64,target:i64,counts:Value,blockers:Vec<String>)->Value{
-    json!({"source_id":source,"target_id":target,"counts":counts,"allowed":blockers.is_empty(),"blockers":blockers})
+pub(crate) fn transfer_plan(source:i64,target:i64,counts:Value,target_counts:Value,blockers:Vec<String>)->Value{
+    json!({"source_id":source,"target_id":target,"counts":counts,"target_counts":target_counts,"allowed":blockers.is_empty(),"blockers":blockers})
 }
 pub(crate) fn validate_transfer(actor:i64,admin:i64,source:i64,target:i64)->Result<(),ApiError>{
     if actor!=admin||source==admin{return Err(ApiError::Forbidden)}
@@ -199,6 +199,21 @@ pub(crate) fn transfer_checks(bind:&str)->Vec<(&'static str,String)>{
     checks.push(("foreign_grant",format!("SELECT EXISTS(SELECT 1 FROM access_grant g JOIN warehouse w ON w.id=g.entity_id WHERE g.entity_type='warehouse' AND w.user_id={bind} AND g.owner_id<>{bind})")));
     checks
 }
+// Refuse any catalog/name or scan-code collision across both owners; never merge
+// even when records look identical. Include trash and blank labels conservatively.
+pub(crate) fn transfer_conflicts(source:&str,target:&str)->Vec<(&'static str,String)>{
+    let mut checks=Vec::new();
+    for (table,key,extra) in [
+        ("warehouse","title",""),("vendor","title",""),("unit","title_short",""),
+        ("property_group","title",""),("property","title",""),("dictionary","title",""),
+        ("category","title"," AND a.parent_id IS NULL AND b.parent_id IS NULL"),
+        ("label_preset","title",""),("label_list","title",""),
+    ]{
+        checks.push((table,format!("SELECT EXISTS(SELECT 1 FROM {table} a JOIN {table} b ON a.{key}=b.{key} WHERE a.user_id={source} AND b.user_id={target}{extra})")));
+    }
+    checks.push(("codes",format!("SELECT EXISTS(SELECT 1 FROM code WHERE user_id IN({source},{target}) GROUP BY CASE WHEN length(replace(code,'-',''))=32 THEN lower(replace(code,'-','')) ELSE code END HAVING count(DISTINCT user_id)=2)")));
+    checks
+}
 fn transfer_preview(c:&Connection,actor:i64,admin:i64,source:i64,target:i64)->ApiResult{
     validate_transfer(actor,admin,source,target)?;
     let source_deleted:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NOT NULL)",[source],|r|r.get(0))?;
@@ -207,7 +222,7 @@ fn transfer_preview(c:&Connection,actor:i64,admin:i64,source:i64,target:i64)->Ap
     if !source_deleted{blockers.push("source_not_deleted".into())}
     if !target_active{blockers.push("target_not_active".into())}
     let mut counts=serde_json::Map::new();
-    let mut target_nonempty=false;
+    let mut target_counts=serde_json::Map::new();
     for (key,table,column) in OWNED_TABLES.iter().map(|&t|(t,t,"user_id")).chain([
         ("codes","code","user_id"),("movement_rows","stock_operation_item","owner_id"),
         ("upload_access","rust_image_upload","user_id"),("outgoing_grants","access_grant","owner_id")
@@ -215,15 +230,19 @@ fn transfer_preview(c:&Connection,actor:i64,admin:i64,source:i64,target:i64)->Ap
         let sql=format!("SELECT count(*) FROM {table} WHERE {column}=?1");
         let n:i64=c.query_row(&sql,[source],|r|r.get(0))?;
         counts.insert(key.into(),json!(n));
-        target_nonempty|=c.query_row(&sql,[target],|r|r.get::<_,i64>(0))?>0;
+        target_counts.insert(key.into(),json!(c.query_row(&sql,[target],|r|r.get::<_,i64>(0))?));
     }
     let incoming:i64=c.query_row("SELECT count(*) FROM access_grant WHERE user_id=?1",[source],|r|r.get(0))?;
     counts.insert("incoming_grants".into(),json!(incoming));
-    if target_nonempty{blockers.push("target_not_empty".into())}
+    target_counts.insert("incoming_grants".into(),json!(c.query_row("SELECT count(*) FROM access_grant WHERE user_id=?1",[target],|r|r.get::<_,i64>(0))?));
+    if counts.values().all(|n|n.as_i64()==Some(0)){blockers.push("source_empty".into())}
+    for (key,sql) in transfer_conflicts("?1","?2"){
+        if c.query_row(&sql,params![source,target],|r|r.get::<_,bool>(0))?{blockers.push(format!("conflict:{key}"))}
+    }
     for (key,sql) in transfer_checks("?1"){
         if c.query_row(&sql,[source],|r|r.get::<_,bool>(0))?{blockers.push(format!("cross_owner:{key}"))}
     }
-    Ok(transfer_plan(source,target,Value::Object(counts),blockers))
+    Ok(transfer_plan(source,target,Value::Object(counts),Value::Object(target_counts),blockers))
 }
 fn transfer(c:&Connection,actor:i64,admin:i64,source:i64,p:TransferConfirmation,agent:&str)->ApiResult{
     validate_transfer(actor,admin,source,p.target_id)?;

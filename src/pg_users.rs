@@ -122,29 +122,33 @@ pub(super) async fn ownership_preview(c:&impl GenericClient,actor:i64,admin:i64,
     Ok(json!({"data":counts}))
 }
 pub(super) async fn transfer_preview(c:&impl GenericClient,actor:i64,admin:i64,source:i64,target:i64)->Result<Value>{
-    use crate::users::{OWNED_TABLES,validate_transfer,transfer_plan,transfer_checks};
+    use crate::users::{OWNED_TABLES,validate_transfer,transfer_plan,transfer_checks,transfer_conflicts};
     validate_transfer(actor,admin,source,target)?;
     let source_deleted=c.query_one("SELECT EXISTS(SELECT 1 FROM public.\"user\" WHERE id=$1 AND deleted_at IS NOT NULL)",&[&source]).await.map_err(err)?.get::<_,bool>(0);
     let target_active=c.query_one("SELECT EXISTS(SELECT 1 FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL AND blocked_at IS NULL)",&[&target]).await.map_err(err)?.get::<_,bool>(0);
     let mut blockers=Vec::new();
     if !source_deleted{blockers.push("source_not_deleted".into())}
     if !target_active{blockers.push("target_not_active".into())}
-    let mut counts=serde_json::Map::new();let mut target_nonempty=false;
+    let mut counts=serde_json::Map::new();let mut target_counts=serde_json::Map::new();
     for (key,table,column) in OWNED_TABLES.iter().map(|&t|(t,t,"user_id")).chain([
         ("codes","code","user_id"),("movement_rows","stock_operation_item","owner_id"),
         ("upload_access","rust_image_upload","user_id"),("outgoing_grants","access_grant","owner_id")
     ]){
         let sql=format!("SELECT count(*) FROM public.{table} WHERE {column}=$1");
         counts.insert(key.into(),json!(c.query_one(&sql,&[&source]).await.map_err(err)?.get::<_,i64>(0)));
-        target_nonempty|=c.query_one(&sql,&[&target]).await.map_err(err)?.get::<_,i64>(0)>0;
+        target_counts.insert(key.into(),json!(c.query_one(&sql,&[&target]).await.map_err(err)?.get::<_,i64>(0)));
     }
     counts.insert("incoming_grants".into(),json!(c.query_one("SELECT count(*) FROM public.access_grant WHERE user_id=$1",&[&source]).await.map_err(err)?.get::<_,i64>(0)));
-    if target_nonempty{blockers.push("target_not_empty".into())}
+    target_counts.insert("incoming_grants".into(),json!(c.query_one("SELECT count(*) FROM public.access_grant WHERE user_id=$1",&[&target]).await.map_err(err)?.get::<_,i64>(0)));
+    if counts.values().all(|n|n.as_i64()==Some(0)){blockers.push("source_empty".into())}
+    for (key,sql) in transfer_conflicts("$1","$2"){
+        if c.query_one(&sql,&[&source,&target]).await.map_err(err)?.get::<_,bool>(0){blockers.push(format!("conflict:{key}"))}
+    }
     // Production connections have search_path=pg_catalog,public.
     for (key,sql) in transfer_checks("$1"){
         if c.query_one(&sql,&[&source]).await.map_err(err)?.get::<_,bool>(0){blockers.push(format!("cross_owner:{key}"))}
     }
-    Ok(transfer_plan(source,target,Value::Object(counts),blockers))
+    Ok(transfer_plan(source,target,Value::Object(counts),Value::Object(target_counts),blockers))
 }
 pub(super) async fn transfer(c:&Transaction<'_>,actor:i64,admin:i64,source:i64,p:crate::users::TransferConfirmation,agent:&str)->Result<Value>{
     use crate::users::{OWNED_TABLES,validate_transfer,transfer_error};

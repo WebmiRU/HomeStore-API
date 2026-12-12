@@ -1001,7 +1001,12 @@ mod tests{
         let(status,recipient)=req(&app,"POST","/api/user",Some(token),json!({"name":"Transfer recipient","email":"transfer-recipient@example.test","password":"fixture-password"})).await;
         assert_eq!(status,201,"{recipient}");let recipient=recipient["data"]["id"].as_i64().unwrap();
         let owned=client.query_one("INSERT INTO public.warehouse(user_id,title) VALUES($1,'Transfer test') RETURNING id",&[&uid]).await.unwrap().get::<_,i64>(0);
+        let existing=client.query_one("INSERT INTO public.warehouse(user_id,title) VALUES($1,'Transfer test') RETURNING id",&[&recipient]).await.unwrap().get::<_,i64>(0);
         assert_eq!(req(&app,"DELETE",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,204);
+        let(status,conflict)=req(&app,"POST",&format!("/api/user/{uid}/transfer-preview"),Some(token),json!({"target_id":recipient})).await;
+        assert_eq!(status,200,"{conflict}");assert_eq!(conflict["allowed"],false);
+        assert!(conflict["blockers"].as_array().unwrap().iter().any(|b|b=="conflict:warehouse"));
+        client.execute("UPDATE public.warehouse SET title='Existing recipient warehouse' WHERE id=$1",&[&existing]).await.unwrap();
         let(status,plan)=req(&app,"POST",&format!("/api/user/{uid}/transfer-preview"),Some(token),json!({"target_id":recipient})).await;
         assert_eq!(status,200,"{plan}");assert_eq!(plan["allowed"],true,"{plan}");
         let(status,result)=req(&app,"POST",&format!("/api/user/{uid}/transfer"),Some(token),json!({"target_id":recipient,"expected":plan,"password":"test-password","reason":"transfer test","confirm_revoke":true})).await;

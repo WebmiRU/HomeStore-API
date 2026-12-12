@@ -14,7 +14,7 @@ const HEADER:&str=r#"SELECT jsonb_build_object('id',o.id,'direction',o.direction
     'reversed_operation_id',o.reversed_operation_id,'reversed_at',to_char(o.reversed_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
     'is_reversal',o.reversed_operation_id IS NOT NULL,'is_reversed',o.reversed_at IS NOT NULL,
     'created_at',to_char(o.created_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'))::text
-    FROM public.stock_operation o LEFT JOIN public."user" u ON u.id=o.user_id AND u.deleted_at IS NULL WHERE "#;
+    FROM public.stock_operation o LEFT JOIN public."user" u ON u.id=o.user_id WHERE "#;
 const OWN:&str="EXISTS(SELECT 1 FROM public.stock_operation_item r WHERE r.operation_id=o.id AND r.owner_id=$1)";
 const ROW_DIR:&str="CASE WHEN r.amount IS NOT NULL AND r.property_after>r.property_before THEN 'replenish' WHEN r.amount IS NOT NULL AND r.property_after<r.property_before THEN 'writeoff' WHEN r.amount IS NULL AND r.after>r.before THEN 'replenish' WHEN r.amount IS NULL AND r.after<r.before THEN 'writeoff' ELSE o.direction END";
 const UNIT_DIR:&str="CASE WHEN r.after>r.before THEN 'replenish' WHEN r.after<r.before THEN 'writeoff' ELSE o.direction END";

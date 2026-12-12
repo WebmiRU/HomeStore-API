@@ -72,8 +72,11 @@
         </label>
         <button type="button" :disabled="busy || !transferTarget" @click="loadTransfer">{{t('team.ownership_preview')}}</button>
         <template v-if="transferPlan">
-          <div v-for="(n,k) in transferPlan.counts" :key="k">{{k}}: {{n}}</div>
-          <p v-for="b in transferPlan.blockers" :key="b">{{t('team.transfer_blocker')}}: {{b}}</p>
+          <table class="transfer-counts">
+            <thead><tr><th>{{t('team.transfer_type')}}</th><th>{{t('team.transfer_source_count')}}</th><th>{{t('team.transfer_target_count')}}</th></tr></thead>
+            <tbody><tr v-for="(n,k) in transferPlan.counts" :key="k"><td>{{transferKind(String(k))}}</td><td>{{n}}</td><td>{{transferPlan.target_counts[k] ?? 0}}</td></tr></tbody>
+          </table>
+          <p v-for="b in transferPlan.blockers" :key="b">{{transferBlocker(b)}}</p>
           <template v-if="transferPlan.allowed">
             <label>{{t('team.current_password')}} <input v-model="transferPassword" type="password" autocomplete="current-password" maxlength="72" required /></label>
             <label>{{t('team.transfer_reason')}} <input v-model="transferReason" maxlength="255" required /></label>
@@ -104,6 +107,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
+import type { TranslationKey } from '~/i18n/ru'
 import type { UserProfileResponse, DeletedUser, TransferPlan } from '~/repository/modules/userProfile'
 
 const { $api, $notify } = useNuxtApp()
@@ -123,6 +127,12 @@ const transferPlan=ref<TransferPlan|null>(null)
 const transferPassword=ref('')
 const transferReason=ref('')
 const transferConfirmed=ref(false)
+function transferKind(key:string){return t(('team.transfer_kind_'+key) as TranslationKey)}
+function transferBlocker(code:string){
+  const [kind,detail]=code.split(':',2)
+  if(detail)return t(('team.transfer_error_'+kind) as TranslationKey,{type:transferKind(detail)})
+  return t(('team.transfer_error_'+kind) as TranslationKey)
+}
 function clearTransfer(){
   transferSource.value=null;transferTarget.value=0;transferPlan.value=null
   transferPassword.value='';transferReason.value='';transferConfirmed.value=false
@@ -276,6 +286,8 @@ watch(
 dialog{background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:8px;max-width:90vw}
 dialog label{display:flex;flex-direction:column;gap:4px;margin:12px 0}
 dialog input{padding:8px}
+.transfer-counts{width:100%;border-collapse:collapse}
+.transfer-counts th,.transfer-counts td{padding:4px 8px;border-bottom:1px solid var(--border);text-align:left}
 .recovery-panel{margin-top:24px;padding:12px;border-top:1px solid var(--border)}
 .recovery-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}
 .recovery-row span{flex:1}
