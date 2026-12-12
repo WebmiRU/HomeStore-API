@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pack_smoke import exercise_packs
+from stock_contention_smoke import exercise_stock_contention
 
 
 def run(binary):
@@ -179,6 +180,7 @@ def run(binary):
             assert result["data_restored"]
             assert js(f"item/{item}")["data"]["payload"]["quantity"] == 7
             assert request(img["url"]) == svg
+            exercise_stock_contention(js)
             settings = js("system/settings")["config"]
             settings["database"]["driver"] = "sqlite"
             assert js("system/settings", settings, "PUT")["restart_required"]
