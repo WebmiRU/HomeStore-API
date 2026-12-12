@@ -1,5 +1,6 @@
 import { $fetch } from 'ofetch'
 import type { FetchOptions } from 'ofetch'
+import { invalidateLocationCache } from '~/composables/useLocationChain'
 import AccessModule from '~/repository/modules/access'
 import AuditLogModule from '~/repository/modules/auditLog'
 import AuthModule from '~/repository/modules/auth'
@@ -70,6 +71,7 @@ export default defineNuxtPlugin(() => {
     },
     onResponseError({ response, request, options }) {
       if (import.meta.client && (response.status === 403 || response.status === 404) && !['GET','HEAD'].includes(String(options.method ?? 'GET').toUpperCase())) {
+        invalidateLocationCache()
         window.dispatchEvent(new Event('homestore-access-denied'))
       }
       if (!import.meta.client || !response || response.status !== 401) {
@@ -82,6 +84,7 @@ export default defineNuxtPlugin(() => {
       const sent = new Headers(options.headers).get('Authorization')
       const current = localStorage.getItem('home-store-token')
       if (sent !== (current ? `Bearer ${current}` : null)) return
+      invalidateLocationCache()
       localStorage.removeItem('home-store-token')
       localStorage.removeItem('home-store-user-id')
       if (window.location.pathname !== '/login') {
