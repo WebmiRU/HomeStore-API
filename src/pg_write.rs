@@ -198,6 +198,7 @@ pub(super) async fn create_series(c:&Transaction<'_>,actor:i64,body:Value,agent:
     for row in rows{
         let id=save_store(c,o,None,&row,&Value::Null).await?;
         if let Some(v)=row.get("images"){attach_input_as(c,actor,o,"store",id,v,agent).await?;}
+        if let Some(v)=row.get("label_list_ids"){super::labels_pg::attach_created(c,actor,o,"store",id,v).await?;}
         let after=snapshot(c,"store",o,id).await?;
         audit_as(c,"store",actor,o,id,"created",json!({"snapshot":after}),agent).await?;
         if let Some(l)=label{super::labels_pg::link(c,o,l,"store",id,true).await?;}
