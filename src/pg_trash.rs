@@ -54,6 +54,8 @@ async fn audit(c:&impl GenericClient,o:i64,k:&str,id:i64,title:&str,action:&str,
     c.execute("INSERT INTO public.audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$1,$2,$3::text::jsonb,'127.0.0.1',$4,CURRENT_TIMESTAMP)",&[&o,&format!("{kind}.{action}"),&payload,&agent]).await.map_err(err)?;Ok(())
 }
 pub(super) async fn restore(c:&Transaction<'_>,o:i64,admin:bool,k:&str,ids:Vec<i64>,agent:&str)->Result<Value>{
+    // Accounts must use the dedicated password-confirmed recovery endpoint.
+    if k=="user"{return Err(ApiError::Forbidden)}
     let t=table(k)?;let scope=condition(k,admin);let mut restored=0;let mut failed=Map::new();
     let mut pending=ids;
     loop{

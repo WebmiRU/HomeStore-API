@@ -40,8 +40,19 @@ async fn audit(c:&impl GenericClient,actor:i64,target:i64,action:&str,mut v:Valu
 pub(super) fn allowed(actor:i64,admin:i64,id:Option<i64>)->Result<()>{
     if actor!=admin&&id!=Some(actor){Err(ApiError::Forbidden)}else{Ok(())}
 }
+async fn root_password(c:&impl GenericClient,id:i64)->Result<Option<String>>{
+    Ok(c.query_one("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL AND blocked_at IS NULL",&[&id]).await.map_err(err)?.get(0))
+}
+async fn verify_root(c:&impl GenericClient,id:i64,password:String,first_local:bool)->Result<()>{
+    let old=root_password(c,id).await?;
+    if first_local&&old.as_deref().is_none_or(str::is_empty){return Ok(())}
+    tokio::task::spawn_blocking(move||crate::users::require_password(&password,old.as_deref())).await.map_err(|_|ApiError::Internal)?
+}
 pub(super) async fn save(c:&Transaction<'_>,actor:i64,admin:i64,id:Option<i64>,p:Patch,encoded:Option<String>,token:Option<&str>,agent:&str)->Result<Value>{
     allowed(actor,admin,id)?;
+    if actor==admin&&id==Some(actor)&&encoded.is_some(){
+        verify_root(c,actor,p.current_password.clone().unwrap_or_default(),token.is_none()).await?;
+    }
     let before=if let Some(id)=id{session::profile(c,id).await?}else{Value::Null};
     let name=if let Some(s)=p.name{text(&s,"name")?}else{before["name"].as_str().ok_or_else(||bad("name","Укажите имя"))?.to_owned()};
     let email=if let Some(s)=p.email{email(&s)?}else{before["email"].as_str().ok_or_else(||bad("email","Укажите e-mail"))?.to_owned()};
@@ -116,10 +127,12 @@ pub(super) async fn recovery_rows(c:&impl GenericClient)->Result<Value>{
     let data=rows.into_iter().take(500).map(|r|crate::parse_json(r.get(0))).collect::<Result<Vec<_>>>()?;
     Ok(json!({"data":data,"truncated":truncated}))
 }
-pub(super) async fn recover(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,agent:&str)->Result<Value>{
+pub(super) async fn recover(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,agent:&str,confirmation:crate::users::RecoveryConfirmation)->Result<Value>{
     if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    let reason=crate::users::recovery_reason(&confirmation.reason)?;
+    verify_root(c,actor,confirmation.password,false).await?;
     if c.execute("UPDATE public.\"user\" SET deleted_at=NULL,blocked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND deleted_at IS NOT NULL",&[&id]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
     c.execute("UPDATE public.user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND revoked_at IS NULL",&[&id]).await.map_err(err)?;
-    audit(c,actor,id,"restored",json!({"blocked":true}),agent).await?;
+    audit(c,actor,id,"restored",json!({"blocked":true,"reason":reason,"reauthenticated":true}),agent).await?;
     Ok(json!({"data":session::profile(c,id).await?}))
 }

@@ -42,3 +42,10 @@ fn restore_tree_in_reverse_order_without_detaching_children(){
     assert_eq!(c.query_row("SELECT parent_id FROM category WHERE id=12 AND deleted_at IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),11);
     assert_eq!(c.query_row("SELECT count(*) FROM category WHERE id IN (13,14) AND deleted_at IS NOT NULL",[],|r|r.get::<_,i64>(0)).unwrap(),2);
 }
+
+#[test]
+fn account_restore_must_use_privileged_recovery(){
+    let c=crate::tests::fixture();
+    c.execute("UPDATE \"user\" SET deleted_at=CURRENT_TIMESTAMP WHERE id=2",[]).unwrap();
+    assert!(matches!(restore(&c,1,true,"user",vec![2],"test"),Err(ApiError::Forbidden)));
+}

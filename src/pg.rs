@@ -992,6 +992,12 @@ mod tests{
         assert_eq!(req(&app,"DELETE","/api/user/1",Some(token),Value::Null).await.0,403);
         assert_eq!(req(&app,"DELETE",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,204);
         assert_eq!(req(&app,"GET",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,404);
+        assert_eq!(req(&app,"POST","/api/trash/user/restore",Some(token),json!({"ids":[uid]})).await.0,403);
+        let recover_path=format!("/api/user/{uid}/recover");
+        assert_eq!(req(&app,"POST",&recover_path,Some(token),json!({"password":"wrong","reason":"test recovery"})).await.0,422);
+        let(status,recovered)=req(&app,"POST",&recover_path,Some(token),json!({"password":"test-password","reason":"test recovery"})).await;
+        assert_eq!(status,200,"{recovered}");assert!(!recovered["data"]["blocked_at"].is_null());
+        assert_eq!(req(&app,"PUT","/api/user/1",Some(token),json!({"password":"new-root-password"})).await.0,422);
         let payload=json!({"snapshot":{"password":"secret","title":"fixture"},"changes":{"token":["a","b"]}}).to_string();
         client.execute("INSERT INTO public.audit_log(owner_id,actor_id,item_id,action,payload,created_at) VALUES(1,1,41,'item.fixture',$1::text::jsonb,'2026-01-01 10:00:00')",&[&payload]).await.unwrap();
         let(status,log)=req(&app,"GET","/api/audit-log?entity_type=item&entity_id=41&action=item.fixture",Some(token),Value::Null).await;

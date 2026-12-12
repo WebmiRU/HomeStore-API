@@ -23,8 +23,10 @@
       <span class="trash-count">{{ t('trash.selected') }}: {{ selected.size }}</span>
 
       <div class="trash-actions">
+        <NuxtLink v-if="activeSection === 'user'" to="/users">{{ t('team.recovery') }}</NuxtLink>
         <button
           type="button"
+          v-if="activeSection !== 'user'"
           class="btn-restore"
           :disabled="!selected.size || busy"
           @click="restoreSelected"

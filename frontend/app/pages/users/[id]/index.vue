@@ -42,6 +42,11 @@
             <input v-model="form.email" :readonly="!canEditProfile" type="email" class="field-input" maxlength="255" required />
           </label>
 
+          <label v-if="isMe && allowed && form.password" class="field">
+            <span class="field-label">{{ t('team.current_password') }}</span>
+            <input v-model="form.currentPassword" type="password" class="field-input" autocomplete="current-password" maxlength="72" />
+            <small>{{ t('team.first_password_hint') }}</small>
+          </label>
           <label v-if="canEditProfile" class="field">
             <span class="field-label">{{ t('team.new_password') }}</span>
             <input
@@ -123,6 +128,7 @@ const form = reactive({
   name: '',
   email: '',
   password: '',
+  currentPassword: '',
 })
 
 const currentAvatarWidth = ref<number | null>(null)
@@ -168,7 +174,7 @@ async function save() {
     const updated = await $api.userProfile.update(id, {
       name: form.name,
       email: form.email,
-      ...(form.password ? { password: form.password } : {}),
+      ...(form.password ? { password: form.password, ...(isMe.value && allowed.value ? {current_password:form.currentPassword}: {}) } : {}),
     })
     currentAvatarUrl.value = updated.avatar_url ?? null
     currentAvatarSha.value = updated.avatar_sha ?? null
@@ -183,6 +189,7 @@ async function save() {
   } catch (err: any) {
     $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })
   } finally {
+    form.currentPassword = ''
     saving.value = false
   }
 }

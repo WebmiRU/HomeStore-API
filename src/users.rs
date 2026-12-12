@@ -28,7 +28,7 @@ fn audit(c:&Connection,actor:i64,target:i64,action:&str,mut v:Value,agent:&str)-
 }
 #[derive(Default,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Patch{pub(crate) name:Option<String>,pub(crate) email:Option<String>,pub(crate) password:Option<String>}
+pub(crate) struct Patch{pub(crate) name:Option<String>,pub(crate) email:Option<String>,pub(crate) password:Option<String>,pub(crate) current_password:Option<String>}
 pub(crate) fn text(s:&str,k:&str)->Result<String,ApiError>{
     let s=s.trim();if s.is_empty()||s.chars().count()>255||s.chars().any(char::is_control){return Err(bad(k,"Некорректное значение"))}Ok(s.to_owned())
 }
@@ -41,8 +41,27 @@ pub(crate) fn hash(p:&str)->Result<String,ApiError>{
     if p.chars().count()<6||p.len()>72||p.trim().is_empty(){return Err(bad("password","Пароль должен содержать не менее 6 символов и не более 72 байт"))}
     bcrypt::hash(p,12).map_err(|_|ApiError::Internal)
 }
+pub(crate) fn require_password(password:&str,encoded:Option<&str>)->Result<(),ApiError>{
+    if !encoded.is_some_and(|h|auth::verify_password(password,h)){
+        return Err(bad("current_password","Неверный текущий пароль или пароль не установлен"))
+    }Ok(())
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecoveryConfirmation{pub(crate) password:String,pub(crate) reason:String}
+pub(crate) fn recovery_reason(reason:&str)->Result<String,ApiError>{text(reason,"reason")}
+fn root_password(c:&Connection,id:i64)->Result<Option<String>,ApiError>{
+    Ok(c.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL",[id],|r|r.get(0))?)
+}
 fn save(c:&Connection,actor:i64,id:Option<i64>,p:Patch,encoded:Option<String>,admin:bool,token:Option<&str>,agent:&str)->ApiResult{
     if id.is_none()&&!admin||id.is_some_and(|id|id!=actor&&!admin){return Err(ApiError::Forbidden)}
+    if admin&&id==Some(actor)&&encoded.is_some(){
+        let old=root_password(c,actor)?;
+        // A fresh local installation may set its first password.
+        if old.as_deref().is_some_and(|s|!s.is_empty())||token.is_some(){
+            require_password(p.current_password.as_deref().unwrap_or(""),old.as_deref())?;
+        }
+    }
     let before=if let Some(id)=id{profile(c,id)?}else{Value::Null};
     let name=if let Some(s)=p.name{text(&s,"name")?}else{before["name"].as_str().ok_or_else(||bad("name","Укажите имя"))?.to_owned()};
     let email=if let Some(s)=p.email{email(&s)?}else{before["email"].as_str().ok_or_else(||bad("email","Укажите e-mail"))?.to_owned()};
@@ -124,22 +143,25 @@ fn recovery_rows(c:&Connection)->ApiResult{
     let truncated=rows.len()>500;
     Ok(json!({"data":rows.into_iter().take(500).collect::<Vec<_>>(),"truncated":truncated}))
 }
-fn recover(c:&Connection,actor:i64,admin:i64,id:i64,agent:&str)->ApiResult{
+fn recover(c:&Connection,actor:i64,admin:i64,id:i64,agent:&str,confirmation:RecoveryConfirmation)->ApiResult{
     if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    let reason=recovery_reason(&confirmation.reason)?;
+    require_password(&confirmation.password,root_password(c,actor)?.as_deref())?;
     // Restore ownership and shares without reactivating old credentials.
     if c.execute("UPDATE \"user\" SET deleted_at=NULL,blocked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND deleted_at IS NOT NULL",[id])?!=1{return Err(ApiError::Missing)}
     c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1 AND revoked_at IS NULL",[id])?;
-    audit(c,actor,id,"restored",json!({"blocked":true}),agent)?;
+    audit(c,actor,id,"restored",json!({"blocked":true,"reason":reason,"reauthenticated":true}),agent)?;
     Ok(json!({"data":profile(c,id)?}))
 }
 async fn recovery_list(Scoped(a):Scoped,r:Option<Extension<Runtime>>)->Result<Json<Value>,ApiError>{
     if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
     a.read(|c,_|recovery_rows(c)).await
 }
-async fn recovery_apply(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap)->Result<Json<Value>,ApiError>{
+async fn recovery_apply(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap,Json(confirmation):Json<RecoveryConfirmation>)->Result<Json<Value>,ApiError>{
     if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
     let admin=a.owner;let agent=auth::agent(&h);
-    Ok(Json(writes::run(a,move|c,o|recover(c,o,admin,id,&agent)).await?))
+    if !a.login_limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
+    Ok(Json(writes::run(a,move|c,o|recover(c,o,admin,id,&agent,confirmation)).await?))
 }
 fn is_admin(a:&App,r:&Option<Extension<Runtime>>)->bool{r.as_ref().is_some_and(|r|r.0.is_admin(a.owner))}
 #[derive(Deserialize)]struct Page{page:Option<u32>}
@@ -149,6 +171,7 @@ async fn detail(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiErro
 async fn save_body(a:App,r:Option<Extension<Runtime>>,id:Option<i64>,h:HeaderMap,p:Patch)->Result<Json<Value>,ApiError>{
     let admin=is_admin(&a,&r);
     if id.is_none()&&!admin||id.is_some_and(|id|id!=a.owner&&!admin){return Err(ApiError::Forbidden)}
+    if admin&&id==Some(a.owner)&&p.password.as_ref().is_some_and(|s|!s.is_empty())&& !a.login_limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
     let password=p.password.as_ref().filter(|s|!s.is_empty()).cloned();
     let encoded=tokio::task::spawn_blocking(move||password.as_deref().map(hash).transpose()).await.map_err(|_|ApiError::Internal)??;
     let token=a.request_token.clone();let agent=auth::agent(&h);

@@ -60,6 +60,8 @@ fn audit(c:&Connection,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->R
     c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?2,?3,'127.0.0.1',?4,CURRENT_TIMESTAMP)",params![o,format!("{kind}.{action}"),json!({"entity_type":kind,"entity_id":id,"snapshot":{"id":id,"title":title}}).to_string(),agent])?;Ok(())
 }
 fn restore(c:&Connection,o:i64,admin:bool,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
+    // Accounts must use the dedicated password-confirmed recovery endpoint.
+    if k=="user"{return Err(ApiError::Forbidden)}
     let t=table(k)?;let scope=condition(k,admin);let mut restored=0;let mut failed=Map::new();
     // Restore selected ancestors before descendants even when the UI
     // returns their IDs in reverse order.

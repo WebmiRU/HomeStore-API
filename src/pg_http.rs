@@ -508,6 +508,7 @@ async fn user_detail(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Re
 async fn save_user(s:PgState,h:HeaderMap,id:Option<i64>,p:crate::users::Patch)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;
     super::users_pg::allowed(o,s.admin,id)?;
+    if o==s.admin&&id==Some(o)&&p.password.as_ref().is_some_and(|v|!v.is_empty())&&!s.limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
     let encoded=super::users_pg::encoded(&p).await?;
     let tx=super::users_pg::begin(&mut c.client,o,t.as_deref()).await?;
     let v=super::users_pg::save(&tx,o,s.admin,id,p,encoded,t.as_deref(),&auth::agent(&h)).await?;
@@ -531,9 +532,11 @@ async fn recovery_users(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>
     let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=super::users_pg::recovery_rows(&tx).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
-async fn recover_user(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
-    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::users_pg::begin(&mut c.client,o,t.as_deref()).await?;
-    let v=super::users_pg::recover(&tx,o,s.admin,id,&auth::agent(&h)).await?;
+async fn recover_user(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(confirmation):Json<crate::users::RecoveryConfirmation>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;if o!=s.admin||id==s.admin{return Err(ApiError::Forbidden)}
+    if !s.limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
+    let tx=super::users_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::users_pg::recover(&tx,o,s.admin,id,&auth::agent(&h),confirmation).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 async fn block_user(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(p):Json<crate::users::BlockPatch>)->Result<Json<Value>>{

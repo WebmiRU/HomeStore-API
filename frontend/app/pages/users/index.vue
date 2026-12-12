@@ -59,6 +59,18 @@
         <button type="button" :disabled="busy" @click="restoreUser(u.id)">{{ t('team.restore_blocked') }}</button>
       </div>
     </section>
+    <dialog ref="recoveryDialog" @close="clearRecovery">
+      <form @submit.prevent="applyRecovery">
+        <h3>{{ t('team.restore_blocked') }}</h3>
+        <p>{{ t('team.restore_confirm') }}</p>
+        <label>{{ t('team.current_password') }} <input v-model="recoveryPassword" type="password" autocomplete="current-password" required maxlength="72" /></label>
+        <label>{{ t('team.recovery_reason') }} <input v-model="recoveryReason" type="text" required maxlength="255" /></label>
+        <div class="recovery-row">
+          <button type="submit" :disabled="busy">{{ t('team.restore_blocked') }}</button>
+          <button type="button" :disabled="busy" @click="recoveryDialog?.close()">{{ t('form.cancel') }}</button>
+        </div>
+      </form>
+    </dialog>
   </div>
 </template>
 
@@ -76,6 +88,11 @@ const router = useRouter()
 
 const users = ref<UserProfileResponse[]>([])
 const busy = ref(false)
+const recoveryDialog = ref<HTMLDialogElement|null>(null)
+const recoveryId = ref<number|null>(null)
+const recoveryPassword = ref('')
+const recoveryReason = ref('')
+function clearRecovery(){ recoveryId.value=null; recoveryPassword.value=''; recoveryReason.value='' }
 const deleted = ref<DeletedUser[]>([])
 const recoveryLoaded = ref(false)
 const truncated = ref(false)
@@ -143,10 +160,18 @@ async function fetchRecovery() {
   deleted.value=result.data;truncated.value=result.truncated;recoveryLoaded.value=true
 }
 async function loadRecovery() { await adminAction(fetchRecovery) }
-async function restoreUser(id:number) {
-  if(!confirm(t('team.restore_confirm')))return
+function restoreUser(id:number) {
+  if(!allowed.value||busy.value)return
+  clearRecovery();recoveryId.value=id;recoveryDialog.value?.showModal()
+}
+async function applyRecovery(){
+  const id=recoveryId.value
+  if(id===null)return
   await adminAction(async()=>{
-    await $api.userProfile.recover(id)
+    const password=recoveryPassword.value
+    recoveryPassword.value=''
+    await $api.userProfile.recover(id,password,recoveryReason.value)
+    recoveryDialog.value?.close()
     await fetchRecovery()
     await loadUsers(meta.value.current_page)
   })
@@ -184,6 +209,9 @@ watch(
 </script>
 
 <style scoped>
+dialog{background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:8px;max-width:90vw}
+dialog label{display:flex;flex-direction:column;gap:4px;margin:12px 0}
+dialog input{padding:8px}
 .recovery-panel{margin-top:24px;padding:12px;border-top:1px solid var(--border)}
 .recovery-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}
 .recovery-row span{flex:1}

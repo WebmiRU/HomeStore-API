@@ -1290,3 +1290,6 @@ export type TranslationKey =
   | "team.restore_confirm"
   | "team.ownership_preview"
   | "team.ownership_summary"
+  | "team.current_password"
+  | "team.recovery_reason"
+  | "team.first_password_hint"

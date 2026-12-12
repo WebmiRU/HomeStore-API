@@ -78,7 +78,7 @@ class UserProfileModule extends FetchFactory<any> {
 
   async update(
     id: number,
-    data: { name?: string; email?: string; password?: string },
+    data: { name?: string; email?: string; password?: string; current_password?: string },
   ): Promise<UserProfileResponse> {
     const result = await this.call('PUT', `${this.baseUrl}/${id}`, data)
     const unwrapped = (result as any)?.data ?? result
@@ -107,8 +107,8 @@ class UserProfileModule extends FetchFactory<any> {
     return await this.call('GET', `${this.baseUrl}/recovery`) as any
   }
 
-  async recover(id:number):Promise<UserProfileResponse> {
-    const result = await this.call('POST', `${this.baseUrl}/${id}/recover`)
+  async recover(id:number,password:string,reason:string):Promise<UserProfileResponse> {
+    const result = await this.call('POST', `${this.baseUrl}/${id}/recover`, {password,reason})
     return (result as any)?.data ?? result
   }
 
