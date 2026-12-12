@@ -37,12 +37,16 @@
 <script setup lang="ts">
 import { reactive, ref, computed } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
+import type { QueuedScan } from '~/utils/scanBuffer'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { setCurrentUserId } = useCurrentUser()
+const { setProfile } = useUserProfile()
+const { reset: resetOptions, load: loadOptions } = useOptions()
+const scanQueue = useState<QueuedScan[]>('hardware-scan-queue', () => [])
 
 const loading = ref(false)
 
@@ -57,14 +61,17 @@ const form = reactive({
 })
 
 async function submit() {
+  if (loading.value) return
   loading.value = true
   try {
     const result = await $api.auth.login({ ...form })
     localStorage.setItem('home-store-token', result.token)
     localStorage.setItem('home-store-user-id', String(result.user.id))
     setCurrentUserId(result.user.id)
-    const { setProfile } = useUserProfile()
     setProfile(result.user)
+    scanQueue.value = []
+    resetOptions()
+    await loadOptions()
     $notify.add(t('login.welcome', { name: result.user.name }), { type: 'success' })
     router.push(redirect.value)
   } catch (err: any) {
