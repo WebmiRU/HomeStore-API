@@ -1,0 +1,94 @@
+<template>
+  <div class="pack-page">
+    <h3>{{ t('packs.title') }}</h3>
+    <p>{{ t('packs.scope') }}</p>
+    <section>
+      <h4>{{ t('packs.export') }}</h4>
+      <button :disabled="busy" @click="download">{{ t('packs.download') }}</button>
+    </section>
+    <section>
+      <h4>{{ t('packs.import') }}</h4>
+      <input type="file" accept=".zip,application/zip" :disabled="busy" @change="choose" />
+      <button :disabled="!file || busy" @click="inspect">{{ t('packs.preview') }}</button>
+      <div v-if="plan">
+        <p>{{ t('packs.summary', { total:plan.total, create:plan.create, match:plan.match }) }}</p>
+        <div class="pack-entries">
+          <div v-for="entry in plan.entries" :key="JSON.stringify(entry.path)">
+            {{ entry.path.join(' / ') }} — {{ t(entry.action === 'match' ? 'packs.match' : 'packs.create') }}
+          </div>
+        </div>
+        <p>{{ t('packs.merge') }}</p>
+        <label><input v-model="confirmed" type="checkbox" :disabled="busy" /> {{ t('packs.confirm') }}</label>
+        <button :disabled="busy || !confirmed || !plan.create" @click="apply">{{ t('packs.apply') }}</button>
+      </div>
+      <p v-if="message" role="status">{{ message }}</p>
+      <p v-if="error" role="alert" class="pack-error">{{ error }}</p>
+    </section>
+    <NuxtLink to="/categories">{{ t('categories.list') }}</NuxtLink>
+  </div>
+</template>
+<script setup lang="ts">
+const { t } = useI18n()
+type Plan = { total:number; create:number; match:number; entries:{path:string[];action:'create'|'match'}[] }
+const file = ref<File|null>(null)
+const plan = ref<Plan|null>(null)
+const busy = ref(false)
+const confirmed = ref(false)
+const error = ref('')
+const message = ref('')
+function choose(e:Event) {
+  file.value = (e.target as HTMLInputElement).files?.[0] ?? null
+  plan.value = null; confirmed.value = false; error.value = ''; message.value = ''
+}
+async function request(path:string, body?:File) {
+  const headers = new Headers()
+  const token = localStorage.getItem('home-store-token')
+  if (token) headers.set('Authorization','Bearer '+token)
+  const response = await fetch('/api/data-packs/'+path,{method:body?'POST':'GET',headers,body,cache:'no-store'})
+  if (!response.ok) {
+    const data = await response.json().catch(()=>({}))
+    throw new Error(data.message ?? 'HTTP '+response.status)
+  }
+  return response
+}
+async function perform(fn:()=>Promise<void>) {
+  busy.value=true;error.value='';message.value=''
+  try { await fn() } catch(e) { error.value=e instanceof Error?e.message:String(e) }
+  finally { busy.value=false }
+}
+async function download() {
+  await perform(async()=>{
+    const blob = await (await request('categories')).blob()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a'); link.href=url;link.download='homestore-categories.zip';link.click()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+  })
+}
+async function inspect() {
+  const selected=file.value
+  if(!selected)return
+  plan.value=null;confirmed.value=false
+  await perform(async()=>{
+    if(selected.size>4*1024*1024)throw new Error(t('packs.too_large'))
+    plan.value=await (await request('preview',selected)).json()
+  })
+}
+async function apply() {
+  const selected=file.value
+  if(!selected||!plan.value||!confirmed.value)return
+  confirmed.value=false;plan.value=null
+  await perform(async()=>{
+    const result:Plan=await (await request('import',selected)).json()
+    message.value=t('packs.done',{count:result.create})
+  })
+}
+</script>
+<style scoped>
+.pack-page{max-width:900px;margin:auto;padding:16px}
+section{padding:16px 0;border-bottom:1px solid var(--border)}
+button{margin:8px;padding:8px 14px;cursor:pointer}
+button:disabled{cursor:default;opacity:.5}
+.pack-entries{max-height:300px;overflow:auto;padding:10px;border:1px solid var(--border)}
+.pack-entries div{padding:4px;overflow-wrap:anywhere}
+.pack-error{color:var(--danger)}
+</style>

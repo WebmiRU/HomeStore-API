@@ -1256,5 +1256,19 @@
   "words.item_nom.one": "{count} предмет",
   "words.position.few": "{count} позиции",
   "words.position.many": "{count} позиций",
-  "words.position.one": "{count} позиция"
+  "words.position.one": "{count} позиция",
+  "packs.title": "Наборы данных",
+  "packs.scope": "Первый формат: деревья ваших категорий без изображений, товаров и личных данных. Импорт добавляет отсутствующие категории, не изменяя существующие.",
+  "packs.export": "Экспорт категорий",
+  "packs.download": "Скачать ZIP",
+  "packs.import": "Импорт категорий",
+  "packs.preview": "Предпросмотр",
+  "packs.summary": "Всего: {total}; создать: {create}; сопоставить: {match}",
+  "packs.match": "Уже существует",
+  "packs.create": "Создать",
+  "packs.merge": "Совпадающие полные пути будут использованы без изменений. План пересчитывается при импорте.",
+  "packs.confirm": "Подтверждаю добавление отсутствующих категорий",
+  "packs.apply": "Импортировать",
+  "packs.done": "Создано категорий: {count}",
+  "packs.too_large": "ZIP больше 4 МиБ"
 }

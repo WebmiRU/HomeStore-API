@@ -101,6 +101,37 @@ async fn detail(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String
     let v=catalog_pg::visible_records(&tx,o,&kind).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
 }
+// Category packs share the same strict format and path planner with SQLite.
+async fn pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::Rows>{
+    Ok(tx.query("SELECT id,parent_id,title FROM public.category WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id",&[&o]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|(r.get(0),r.get(1),r.get(2))).collect())
+}
+async fn pack_export(State(s):State<PgState>,h:HeaderMap)->Result<Response>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let rows=pack_rows(&tx,o).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    crate::data_packs::download(rows)
+}
+async fn pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    let paths=crate::data_packs::decode(&body)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let plan=crate::data_packs::preview(&paths,&crate::data_packs::index(pack_rows(&tx,o).await?)?);
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
+async fn pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    let paths=crate::data_packs::decode(&body)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let mut existing=crate::data_packs::index(pack_rows(&tx,o).await?)?;
+    let plan=crate::data_packs::preview(&paths,&existing);let agent=auth::agent(&h);
+    for path in paths{
+        if existing.contains_key(&path){continue}
+        let parent=if path.len()==1{None}else{Some(*existing.get(&path[..path.len()-1]).ok_or(ApiError::Internal)?)};
+        let title=path.last().ok_or(ApiError::Internal)?;
+        let id:i64=tx.query_one("INSERT INTO public.category(user_id,title,parent_id,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&title,&parent]).await.map_err(|_|ApiError::Internal)?.get(0);
+        super::write_pg::audit(&tx,"category",o,id,"created",json!({"snapshot":{"id":id,"user_id":o,"title":title,"parent_id":parent},"source":"data-pack"}),&agent).await?;
+        existing.insert(path,id);
+    }
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
+
 async fn grants(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=super::access_pg::listing(&tx,o,None).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
@@ -593,6 +624,9 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user",get(users).post(create_user)).route("/user/all",get(all_users)).route("/user/{id}",get(user_detail).put(update_user).delete(delete_user))
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
+        .route("/data-packs/categories",get(pack_export))
+        .route("/data-packs/preview",post(pack_preview).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
+        .route("/data-packs/import",post(pack_import).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/access",get(grants).post(create_grant)).route("/access/warehouse/{id}",get(warehouse_grants)).route("/access/catalog/{id}",get(catalog_choices)).route("/access/{id}",axum::routing::put(update_grant).delete(delete_grant))
         .route("/option",get(option_get).put(option_put)).route("/{kind}/all",get(all)).route("/{kind}",get(listing).post(create_entity)).route("/{kind}/{id}",get(detail).put(update_entity).delete(delete_entity))
         .fallback(crate::web::not_implemented).method_not_allowed_fallback(crate::web::not_implemented)

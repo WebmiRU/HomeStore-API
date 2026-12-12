@@ -1256,5 +1256,19 @@
   "words.item_nom.one": "{count} item",
   "words.position.few": "{count} positions",
   "words.position.many": "{count} positions",
-  "words.position.one": "{count} position"
+  "words.position.one": "{count} position",
+  "packs.title": "Data packs",
+  "packs.scope": "First format: your category trees without images, items or personal data. Import adds missing categories without changing existing ones.",
+  "packs.export": "Export categories",
+  "packs.download": "Download ZIP",
+  "packs.import": "Import categories",
+  "packs.preview": "Preview",
+  "packs.summary": "Total: {total}; create: {create}; match: {match}",
+  "packs.match": "Already exists",
+  "packs.create": "Create",
+  "packs.merge": "Matching full paths are reused unchanged. The plan is recalculated at import.",
+  "packs.confirm": "I confirm adding the missing categories",
+  "packs.apply": "Import",
+  "packs.done": "Categories created: {count}",
+  "packs.too_large": "ZIP exceeds 4 MiB"
 }

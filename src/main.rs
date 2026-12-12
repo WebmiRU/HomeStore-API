@@ -90,6 +90,7 @@ mod s3;
 mod pg;
 mod users;
 mod access;
+mod data_packs;
 mod trash;
 #[cfg(all(windows,feature="desktop"))]
 mod desktop;
@@ -538,6 +539,7 @@ fn router(app: App) -> Router {
         .merge(system::routes())
         .merge(users::routes())
         .merge(access::routes())
+        .merge(data_packs::routes())
         .merge(trash::routes())
         .merge(label_pdf::routes())
         .merge(auth::routes())

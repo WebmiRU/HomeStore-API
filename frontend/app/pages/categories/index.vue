@@ -2,7 +2,8 @@
   <div class="categories-page">
     <div class="page-header">
       <h3 class="page-title">{{ t('categories.list') }}</h3>
-      <NuxtLink to="/categories/create" class="btn-add">{{ t('categories.add') }}</NuxtLink>
+      <div><NuxtLink to="/data-packs" class="btn-add">{{ t('packs.title') }}</NuxtLink>
+      <NuxtLink to="/categories/create" class="btn-add">{{ t('categories.add') }}</NuxtLink></div>
     </div>
 
     <IndexTable
