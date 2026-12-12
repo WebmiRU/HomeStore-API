@@ -38,8 +38,8 @@ pub(super) async fn owner(c:&impl GenericClient,actor:i64,k:&str,id:i64)->Result
 pub(super) async fn authorize(c:&impl GenericClient,actor:i64,k:&str,id:i64,right:&str)->Result<i64>{
     let o=owner(c,actor,k,id).await?;
     if o==actor||right=="view"{return Ok(o)}
-    if !matches!(right,"edit"|"delete"|"create"|"modify"|"catalog"){return Err(ApiError::Forbidden)}
-    let tree=TREE.replace("g.rights @> '[\"view\"]'::jsonb","g.rights @> '[\"view\"]'::jsonb AND g.rights @> jsonb_build_array($3::text)");
+    if !matches!(right,"edit"|"delete"|"create"|"modify"|"catalog")&&!crate::access::STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
+    let tree=TREE.replace("g.rights @> '[\"view\"]'::jsonb","g.rights @> '[\"view\"]'::jsonb AND (g.rights @> jsonb_build_array($3::text) OR (g.rights @> '[\"edit\"]'::jsonb AND $3::text IN ('replenish','writeoff','correct','return')))");
     let sql=format!("{tree} SELECT EXISTS(SELECT 1 FROM public.{k} e WHERE e.id=$2 AND {})",predicate(k,"e"));
     if c.query_one(&sql,&[&actor,&id,&right]).await.map_err(err)?.get::<_,bool>(0){Ok(o)}else{Err(ApiError::Forbidden)}
 }
@@ -75,7 +75,7 @@ pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Val
         tx.execute("UPDATE public.item SET title=$1,title_print=$2,store_id=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4 AND user_id=$5 AND deleted_at IS NULL",&[&title,&print,&store,&id,&o]).await.map_err(err)?;
         if body.get("codes").is_some()||body.get("code").is_some(){
             let coded=before["release_code_on_writeoff"]==true;
-            if coded{authorize(tx,actor,"item",id,"edit").await?;}
+            if coded{authorize(tx,actor,"item",id,"correct").await?;}
             let single=json!([body["code"]]);
             super::item_pg::codes(tx,o,id,body.get("codes").unwrap_or(&single),coded).await?;
             if coded{
@@ -107,7 +107,7 @@ pub(super) async fn catalog_update_owner(tx:&Transaction<'_>,actor:i64,id:i64,bo
         if authorize(tx,actor,"store",dest,"modify").await?!=o{return Err(ApiError::Forbidden)}
         authorize(tx,actor,"store",dest,"catalog").await?;dest
     }else{before["store_id"].as_i64().ok_or(ApiError::Forbidden)?};
-    if crate::access::needs_stock(body,&before){authorize(tx,actor,"item",id,"edit").await?;authorize(tx,actor,"store",dest,"edit").await?;}
+    if crate::access::needs_stock(body,&before){authorize(tx,actor,"item",id,"correct").await?;authorize(tx,actor,"store",dest,"correct").await?;}
     Ok(o)
 }
 pub(super) async fn catalog_choices(c:&impl GenericClient,actor:i64,id:i64)->Result<Value>{
@@ -156,7 +156,13 @@ pub(super) async fn capabilities(c:&impl GenericClient,actor:i64,k:&str,id:i64,v
         Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e)
     }
     v["can_catalog"]=match authorize(c,actor,k,id,"catalog").await{Ok(_)=>json!(true),Err(ApiError::Forbidden)=>json!(false),Err(e)=>return Err(e)};
-    if k=="item"{v["can_stock"]=json!(can_stock(c,actor,id).await?);}
+    if k=="item"{
+        let mut flags=[false;4];
+        for (index,right) in crate::access::STOCK_RIGHTS.into_iter().enumerate(){
+            flags[index]=match authorize(c,actor,k,id,right).await{Ok(_)=>true,Err(ApiError::Forbidden)=>false,Err(e)=>return Err(e)};
+        }
+        crate::access::stock_flags(v,flags);
+    }
     if matches!(k,"store"|"warehouse"){
         match authorize(c,actor,k,id,"create").await{
             Ok(_)=>{v["can_create"]=json!(true);v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!("create"));},
@@ -165,15 +171,10 @@ pub(super) async fn capabilities(c:&impl GenericClient,actor:i64,k:&str,id:i64,v
     }
     Ok(())
 }
-pub(super) async fn can_stock(c:&impl GenericClient,actor:i64,id:i64)->Result<bool>{
-    let o=owner(c,actor,"item",id).await?;
-    if o==actor{return Ok(true)}
-    let sql=format!("{TREE} SELECT EXISTS(SELECT 1 FROM public.item i JOIN shared_store ss ON ss.id=i.store_id AND ss.owner_id=i.user_id WHERE i.id=$2 AND i.deleted_at IS NULL AND ss.rights @> '[\"edit\"]'::jsonb)");
-    Ok(c.query_one(&sql,&[&actor,&id]).await.map_err(err)?.get(0))
-}
 // Resolve owner, acquire the same shared owner lock used by stock writes;
 // grants and structure changes take the exclusive lock. Recheck under lock.
-pub(super) async fn stock_owner(tx:&Transaction<'_>,actor:i64,ids:&[i64])->Result<i64>{
+pub(super) async fn stock_owner(tx:&Transaction<'_>,actor:i64,ids:&[i64],right:&str)->Result<i64>{
+    if !crate::access::STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
     let mut common=None;
     for id in ids{
         let o=owner(tx,actor,"item",*id).await?;
@@ -183,7 +184,7 @@ pub(super) async fn stock_owner(tx:&Transaction<'_>,actor:i64,ids:&[i64])->Resul
     let o=common.ok_or(ApiError::Missing)?;
     write_pg::catalog_lock(tx,o,false).await?;
     for id in ids{
-        if owner(tx,actor,"item",*id).await?!=o||!can_stock(tx,actor,*id).await?{return Err(ApiError::Forbidden)}
+        if authorize(tx,actor,"item",*id,right).await?!=o{return Err(ApiError::Forbidden)}
     }
     Ok(o)
 }

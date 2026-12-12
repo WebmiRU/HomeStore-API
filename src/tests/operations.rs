@@ -201,3 +201,30 @@ fn partial_reversal_records_recovered_unit_count(){
     assert_eq!(result["data"]["rows"][0]["quantity"],1);
     tx.commit().unwrap();
 }
+
+#[test]
+fn granular_stock_permissions_are_independent_and_legacy_edit_is_compatible(){
+    let mut c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'Shared'); UPDATE store SET warehouse_id=10,warehouse_root_id=10 WHERE id=1; INSERT INTO access_grant(id,owner_id,user_id,entity_type,entity_id,rights) VALUES(1,1,2,'warehouse',10,'[\"view\",\"writeoff\"]');").unwrap();
+    let body=|kind:&str|json!({"type":kind,"payload":[{"code":"duplicate","item_id":2,"quantity":1}]});
+    let correction=json!({"payload":[{"item_id":2,"quantity":9}]});
+    let mut flags=json!({});crate::access::capabilities(&c,2,"item",2,&mut flags);
+    assert_eq!(flags["can_writeoff"],true);assert_eq!(flags["can_replenish"],false);assert_eq!(flags["can_correct"],false);assert_eq!(flags["can_return"],false);
+    let tx=c.transaction().unwrap();
+    assert!(matches!(apply_body(&tx,2,body("operation.replenish"),"test"),Err(ApiError::Forbidden)));
+    assert!(matches!(correct_body(&tx,2,correction.clone(),"test"),Err(ApiError::Forbidden)));
+    let op=apply_body(&tx,2,body("operation.writeoff"),"test").unwrap();
+    let id=op["operation"]["id"].as_i64().unwrap();
+    let row=op["operation"]["rows"][0]["id"].as_i64().unwrap();
+    let reversal=json!({"rows":[{"row_id":row,"quantity":1}]});
+    assert!(matches!(reverse_body(&tx,2,id,reversal.clone(),"test"),Err(ApiError::Forbidden)));
+    tx.execute("UPDATE access_grant SET rights='[\"view\",\"return\"]' WHERE id=1",[]).unwrap();
+    assert!(matches!(apply_body(&tx,2,body("operation.writeoff"),"test"),Err(ApiError::Forbidden)));
+    reverse_body(&tx,2,id,reversal,"test").unwrap();
+    tx.execute("UPDATE access_grant SET rights='[\"view\",\"correct\"]' WHERE id=1",[]).unwrap();
+    correct_body(&tx,2,correction,"test").unwrap();
+    tx.execute("UPDATE access_grant SET rights='[\"view\",\"edit\"]' WHERE id=1",[]).unwrap();
+    for right in crate::access::STOCK_RIGHTS{assert!(crate::access::authorize(&tx,2,"item",2,right).is_ok())}
+    assert!(crate::access::authorize(&tx,2,"item",2,"modify").is_err());
+    tx.commit().unwrap();
+}

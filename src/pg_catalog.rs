@@ -172,7 +172,7 @@ async fn item_resource(c:&impl GenericClient,o:i64,item:Value)->Result<Value>{
     let vendor=related(c,o,"vendor",item["vendor_id"].as_i64()).await?;
     let img=images(c,o,"item",id).await?;
     let partial=partial(c,o,id,item["quantity"].as_i64().unwrap_or(1)).await?;
-    Ok(json!({"type":"item","payload":item,"code":code,"store":if parents.is_empty(){Value::Null}else{json!(parents)},"category":cat,"vendor":vendor,"images":img,"partial":partial,"rights":["view","edit","delete"],"is_owner":true,"can_edit":true,"can_delete":true,"can_create":false}))
+    Ok(json!({"type":"item","payload":item,"code":code,"store":if parents.is_empty(){Value::Null}else{json!(parents)},"category":cat,"vendor":vendor,"images":img,"partial":partial,"rights":["view","edit","delete"],"is_owner":true,"can_edit":true,"can_delete":true,"can_create":false,"can_stock":true,"can_replenish":true,"can_writeoff":true,"can_correct":true,"can_return":true}))
 }
 pub(super) async fn item_detail(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
     let actor=o;
@@ -222,7 +222,7 @@ pub(super) async fn search(c:&impl GenericClient,o:i64,q:&str)->Result<Value>{
         let mut p=payload(c,actual,&kind,id).await?;
         p["images"]=json!(images(c,actual,&kind,id).await?);p["code"]=json!(primary_code(c,&kind,id).await?);
         p["rights"]=json!(["view","edit","delete"]);p["is_owner"]=json!(true);p["can_edit"]=json!(true);p["can_delete"]=json!(true);
-        if kind=="item"{p["can_stock"]=json!(true);}
+        if kind=="item"{crate::access::stock_flags(&mut p,[true;4]);}
         if actual!=o{access_pg::capabilities(c,o,&kind,id,&mut p).await?;}
         out.push(json!({"type":kind,"rank":row.get::<_,f64>(2),"sim":row.get::<_,f64>(3),"payload":p}));
     }
@@ -231,7 +231,7 @@ pub(super) async fn search(c:&impl GenericClient,o:i64,q:&str)->Result<Value>{
 
 fn scan_rights(v:&mut Value,kind:&str){
     v["rights"]=json!(["view","edit","delete"]);v["is_owner"]=json!(true);v["can_edit"]=json!(true);v["can_delete"]=json!(true);
-    if kind=="item"{v["can_stock"]=json!(true);}
+    if kind=="item"{crate::access::stock_flags(v,[true;4]);}
 }
 pub(super) async fn lookup(c:&impl GenericClient,owner:i64,code:&str)->Result<Value>{
     let code=code.trim();if !(8..=256).contains(&code.len()){return Err(ApiError::Bad("Invalid code length"))}

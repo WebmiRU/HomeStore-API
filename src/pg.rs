@@ -898,7 +898,16 @@ mod tests{
         let before=client.query_one("SELECT quantity FROM public.item WHERE id=200",&[]).await.unwrap().get::<_,i64>(0);
         let stock_body=json!({"type":"operation.writeoff","payload":[{"code":"ordinary000","item_id":200,"quantity":1}]});
         assert_eq!(req(&app,"POST","/api/operation",Some(other_token),stock_body.clone()).await.0,403);
-        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","edit"]})).await.0,200);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","writeoff"]})).await.0,200);
+        let flags=req(&app,"GET","/api/code/search?q=ordinary000",Some(other_token),Value::Null).await.1;
+        assert_eq!(flags["data"]["payload"]["can_writeoff"],true);
+        assert_eq!(flags["data"]["payload"]["can_replenish"],false);
+        assert_eq!(flags["data"]["payload"]["can_correct"],false);
+        assert_eq!(flags["data"]["payload"]["can_return"],false);
+        let mut incoming=stock_body.clone();incoming["type"]=json!("operation.replenish");
+        assert_eq!(req(&app,"POST","/api/operation",Some(other_token),incoming).await.0,403);
+        assert_eq!(req(&app,"POST","/api/operation/correction",Some(other_token),json!({"payload":[{"item_id":200,"quantity":before+1}]})).await.0,403);
+        // Keep the existing successful writeoff test under the granular grant.
         assert_eq!(req(&app,"GET","/api/code/search?q=ordinary000",Some(other_token),Value::Null).await.1["data"]["payload"]["can_stock"],true);
         let(status,op)=req(&app,"POST","/api/operation",Some(other_token),stock_body.clone()).await;
         assert_eq!(status,200,"{op}");assert_eq!(op["operation"]["user_id"],uid);
@@ -907,7 +916,12 @@ mod tests{
         assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=200",&[]).await.unwrap().get::<_,i64>(0),before-1);
         assert_eq!(req(&app,"GET",&format!("/api/stock-operation/{opid}"),Some(other_token),Value::Null).await.0,200);
         assert_eq!(req(&app,"GET","/api/item/200/movements",Some(other_token),Value::Null).await.0,200);
-        assert_eq!(req(&app,"POST",&format!("/api/stock-operation/{opid}/reverse"),Some(other_token),json!({"rows":[{"row_id":rid,"quantity":1}]})).await.0,201);
+        let reversal=json!({"rows":[{"row_id":rid,"quantity":1}]});
+        assert_eq!(req(&app,"POST",&format!("/api/stock-operation/{opid}/reverse"),Some(other_token),reversal.clone()).await.0,403);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","return"]})).await.0,200);
+        assert_eq!(req(&app,"POST","/api/operation",Some(other_token),stock_body.clone()).await.0,403);
+        assert_eq!(req(&app,"POST",&format!("/api/stock-operation/{opid}/reverse"),Some(other_token),reversal).await.0,201);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","edit"]})).await.0,200);
         assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=200",&[]).await.unwrap().get::<_,i64>(0),before);
         assert_eq!(req(&app,"POST","/api/operation/correction",Some(other_token),json!({"payload":[{"item_id":200,"quantity":before+1}]})).await.0,201);
         assert_eq!(req(&app,"POST","/api/operation/correction",Some(token),json!({"payload":[{"item_id":200,"quantity":before}]})).await.0,201);

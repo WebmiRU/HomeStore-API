@@ -164,7 +164,7 @@ pub(super) async fn scan_batch_as(c:&mut Client,owner:i64,token:Option<&str>,lin
             else if ids.len()==1{ids[0]}else{return Err(bad("Код не найден или неоднозначен — выберите предмет"))};
         resolved.push(id);
     }
-    let owner=super::access_pg::stock_owner(&tx,actor,&resolved).await?;
+    let owner=super::access_pg::stock_owner(&tx,actor,&resolved,if writeoff{"writeoff"}else{"replenish"}).await?;
     let mut stock=lock_stock(&tx,owner,resolved.clone()).await?;
     let mut entries=Vec::new();
     for (l,id) in lines.iter().zip(resolved){
@@ -238,7 +238,7 @@ pub(super) async fn correct_as(c:&mut Client,owner:i64,token:Option<&str>,lines:
     let actor=owner;
     let tx=begin(c,actor,token).await?;
     let ids=ids.into_iter().collect::<Vec<_>>();
-    let owner=super::access_pg::stock_owner(&tx,actor,&ids).await?;
+    let owner=super::access_pg::stock_owner(&tx,actor,&ids,"correct").await?;
     let stock=lock_stock(&tx,owner,ids).await?;
     let mut entries=Vec::new();
     for l in lines{
@@ -292,7 +292,7 @@ pub(super) async fn reverse_as(c:&mut Client,owner:i64,token:Option<&str>,op:i64
     let rows=tx.query("SELECT item_id,owner_id FROM public.stock_operation_item WHERE operation_id=$1 AND id=ANY($2)",&[&op,&ids]).await.map_err(db_error)?;
     if rows.len()!=ids.len(){return Err(ApiError::Missing)}
     let item_ids=rows.iter().map(|r|r.get::<_,Option<i64>>(0).ok_or(ApiError::Missing)).collect::<Result<Vec<_>>>()?;
-    let owner=super::access_pg::stock_owner(&tx,actor,&item_ids).await?;
+    let owner=super::access_pg::stock_owner(&tx,actor,&item_ids,"return").await?;
     if rows.iter().any(|r|r.get::<_,Option<i64>>(1)!=Some(owner)){return Err(ApiError::Forbidden)}
     // Serialize all returns of the same original, before reading its row limits.
     let header=tx.query_opt("SELECT direction,reversed_operation_id FROM public.stock_operation o WHERE id=$1

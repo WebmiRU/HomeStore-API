@@ -43,17 +43,26 @@ pub(crate) fn owner(c:&Connection,actor:i64,kind:&str,id:i64)->Result<i64,ApiErr
 }
 // Check the specific right against the current warehouse tree, inside the
 // same transaction as the mutation. Do not trust a cached frontend flag.
+pub(crate) const STOCK_RIGHTS:[&str;4]=["replenish","writeoff","correct","return"];
+pub(crate) fn stock_flags(v:&mut Value,flags:[bool;4]){
+    for (right,allowed) in STOCK_RIGHTS.into_iter().zip(flags){
+        v[format!("can_{right}")]=json!(allowed);
+    }
+    // Compatibility flag: some stock operation is permitted, not all.
+    v["can_stock"]=json!(flags.into_iter().any(|b|b));
+}
 pub(crate) fn authorize(c:&Connection,actor:i64,kind:&str,id:i64,right:&str)->Result<i64,ApiError>{
     let actual=owner(c,actor,kind,id)?;
     if actual==actor||right=="view"{return Ok(actual)}
-    if !matches!(right,"create"|"edit"|"delete"|"modify"|"catalog"){return Err(ApiError::Forbidden)}
+    if !matches!(right,"create"|"edit"|"delete"|"modify"|"catalog")&&!STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
     let tree=TREE.replace("AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')",
-        "AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value=?3)");
+        "AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value=?3 OR (value='edit' AND ?3 IN ('replenish','writeoff','correct','return')))");
     let q=format!("{tree} SELECT EXISTS(SELECT 1 FROM {kind} e WHERE e.id=?2 AND {})",predicate(kind,"e"));
     if c.query_row(&q,params![actor,id,right],|r|r.get::<_,bool>(0))?{Ok(actual)}else{Err(ApiError::Forbidden)}
 }
 pub(crate) fn readonly(v:&mut Value){
-    v["rights"]=json!(["view"]);v["is_owner"]=json!(false);v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);
+    v["rights"]=json!(["view"]);v["is_owner"]=json!(false);v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);v["can_catalog"]=json!(false);
+    stock_flags(v,[false;4]);
 }
 pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value){
     readonly(v);
@@ -63,7 +72,7 @@ pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value
     }
     if authorize(c,actor,kind,id,"catalog").is_ok(){v["can_catalog"]=json!(true);}
     else{v["can_catalog"]=json!(false);}
-    if kind=="item"{v["can_stock"]=json!(authorize(c,actor,kind,id,"edit").is_ok());}
+    if kind=="item"{stock_flags(v,STOCK_RIGHTS.map(|right|authorize(c,actor,kind,id,right).is_ok()));}
     if matches!(kind,"store"|"warehouse")&&authorize(c,actor,kind,id,"create").is_ok(){
         v["can_create"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("create"));
     }
@@ -116,7 +125,7 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
         c.execute("UPDATE item SET title=?1,title_print=?2,store_id=?3,updated_at=CURRENT_TIMESTAMP WHERE id=?4 AND user_id=?5 AND deleted_at IS NULL",params![title,print,store,id,o])?;
         if body.get("codes").is_some()||body.get("code").is_some(){
             let coded=before["release_code_on_writeoff"]==true;
-            if coded{authorize(c,actor,"item",id,"edit")?;}
+            if coded{authorize(c,actor,"item",id,"correct")?;}
             let single=json!([body["code"]]);
             crate::item_write::codes(c,o,id,body.get("codes").unwrap_or(&single),coded)?;
             if coded{
@@ -162,7 +171,7 @@ pub(crate) fn catalog_update_owner(c:&Connection,actor:i64,id:i64,body:&Value)->
         if authorize(c,actor,"store",dest,"modify")?!=o{return Err(ApiError::Forbidden)}
         authorize(c,actor,"store",dest,"catalog")?;dest
     }else{before["store_id"].as_i64().ok_or(ApiError::Forbidden)?};
-    if needs_stock(body,&before){authorize(c,actor,"item",id,"edit")?;authorize(c,actor,"store",dest,"edit")?;}
+    if needs_stock(body,&before){authorize(c,actor,"item",id,"correct")?;authorize(c,actor,"store",dest,"correct")?;}
     Ok(o)
 }
 pub(crate) fn sanitize_catalog(kind:&str,mut rows:Vec<Value>)->Vec<Value>{
@@ -239,9 +248,10 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
     Ok(json!({"data":rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
 pub(crate) fn rights(v:&Value)->Result<String,ApiError>{
-    let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=6).ok_or_else(||bad("rights","Выберите права доступа"))?;
-    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!matches!(x.as_str(),Some("view"|"edit"|"delete"|"create"|"modify"|"catalog"))){return Err(bad("rights","Доступны просмотр, складские операции, создание, редактирование, удаление и справочники"))}
-    Ok(json!(["view","edit","delete","create","modify","catalog"].into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
+    const RIGHTS:[&str;10]=["view","edit","delete","create","modify","catalog","replenish","writeoff","correct","return"];
+    let a=v.as_array().filter(|a|!a.is_empty()&&a.len()<=RIGHTS.len()).ok_or_else(||bad("rights","Выберите права доступа"))?;
+    if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!x.as_str().is_some_and(|s|RIGHTS.contains(&s))){return Err(bad("rights","Неизвестное право доступа или отсутствует просмотр"))}
+    Ok(json!(RIGHTS.into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
 }
 fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
     let rights=rights(&v["rights"])?;

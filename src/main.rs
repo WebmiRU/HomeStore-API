@@ -457,8 +457,8 @@ fn search(c: &Connection, owner: i64, query: &str) -> ApiResult {
 
 fn scan_rights(c:&Connection,v:&mut Value,owner:i64,kind:&str){
     if !v.is_object(){return}
-    if kind=="item"{v["can_stock"]=json!(v["id"].as_i64().is_some_and(|id|access::authorize(c,owner,"item",id,"edit").is_ok()));}
     if v["user_id"].as_i64()==Some(owner){
+        if kind=="item"{access::stock_flags(v,[true;4]);}
         v["rights"]=json!(["view","edit","delete"]);v["can_edit"]=json!(true);v["can_delete"]=json!(true);v["is_owner"]=json!(true);
     }else if let Some(id)=v["id"].as_i64(){access::capabilities(c,owner,kind,id,v)}else{access::readonly(v)}
 }

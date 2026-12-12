@@ -135,7 +135,7 @@ fn apply_body(c:&Connection,actor:i64,body:Value,agent:&str)->ApiResult{
         let code=r["code"].as_str().map(str::trim).filter(|s|(8..=256).contains(&s.len())).ok_or_else(||invalid("Invalid code"))?;
         let chosen=crate::item_write::number(&r["item_id"],"item_id",1)?;
         let(cid,id)=resolve(c,actor,code,chosen)?;
-        let o=access::authorize(c,actor,"item",id,"edit")?;batch_owner(&mut common,o)?;
+        let o=access::authorize(c,actor,"item",id,direction)?;batch_owner(&mut common,o)?;
         let item=payload(c,o,"item",id)?;
         let before=item["quantity"].as_i64().unwrap_or(1);
         if before<0{return Err(invalid("Некорректное количество"))}
@@ -234,7 +234,7 @@ fn correct_body(c:&Connection,actor:i64,body:Value,agent:&str)->ApiResult{
     for r in list{
         let id=crate::item_write::number(&r["item_id"],"item_id",1)?.ok_or_else(||invalid("Invalid item id"))?;
         if !seen.insert(id){return Err(invalid("Предмет указан дважды"))}
-        let o=access::authorize(c,actor,"item",id,"edit")?;batch_owner(&mut common,o)?;
+        let o=access::authorize(c,actor,"item",id,"correct")?;batch_owner(&mut common,o)?;
         let item=payload(c,o,"item",id)?;
         let before=item["quantity"].as_i64().unwrap_or(1);
         if before<0||item["release_code_on_writeoff"]==true{return Err(invalid("Некорректный остаток или индивидуальные коды"))}
@@ -285,7 +285,7 @@ fn reverse_body(c:&Connection,actor:i64,op:i64,body:Value,agent:&str)->ApiResult
     for v in list{
         let rid=v["row_id"].as_i64().ok_or_else(||invalid("Invalid row id"))?;
         let (id,owner)=c.query_row("SELECT item_id,owner_id FROM stock_operation_item WHERE id=?1 AND operation_id=?2",params![rid,op],|r|Ok((r.get::<_,Option<i64>>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?.ok_or(ApiError::Missing)?;
-        let actual=access::authorize(c,actor,"item",id.ok_or(ApiError::Missing)?,"edit")?;
+        let actual=access::authorize(c,actor,"item",id.ok_or(ApiError::Missing)?,"return")?;
         if owner!=Some(actual){return Err(ApiError::Forbidden)}
         batch_owner(&mut common,actual)?;
     }
