@@ -86,6 +86,21 @@ fn entry(c:&Connection,o:i64,admin:bool,k:&str,id:i64)->Result<Option<String>,Ap
 }
 fn exists(c:&Connection,q:&str,o:i64,id:i64)->Result<bool,ApiError>{Ok(c.query_row(q,params![o,id],|r|r.get(0))?)}
 fn restore_guard(c:&Connection,o:i64,k:&str,id:i64)->Result<Option<&'static str>,ApiError>{
+    // Restoring a deleted location must not shadow a live scanner target.
+    if matches!(k,"store"|"item"){
+        let field=if k=="store"{"store_id"}else{"item_id"};
+        let mut stmt=c.prepare(&format!("SELECT code FROM code WHERE {field}=?1"))?;
+        let codes=stmt.query_map([id],|r|r.get::<_,String>(0))?;
+        for code in codes{
+            let(a,b,d)=crate::candidates(&code?);
+            let collision:bool=if k=="store"{
+                c.query_row("SELECT EXISTS(SELECT 1 FROM code c JOIN item i ON i.id=c.item_id WHERE i.user_id=?1 AND i.deleted_at IS NULL AND c.code IN(?2,?3,?4)) OR EXISTS(SELECT 1 FROM code c JOIN store s ON s.id=c.store_id WHERE s.user_id=?1 AND s.deleted_at IS NULL AND c.code IN(?2,?3,?4))",params![o,a,b,d],|r|r.get(0))?
+            }else{
+                c.query_row("SELECT EXISTS(SELECT 1 FROM code c JOIN store s ON s.id=c.store_id WHERE s.user_id=?1 AND s.deleted_at IS NULL AND c.code IN(?2,?3,?4))",params![o,a,b,d],|r|r.get(0))?
+            };
+            if collision{return Ok(Some("Код уже используется действующим предметом или хранилищем"))}
+        }
+    }
     // Require active ancestors before restoring a child. Do not silently detach it.
     let q=match k{
         "store"=>"SELECT EXISTS(SELECT 1 FROM store x WHERE x.id=?2 AND (x.parent_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM store p WHERE p.id=x.parent_id AND p.user_id=?1 AND p.deleted_at IS NULL) OR x.warehouse_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM warehouse w WHERE w.id=x.warehouse_id AND w.user_id=?1 AND w.deleted_at IS NULL)))",
@@ -143,11 +158,11 @@ fn purge_guard(c:&Connection,o:i64,k:&str,id:i64)->Result<(),ApiError>{
         if exists(c,&q,o,id)?{return Err(reject())}
         // Store/category descendants are explicitly checked before any cascade.
         let field=if k=="store"{"store_id"}else{"category_id"};
-        let q=format!("WITH RECURSIVE tree(id) AS (SELECT ?2 UNION SELECT s.id FROM {t} s JOIN tree t ON s.parent_id=t.id) SELECT EXISTS(SELECT 1 FROM item i JOIN tree t ON t.id=i.{field} WHERE i.user_id IS NOT ?1)");
+        let q=format!("WITH RECURSIVE tree(id) AS (SELECT ?2 UNION SELECT s.id FROM {t} s JOIN tree t ON s.parent_id=t.id) SELECT EXISTS(SELECT 1 FROM item i JOIN tree t ON t.id=i.{field} WHERE i.user_id IS NOT ?1 OR (?1=i.user_id AND '{k}'='store'))");
         if exists(c,&q,o,id)?{return Err(reject())}
     }
     let checks:&[&str]=match k{
-        "warehouse"=>&["SELECT EXISTS(SELECT 1 FROM store WHERE (warehouse_id=?2 OR warehouse_root_id=?2) AND user_id IS NOT ?1)"],
+        "warehouse"=>&["SELECT EXISTS(SELECT 1 FROM store WHERE (warehouse_id=?2 OR warehouse_root_id=?2) AND ?1>0)"],
         "vendor"=>&["SELECT EXISTS(SELECT 1 FROM item WHERE vendor_id=?2 AND user_id IS NOT ?1)"],
         "unit"=>&["SELECT EXISTS(SELECT 1 FROM property WHERE unit_id=?2 AND user_id IS NOT ?1)"],
         "property-group"=>&["SELECT EXISTS(SELECT 1 FROM property WHERE group_id=?2 AND user_id IS NOT ?1)"],
@@ -163,6 +178,7 @@ fn purge_guard(c:&Connection,o:i64,k:&str,id:i64)->Result<(),ApiError>{
         "label-preset"=>&["SELECT EXISTS(SELECT 1 FROM label_list WHERE label_preset_id=?2 AND user_id IS NOT ?1)"],
         "label-list"=>&["SELECT EXISTS(SELECT 1 FROM code WHERE label_list_id=?2 AND user_id IS NOT ?1)"],
         "item"=>&["SELECT EXISTS(SELECT 1 FROM code WHERE item_id=?2 AND user_id IS NOT ?1)",
+            "SELECT EXISTS(SELECT 1 FROM stock_operation_item WHERE item_id=?2 AND owner_id IS NOT ?1)",
             "SELECT EXISTS(SELECT 1 FROM label_list_m2m_item m JOIN label_list l ON l.id=m.label_list_id WHERE m.item_id=?2 AND l.user_id IS NOT ?1)"],
         _=>&[]
     };
