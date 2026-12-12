@@ -296,6 +296,36 @@ def main():
                     assert z.read(image_url.removeprefix("/files/")) == svg
                 js(f"/api/item/{iid}", {"title": "Changed", "quantity": 9}, "PUT")
                 assert balance() == 9
+                # A restore without confirmation or with broken references must
+                # preserve the current records, movement history and originals.
+                changed_journal = js(journal_path)["meta"]["total"]
+                broken = io.BytesIO()
+                with zipfile.ZipFile(io.BytesIO(archive)) as original_zip, zipfile.ZipFile(broken, "w") as damaged:
+                    for name in original_zip.namelist():
+                        raw = original_zip.read(name)
+                        if name == "data/item.json":
+                            table = json.loads(raw)
+                            idx = table["columns"].index("category_id")
+                            id_idx = table["columns"].index("id")
+                            row = next(r for r in table["rows"] if int(r[id_idx]) == iid)
+                            row[idx] = "999999"
+                            raw = json.dumps(table).encode()
+                        damaged.writestr(name, raw)
+                for path, body in (
+                    ("/api/system/backups/restore", archive),
+                    ("/api/system/backups/restore?confirm=replace", broken.getvalue()),
+                    ("/api/system/backups/restore?confirm=replace", b"not a ZIP"),
+                ):
+                    try:
+                        request(path, body, "POST", "application/zip")
+                    except urllib.error.HTTPError as error:
+                        assert error.code == 422, error.read()
+                    else:
+                        raise AssertionError("Invalid restore unexpectedly succeeded")
+                    assert balance() == 9
+                    assert js(f"/api/item/{iid}")["data"]["payload"]["title"] == "Changed"
+                    assert js(journal_path)["meta"]["total"] == changed_journal
+                    assert request(image_url)[1] == svg
                 request(f"/api/image/item/{iid}/image/{img['id']}", method="DELETE")
                 assert not js(f"/api/item/{iid}")["data"]["images"]
                 # Simulate lost originals too, not only detached DB rows.
@@ -311,6 +341,11 @@ def main():
                 assert js(journal_path)["meta"]["total"] == journal_count
                 assert bottle_total() == 20
                 assert js(f"/api/item/{bid}")["data"]["payload"]["quantity"] == 4
+                restart()
+                assert balance() == 5
+                assert request(image_url)[1] == svg
+                assert js(journal_path)["meta"]["total"] == journal_count
+                assert bottle_total() == 20
                 print("Portable smoke: first launch, local font, ordinary/partial stock, reversals, norm change, PDF, backup/restore passed.")
                 exercise_stock_contention(lambda path, data=None, method=None: js("/api/" + path, data, method))
                 exercise_s3(request, js, iid, restart, install)
