@@ -176,12 +176,35 @@ async fn create_set(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(S
 async fn update_set(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|save_set(c,o,Some(id),v,&agent)).await?))}
 async fn delete_set(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{let agent=auth::agent(&h);writes::run(a,move|c,o|remove_set(c,o,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)}
 async fn create_blank(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|blank(c,o,v,&agent)).await?)))}
+pub(crate) fn batch_targets(body:&Value)->Result<Vec<(&'static str,i64)>,ApiError>{
+    let obj=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
+    if obj.keys().any(|k|!matches!(k.as_str(),"item_ids"|"store_ids")){return Err(ApiError::Bad("Invalid batch fields"))}
+    let mut targets=std::collections::BTreeSet::new();
+    let mut count=0usize;
+    for (field,kind) in [("item_ids","item"),("store_ids","store")]{
+        if let Some(value)=obj.get(field){
+            let rows=value.as_array().ok_or(ApiError::Bad("Expected ID array"))?;
+            count+=rows.len();
+            if count>1000{return Err(ApiError::Bad("Batch exceeds 1000 entries"))}
+            for row in rows{targets.insert((kind,row.as_i64().filter(|n|*n>0).ok_or(ApiError::Bad("Invalid ID"))?));}
+        }
+    }
+    if targets.is_empty(){return Err(ApiError::Bad("Empty batch"))}
+    Ok(targets.into_iter().collect())
+}
+async fn attach_batch(Scoped(a):Scoped,Path(id):Path<i64>,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{
+    let targets=batch_targets(&v)?;
+    Ok(Json(writes::run(a,move|c,o|{
+        for (k,target) in &targets{link(c,o,id,k,*target,true)?;}
+        Ok(json!({"attached":targets.len()}))
+    }).await?))
+}
 async fn attach(Scoped(a):Scoped,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>,ApiError>{Ok(Json(writes::run(a,move|c,o|link(c,o,id,&k,target,true)).await?))}
 async fn detach(Scoped(a):Scoped,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>,ApiError>{Ok(Json(writes::run(a,move|c,o|link(c,o,id,&k,target,false)).await?))}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
         .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all)).route("/label-list/shared",get(shared_list)).route("/label-list/blank",post(create_blank))
-        .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/{kind}/{target}",post(attach).delete(detach))
+        .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/attach-batch",post(attach_batch)).route("/label-list/{id}/{kind}/{target}",post(attach).delete(detach))
 }
 #[cfg(test)]
 #[path="tests/labels.rs"]
