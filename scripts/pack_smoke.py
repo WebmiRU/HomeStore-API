@@ -1,4 +1,5 @@
-"""HTTP contract for portable category ZIP packs on either engine."""
+"""HTTP contracts for portable data packs on both engines."""
+import copy
 import io
 import json
 import urllib.error
@@ -42,3 +43,86 @@ def exercise_packs(request):
             raise AssertionError("Invalid pack accepted")
     assert request("/api/data-packs/categories") == exported
     print("Category pack preview, export, merge, repeat and rejection passed.", flush=True)
+
+    def archive(format_name, entities, entry, rows, count):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("manifest.json", json.dumps({
+                "format": format_name, "entities": entities, "count": count}))
+            z.writestr(entry, json.dumps(rows, ensure_ascii=False))
+        return out.getvalue()
+
+    def checked(kind, data, count):
+        preview = post(kind + "/preview", data)
+        assert preview["create"] == count and preview["conflict"] == 0, preview
+        assert post(kind + "/import", data)["create"] == count
+        repeat = post(kind + "/import", data)
+        assert repeat["match"] == count and repeat["create"] == 0, repeat
+
+    catalog = [
+        {"kind": "unit", "name": "pack-mm", "detail": "Pack millimetres"},
+        {"kind": "vendor", "name": "Pack vendor", "detail": "Demo description"},
+        {"kind": "property_group", "name": "Pack dimensions"},
+        {"kind": "dictionary", "name": "Pack colors"},
+        {"kind": "dictionary_value", "name": "Red", "dictionary": "Pack colors"},
+        {"kind": "property", "name": "Pack length", "detail": "float",
+         "group": "Pack dimensions", "unit": "pack-mm"},
+        {"kind": "property", "name": "Pack color", "detail": "dictionary",
+         "dictionary": "Pack colors"},
+    ]
+    catalog_kinds = ["unit", "vendor", "property_group", "dictionary", "dictionary_value", "property"]
+    catalog_zip = archive("homestore-catalog-pack-v1", catalog_kinds,
+                          "data/catalog.json", catalog, len(catalog))
+    checked("catalog", catalog_zip, len(catalog))
+    exported_catalog = request("/api/data-packs/catalog")
+    with zipfile.ZipFile(io.BytesIO(exported_catalog)) as z:
+        records = json.loads(z.read("data/catalog.json"))
+        record = next(r for r in records if r["name"] == "Pack length")
+        assert record["unit"] == "pack-mm" and record["group"] == "Pack dimensions", record
+        assert "id" not in record and "user_id" not in record
+    assert post("catalog/preview", exported_catalog)["create"] == 0
+
+    locations = [
+        {"warehouse": "Pack warehouse", "path": [], "print_title": None},
+        {"warehouse": "Pack warehouse", "path": ["Shelf"], "print_title": "Pack shelf"},
+        {"warehouse": "Pack warehouse", "path": ["Shelf", "Box"], "print_title": None},
+        {"warehouse": None, "path": ["Pack free"], "print_title": None},
+    ]
+    location_zip = archive("homestore-location-pack-v1", ["warehouse", "store"],
+                           "data/locations.json", locations, len(locations))
+    checked("locations", location_zip, len(locations))
+    exported_locations = request("/api/data-packs/locations")
+    with zipfile.ZipFile(io.BytesIO(exported_locations)) as z:
+        rows = json.loads(z.read("data/locations.json"))
+        assert all(r in rows for r in locations), rows
+    assert post("locations/preview", exported_locations)["create"] == 0
+
+    bundle = {
+        "categories": [["Bundle smoke"]],
+        "catalog": [{"kind": "unit", "name": "bundle-u", "detail": "Bundle units"}],
+        "locations": [{"warehouse": "Bundle warehouse", "path": [], "print_title": None}],
+    }
+    def bundle_zip(b):
+        return archive("homestore-bundle-pack-v1",
+                       [k for k in ["categories", "catalog", "locations"] if k in b],
+                       "data/bundle.json", b, sum(len(v) for v in b.values()))
+    checked("bundle", bundle_zip(bundle), 3)
+    conflict = copy.deepcopy(bundle)
+    conflict["categories"] = [["Must not be created"]]
+    conflict["catalog"][0]["detail"] = "Incompatible unit"
+    assert post("bundle/preview", bundle_zip(conflict))["conflict"] == 1
+    try:
+        post("bundle/import", bundle_zip(conflict))
+    except urllib.error.HTTPError as e:
+        assert e.code == 422, (e.code, e.read())
+    else:
+        raise AssertionError("Conflicting bundle imported")
+    with zipfile.ZipFile(io.BytesIO(request("/api/data-packs/categories"))) as z:
+        assert ["Must not be created"] not in json.loads(z.read("data/categories.json"))
+    with zipfile.ZipFile(io.BytesIO(request("/api/data-packs/bundle?catalog=true"))) as z:
+        assert list(json.loads(z.read("data/bundle.json"))) == ["catalog"]
+    for demo, count in [("electronics", 457), ("fastener", 253), ("food", 300)]:
+        data = request("/api/data-packs/demo/" + demo)
+        plan = post("preview", data)
+        assert plan["total"] == count, plan
+    print("Catalog/location/bundle pack imports, conflicts, selection and demo previews passed.", flush=True)

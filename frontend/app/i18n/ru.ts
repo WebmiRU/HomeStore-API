@@ -1420,3 +1420,8 @@ export type TranslationKey =
   | "packs.free"
   | "packs.bundle"
   | "packs.bundle_select"
+  | "packs.demo"
+  | "packs.demo_hint"
+  | "packs.demo_electronics"
+  | "packs.demo_fastener"
+  | "packs.demo_food"

@@ -227,6 +227,9 @@ async fn pack_apply(tx:&Transaction<'_>,o:i64,paths:crate::data_packs::Paths,age
     }
     Ok(plan)
 }
+async fn demo_pack(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>)->Result<Response>{
+    let(_c,_o,_t)=s.scoped(&h).await?;crate::data_packs::demo_download(&kind)
+}
 async fn bundle_pack_export(State(s):State<PgState>,h:HeaderMap,Query(p):Query<crate::data_packs::BundleSelection>)->Result<Response>{
     p.check()?;
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
@@ -864,6 +867,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/data-packs/categories",get(pack_export))
+        .route("/data-packs/demo/{kind}",get(demo_pack))
         .route("/data-packs/bundle",get(bundle_pack_export))
         .route("/data-packs/bundle/preview",post(bundle_pack_preview).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/data-packs/bundle/import",post(bundle_pack_import).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))

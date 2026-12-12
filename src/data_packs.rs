@@ -514,8 +514,34 @@ async fn apply_bundle(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<Valu
     let b=bundle_decode(&body)?;let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|bundle_import(c,o,b,&agent)).await?))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DemoCategory{name:String,children:Vec<DemoCategory>}
+fn demo_paths(kind:&str)->Result<Paths>{
+    let source=match kind{
+        "electronics"=>include_str!("../demo_data/electronics/electronics_categories.json"),
+        "fastener"=>include_str!("../demo_data/fastener/fastener_categories.json"),
+        "food"=>include_str!("../demo_data/food/food_categories.json"),
+        _=>return Err(ApiError::Missing),
+    };
+    let roots:Vec<DemoCategory>=serde_json::from_str(source).map_err(|_|ApiError::Internal)?;
+    fn walk(rows:Vec<DemoCategory>,parent:&[String],out:&mut Paths)->Result<()>{
+        for r in rows{
+            if parent.len()>=MAX_DEPTH||out.len()>=MAX_ROWS{return Err(ApiError::Internal)}
+            let mut path=parent.to_vec();path.push(r.name);out.push(path.clone());
+            walk(r.children,&path,out)?;
+        }Ok(())
+    }
+    let mut out=Vec::new();walk(roots,&[],&mut out)?;validate(out)
+}
+pub(crate) fn demo_download(kind:&str)->Result<Response>{
+    let bytes=encode(demo_paths(kind)?)?;
+    Ok(([("content-type","application/zip"),("content-disposition","attachment; filename=homestore-demo-categories.zip")],bytes).into_response())
+}
+async fn demo(Scoped(_):Scoped,axum::extract::Path(kind):axum::extract::Path<String>)->Result<Response>{demo_download(&kind)}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/data-packs/categories",get(export))
+        .route("/data-packs/demo/{kind}",get(demo))
         .route("/data-packs/bundle",get(export_bundle))
         .route("/data-packs/bundle/preview",post(inspect_bundle).layer(DefaultBodyLimit::max(MAX_BYTES)))
         .route("/data-packs/bundle/import",post(apply_bundle).layer(DefaultBodyLimit::max(MAX_BYTES)))
@@ -648,4 +674,13 @@ mod bundle_tests{
         let b=bundle_decode(&bundle_encode(Bundle{categories:Some(vec![]),..Bundle::default()}).unwrap()).unwrap();
         assert_eq!(b.sections(),vec!["categories"]);assert_eq!(b.count(),0);
     }
+}
+
+#[test]
+fn existing_demo_category_trees_are_valid_packs(){
+    for(kind,count)in [("electronics",457),("fastener",253),("food",300)]{
+        let paths=demo_paths(kind).unwrap();assert_eq!(paths.len(),count);
+        let bytes=encode(paths.clone()).unwrap();assert_eq!(decode(&bytes).unwrap(),paths);
+    }
+    assert!(matches!(demo_paths("unknown"),Err(ApiError::Missing)));
 }

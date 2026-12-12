@@ -19,8 +19,16 @@
       <button :disabled="busy || (kind==='bundle' && !selectedSections.length)" @click="download">{{ t('packs.download') }}</button>
     </section>
     <section>
+      <h4>{{t('packs.demo')}}</h4>
+      <p>{{t('packs.demo_hint')}}</p>
+      <div class="demo-actions">
+        <button v-for="example in demos" :key="example.key" :disabled="busy" @click="loadDemo(example.key)">{{t(example.label)}} ({{example.count}})</button>
+      </div>
+    </section>
+    <section>
       <h4>{{ t('packs.import') }}</h4>
       <input type="file" accept=".zip,application/zip" :disabled="busy" @change="choose" />
+      <p v-if="file">{{file.name}}</p>
       <button :disabled="!file || busy" @click="inspect">{{ t('packs.preview') }}</button>
       <div v-if="plan">
         <p>{{ t('packs.summary', { total:plan.total, create:plan.create, match:plan.match }) }}</p>
@@ -45,6 +53,11 @@ const { t } = useI18n()
 type Plan = { total:number; create:number; match:number; conflict?:number; entries:{path:string[];action:'create'|'match'|'conflict'}[] }
 const kind=ref<'categories'|'catalog'|'locations'|'bundle'>('categories')
 function resetPlan(){plan.value=null;confirmed.value=false;error.value='';message.value=''}
+const demos=[
+  {key:'electronics',label:'packs.demo_electronics',count:457},
+  {key:'fastener',label:'packs.demo_fastener',count:253},
+  {key:'food',label:'packs.demo_food',count:300},
+] as const
 const sections=['categories','catalog','locations'] as const
 const selectedSections=ref<string[]>([...sections])
 function sectionLabel(key:string){return key==='categories'?t('packs.categories'):key==='catalog'?t('packs.catalog'):t('packs.locations')}
@@ -92,6 +105,14 @@ async function download() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a'); link.href=url;link.download='homestore-'+kind.value+'.zip';link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
+  })
+}
+async function loadDemo(key:string){
+  kind.value='categories';file.value=null;resetPlan()
+  await perform(async()=>{
+    const blob=await (await request('demo/'+key)).blob()
+    file.value=new File([blob],'homestore-'+key+'.zip',{type:'application/zip'})
+    plan.value=await (await request('preview',file.value)).json()
   })
 }
 async function inspect() {
