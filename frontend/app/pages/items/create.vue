@@ -127,6 +127,9 @@
         <ImagesTable v-model="images" entity="item" />
       </section>
 
+      <section v-if="activeTab === 'labels'" class="tab-section">
+        <LabelMembership kind="item" v-model="labelListIds" :readonly="sharedTarget" :disabled="saving" />
+      </section>
       <div class="form-actions">
         <button type="submit" class="btn-save" :disabled="saving || catalogBusy">{{ t('form.save') }}</button>
         <button type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving || catalogBusy">{{
@@ -257,6 +260,7 @@ const tabs = computed(() => [
   { key: 'main', label: t('items.main_tab') },
   { key: 'properties', label: t('form.properties_tab') },
   { key: 'images', label: t('images.title') },
+  { key: 'labels', label: t('label_lists.membership_tab') },
 ])
 
 // TabBar живёт на query, поэтому и здесь вкладка берётся из адреса, а не из
@@ -275,6 +279,8 @@ const saving = ref(false)
 
 /** Фото, загруженные до создания: ждут id предмета, чтобы быть привязанными. */
 const images = ref<ImageResponse[]>([])
+const labelListIds = ref<number[]>([])
+const copyFrom = typeof route.query.copy_from === 'string' ? Number(route.query.copy_from) : null
 
 const form = reactive({
   title: copyTitle,
@@ -393,6 +399,11 @@ async function load() {
   loading.value = true
   loadError.value = null
   try {
+    if (copyFrom && Number.isSafeInteger(copyFrom) && copyFrom > 0) {
+      const original = await $api.item.get(copyFrom)
+      images.value = (original.images ?? []).map(image => ({ ...image }))
+      labelListIds.value = original.is_owner === false ? [] : (await $api.labelList.choices('item', copyFrom)).filter(row => row.selected).map(row => row.id)
+    }
     const [list, all, dicts, props, vendorList] = await Promise.all([
       $api.store.list(),
       $api.category.all(),
@@ -487,6 +498,7 @@ function itemPayload() {
     properties: properties.value,
     partial_properties: partialProperties.value,
     images: imagesPayload(),
+    ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
   }
 }
 
@@ -503,6 +515,7 @@ function imagesPayload(): { id: number; alt?: string | null }[] {
 }
 
 async function save() {
+  if (saving.value || catalogBusy.value) return
   saving.value = true
   try {
     const created = await $api.item.create(itemPayload())
@@ -520,13 +533,15 @@ async function save() {
 }
 
 async function saveAndCopy() {
+  if (saving.value || catalogBusy.value) return
   saving.value = true
   try {
-    await $api.item.create(itemPayload())
+    const created = await $api.item.create(itemPayload())
     $notify.add(t('form.created', { title: t('items.one') }), { type: 'success' })
     router.push({
       path: '/items/create',
       query: {
+        copy_from: created.payload.id,
         copy_title: form.title,
         copy_title_print: form.title_print,
         copy_store_id: form.store_id,
