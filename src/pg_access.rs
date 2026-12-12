@@ -38,7 +38,7 @@ pub(super) async fn owner(c:&impl GenericClient,actor:i64,k:&str,id:i64)->Result
 pub(super) async fn authorize(c:&impl GenericClient,actor:i64,k:&str,id:i64,right:&str)->Result<i64>{
     let o=owner(c,actor,k,id).await?;
     if o==actor||right=="view"{return Ok(o)}
-    if !matches!(right,"delete"|"create"|"modify"|"catalog")&&!crate::access::STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
+    if !matches!(right,"delete"|"create"|"modify"|"catalog"|"move")&&!crate::access::STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
     let tree=TREE.replace("g.rights @> '[\"view\"]'::jsonb","g.rights @> '[\"view\"]'::jsonb AND (g.rights @> jsonb_build_array($3::text) OR (g.rights @> '[\"edit\"]'::jsonb AND $3::text IN ('replenish','writeoff','correct','return')))");
     let sql=format!("{tree} SELECT EXISTS(SELECT 1 FROM public.{k} e WHERE e.id=$2 AND {})",predicate(k,"e"));
     if c.query_one(&sql,&[&actor,&id,&right]).await.map_err(err)?.get::<_,bool>(0){Ok(o)}else{Err(ApiError::Forbidden)}
@@ -52,15 +52,18 @@ async fn rename_snapshot(tx:&Transaction<'_>,o:i64,k:&str,id:i64)->Result<Value>
 pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Value,agent:&str)->Result<Value>{
     let o=owner(tx,actor,k,id).await?;
     write_pg::catalog_lock(tx,o,true).await?;
-    if authorize(tx,actor,k,id,"modify").await?!=o{return Err(ApiError::Forbidden)}
+    if authorize(tx,actor,k,id,if crate::access::movement_only(k,body){"move"}else{"modify"}).await?!=o{return Err(ApiError::Forbidden)}
     let before=rename_snapshot(tx,o,k,id).await?;
     let(title,print)=crate::access::metadata_fields(k,body,&before)?;
     let mut codes_changed=false;
     if k=="store"{
         let parent=number(body.get("parent_id").unwrap_or(&before["parent_id"]),"parent_id",1)?;
         let warehouse=number(body.get("warehouse_id").unwrap_or(&before["warehouse_id"]),"warehouse_id",1)?;
-        let(kind,dest)=crate::access::store_destination(parent,warehouse)?;
-        if authorize(tx,actor,kind,dest,"modify").await?!=o{return Err(ApiError::Forbidden)}
+        if parent!=before["parent_id"].as_i64()||warehouse!=before["warehouse_id"].as_i64(){
+            authorize(tx,actor,k,id,"move").await?;
+            let(kind,dest)=crate::access::store_destination(parent,warehouse)?;
+            if authorize(tx,actor,kind,dest,"move").await?!=o{return Err(ApiError::Forbidden)}
+        }
         write_pg::save_store(tx,o,Some(id),body,&before).await?;
         codes_changed=body.get("code").is_some();
     }else if k=="warehouse"{
@@ -69,7 +72,10 @@ pub(super) async fn rename(tx:&Transaction<'_>,actor:i64,k:&str,id:i64,body:&Val
     }else if k=="item"{
         let store=if let Some(v)=body.get("store_id"){
             let dest=number(v,"store_id",1)?.ok_or(ApiError::Forbidden)?;
-            if authorize(tx,actor,"store",dest,"modify").await?!=o{return Err(ApiError::Forbidden)}
+            if Some(dest)!=before["store_id"].as_i64(){
+                authorize(tx,actor,k,id,"move").await?;
+                if authorize(tx,actor,"store",dest,"move").await?!=o{return Err(ApiError::Forbidden)}
+            }
             Some(dest)
         }else{before["store_id"].as_i64()};
         tx.execute("UPDATE public.item SET title=$1,title_print=$2,store_id=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4 AND user_id=$5 AND deleted_at IS NULL",&[&title,&print,&store,&id,&o]).await.map_err(err)?;
@@ -104,7 +110,10 @@ pub(super) async fn catalog_update_owner(tx:&Transaction<'_>,actor:i64,id:i64,bo
     let before=super::catalog_pg::payload(tx,o,"item",id).await?;
     let dest=if let Some(v)=body.get("store_id"){
         let dest=number(v,"store_id",1)?.ok_or(ApiError::Forbidden)?;
-        if authorize(tx,actor,"store",dest,"modify").await?!=o{return Err(ApiError::Forbidden)}
+        if Some(dest)!=before["store_id"].as_i64(){
+            authorize(tx,actor,"item",id,"move").await?;
+            if authorize(tx,actor,"store",dest,"move").await?!=o{return Err(ApiError::Forbidden)}
+        }
         authorize(tx,actor,"store",dest,"catalog").await?;dest
     }else{before["store_id"].as_i64().ok_or(ApiError::Forbidden)?};
     if crate::access::needs_stock(body,&before){authorize(tx,actor,"item",id,"correct").await?;authorize(tx,actor,"store",dest,"correct").await?;}
@@ -156,6 +165,10 @@ pub(super) async fn capabilities(c:&impl GenericClient,actor:i64,k:&str,id:i64,v
         Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e)
     }
     v["can_catalog"]=match authorize(c,actor,k,id,"catalog").await{Ok(_)=>json!(true),Err(ApiError::Forbidden)=>json!(false),Err(e)=>return Err(e)};
+    match authorize(c,actor,k,id,"move").await{
+        Ok(_)=>{v["can_move"]=json!(true);v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!("move"));},
+        Err(ApiError::Forbidden)=>{},Err(e)=>return Err(e)
+    }
     if v["can_catalog"]==true{v["rights"].as_array_mut().ok_or(ApiError::Internal)?.push(json!("catalog"));}
     {
         let mut flags=[false;4];

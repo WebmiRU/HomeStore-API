@@ -9,7 +9,7 @@ pub(crate) fn capability(c:&Connection,o:i64,r:&mut Value)->Result<(),ApiError>{
     {
         let _=payload(c,o,"item",r["payload"]["id"].as_i64().ok_or(ApiError::Internal)?)?;
         let deletable=true;
-        r["rights"]=if deletable{json!(["view","modify","catalog","replenish","writeoff","correct","return","delete"])}else{json!(["view","modify","catalog","replenish","writeoff","correct","return"])};r["can_edit"]=json!(true);r["can_delete"]=json!(deletable);crate::access::stock_flags(r,[true;4]);
+        r["rights"]=if deletable{json!(["view","modify","move","catalog","replenish","writeoff","correct","return","delete"])}else{json!(["view","modify","move","catalog","replenish","writeoff","correct","return"])};r["can_edit"]=json!(true);r["can_move"]=json!(true);r["can_delete"]=json!(deletable);crate::access::stock_flags(r,[true;4]);
     }
     Ok(())
 }

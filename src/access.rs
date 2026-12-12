@@ -54,14 +54,14 @@ pub(crate) fn stock_flags(v:&mut Value,flags:[bool;4]){
 pub(crate) fn authorize(c:&Connection,actor:i64,kind:&str,id:i64,right:&str)->Result<i64,ApiError>{
     let actual=owner(c,actor,kind,id)?;
     if actual==actor||right=="view"{return Ok(actual)}
-    if !matches!(right,"create"|"delete"|"modify"|"catalog")&&!STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
+    if !matches!(right,"create"|"delete"|"modify"|"catalog"|"move")&&!STOCK_RIGHTS.contains(&right){return Err(ApiError::Forbidden)}
     let tree=TREE.replace("AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')",
         "AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value=?3 OR (value='edit' AND ?3 IN ('replenish','writeoff','correct','return')))");
     let q=format!("{tree} SELECT EXISTS(SELECT 1 FROM {kind} e WHERE e.id=?2 AND {})",predicate(kind,"e"));
     if c.query_row(&q,params![actor,id,right],|r|r.get::<_,bool>(0))?{Ok(actual)}else{Err(ApiError::Forbidden)}
 }
 pub(crate) fn readonly(v:&mut Value){
-    v["rights"]=json!(["view"]);v["is_owner"]=json!(false);v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);v["can_catalog"]=json!(false);
+    v["rights"]=json!(["view"]);v["is_owner"]=json!(false);v["can_create"]=json!(false);v["can_edit"]=json!(false);v["can_delete"]=json!(false);v["can_catalog"]=json!(false);v["can_move"]=json!(false);
     stock_flags(v,[false;4]);
 }
 pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value){
@@ -72,6 +72,7 @@ pub(crate) fn capabilities(c:&Connection,actor:i64,kind:&str,id:i64,v:&mut Value
     }
     if authorize(c,actor,kind,id,"catalog").is_ok(){v["can_catalog"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("catalog"));}
     else{v["can_catalog"]=json!(false);}
+    if authorize(c,actor,kind,id,"move").is_ok(){v["can_move"]=json!(true);v["rights"].as_array_mut().unwrap().push(json!("move"));}
     let flags=STOCK_RIGHTS.map(|right|authorize(c,actor,kind,id,right).is_ok());
     stock_flags(v,flags);
     for (right,allowed) in STOCK_RIGHTS.into_iter().zip(flags){
@@ -99,8 +100,12 @@ pub(crate) fn metadata_fields(kind:&str,body:&Value,before:&Value)->Result<(Stri
     let print=if kind=="warehouse"{None}else{crate::item_write::text(field("title_print"),"title_print",false)?};
     Ok((title,print))
 }
+pub(crate) fn movement_only(kind:&str,body:&Value)->bool{
+    let keys=match kind{"item"=>&["store_id"][..],"store"=>&["parent_id","warehouse_id"][..],_=>return false};
+    body.as_object().is_some_and(|m|!m.is_empty()&&m.keys().all(|k|keys.contains(&k.as_str())))
+}
 pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:&str)->ApiResult{
-    let o=authorize(c,actor,kind,id,"modify")?;
+    let o=authorize(c,actor,kind,id,if movement_only(kind,body){"move"}else{"modify"})?;
     let snapshot=||->ApiResult{
         if kind=="warehouse"{
             let raw:String=c.query_row("SELECT json_object('id',id,'title',title,'user_id',user_id) FROM warehouse WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o],|r|r.get(0))?;
@@ -112,8 +117,11 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
     if kind=="store"{
         let parent=crate::item_write::number(body.get("parent_id").unwrap_or(&before["parent_id"]),"parent_id",1)?;
         let warehouse=crate::item_write::number(body.get("warehouse_id").unwrap_or(&before["warehouse_id"]),"warehouse_id",1)?;
-        let(k,dest)=store_destination(parent,warehouse)?;
-        if authorize(c,actor,k,dest,"modify")?!=o{return Err(ApiError::Forbidden)}
+        if parent!=before["parent_id"].as_i64()||warehouse!=before["warehouse_id"].as_i64(){
+            authorize(c,actor,kind,id,"move")?;
+            let(k,dest)=store_destination(parent,warehouse)?;
+            if authorize(c,actor,k,dest,"move")?!=o{return Err(ApiError::Forbidden)}
+        }
         return crate::entities::save_owned(c,actor,o,"store",Some(id),body.clone(),agent);
     }
     let mut codes_changed=false;
@@ -123,7 +131,10 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
     }else if kind=="item"{
         let store=if let Some(v)=body.get("store_id"){
             let dest=crate::item_write::number(v,"store_id",1)?.ok_or(ApiError::Forbidden)?;
-            if authorize(c,actor,"store",dest,"modify")?!=o{return Err(ApiError::Forbidden)}
+            if Some(dest)!=before["store_id"].as_i64(){
+                authorize(c,actor,kind,id,"move")?;
+                if authorize(c,actor,"store",dest,"move")?!=o{return Err(ApiError::Forbidden)}
+            }
             Some(dest)
         }else{before["store_id"].as_i64()};
         c.execute("UPDATE item SET title=?1,title_print=?2,store_id=?3,updated_at=CURRENT_TIMESTAMP WHERE id=?4 AND user_id=?5 AND deleted_at IS NULL",params![title,print,store,id,o])?;
@@ -172,7 +183,10 @@ pub(crate) fn catalog_update_owner(c:&Connection,actor:i64,id:i64,body:&Value)->
     let before=crate::payload(c,o,"item",id)?;
     let dest=if let Some(v)=body.get("store_id"){
         let dest=crate::item_write::number(v,"store_id",1)?.ok_or(ApiError::Forbidden)?;
-        if authorize(c,actor,"store",dest,"modify")?!=o{return Err(ApiError::Forbidden)}
+        if Some(dest)!=before["store_id"].as_i64(){
+            authorize(c,actor,"item",id,"move")?;
+            if authorize(c,actor,"store",dest,"move")?!=o{return Err(ApiError::Forbidden)}
+        }
         authorize(c,actor,"store",dest,"catalog")?;dest
     }else{before["store_id"].as_i64().ok_or(ApiError::Forbidden)?};
     if needs_stock(body,&before){authorize(c,actor,"item",id,"correct")?;authorize(c,actor,"store",dest,"correct")?;}
@@ -252,7 +266,7 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
     let rows=s.query_map(params![o,wh],|r|r.get::<_,String>(0))?;
     Ok(json!({"data":rows.map(|r|canonical_grant(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
-pub(crate) const RIGHTS:[&str;9]=["view","create","modify","catalog","replenish","writeoff","correct","return","delete"];
+pub(crate) const RIGHTS:[&str;10]=["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete"];
 // Stored pre-release grants/backups may contain edit (stock only). Normalize
 // at the read boundary; the current API never emits or accepts that token.
 pub(crate) fn canonical_grant(mut v:Value)->ApiResult{

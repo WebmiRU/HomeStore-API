@@ -40,7 +40,7 @@ const DICTS: &str = "SELECT json_object('id',d.id,'user_id',d.user_id,'title',d.
 const PROPERTIES: &str = "SELECT json_object('id',p.id,'user_id',p.user_id,'title',p.title,'type',p.type,'type_label',p.type,'group_id',p.group_id,'unit_id',p.unit_id,'dictionary_id',p.dictionary_id,'created_at',CAST(p.created_at AS TEXT),'updated_at',CAST(p.updated_at AS TEXT),'unit',(SELECT json_object('id',u.id,'title_short',u.title_short,'title_full',u.title_full) FROM unit u WHERE u.id=p.unit_id AND u.user_id=p.user_id AND u.deleted_at IS NULL),'group',(SELECT json_object('id',g.id,'title',g.title) FROM property_group g WHERE g.id=p.group_id AND g.user_id=p.user_id AND g.deleted_at IS NULL),'dictionary',(SELECT json_object('id',d.id,'title',d.title) FROM dictionary d WHERE d.id=p.dictionary_id AND d.user_id=p.user_id AND d.deleted_at IS NULL),'values_count',(SELECT count(*) FROM item_property ip JOIN item i ON i.id=ip.item_id WHERE ip.property_id=p.id AND i.user_id=p.user_id AND i.deleted_at IS NULL)) FROM property p WHERE p.user_id=?1 AND p.deleted_at IS NULL ORDER BY p.id";
 
 pub(crate) fn entity_rights(v:&mut Value,kind:&str){
-    if matches!(kind,"store"|"warehouse"){v["rights"]=json!(["view","create","modify","catalog","replenish","writeoff","correct","return","delete"]);v["can_create"]=json!(true);v["can_edit"]=json!(true);v["can_delete"]=json!(true);}
+    if matches!(kind,"store"|"warehouse"){v["rights"]=json!(["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete"]);v["can_create"]=json!(true);v["can_edit"]=json!(true);v["can_move"]=json!(true);v["can_delete"]=json!(true);}
 }
 fn readonly(v:&mut Value) {
     v["rights"]=json!(["view"]);v["is_owner"]=json!(true);

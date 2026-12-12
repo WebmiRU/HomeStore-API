@@ -98,8 +98,19 @@ async fn http_shared_reads_never_enable_mutations(){
     assert_eq!(req(&app,"DELETE",&photo,Value::Null).await.0,204);
     assert_eq!(state.db.lock().unwrap().query_row("SELECT actor_id,owner_id FROM audit_log WHERE item_id=?1 AND action='image.detached'",[new],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(2,1));
     assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"quantity":999})).await.0,422);
+    assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":root})).await.0,403);
+    {
+        let c=state.db.lock().unwrap();
+        save(&c,1,Some(id),json!({"rights":["view","move"]}),"test").unwrap();
+    }
+    assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":root,"title":"Denied rename"})).await.0,403);
     let(status,moved)=req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":root})).await;
     assert_eq!(status,200,"{moved}");assert_eq!(moved["data"]["payload"]["store_id"],root);assert_eq!(moved["data"]["payload"]["quantity"],2);
+    assert_eq!(moved["data"]["can_move"],true);assert_eq!(moved["data"]["can_edit"],false);
+    {
+        let c=state.db.lock().unwrap();
+        save(&c,1,Some(id),json!({"rights":["view","modify","move"]}),"test").unwrap();
+    }
     assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":null})).await.0,403);
     assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"store_id":999999})).await.0,404);
     assert_eq!(state.db.lock().unwrap().query_row("SELECT quantity FROM item WHERE id=?1",[new],|r|r.get::<_,i64>(0)).unwrap(),2);
@@ -143,4 +154,20 @@ fn current_grant_vocabulary_is_unambiguous(){
     assert_eq!(v["rights"],json!(["view","replenish","writeoff","correct","return"]));
     assert_eq!(canonical_grant(json!({"rights":["view","modify"]})).unwrap()["rights"],json!(["view","modify"]));
     assert!(rights(&json!(["view","modify","replenish"])).is_ok());
+}
+
+#[test]
+fn moving_between_warehouses_requires_both_grants_and_same_owner(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'From'),(11,1,'To'),(12,2,'Foreign'); UPDATE store SET warehouse_id=10,warehouse_root_id=10 WHERE id=1; INSERT INTO store(id,user_id,title,warehouse_id,warehouse_root_id) VALUES(10,1,'Destination',11,11),(11,2,'Foreign',12,12);").unwrap();
+    let grant=save(&c,1,None,json!({"warehouse_id":10,"user_id":2,"rights":["view","move"]}),"test").unwrap()["data"]["id"].as_i64().unwrap();
+    let dest=save(&c,1,None,json!({"warehouse_id":11,"user_id":2,"rights":["view"]}),"test").unwrap()["data"]["id"].as_i64().unwrap();
+    assert!(matches!(rename(&c,2,"item",1,&json!({"store_id":10}),"test"),Err(ApiError::Forbidden)));
+    assert!(matches!(rename(&c,2,"item",1,&json!({"store_id":11}),"test"),Err(ApiError::Forbidden)));
+    save(&c,1,Some(dest),json!({"rights":["view","move"]}),"test").unwrap();
+    save(&c,1,Some(grant),json!({"rights":["view"]}),"test").unwrap();
+    assert!(matches!(rename(&c,2,"item",1,&json!({"store_id":10}),"test"),Err(ApiError::Forbidden)));
+    save(&c,1,Some(grant),json!({"rights":["view","move"]}),"test").unwrap();
+    rename(&c,2,"item",1,&json!({"store_id":10}),"test").unwrap();
+    assert_eq!(crate::payload(&c,1,"item",1).unwrap()["store_id"],10);
 }

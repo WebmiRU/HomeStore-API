@@ -967,8 +967,13 @@ mod tests{
         let row=client.query_one("SELECT actor_id,owner_id FROM public.audit_log WHERE item_id=$1 AND action='image.detached'",&[&new]).await.unwrap();
         assert_eq!((row.get::<_,i64>(0),row.get::<_,i64>(1)),(uid,1));
         assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"quantity":999})).await.0,422);
+        assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"store_id":root})).await.0,403);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","move"]})).await.0,200);
+        assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"store_id":root,"title":"Denied rename"})).await.0,403);
         let(status,moved)=req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"store_id":root})).await;
         assert_eq!(status,200,"{moved}");assert_eq!(moved["data"]["payload"]["store_id"],root);assert_eq!(moved["data"]["payload"]["quantity"],2);
+        assert_eq!(moved["data"]["can_move"],true);assert_eq!(moved["data"]["can_edit"],false);
+        assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","modify","move"]})).await.0,200);
         assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"store_id":null})).await.0,403);
         assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),Some(other_token),json!({"store_id":999999})).await.0,404);
         assert_eq!(client.query_one("SELECT quantity FROM public.item WHERE id=$1",&[&new]).await.unwrap().get::<_,i64>(0),2);
