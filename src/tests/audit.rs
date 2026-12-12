@@ -58,3 +58,20 @@ fn historical_entity_audit_follows_transfer_without_exposing_personal_logs(){
     // The prior recipient no longer inherits owner 2's entity history.
     assert_eq!(listing(&c,3,&f).unwrap()["meta"]["total"],1);
 }
+
+#[test]
+fn scoped_transfer_audit_does_not_inherit_unrelated_entity_history(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO \"user\"(id,name,email) VALUES(3,'Recipient','three@example.test');
+        INSERT INTO item(id,user_id,title) VALUES(90,2,'Transferred'),(91,3,'Already owned');
+        INSERT INTO audit_log(owner_id,actor_id,item_id,action,payload) VALUES(2,2,90,'item.before_transfer','{}'),(2,2,91,'item.unrelated','{}');
+        UPDATE item SET user_id=3 WHERE id=90;
+        INSERT INTO audit_log(owner_id,actor_id,item_id,action,payload) VALUES(3,1,90,'ownership.entity_received','{\"source_id\":2,\"target_id\":3}');
+        INSERT INTO audit_log(owner_id,actor_id,item_id,action,payload) VALUES(2,2,90,'item.after_transfer','{}');").unwrap();
+    let filter=|id|Filter{entity_type:Some("item".into()),entity_id:Some(id),..Default::default()};
+    let v=listing(&c,3,&filter(90)).unwrap();
+    assert_eq!(v["meta"]["total"],2,"{v}");
+    assert!(v["data"].as_array().unwrap().iter().any(|r|r["action"]=="item.before_transfer"));
+    assert_eq!(listing(&c,3,&filter(91)).unwrap()["meta"]["total"],0);
+    assert_eq!(listing(&c,3,&Filter::default()).unwrap()["meta"]["total"],1);
+}

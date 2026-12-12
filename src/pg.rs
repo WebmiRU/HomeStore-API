@@ -1023,6 +1023,8 @@ mod tests{
         let scoped=client.query_one("INSERT INTO public.warehouse(user_id,title) VALUES($1,'Scoped transfer') RETURNING id",&[&recipient]).await.unwrap().get::<_,i64>(0);
         let box_id=client.query_one("INSERT INTO public.store(user_id,title,warehouse_id,warehouse_root_id) VALUES($1,'Scoped box',$2,$2) RETURNING id",&[&recipient,&scoped]).await.unwrap().get::<_,i64>(0);
         let item_id=client.query_one("INSERT INTO public.item(user_id,title,store_id,quantity) VALUES($1,'Scoped item',$2,4) RETURNING id",&[&recipient,&box_id]).await.unwrap().get::<_,i64>(0);
+        client.execute("INSERT INTO public.audit_log(actor_id,owner_id,item_id,action,payload) VALUES($1,$1,$2,'item.scoped_history','{}')",&[&recipient,&item_id]).await.unwrap();
+        client.execute("INSERT INTO public.audit_log(actor_id,owner_id,item_id,action,payload) VALUES($1,$1,41,'item.unrelated_history','{}')",&[&recipient]).await.unwrap();
         let list_path=format!("/api/user/{recipient}/transfer-objects?kind=warehouse&q=Scoped%20transfer");
         assert_eq!(req(&app,"GET",&list_path,Some(recipient_token),Value::Null).await.0,403);
         let(status,options)=req(&app,"GET",&list_path,Some(token),Value::Null).await;
@@ -1036,6 +1038,9 @@ mod tests{
         assert_eq!(status,200,"{moved}");
         assert_eq!(client.query_one("SELECT user_id FROM public.item WHERE id=$1",&[&item_id]).await.unwrap().get::<_,i64>(0),1);
         assert_eq!(client.query_one("SELECT user_id FROM public.warehouse WHERE id=$1",&[&existing]).await.unwrap().get::<_,i64>(0),recipient);
+        let(status,history)=req(&app,"GET",&format!("/api/audit-log?entity_type=item&entity_id={item_id}&action=item.scoped_history"),Some(token),Value::Null).await;
+        assert_eq!(status,200,"{history}");assert_eq!(history["meta"]["total"],1);
+        assert_eq!(req(&app,"GET","/api/audit-log?entity_type=item&entity_id=41&action=item.unrelated_history",Some(token),Value::Null).await.1["meta"]["total"],0);
         let payload=json!({"snapshot":{"password":"secret","title":"fixture"},"changes":{"token":["a","b"]}}).to_string();
         client.execute("INSERT INTO public.audit_log(owner_id,actor_id,item_id,action,payload,created_at) VALUES(1,1,41,'item.fixture',$1::text::jsonb,'2026-01-01 10:00:00')",&[&payload]).await.unwrap();
         let(status,log)=req(&app,"GET","/api/audit-log?entity_type=item&entity_id=41&action=item.fixture",Some(token),Value::Null).await;

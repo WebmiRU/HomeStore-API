@@ -156,8 +156,10 @@ pub(super) async fn transfer(c:&Transaction<'_>,actor:i64,admin:i64,source:i64,p
     let reason=crate::users::recovery_reason(&p.reason)?;
     verify_root(c,actor,p.password,false).await?;
     if !p.confirm_revoke{return Err(transfer_error("Подтвердите отзыв прежних разрешений"))}
-    // Account mutations are already serialized by begin(). Serialize all
-    // relevant data writes, including legacy cross-owner links, until commit.
+    // Account mutations are already serialized by begin(). Acquire owner
+    // locks before table locks, as in scoped transfer, to prevent stale writes.
+    for o in [source.min(p.target_id),source.max(p.target_id)]{super::write_pg::catalog_lock(c,o,true).await?}
+    // Serialize all relevant data writes, including legacy cross-owner links.
     c.batch_execute("LOCK TABLE public.access_grant,public.category,public.code,public.dictionary,public.dictionary_value,public.item,public.item_partial_property,public.item_partial_remaining,public.item_property,public.label_list,public.label_list_m2m_item,public.label_list_m2m_store,public.label_preset,public.property,public.property_group,public.rust_image_upload,public.stock_operation_item,public.store,public.unit,public.vendor,public.warehouse IN SHARE ROW EXCLUSIVE MODE").await.map_err(err)?;
     let plan=transfer_preview(c,actor,admin,source,p.target_id).await?;
     if plan!=p.expected||plan["allowed"]!=true{return Err(transfer_error("План изменился или перенос невозможен; обновите предпросмотр"))}

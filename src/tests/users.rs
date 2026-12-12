@@ -159,6 +159,9 @@ fn scoped_warehouse_transfer_preserves_other_owner_data_and_grants(){
     c.execute("UPDATE item SET category_id=99 WHERE id=92",[]).unwrap();
     assert!(object_preview(&c,1,1,2,&p).unwrap()["blockers"].as_array().unwrap().iter().any(|b|b=="catalog_links"));
     c.execute("UPDATE item SET category_id=NULL WHERE id=92",[]).unwrap();
+    c.execute("INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity) VALUES(92,3,2,'Outside',1)",[]).unwrap();
+    assert!(object_preview(&c,1,1,2,&p).unwrap()["blockers"].as_array().unwrap().iter().any(|b|b=="mixed_history"));
+    c.execute("DELETE FROM stock_operation_item WHERE operation_id=92 AND item_id=3",[]).unwrap();
     let plan=object_preview(&c,1,1,2,&p).unwrap();
     assert_eq!(plan["allowed"],true,"{plan}");
     assert_eq!(plan["counts"]["store"],2);
@@ -167,6 +170,14 @@ fn scoped_warehouse_transfer_preserves_other_owner_data_and_grants(){
         let tx=c.transaction().unwrap();
         assert!(object_apply(&tx,1,1,2,payload(Value::Null),"test").is_err());
     }
+    c.execute_batch("CREATE TRIGGER fail_scoped_audit BEFORE INSERT ON audit_log WHEN NEW.action='ownership.entity_received' BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+    {
+        let tx=c.transaction().unwrap();
+        assert!(object_apply(&tx,1,1,2,payload(plan.clone()),"test").is_err());
+    }
+    assert_eq!(c.query_row("SELECT user_id FROM item WHERE id=92",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(c.query_row("SELECT count(*) FROM access_grant WHERE entity_id=92",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    c.execute_batch("DROP TRIGGER fail_scoped_audit").unwrap();
     {
         let tx=c.transaction().unwrap();
         object_apply(&tx,1,1,2,payload(plan),"test").unwrap();tx.commit().unwrap();
