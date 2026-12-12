@@ -38,9 +38,20 @@ fn normalize_upload(c:&Connection)->Result<()>{
     c.execute_batch(include_str!("../migrations/sqlite/020.sql"))?;
     Ok(())
 }
+fn obsolete_import_ledger(c:&Connection)->Result<bool>{
+    if !marker(c)?{return Ok(false)}
+    let mut stmt=c.prepare("SELECT name FROM pragma_table_info('migrations') ORDER BY name")?;
+    let cols=stmt.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(cols==["batch","id","migration"])
+}
 fn normalize_ledger(c:&Connection)->Result<()>{
     if table_exists(c,"homestore_go_migrations")?{
-        if marker(c)?{return Err(invalid("Both old and new migration ledgers exist; refusing to discard history"))}
+        if marker(c)?{
+            if !obsolete_import_ledger(c)?{return Err(invalid("Both old and new migration ledgers exist; refusing to discard history"))}
+            // A recognized obsolete import ledger is not this schema's
+            // version ledger. The transaction rolls back on invalid versions.
+            c.execute_batch("DROP TABLE migrations")?;
+        }
         c.execute_batch("ALTER TABLE homestore_go_migrations RENAME TO migrations")?;
     }
     Ok(())
@@ -54,7 +65,8 @@ fn clean(c:&Connection)->rusqlite::Result<bool>{
 pub(crate) fn apply(c:&mut Connection)->Result<()>{
     let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     normalize_ledger(&tx)?;
-    if !marker(&tx)?{
+    let obsolete=obsolete_import_ledger(&tx)?;
+    if !marker(&tx)?||obsolete{
         let tables:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
         if tables>0{
             // The import utility can produce a complete schema without the Go marker.
@@ -77,6 +89,7 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
             let has_parent:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('access_grant') WHERE name='parent_grant_id')",[],|r|r.get(0))?;
             if !has_parent{tx.execute_batch(SQL[18])?;}
             normalize_upload(&tx)?;
+            if obsolete{tx.execute_batch("DROP TABLE migrations")?;}
             tx.execute_batch("CREATE TABLE migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); WITH RECURSIVE versions(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM versions WHERE n<20) INSERT INTO migrations(version) SELECT n FROM versions;")?;
             eprintln!("Registered compatible unversioned SQLite import");
             tx.commit()?;return Ok(())
@@ -87,11 +100,18 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
     if !(0..=VERSION).contains(&v){return Err(invalid(format!("Unsupported SQLite schema version {v}")))}
     // Ensure the ledger has no gaps; prevent accidentally applying changes to
     // a manually altered or partly imported schema.
-    let count:i64=tx.query_row("SELECT count(*) FROM migrations WHERE version BETWEEN 1 AND ?1",[v],|r|r.get(0))?;
+    let count:i64=tx.query_row("SELECT count(*) FROM migrations",[],|r|r.get(0))?;
     if count!=v{return Err(invalid("SQLite migration ledger has gaps"))}
     for n in v+1..=15{
         tx.execute_batch(SQL[(n-1) as usize])?;
         tx.execute("INSERT INTO migrations(version) VALUES(?1)",[n])?;
+    }
+    if v==19{
+        normalize_upload(&tx)?;
+        tx.execute("INSERT INTO migrations(version) VALUES(20)",[])?;
+    }
+    if v==20{
+        if table_exists(&tx,"rust_image_upload")?||!table_exists(&tx,"image_upload")?{return Err(invalid("Invalid image upload schema at version 20"))}
     }
     tx.commit()?;
     if v<16{

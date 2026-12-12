@@ -615,6 +615,8 @@ mod tests{
         assert_eq!(client.query_one("SELECT applied_at::text FROM public.migrations WHERE version=3",&[]).await.unwrap().get::<_,String>(0),"2026-01-01 00:00:00");
         assert_eq!(client.query_one("SELECT image_id FROM public.image_upload WHERE user_id=1",&[]).await.unwrap().get::<_,i64>(0),501);
         for name in ["homestore_go_migrations","homestore_rust_pg_migrations","rust_image_upload"]{assert!(!table_exists(&client,name).await.unwrap());}
+        let names=client.query("SELECT relname::text FROM pg_class WHERE relnamespace='public'::regnamespace UNION SELECT conname::text FROM pg_constraint WHERE connamespace='public'::regnamespace",&[]).await.unwrap();
+        for row in names{let name:String=row.get(0);assert!(!["homestore_","go_","rust_","php_","laravel_"].iter().any(|prefix|name.starts_with(*prefix)),"Unexpected schema object: {name}");}
         client.execute("DELETE FROM public.image WHERE id=501",&[]).await.unwrap();
         let row=client.query_one("SELECT title,quantity,partial_writeoff FROM public.item WHERE id=41",&[]).await.unwrap();
         assert_eq!(row.get::<_,String>(0),"Болт М6");assert_eq!(row.get::<_,i64>(1),12);assert!(row.get::<_,bool>(2));

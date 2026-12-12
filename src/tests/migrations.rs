@@ -107,3 +107,37 @@ fn legacy_names_preserve_upload_permissions_and_migration_history(){
     assert!(!table_exists(&c,"rust_image_upload").unwrap());
     assert!(clean(&c).unwrap());
 }
+
+#[test]
+fn recognized_import_ledger_is_replaced_only_after_schema_validation(){
+    let mut c=Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE migrations(id INTEGER PRIMARY KEY,migration TEXT,batch INTEGER); INSERT INTO migrations VALUES(1,'old',1)").unwrap();
+    assert!(apply(&mut c).is_err());
+    assert_eq!(c.query_row("SELECT migration FROM migrations",[],|r|r.get::<_,String>(0)).unwrap(),"old");
+    c.execute_batch("DROP TABLE migrations").unwrap();
+    apply(&mut c).unwrap();seed_local(&mut c).unwrap();
+    c.execute_batch("INSERT INTO item(user_id,title,quantity) VALUES(1,'Preserved',3); ALTER TABLE migrations RENAME TO homestore_go_migrations; DELETE FROM homestore_go_migrations WHERE version=20; CREATE TABLE migrations(id INTEGER PRIMARY KEY,migration TEXT,batch INTEGER); INSERT INTO migrations VALUES(1,'old',1)").unwrap();
+    apply(&mut c).unwrap();
+    assert_eq!(version(&c).unwrap(),20);
+    assert_eq!(c.query_row("SELECT quantity FROM item WHERE title='Preserved'",[],|r|r.get::<_,i64>(0)).unwrap(),3);
+    assert!(!table_exists(&c,"homestore_go_migrations").unwrap());
+}
+#[test]
+fn conflicting_ledgers_are_not_deleted(){
+    let mut c=Connection::open_in_memory().unwrap();
+    apply(&mut c).unwrap();
+    c.execute_batch("CREATE TABLE homestore_go_migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP); INSERT INTO homestore_go_migrations VALUES(19,'2026-01-01')").unwrap();
+    assert!(apply(&mut c).is_err());
+    assert_eq!(version(&c).unwrap(),20);
+    assert!(table_exists(&c,"homestore_go_migrations").unwrap());
+}
+#[test]
+fn schema_object_names_are_implementation_neutral(){
+    let mut c=Connection::open_in_memory().unwrap();
+    apply(&mut c).unwrap();
+    let mut stmt=c.prepare("SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").unwrap();
+    for row in stmt.query_map([],|r|r.get::<_,String>(0)).unwrap(){
+        let name=row.unwrap();
+        assert!(!["homestore_","go_","rust_","php_","laravel_"].iter().any(|prefix|name.starts_with(*prefix)),"Unexpected schema object: {name}");
+    }
+}
