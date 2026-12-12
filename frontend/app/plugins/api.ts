@@ -60,21 +60,13 @@ export default defineNuxtPlugin(() => {
   const fetchOptions: FetchOptions = {
     baseURL: apiBaseUrl,
     onRequest({ options, request }) {
-      options.headers = { ...options.headers, 'Accept-Language': locale.value }
+      const headers = new Headers(options.headers)
+      headers.set('Accept-Language', locale.value)
+      options.headers = headers
 
-      if (isLoginRequest(String(request))) {
-        return
-      }
-      if (!import.meta.client) {
-        return
-      }
+      if (isLoginRequest(String(request)) || !import.meta.client) return
       const token = localStorage.getItem('home-store-token')
-      if (token) {
-        options.headers = {
-          ...(options.headers as Record<string, string>),
-          Authorization: `Bearer ${token}`,
-        }
-      }
+      if (token) headers.set('Authorization', `Bearer ${token}`)
     },
     onResponseError({ response, request, options }) {
       if (import.meta.client && (response.status === 403 || response.status === 404) && !['GET','HEAD'].includes(String(options.method ?? 'GET').toUpperCase())) {
@@ -83,9 +75,13 @@ export default defineNuxtPlugin(() => {
       if (!import.meta.client || !response || response.status !== 401) {
         return
       }
-      if (isLoginRequest(String(request))) {
-        return
-      }
+      if (isLoginRequest(String(request))) return
+      // An old request can finish after a different account has logged in
+      // (including from another browser tab). Never revoke the new session
+      // because the old request returned 401.
+      const sent = new Headers(options.headers).get('Authorization')
+      const current = localStorage.getItem('home-store-token')
+      if (sent !== (current ? `Bearer ${current}` : null)) return
       localStorage.removeItem('home-store-token')
       localStorage.removeItem('home-store-user-id')
       if (window.location.pathname !== '/login') {
