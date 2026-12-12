@@ -524,6 +524,7 @@ fn router(app: App) -> Router {router_network(app,None)}
 fn router_network(app:App,lan:Option<std::net::Ipv4Addr>)->Router{
     let port=app.port;let has_frontend=app.frontend.is_some();
     let api = Router::new()
+        .route("/store/series", axum::routing::post(entities::series))
         .route("/health", get(health))
         .route("/code/search", get(code_api))
         .route("/item", get(list_api).post(item_write::create))
