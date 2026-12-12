@@ -122,6 +122,7 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
             authorize(c,actor,kind,id,"move")?;
             let(k,dest)=store_destination(parent,warehouse)?;
             if authorize(c,actor,k,dest,"move")?!=o{return Err(ApiError::Forbidden)}
+            if !movement_only(kind,body){authorize(c,actor,k,dest,"modify")?;}
         }
         return crate::entities::save_owned(c,actor,o,"store",Some(id),body.clone(),agent);
     }
@@ -135,6 +136,8 @@ pub(crate) fn rename(c:&Connection,actor:i64,kind:&str,id:i64,body:&Value,agent:
             if Some(dest)!=before["store_id"].as_i64(){
                 authorize(c,actor,kind,id,"move")?;
                 if authorize(c,actor,"store",dest,"move")?!=o{return Err(ApiError::Forbidden)}
+                if !movement_only(kind,body){authorize(c,actor,"store",dest,"modify")?;}
+                if before["release_code_on_writeoff"]==true&&(body.get("code").is_some()||body.get("codes").is_some()){authorize(c,actor,"store",dest,"correct")?;}
             }
             Some(dest)
         }else{before["store_id"].as_i64()};
@@ -187,6 +190,7 @@ pub(crate) fn catalog_update_owner(c:&Connection,actor:i64,id:i64,body:&Value)->
         if Some(dest)!=before["store_id"].as_i64(){
             authorize(c,actor,"item",id,"move")?;
             if authorize(c,actor,"store",dest,"move")?!=o{return Err(ApiError::Forbidden)}
+            authorize(c,actor,"store",dest,"modify")?;
         }
         authorize(c,actor,"store",dest,"catalog")?;dest
     }else{before["store_id"].as_i64().ok_or(ApiError::Forbidden)?};
