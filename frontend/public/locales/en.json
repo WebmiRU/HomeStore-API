@@ -1270,5 +1270,7 @@
   "packs.confirm": "I confirm adding the missing categories",
   "packs.apply": "Import",
   "packs.done": "Categories created: {count}",
-  "packs.too_large": "ZIP exceeds 4 MiB"
+  "packs.too_large": "ZIP exceeds 4 MiB",
+  "access_rights.access_lost": "Access to this object was revoked or the object was deleted. Reload to check again.",
+  "access_rights.access_changed": "Permissions changed. Unavailable actions are disabled; reload to use newly granted features."
 }

@@ -188,6 +188,7 @@ async function save() {
 }
 
 async function onAvatarChange(event: Event) {
+  if (!canEditProfile.value) return
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return

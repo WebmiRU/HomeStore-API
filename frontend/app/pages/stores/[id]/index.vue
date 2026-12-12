@@ -249,6 +249,7 @@ async function load() {
 }
 
 async function save() {
+  if (!canEdit.value) return
   saving.value = true
   try {
     await $api.store.update(Number(id), {
@@ -263,9 +264,16 @@ async function save() {
     $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })
   } finally {
     saving.value = false
+    void refreshAccess()
   }
 }
 
+const refreshAccess = useAccessRefresh(storeEntity, loading, saving,
+  () => $api.store.get(Number(id)),
+  () => { images.value = []; warehouseOptions.value = []; parentOptions.value = []; loadError.value = t('access_rights.access_lost') },
+  (next) => {
+    $notify.add(t('access_rights.access_changed'), {type:'warning', timer:10})
+  })
 onMounted(load)
 </script>
 

@@ -235,6 +235,7 @@ const { $notify } = useNuxtApp()
 const { options, load, save } = useOptions()
 const { t, locale, setLocale, languages: availableLanguages } = useI18n()
 const { allowed: systemAllowed, refresh: refreshSystemAccess } = useSystemAccess()
+const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const systemSections = ['user-mode', 'server', 'database', 's3', 'images', 'backup']
 
 // computed, а не обычный массив: язык приезжает из настроек после монтирования,
@@ -306,7 +307,7 @@ const saving = ref(false)
  */
 const topKeys = computed(() =>
   navTree
-    .filter((entry) => entry.key !== 'backups' || systemAllowed.value)
+    .filter((entry) => (entry.key !== 'backups' || systemAllowed.value) && (entry.key !== 'team' || !singleUserMode.value))
     .map((entry) => entry.key),
 )
 

@@ -629,6 +629,7 @@ async function save(
   $normDecisions: Record<number, 'recalculate' | 'keep' | 'custom'> = {},
   $normActual?: { quantity: number; properties: Record<number, number> },
 ) {
+  if (!canEdit.value) return
   saving.value = true
   try {
     const payload: Partial<ItemPayload> & {
@@ -757,6 +758,7 @@ async function save(
     }
   } finally {
     saving.value = false
+    void refreshAccess()
   }
 }
 
@@ -793,6 +795,13 @@ function unitOf(propertyId: number): string | null {
   return allProperties.value.find((p) => p.id === propertyId)?.unit?.title_short ?? null
 }
 
+const refreshAccess = useAccessRefresh(itemEntity, loading, saving,
+  () => $api.item.get(Number(id)),
+  () => { images.value = []; stores.value = []; categories.value = []; vendors.value = []; dictionaries.value = []; allProperties.value = []; loadError.value = t('access_rights.access_lost') },
+  (next) => {
+    if(next.can_catalog!==true && next.is_owner===false){categories.value=[];vendors.value=[];dictionaries.value=[];allProperties.value=[]}
+    $notify.add(t('access_rights.access_changed'), {type:'warning', timer:10})
+  })
 onMounted(load)
 </script>
 

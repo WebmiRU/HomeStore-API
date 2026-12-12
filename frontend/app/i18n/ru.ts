@@ -1271,3 +1271,5 @@ export type TranslationKey =
   | "packs.apply"
   | "packs.done"
   | "packs.too_large"
+  | "access_rights.access_lost"
+  | "access_rights.access_changed"

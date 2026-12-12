@@ -129,5 +129,9 @@ async fn http_shared_reads_never_enable_mutations(){
     remove(&state.db.lock().unwrap(),1,id,"test").unwrap();
     assert_eq!(req(&app,"GET",&format!("/api/access/catalog/{root}"),Value::Null).await.0,404);
     assert_eq!(req(&app,"GET","/api/item/1",Value::Null).await.0,404);
+    assert_eq!(req(&app,"GET",&format!("/api/item/{new}"),Value::Null).await.0,404);
+    assert_eq!(req(&app,"PUT",&format!("/api/item/{new}"),json!({"title":"After revoke"})).await.0,404);
+    assert_eq!(req(&app,"DELETE",&format!("/api/item/{new}"),Value::Null).await.0,404);
+    assert_eq!(state.db.lock().unwrap().query_row("SELECT user_id,quantity FROM item WHERE id=?1 AND deleted_at IS NULL",[new],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(1,2));
     assert_eq!(req(&app,"GET","/api/code/search?q=0123456789012",Value::Null).await.0,404);
 }

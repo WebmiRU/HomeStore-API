@@ -129,9 +129,16 @@ async function save() {
     $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })
   } finally {
     saving.value = false
+    void refreshAccess()
   }
 }
 
+const refreshAccess = useAccessRefresh(warehouse, loading, saving,
+  () => $api.warehouse.get(Number(id)),
+  () => { images.value = []; loadError.value = t('access_rights.access_lost') },
+  (next) => {
+    $notify.add(t('access_rights.access_changed'), {type:'warning', timer:10})
+  })
 onMounted(load)
 </script>
 

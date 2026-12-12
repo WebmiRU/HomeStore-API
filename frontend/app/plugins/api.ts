@@ -76,7 +76,10 @@ export default defineNuxtPlugin(() => {
         }
       }
     },
-    onResponseError({ response, request }) {
+    onResponseError({ response, request, options }) {
+      if (import.meta.client && (response.status === 403 || response.status === 404) && !['GET','HEAD'].includes(String(options.method ?? 'GET').toUpperCase())) {
+        window.dispatchEvent(new Event('homestore-access-denied'))
+      }
       if (!import.meta.client || !response || response.status !== 401) {
         return
       }
