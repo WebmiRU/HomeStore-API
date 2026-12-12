@@ -352,7 +352,7 @@ async fn apply(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)->Resu
         lines.push(native::ScanLine{id,code,change});
     }
     let(mut c,o,t)=s.scoped(&h).await?;
-    let mut op=native::scan_batch_as(&mut c.client,o,t.as_deref(),&lines,writeoff,comment,&auth::agent(&h)).await?;
+    let mut op=native::scan_batch_as(&mut c.client,o,t.as_deref(),&lines,writeoff,comment,&auth::agent(&h),operations::request_id(&body)?.as_deref()).await?;
     let rows=op.as_object_mut().and_then(|v|v.remove("scan_rows")).ok_or(ApiError::Internal)?;
     Ok(Json(json!({"type":body["type"],"comment":comment,"operation":op,"payload":input,"rows":rows})))
 }
@@ -372,7 +372,7 @@ async fn correct(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Value>)->Re
         lines.push(native::Correction{id,quantity,actual});
     }
     let(mut c,o,t)=s.scoped(&h).await?;
-    let v=native::correct_as(&mut c.client,o,t.as_deref(),&lines,comment(&body["comment"])?,&auth::agent(&h)).await?;
+    let v=native::correct_as(&mut c.client,o,t.as_deref(),&lines,comment(&body["comment"])?,&auth::agent(&h),operations::request_id(&body)?.as_deref()).await?;
     Ok((StatusCode::CREATED,Json(json!({"data":v}))))
 }
 async fn reverse(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>)>{
@@ -384,7 +384,7 @@ async fn reverse(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(bod
         let amount=if r["amount"].is_null(){None}else{Some(operations::decimal(&r["amount"])?)};lines.push(native::ReturnLine{row_id,quantity,amount});
     }
     let(mut c,o,t)=s.scoped(&h).await?;
-    let v=native::reverse_as(&mut c.client,o,t.as_deref(),id,&lines,comment(&body["comment"])?,&auth::agent(&h)).await?;
+    let v=native::reverse_as(&mut c.client,o,t.as_deref(),id,&lines,comment(&body["comment"])?,&auth::agent(&h),operations::request_id(&body)?.as_deref()).await?;
     Ok((StatusCode::CREATED,Json(json!({"data":v}))))
 }
 async fn lookup(State(s):State<PgState>,h:HeaderMap, Query(f):Query<Search>)->Result<Json<Value>>{
