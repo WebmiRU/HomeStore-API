@@ -80,7 +80,7 @@ fn hydrate(c:&Connection,o:i64,mut v:Value)->ApiResult{
     v["items"]=json!(items);v["stores"]=json!(stores);Ok(v)
 }
 pub(crate) fn set(c:&Connection,o:i64,id:i64)->ApiResult{hydrate(c,o,set_base(c,o,id)?)}
-fn save_set(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
+pub(crate) fn save_set(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let m=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{set_base(c,o,id)?}else{Value::Null};
     let get=|k:&str|m.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
@@ -112,7 +112,7 @@ fn remove_set(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
     c.execute("UPDATE label_list SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2",params![id,o])?;
     writes::audit(c,"label_list",o,id,"deleted",json!({"snapshot":v}),agent)?;Ok(Value::Null)
 }
-fn link(c:&Connection,o:i64,id:i64,k:&str,target:i64,attach:bool)->ApiResult{
+pub(crate) fn link(c:&Connection,o:i64,id:i64,k:&str,target:i64,attach:bool)->ApiResult{
     set_base(c,o,id)?;
     if !matches!(k,"item"|"store"){return Err(ApiError::Missing)}
     if !c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {k} WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL)"),params![target,o],|r|r.get::<_,bool>(0))?{return Err(ApiError::Missing)}
