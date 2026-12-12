@@ -6,12 +6,17 @@
       <option value="categories">{{t('packs.categories')}}</option>
       <option value="catalog">{{t('packs.catalog')}}</option>
       <option value="locations">{{t('packs.locations')}}</option>
+      <option value="bundle">{{t('packs.bundle')}}</option>
     </select></label>
     <p v-if="kind==='catalog'">{{t('packs.catalog_scope')}}</p>
     <p v-if="kind==='locations'">{{t('packs.locations_scope')}}</p>
     <section>
       <h4>{{ t('packs.export') }}</h4>
-      <button :disabled="busy" @click="download">{{ t('packs.download') }}</button>
+      <fieldset v-if="kind==='bundle'">
+        <legend>{{t('packs.bundle_select')}}</legend>
+        <label v-for="section in sections" :key="section"><input v-model="selectedSections" type="checkbox" :value="section" :disabled="busy" /> {{sectionLabel(section)}}</label>
+      </fieldset>
+      <button :disabled="busy || (kind==='bundle' && !selectedSections.length)" @click="download">{{ t('packs.download') }}</button>
     </section>
     <section>
       <h4>{{ t('packs.import') }}</h4>
@@ -38,11 +43,18 @@
 <script setup lang="ts">
 const { t } = useI18n()
 type Plan = { total:number; create:number; match:number; conflict?:number; entries:{path:string[];action:'create'|'match'|'conflict'}[] }
-const kind=ref<'categories'|'catalog'|'locations'>('categories')
+const kind=ref<'categories'|'catalog'|'locations'|'bundle'>('categories')
 function resetPlan(){plan.value=null;confirmed.value=false;error.value='';message.value=''}
-function displayPath(path:string[]){
-  if(kind.value==='locations')return [t(path[0]==='warehouse'?'packs.warehouse':'packs.free'),...path.slice(1)].join(' / ')
-  if(kind.value!=='catalog')return path.join(' / ')
+const sections=['categories','catalog','locations'] as const
+const selectedSections=ref<string[]>([...sections])
+function sectionLabel(key:string){return key==='categories'?t('packs.categories'):key==='catalog'?t('packs.catalog'):t('packs.locations')}
+function displayPath(path:string[],section=kind.value):string{
+  if(section==='bundle'){
+    const [head,...rest]=path
+    if(head==='categories'||head==='catalog'||head==='locations')return sectionLabel(head)+' / '+displayPath(rest,head)
+  }
+  if(section==='locations')return [t(path[0]==='warehouse'?'packs.warehouse':'packs.free'),...path.slice(1)].join(' / ')
+  if(section!=='catalog')return path.join(' / ')
   const names:Record<string,string>={unit:t('packs.unit'),vendor:t('packs.vendor'),property_group:t('packs.property_group'),dictionary:t('packs.dictionary'),dictionary_value:t('packs.dictionary_value'),property:t('packs.property')}
   return [names[path[0]??'']??path[0],...path.slice(1)].join(' / ')
 }
@@ -75,7 +87,8 @@ async function perform(fn:()=>Promise<void>) {
 }
 async function download() {
   await perform(async()=>{
-    const blob = await (await request(kind.value)).blob()
+    const query=kind.value==='bundle'?'?'+selectedSections.value.map(s=>s+'=true').join('&'):''
+    const blob = await (await request(kind.value+query)).blob()
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a'); link.href=url;link.download='homestore-'+kind.value+'.zip';link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
@@ -103,6 +116,7 @@ async function apply() {
 <style scoped>
 .pack-page{max-width:900px;margin:auto;padding:16px}
 section{padding:16px 0;border-bottom:1px solid var(--border)}
+fieldset{display:grid;gap:6px;border:1px solid var(--border);padding:10px}
 button{margin:8px;padding:8px 14px;cursor:pointer}
 button:disabled{cursor:default;opacity:.5}
 .pack-entries{max-height:300px;overflow:auto;padding:10px;border:1px solid var(--border)}

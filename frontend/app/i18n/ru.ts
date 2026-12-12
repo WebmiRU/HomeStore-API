@@ -1418,3 +1418,5 @@ export type TranslationKey =
   | "packs.locations_scope"
   | "packs.warehouse"
   | "packs.free"
+  | "packs.bundle"
+  | "packs.bundle_select"

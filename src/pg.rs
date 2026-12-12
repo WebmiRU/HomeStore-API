@@ -750,6 +750,17 @@ mod tests{
             let plan:Value=serde_json::from_slice(&to_bytes(response.into_body(),crate::data_packs::MAX_BYTES).await.unwrap()).unwrap();
             assert_eq!(plan["match"],locations.len());assert_eq!(plan["create"],0);assert_eq!(plan["conflict"],0);
         }
+        let response=app.clone().oneshot(Request::builder().uri("/api/data-packs/bundle?categories=true&catalog=true&locations=true").header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status().as_u16(),200);
+        let pack=to_bytes(response.into_body(),crate::data_packs::MAX_BYTES).await.unwrap();
+        let bundle=crate::data_packs::bundle_decode(&pack).unwrap();
+        assert!(bundle.categories.is_some()&&bundle.catalog.is_some()&&bundle.locations.is_some());
+        for path in ["preview","import"]{
+            let response=app.clone().oneshot(Request::builder().method("POST").uri(format!("/api/data-packs/bundle/{path}")).header("authorization",format!("Bearer {token}")).body(Body::from(pack.clone())).unwrap()).await.unwrap();
+            assert_eq!(response.status().as_u16(),200);
+            let plan:Value=serde_json::from_slice(&to_bytes(response.into_body(),crate::data_packs::MAX_BYTES).await.unwrap()).unwrap();
+            assert_eq!(plan["match"],plan["total"]);assert_eq!(plan["create"],0);assert_eq!(plan["conflict"],0);
+        }
         let (status,detail)=req(&app,"GET","/api/item/41",Some(token),Value::Null).await;
         assert_eq!(status,200,"{detail}");assert_eq!(detail["data"]["payload"]["title"],"Болт М6");
         let(status,result)=req(&app,"POST","/api/operation",Some(token),json!({"type":"operation.writeoff","payload":[{"code":"ordinary000","quantity":2}]})).await;

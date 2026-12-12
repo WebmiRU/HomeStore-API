@@ -1418,5 +1418,7 @@
   "packs.locations": "Warehouses and storage locations",
   "packs.locations_scope": "Warehouse structure, nested and unassigned storage locations, print titles. New storage codes are generated. Items, quantities, images and existing codes are excluded.",
   "packs.warehouse": "Warehouse",
-  "packs.free": "Unassigned"
+  "packs.free": "Unassigned",
+  "packs.bundle": "Combined pack",
+  "packs.bundle_select": "Sections to export"
 }

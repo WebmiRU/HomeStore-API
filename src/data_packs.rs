@@ -414,8 +414,111 @@ async fn apply_locations(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<V
     let rows=locations_decode(&body)?;let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|locations_import(c,o,rows,&agent)).await?))
 }
+const BUNDLE_FORMAT:&str="homestore-bundle-pack-v1";
+const BUNDLE_ENTRY:&str="data/bundle.json";
+#[derive(Default,Deserialize)]
+#[serde(default,deny_unknown_fields)]
+pub(crate) struct BundleSelection{pub(crate) categories:bool,pub(crate) catalog:bool,pub(crate) locations:bool}
+impl BundleSelection{
+    pub(crate) fn check(&self)->Result<()>{
+        if !self.categories&&!self.catalog&&!self.locations{return Err(bad("Select at least one pack section"))}Ok(())
+    }
+}
+#[derive(Clone,Default,Deserialize,Serialize)]
+#[serde(default,deny_unknown_fields)]
+pub(crate) struct Bundle{
+    #[serde(skip_serializing_if="Option::is_none")] pub(crate) categories:Option<Paths>,
+    #[serde(skip_serializing_if="Option::is_none")] pub(crate) catalog:Option<Vec<CatalogRow>>,
+    #[serde(skip_serializing_if="Option::is_none")] pub(crate) locations:Option<Vec<LocationRow>>,
+}
+impl Bundle{
+    fn sections(&self)->Vec<String>{
+        [("categories",self.categories.is_some()),("catalog",self.catalog.is_some()),("locations",self.locations.is_some())].into_iter().filter(|(_,b)|*b).map(|(k,_)|k.into()).collect()
+    }
+    fn count(&self)->usize{
+        self.categories.as_ref().map_or(0,Vec::len)+self.catalog.as_ref().map_or(0,Vec::len)+self.locations.as_ref().map_or(0,Vec::len)
+    }
+    fn validate(self)->Result<Self>{
+        if self.sections().is_empty(){return Err(bad("Empty bundle selection"))}
+        Ok(Self{categories:self.categories.map(validate).transpose()?,catalog:self.catalog.map(catalog_validate).transpose()?,locations:self.locations.map(locations_validate).transpose()?})
+    }
+}
+pub(crate) fn bundle_decode(bytes:&[u8])->Result<Bundle>{
+    if bytes.len()>MAX_BYTES{return Err(bad("Pack too large"))}
+    let mut z=ZipArchive::new(Cursor::new(bytes)).map_err(|_|bad("Invalid ZIP"))?;
+    if z.len()!=2||z.file_names().collect::<BTreeSet<_>>()!=BTreeSet::from([MANIFEST,BUNDLE_ENTRY]){return Err(bad("Unsupported bundle entries"))}
+    let m:CatalogManifest=serde_json::from_slice(&entry(&mut z,MANIFEST,8192)?).map_err(|_|bad("Invalid bundle manifest"))?;
+    let bundle:Bundle=serde_json::from_slice(&entry(&mut z,BUNDLE_ENTRY,MAX_BYTES)?).map_err(|_|bad("Invalid bundle data"))?;
+    if m.format!=BUNDLE_FORMAT||m.entities!=bundle.sections()||m.count!=bundle.count(){return Err(bad("Bundle manifest mismatch"))}
+    bundle.validate()
+}
+pub(crate) fn bundle_encode(bundle:Bundle)->Result<Vec<u8>>{
+    let bundle=bundle.validate()?;
+    let raw=serde_json::to_vec(&bundle).map_err(|_|ApiError::Internal)?;
+    if raw.len()>MAX_BYTES{return Err(bad("Bundle too large"))}
+    let m=CatalogManifest{format:BUNDLE_FORMAT.into(),entities:bundle.sections(),count:bundle.count()};
+    let mut z=ZipWriter::new(Cursor::new(Vec::new()));let opt=SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for(name,data)in [(MANIFEST,serde_json::to_vec(&m).map_err(|_|ApiError::Internal)?),(BUNDLE_ENTRY,raw)]{
+        z.start_file(name,opt).map_err(|_|ApiError::Internal)?;z.write_all(&data).map_err(|_|ApiError::Internal)?;
+    }
+    let bytes=z.finish().map_err(|_|ApiError::Internal)?.into_inner();
+    if bytes.len()>MAX_BYTES{return Err(bad("Pack too large"))}Ok(bytes)
+}
+pub(crate) fn bundle_download(bundle:Bundle)->Result<Response>{
+    Ok(([("content-type","application/zip"),("content-disposition","attachment; filename=homestore-bundle.zip")],bundle_encode(bundle)?).into_response())
+}
+pub(crate) fn bundle_plan(plans:Vec<(&str,Value)>)->Value{
+    let mut totals=[0u64;4];let mut entries=Vec::new();let mut sections=serde_json::Map::new();
+    for (kind,plan) in plans{
+        for (i,key) in ["total","create","match","conflict"].into_iter().enumerate(){totals[i]+=plan[key].as_u64().unwrap_or(0)}
+        sections.insert(kind.into(),json!({"total":plan["total"],"create":plan["create"],"match":plan["match"],"conflict":plan["conflict"].as_u64().unwrap_or(0)}));
+        if let Some(rows)=plan["entries"].as_array(){for r in rows{
+            let mut path=vec![json!(kind)];
+            if let Some(p)=r["path"].as_array(){path.extend(p.clone());}
+            entries.push(json!({"path":path,"action":r["action"]}));
+        }}
+    }
+    json!({"total":totals[0],"create":totals[1],"match":totals[2],"conflict":totals[3],"entries":entries,"sections":sections})
+}
+fn bundle_read(c:&Connection,o:i64,p:&BundleSelection)->Result<Bundle>{
+    p.check()?;
+    Ok(Bundle{
+        categories:if p.categories{Some(index(sqlite_rows(c,o)?)?.into_keys().collect())}else{None},
+        catalog:if p.catalog{Some(catalog_rows(c,o)?.into_values().map(|(_,r)|r).collect())}else{None},
+        locations:if p.locations{Some(locations_rows(c,o)?.into_values().map(|(_,r)|r).collect())}else{None},
+    })
+}
+fn bundle_preview(c:&Connection,o:i64,b:&Bundle)->ApiResult{
+    let mut plans=Vec::new();
+    if let Some(p)=&b.categories{plans.push(("categories",preview(p,&index(sqlite_rows(c,o)?)?)));}
+    if let Some(p)=&b.catalog{plans.push(("catalog",catalog_plan(p,&catalog_rows(c,o)?)));}
+    if let Some(p)=&b.locations{plans.push(("locations",locations_plan(p,&locations_rows(c,o)?)));}
+    Ok(bundle_plan(plans))
+}
+fn bundle_import(c:&Connection,o:i64,b:Bundle,agent:&str)->ApiResult{
+    let plan=bundle_preview(c,o,&b)?;
+    if plan["conflict"]!=0{return Err(bad("Bundle conflicts: existing records would change"))}
+    if let Some(rows)=b.categories{import(c,o,rows,agent)?;}
+    if let Some(rows)=b.catalog{catalog_import(c,o,rows,agent)?;}
+    if let Some(rows)=b.locations{locations_import(c,o,rows,agent)?;}
+    Ok(plan)
+}
+async fn export_bundle(Scoped(a):Scoped,axum::extract::Query(p):axum::extract::Query<BundleSelection>)->Result<Response>{
+    let data=a.read(move|c,o|Ok(json!(bundle_read(c,o,&p)?))).await?;
+    bundle_download(serde_json::from_value(data.0).map_err(|_|ApiError::Internal)?)
+}
+async fn inspect_bundle(Scoped(a):Scoped,body:Bytes)->Result<Json<Value>>{
+    let b=bundle_decode(&body)?;a.read(move|c,o|bundle_preview(c,o,&b)).await
+}
+async fn apply_bundle(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<Value>>{
+    let b=bundle_decode(&body)?;let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|bundle_import(c,o,b,&agent)).await?))
+}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/data-packs/categories",get(export))
+        .route("/data-packs/bundle",get(export_bundle))
+        .route("/data-packs/bundle/preview",post(inspect_bundle).layer(DefaultBodyLimit::max(MAX_BYTES)))
+        .route("/data-packs/bundle/import",post(apply_bundle).layer(DefaultBodyLimit::max(MAX_BYTES)))
         .route("/data-packs/locations",get(export_locations))
         .route("/data-packs/locations/preview",post(inspect_locations).layer(DefaultBodyLimit::max(MAX_BYTES)))
         .route("/data-packs/locations/import",post(apply_locations).layer(DefaultBodyLimit::max(MAX_BYTES)))
@@ -513,5 +616,36 @@ mod location_tests{
         assert!(locations_index(vec![],vec![(1,Some(1),None,None,"Loop".into(),None)]).is_err());
         assert!(locations_index(vec![],vec![(1,Some(2),None,None,"Missing".into(),None)]).is_err());
         assert!(locations_index(vec![(1,"W".into())],vec![(1,None,Some(1),None,"Stale".into(),None)]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod bundle_tests{
+    use super::*;
+    fn bundle()->Bundle{
+        Bundle{categories:Some(vec![vec!["Bundle category".into()]]),
+            catalog:Some(vec![CatalogRow{kind:"unit".into(),name:"bundle-u".into(),detail:Some("Bundle unit".into()),group:None,unit:None,dictionary:None}]),
+            locations:Some(vec![LocationRow{warehouse:Some("Bundle warehouse".into()),path:vec![],print_title:None}])}
+    }
+    #[test]fn bundle_import_is_atomic_across_sections(){
+        let mut c=crate::tests::fixture();
+        let b=bundle_decode(&bundle_encode(bundle()).unwrap()).unwrap();
+        assert_eq!(bundle_preview(&c,1,&b).unwrap()["create"],3);
+        c.execute_batch("CREATE TRIGGER reject_bundle BEFORE INSERT ON warehouse WHEN NEW.title='Bundle warehouse' BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+        {let tx=c.transaction().unwrap();assert!(bundle_import(&tx,1,b.clone(),"test").is_err());}
+        assert_eq!(bundle_preview(&c,1,&b).unwrap()["create"],3);
+        c.execute_batch("DROP TRIGGER reject_bundle").unwrap();
+        let tx=c.transaction().unwrap();assert_eq!(bundle_import(&tx,1,b.clone(),"test").unwrap()["create"],3);tx.commit().unwrap();
+        assert_eq!(bundle_preview(&c,1,&b).unwrap()["match"],3);
+        c.execute("UPDATE unit SET title_full='Conflict' WHERE title_short='bundle-u' AND user_id=1",[]).unwrap();
+        let mut b=b;b.categories.as_mut().unwrap().push(vec!["New category".into()]);
+        let tx=c.transaction().unwrap();assert!(bundle_import(&tx,1,b,"test").is_err());drop(tx);
+        assert_eq!(c.query_row("SELECT count(*) FROM category WHERE title='New category'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+    #[test]fn bundle_selection_is_explicit(){
+        assert!(BundleSelection::default().check().is_err());
+        assert!(bundle_encode(Bundle::default()).is_err());
+        let b=bundle_decode(&bundle_encode(Bundle{categories:Some(vec![]),..Bundle::default()}).unwrap()).unwrap();
+        assert_eq!(b.sections(),vec!["categories"]);assert_eq!(b.count(),0);
     }
 }

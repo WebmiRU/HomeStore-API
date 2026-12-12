@@ -119,14 +119,17 @@ async fn locations_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::b
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
 }
 async fn locations_pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
-    use crate::data_packs::{locations_decode,locations_plan,location_parent};
-    let rows=locations_decode(&body)?;
+    let rows=crate::data_packs::locations_decode(&body)?;
     let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
     super::write_pg::catalog_lock(&tx,o,true).await?;
-    let mut existing=locations_pack_rows(&tx,o).await?;
+    let plan=locations_pack_apply(&tx,o,rows,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
+async fn locations_pack_apply(tx:&Transaction<'_>,o:i64,rows:Vec<crate::data_packs::LocationRow>,agent:&str)->Result<Value>{
+    use crate::data_packs::{locations_plan,location_parent};
+    let mut existing=locations_pack_rows(tx,o).await?;
     let plan=locations_plan(&rows,&existing);
     if plan["conflict"]!=0{return Err(ApiError::Validation("pack".into(),"Location conflicts: existing records would change".into()))}
-    let agent=auth::agent(&h);
     for x in rows{
         if existing.contains_key(&x.key()){continue}
         let(table,id)=if x.path.is_empty(){
@@ -134,13 +137,13 @@ async fn locations_pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::bo
             ("warehouse",id)
         }else{
             let(parent,warehouse,_)=location_parent(&x,&existing)?;
-            let id=super::write_pg::save_store(&tx,o,None,&json!({"title":x.path.last(),"title_print":x.print_title,"parent_id":parent,"warehouse_id":warehouse}),&Value::Null).await?;
+            let id=super::write_pg::save_store(tx,o,None,&json!({"title":x.path.last(),"title_print":x.print_title,"parent_id":parent,"warehouse_id":warehouse}),&Value::Null).await?;
             ("store",id)
         };
-        super::write_pg::audit(&tx,table,o,id,"created",json!({"snapshot":{"id":id,"record":x},"source":"location-pack"}),&agent).await?;
+        super::write_pg::audit(tx,table,o,id,"created",json!({"snapshot":{"id":id,"record":x},"source":"location-pack"}),agent).await?;
         existing.insert(x.key(),(id,x));
     }
-    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+    Ok(plan)
 }
 async fn catalog_pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::CatalogIndex>{
     use crate::data_packs::{CatalogRow,catalog_sql,catalog_index};
@@ -159,14 +162,17 @@ async fn catalog_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::bod
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
 }
 async fn catalog_pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
-    use crate::data_packs::{catalog_decode,catalog_plan,catalog_ref};
-    let rows=catalog_decode(&body)?;
+    let rows=crate::data_packs::catalog_decode(&body)?;
     let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
     super::write_pg::catalog_lock(&tx,o,true).await?;
-    let mut existing=catalog_pack_rows(&tx,o).await?;
+    let plan=catalog_pack_apply(&tx,o,rows,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
+async fn catalog_pack_apply(tx:&Transaction<'_>,o:i64,rows:Vec<crate::data_packs::CatalogRow>,agent:&str)->Result<Value>{
+    use crate::data_packs::{catalog_plan,catalog_ref};
+    let mut existing=catalog_pack_rows(tx,o).await?;
     let plan=catalog_plan(&rows,&existing);
     if plan["conflict"]!=0{return Err(ApiError::Validation("pack".into(),"Catalog conflicts: existing records would change".into()))}
-    let agent=auth::agent(&h);
     for x in rows{
         if existing.contains_key(&x.key()){continue}
         let group=catalog_ref(&existing,"property_group",&x.group)?;
@@ -181,10 +187,10 @@ async fn catalog_pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body
             _=>return Err(ApiError::Internal),
         }.map_err(|_|ApiError::Internal)?;
         let id:i64=row.get(0);
-        super::write_pg::audit(&tx,&x.kind,o,id,"created",json!({"snapshot":{"id":id,"record":x},"source":"catalog-pack"}),&agent).await?;
+        super::write_pg::audit(tx,&x.kind,o,id,"created",json!({"snapshot":{"id":id,"record":x},"source":"catalog-pack"}),agent).await?;
         existing.insert(x.key(),(id,x));
     }
-    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+    Ok(plan)
 }
 async fn pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::Rows>{
     Ok(tx.query("SELECT id,parent_id,title FROM public.category WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id",&[&o]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|(r.get(0),r.get(1),r.get(2))).collect())
@@ -203,19 +209,60 @@ async fn pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes
 async fn pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
     let paths=crate::data_packs::decode(&body)?;
     let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
-    let mut existing=crate::data_packs::index(pack_rows(&tx,o).await?)?;
-    let plan=crate::data_packs::preview(&paths,&existing);let agent=auth::agent(&h);
+    super::write_pg::catalog_lock(&tx,o,true).await?;
+    let plan=pack_apply(&tx,o,paths,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
+async fn pack_apply(tx:&Transaction<'_>,o:i64,paths:crate::data_packs::Paths,agent:&str)->Result<Value>{
+    
+    let mut existing=crate::data_packs::index(pack_rows(tx,o).await?)?;
+    let plan=crate::data_packs::preview(&paths,&existing);
     for path in paths{
         if existing.contains_key(&path){continue}
         let parent=if path.len()==1{None}else{Some(*existing.get(&path[..path.len()-1]).ok_or(ApiError::Internal)?)};
         let title=path.last().ok_or(ApiError::Internal)?;
         let id:i64=tx.query_one("INSERT INTO public.category(user_id,title,parent_id,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&title,&parent]).await.map_err(|_|ApiError::Internal)?.get(0);
-        super::write_pg::audit(&tx,"category",o,id,"created",json!({"snapshot":{"id":id,"user_id":o,"title":title,"parent_id":parent},"source":"data-pack"}),&agent).await?;
+        super::write_pg::audit(tx,"category",o,id,"created",json!({"snapshot":{"id":id,"user_id":o,"title":title,"parent_id":parent},"source":"data-pack"}),agent).await?;
         existing.insert(path,id);
     }
+    Ok(plan)
+}
+async fn bundle_pack_export(State(s):State<PgState>,h:HeaderMap,Query(p):Query<crate::data_packs::BundleSelection>)->Result<Response>{
+    p.check()?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let b=crate::data_packs::Bundle{
+        categories:if p.categories{Some(crate::data_packs::index(pack_rows(&tx,o).await?)?.into_keys().collect())}else{None},
+        catalog:if p.catalog{Some(catalog_pack_rows(&tx,o).await?.into_values().map(|(_,r)|r).collect())}else{None},
+        locations:if p.locations{Some(locations_pack_rows(&tx,o).await?.into_values().map(|(_,r)|r).collect())}else{None},
+    };
+    tx.commit().await.map_err(|_|ApiError::Internal)?;crate::data_packs::bundle_download(b)
+}
+async fn bundle_pack_plan(tx:&Transaction<'_>,o:i64,b:&crate::data_packs::Bundle)->Result<Value>{
+    use crate::data_packs::{bundle_plan,preview,index,catalog_plan,locations_plan};
+    let mut plans=Vec::new();
+    if let Some(p)=&b.categories{plans.push(("categories",preview(p,&index(pack_rows(tx,o).await?)?)));}
+    if let Some(p)=&b.catalog{plans.push(("catalog",catalog_plan(p,&catalog_pack_rows(tx,o).await?)));}
+    if let Some(p)=&b.locations{plans.push(("locations",locations_plan(p,&locations_pack_rows(tx,o).await?)));}
+    Ok(bundle_plan(plans))
+}
+async fn bundle_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    let b=crate::data_packs::bundle_decode(&body)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let plan=bundle_pack_plan(&tx,o,&b).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
 }
-
+async fn bundle_pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    let b=crate::data_packs::bundle_decode(&body)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::write_pg::catalog_lock(&tx,o,true).await?;
+    let plan=bundle_pack_plan(&tx,o,&b).await?;
+    if plan["conflict"]!=0{return Err(ApiError::Validation("pack".into(),"Bundle conflicts: existing records would change".into()))}
+    let agent=auth::agent(&h);
+    if let Some(rows)=b.categories{pack_apply(&tx,o,rows,&agent).await?;}
+    if let Some(rows)=b.catalog{catalog_pack_apply(&tx,o,rows,&agent).await?;}
+    if let Some(rows)=b.locations{locations_pack_apply(&tx,o,rows,&agent).await?;}
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
 async fn grants(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=super::access_pg::listing(&tx,o,None).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
@@ -817,6 +864,9 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/data-packs/categories",get(pack_export))
+        .route("/data-packs/bundle",get(bundle_pack_export))
+        .route("/data-packs/bundle/preview",post(bundle_pack_preview).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
+        .route("/data-packs/bundle/import",post(bundle_pack_import).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/data-packs/locations",get(locations_pack_export))
         .route("/data-packs/locations/preview",post(locations_pack_preview).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/data-packs/locations/import",post(locations_pack_import).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
