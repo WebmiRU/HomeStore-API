@@ -201,9 +201,35 @@ async fn attach_batch(Scoped(a):Scoped,Path(id):Path<i64>,Json(v):Json<Value>)->
 }
 async fn attach(Scoped(a):Scoped,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>,ApiError>{Ok(Json(writes::run(a,move|c,o|link(c,o,id,&k,target,true)).await?))}
 async fn detach(Scoped(a):Scoped,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>,ApiError>{Ok(Json(writes::run(a,move|c,o|link(c,o,id,&k,target,false)).await?))}
+
+#[derive(Deserialize)]
+pub(crate) struct ChoicesQuery{pub kind:String,pub target:Option<i64>}
+
+pub(crate) fn creation_ids(v:&Value)->Result<Vec<i64>,ApiError>{
+    let rows=v.as_array().filter(|a|a.len()<=1000).ok_or_else(||invalid("label_list_ids","Некорректный список наборов этикеток"))?;
+    rows.iter().map(|x|x.as_i64().filter(|n|*n>0).ok_or_else(||invalid("label_list_ids","Некорректный ID набора"))).collect::<Result<std::collections::BTreeSet<_>,_>>().map(|s|s.into_iter().collect())
+}
+pub(crate) fn attach_created(c:&Connection,actor:i64,o:i64,k:&str,id:i64,v:&Value)->Result<(),ApiError>{
+    let ids=creation_ids(v)?;
+    if !ids.is_empty()&&actor!=o{return Err(ApiError::Forbidden)}
+    for list in ids{link(c,o,list,k,id,true)?;}
+    Ok(())
+}
+fn choices(c:&Connection,o:i64,q:ChoicesQuery)->ApiResult{
+    let k=q.kind.as_str();
+    if !matches!(k,"item"|"store"){return Err(ApiError::Missing)}
+    if let Some(id)=q.target{
+        if !c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {k} WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL)"),params![id,o],|r|r.get::<_,bool>(0))?{return Err(ApiError::Missing)}
+    }
+    let sql=format!("SELECT l.id,l.title,EXISTS(SELECT 1 FROM label_list_m2m_{k} m WHERE m.label_list_id=l.id AND m.{k}_id=?2) FROM label_list l WHERE l.user_id=?1 AND l.deleted_at IS NULL ORDER BY l.title,l.id");
+    let mut stmt=c.prepare(&sql)?;
+    let rows=stmt.query_map(params![o,q.target],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"selected":r.get::<_,bool>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"data":rows}))
+}
+async fn label_choices(Scoped(a):Scoped,Query(q):Query<ChoicesQuery>)->Result<Json<Value>,ApiError>{a.read(move|c,o|choices(c,o,q)).await}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
-        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all)).route("/label-list/shared",get(shared_list)).route("/label-list/blank",post(create_blank))
+        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all)).route("/label-list/choices",get(label_choices)).route("/label-list/shared",get(shared_list)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/attach-batch",post(attach_batch)).route("/label-list/{id}/{kind}/{target}",post(attach).delete(detach))
 }
 #[cfg(test)]
