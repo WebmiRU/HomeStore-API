@@ -128,3 +128,18 @@ fn streamed_tables_validate_reordered_fields_and_reject_bad_rows(){
     assert_eq!(rows.len(),2);assert_eq!(rows[1][1],None);
     for name in ["bad.json","extra.json","duplicate.json"]{assert!(scan_table(&mut z,name,|_|Ok(())).is_err());}
 }
+
+#[test]
+fn backup_refuses_broken_source_foreign_keys_without_mutating_data(){
+    let c=new_db();
+    c.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO item(id,user_id,title,quantity,category_id) VALUES(100,1,'Legacy item',4,999999); PRAGMA foreign_keys=ON;").unwrap();
+    let mut out=Cursor::new(Vec::new());
+    let result=create(&c,None,serde_json::json!({}),archive_options(false),&mut out);
+    assert!(matches!(result,Err(ApiError::Validation(ref field,ref message)) if field=="backup" && message.contains("внешние связи")));
+    assert_eq!(c.query_row("SELECT category_id FROM item WHERE id=100",[],|r|r.get::<_,i64>(0)).unwrap(),999999);
+    assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=100",[],|r|r.get::<_,i64>(0)).unwrap(),4);
+    c.execute("UPDATE item SET category_id=NULL WHERE id=100",[]).unwrap();
+    let mut valid=Cursor::new(Vec::new());
+    create(&c,None,serde_json::json!({}),archive_options(false),&mut valid).unwrap();
+    validate_archive(Cursor::new(valid.into_inner())).unwrap();
+}
