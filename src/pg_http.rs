@@ -102,6 +102,50 @@ async fn detail(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
 }
 // Category packs share the same strict format and path planner with SQLite.
+async fn catalog_pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::CatalogIndex>{
+    use crate::data_packs::{CatalogRow,catalog_sql,catalog_index};
+    let rows=tx.query(&catalog_sql(true),&[&o]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|(r.get(0),CatalogRow{kind:r.get(1),name:r.get(2),detail:r.get(3),group:r.get(4),unit:r.get(5),dictionary:r.get(6)})).collect();
+    catalog_index(rows)
+}
+async fn catalog_pack_export(State(s):State<PgState>,h:HeaderMap)->Result<Response>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let rows=catalog_pack_rows(&tx,o).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    crate::data_packs::catalog_download(rows)
+}
+async fn catalog_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    let rows=crate::data_packs::catalog_decode(&body)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let plan=crate::data_packs::catalog_plan(&rows,&catalog_pack_rows(&tx,o).await?);
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
+async fn catalog_pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    use crate::data_packs::{catalog_decode,catalog_plan,catalog_ref};
+    let rows=catalog_decode(&body)?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::write_pg::catalog_lock(&tx,o,true).await?;
+    let mut existing=catalog_pack_rows(&tx,o).await?;
+    let plan=catalog_plan(&rows,&existing);
+    if plan["conflict"]!=0{return Err(ApiError::Validation("pack".into(),"Catalog conflicts: existing records would change".into()))}
+    let agent=auth::agent(&h);
+    for x in rows{
+        if existing.contains_key(&x.key()){continue}
+        let group=catalog_ref(&existing,"property_group",&x.group)?;
+        let unit=catalog_ref(&existing,"unit",&x.unit)?;
+        let dict=catalog_ref(&existing,"dictionary",&x.dictionary)?;
+        let row=match x.kind.as_str(){
+            "unit"=>tx.query_one("INSERT INTO public.unit(user_id,title_short,title_full,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&x.name,&x.detail]).await,
+            "vendor"=>tx.query_one("INSERT INTO public.vendor(user_id,title,description,created_at,updated_at) VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&x.name,&x.detail]).await,
+            "property_group"|"dictionary"=>tx.query_one(&format!("INSERT INTO public.{}(user_id,title,created_at,updated_at) VALUES($1,$2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",x.kind),&[&o,&x.name]).await,
+            "dictionary_value"=>tx.query_one("INSERT INTO public.dictionary_value(dictionary_id,title,created_at,updated_at) VALUES($1,$2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&dict,&x.name]).await,
+            "property"=>tx.query_one("INSERT INTO public.property(user_id,title,type,group_id,unit_id,dictionary_id,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&x.name,&x.detail,&group,&unit,&dict]).await,
+            _=>return Err(ApiError::Internal),
+        }.map_err(|_|ApiError::Internal)?;
+        let id:i64=row.get(0);
+        super::write_pg::audit(&tx,&x.kind,o,id,"created",json!({"snapshot":{"id":id,"record":x},"source":"catalog-pack"}),&agent).await?;
+        existing.insert(x.key(),(id,x));
+    }
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
+}
 async fn pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::Rows>{
     Ok(tx.query("SELECT id,parent_id,title FROM public.category WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id",&[&o]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|(r.get(0),r.get(1),r.get(2))).collect())
 }
@@ -733,6 +777,9 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/data-packs/categories",get(pack_export))
+        .route("/data-packs/catalog",get(catalog_pack_export))
+        .route("/data-packs/catalog/preview",post(catalog_pack_preview).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
+        .route("/data-packs/catalog/import",post(catalog_pack_import).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/data-packs/preview",post(pack_preview).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/data-packs/import",post(pack_import).layer(DefaultBodyLimit::max(crate::data_packs::MAX_BYTES)))
         .route("/access",get(grants).post(create_grant)).route("/access/incoming",get(incoming_grants)).route("/access/delegated",get(delegated_grants)).route("/access/history",get(access_history)).route("/access/delegate/{id}",post(delegate_grant).delete(revoke_delegated_grant)).route("/access/warehouse/{id}",get(warehouse_grants)).route("/access/catalog/{id}",get(catalog_choices)).route("/access/{id}",axum::routing::put(update_grant).delete(delete_grant))

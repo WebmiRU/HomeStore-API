@@ -2,6 +2,11 @@
   <div class="pack-page">
     <h3>{{ t('packs.title') }}</h3>
     <p>{{ t('packs.scope') }}</p>
+    <label>{{t('packs.kind')}} <select v-model="kind" :disabled="busy" @change="resetPlan">
+      <option value="categories">{{t('packs.categories')}}</option>
+      <option value="catalog">{{t('packs.catalog')}}</option>
+    </select></label>
+    <p v-if="kind==='catalog'">{{t('packs.catalog_scope')}}</p>
     <section>
       <h4>{{ t('packs.export') }}</h4>
       <button :disabled="busy" @click="download">{{ t('packs.download') }}</button>
@@ -14,12 +19,13 @@
         <p>{{ t('packs.summary', { total:plan.total, create:plan.create, match:plan.match }) }}</p>
         <div class="pack-entries">
           <div v-for="entry in plan.entries" :key="JSON.stringify(entry.path)">
-            {{ entry.path.join(' / ') }} — {{ t(entry.action === 'match' ? 'packs.match' : 'packs.create') }}
+            {{ displayPath(entry.path) }} — {{ t(entry.action === 'match' ? 'packs.match' : entry.action==='conflict'?'packs.conflict':'packs.create') }}
           </div>
         </div>
+        <p v-if="plan.conflict" role="alert" class="pack-error">{{t('packs.conflicts',{count:plan.conflict})}}</p>
         <p>{{ t('packs.merge') }}</p>
         <label><input v-model="confirmed" type="checkbox" :disabled="busy" /> {{ t('packs.confirm') }}</label>
-        <button :disabled="busy || !confirmed || !plan.create" @click="apply">{{ t('packs.apply') }}</button>
+        <button :disabled="busy || !confirmed || !plan.create || !!plan.conflict" @click="apply">{{ t('packs.apply') }}</button>
       </div>
       <p v-if="message" role="status">{{ message }}</p>
       <p v-if="error" role="alert" class="pack-error">{{ error }}</p>
@@ -29,7 +35,15 @@
 </template>
 <script setup lang="ts">
 const { t } = useI18n()
-type Plan = { total:number; create:number; match:number; entries:{path:string[];action:'create'|'match'}[] }
+type Plan = { total:number; create:number; match:number; conflict?:number; entries:{path:string[];action:'create'|'match'|'conflict'}[] }
+const kind=ref<'categories'|'catalog'>('categories')
+function resetPlan(){plan.value=null;confirmed.value=false;error.value='';message.value=''}
+function displayPath(path:string[]){
+  if(kind.value!=='catalog')return path.join(' / ')
+  const names:Record<string,string>={unit:t('packs.unit'),vendor:t('packs.vendor'),property_group:t('packs.property_group'),dictionary:t('packs.dictionary'),dictionary_value:t('packs.dictionary_value'),property:t('packs.property')}
+  return [names[path[0]??'']??path[0],...path.slice(1)].join(' / ')
+}
+function endpoint(action:'preview'|'import'){return kind.value==='catalog'?'catalog/'+action:action}
 const file = ref<File|null>(null)
 const plan = ref<Plan|null>(null)
 const busy = ref(false)
@@ -58,9 +72,9 @@ async function perform(fn:()=>Promise<void>) {
 }
 async function download() {
   await perform(async()=>{
-    const blob = await (await request('categories')).blob()
+    const blob = await (await request(kind.value)).blob()
     const url = URL.createObjectURL(blob)
-    const link = document.createElement('a'); link.href=url;link.download='homestore-categories.zip';link.click()
+    const link = document.createElement('a'); link.href=url;link.download='homestore-'+kind.value+'.zip';link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
   })
 }
@@ -70,15 +84,15 @@ async function inspect() {
   plan.value=null;confirmed.value=false
   await perform(async()=>{
     if(selected.size>4*1024*1024)throw new Error(t('packs.too_large'))
-    plan.value=await (await request('preview',selected)).json()
+    plan.value=await (await request(endpoint('preview'),selected)).json()
   })
 }
 async function apply() {
   const selected=file.value
-  if(!selected||!plan.value||!confirmed.value)return
+  if(!selected||!plan.value||!confirmed.value||plan.value.conflict)return
   confirmed.value=false;plan.value=null
   await perform(async()=>{
-    const result:Plan=await (await request('import',selected)).json()
+    const result:Plan=await (await request(endpoint('import'),selected)).json()
     message.value=t('packs.done',{count:result.create})
   })
 }

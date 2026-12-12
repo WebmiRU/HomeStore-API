@@ -119,8 +119,162 @@ async fn apply(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<Value>>{
     let paths=decode(&body)?;let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|import(c,o,paths,&agent)).await?))
 }
+// Catalog packs use names, never source IDs. Separate format preserves
+// the existing category-only archive and makes the imported scope explicit.
+const CATALOG_FORMAT:&str="homestore-catalog-pack-v1";
+const CATALOG_ENTRY:&str="data/catalog.json";
+#[derive(Clone,Debug,Deserialize,Serialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CatalogRow{
+    pub(crate) kind:String,pub(crate) name:String,
+    #[serde(default)] pub(crate) detail:Option<String>,
+    #[serde(default)] pub(crate) group:Option<String>,
+    #[serde(default)] pub(crate) unit:Option<String>,
+    #[serde(default)] pub(crate) dictionary:Option<String>,
+}
+pub(crate) type CatalogIndex=BTreeMap<Vec<String>,(i64,CatalogRow)>;
+#[derive(Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+struct CatalogManifest{format:String,entities:Vec<String>,count:usize}
+const CATALOG_KINDS:[&str;6]=["unit","vendor","property_group","dictionary","dictionary_value","property"];
+impl CatalogRow{
+    pub(crate) fn key(&self)->Vec<String>{
+        let mut key=vec![self.kind.clone()];
+        if self.kind=="dictionary_value"{key.push(self.dictionary.clone().unwrap_or_default());}
+        key.push(self.name.clone());key
+    }
+}
+fn valid_name(s:&str,limit:usize)->bool{
+    !s.is_empty()&&s.trim()==s&&s.chars().count()<=limit&&!s.chars().any(char::is_control)
+}
+fn catalog_validate(mut rows:Vec<CatalogRow>)->Result<Vec<CatalogRow>>{
+    if rows.len()>MAX_ROWS{return Err(bad("Too many catalog entries"))}
+    for x in &rows{
+        if !CATALOG_KINDS.contains(&x.kind.as_str())||!valid_name(&x.name,if x.kind=="unit"{16}else{500}){return Err(bad("Invalid catalog name or kind"))}
+        let valid=match x.kind.as_str(){
+            "unit"=>x.detail.as_deref().is_some_and(|s|valid_name(s,255))&&x.group.is_none()&&x.unit.is_none()&&x.dictionary.is_none(),
+            "vendor"=>x.detail.as_ref().is_none_or(|s|s.chars().count()<=10000&&!s.contains('\0'))&&x.group.is_none()&&x.unit.is_none()&&x.dictionary.is_none(),
+            "property_group"|"dictionary"=>x.detail.is_none()&&x.group.is_none()&&x.unit.is_none()&&x.dictionary.is_none(),
+            "dictionary_value"=>x.detail.is_none()&&x.group.is_none()&&x.unit.is_none()&&x.dictionary.is_some(),
+            "property"=>x.detail.as_deref().is_some_and(|s|matches!(s,"string"|"int"|"float"|"bool"|"dictionary"))&&
+                if x.detail.as_deref()==Some("dictionary"){x.dictionary.is_some()&&x.unit.is_none()}else{x.dictionary.is_none()},
+            _=>false,
+        };
+        if !valid{return Err(bad("Invalid catalog fields"))}
+    }
+    let keys=rows.iter().map(CatalogRow::key).collect::<BTreeSet<_>>();
+    if keys.len()!=rows.len(){return Err(bad("Duplicate catalog key"))}
+    for x in &rows{
+        for (kind,name) in [("property_group",&x.group),("unit",&x.unit),("dictionary",&x.dictionary)]{
+            if let Some(name)=name{
+                if !keys.contains(&vec![kind.into(),name.clone()]){return Err(bad("Missing catalog dependency"))}
+            }
+        }
+    }
+    rows.sort_by(|a,b|CATALOG_KINDS.iter().position(|k|*k==a.kind).cmp(&CATALOG_KINDS.iter().position(|k|*k==b.kind)).then_with(||a.key().cmp(&b.key())));
+    Ok(rows)
+}
+pub(crate) fn catalog_decode(bytes:&[u8])->Result<Vec<CatalogRow>>{
+    if bytes.len()>MAX_BYTES{return Err(bad("Pack too large"))}
+    let mut z=ZipArchive::new(Cursor::new(bytes)).map_err(|_|bad("Invalid ZIP"))?;
+    if z.len()!=2||z.file_names().collect::<BTreeSet<_>>()!=BTreeSet::from([MANIFEST,CATALOG_ENTRY]){return Err(bad("Unsupported catalog entries"))}
+    let m:CatalogManifest=serde_json::from_slice(&entry(&mut z,MANIFEST,8192)?).map_err(|_|bad("Invalid catalog manifest"))?;
+    if m.format!=CATALOG_FORMAT||m.entities!=CATALOG_KINDS{return Err(bad("Unsupported catalog format"))}
+    let rows:Vec<CatalogRow>=serde_json::from_slice(&entry(&mut z,CATALOG_ENTRY,MAX_BYTES)?).map_err(|_|bad("Invalid catalog data"))?;
+    if rows.len()!=m.count{return Err(bad("Catalog count mismatch"))}
+    catalog_validate(rows)
+}
+fn catalog_encode(rows:Vec<CatalogRow>)->Result<Vec<u8>>{
+    let rows=catalog_validate(rows)?;
+    let raw=serde_json::to_vec(&rows).map_err(|_|ApiError::Internal)?;
+    if raw.len()>MAX_BYTES{return Err(bad("Catalog data too large"))}
+    let m=CatalogManifest{format:CATALOG_FORMAT.into(),entities:CATALOG_KINDS.iter().map(|s|s.to_string()).collect(),count:rows.len()};
+    let mut z=ZipWriter::new(Cursor::new(Vec::new()));let opt=SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for(name,data)in [(MANIFEST,serde_json::to_vec(&m).map_err(|_|ApiError::Internal)?),(CATALOG_ENTRY,raw)]{
+        z.start_file(name,opt).map_err(|_|ApiError::Internal)?;z.write_all(&data).map_err(|_|ApiError::Internal)?;
+    }
+    let bytes=z.finish().map_err(|_|ApiError::Internal)?.into_inner();
+    if bytes.len()>MAX_BYTES{return Err(bad("Pack too large"))}Ok(bytes)
+}
+pub(crate) fn catalog_download(index:CatalogIndex)->Result<Response>{
+    let bytes=catalog_encode(index.into_values().map(|(_,r)|r).collect())?;
+    Ok(([("content-type","application/zip"),("content-disposition","attachment; filename=homestore-catalog.zip")],bytes).into_response())
+}
+// No arbitrary SQL identifiers are accepted from the archive. Every join
+// is owner-scoped; an invalid foreign reference becomes an empty dependency
+// and is rejected on export instead of exposing a different owner's name.
+pub(crate) fn catalog_sql(pg:bool)->String{
+    let (n,b)=if pg{("public.","$1")}else{("","?1")};
+    let nil="CAST(NULL AS TEXT)";
+    format!("SELECT id,'unit',title_short,title_full,{nil},{nil},{nil} FROM {n}unit WHERE user_id={b} AND deleted_at IS NULL
+    UNION ALL SELECT id,'vendor',title,description,{nil},{nil},{nil} FROM {n}vendor WHERE user_id={b} AND deleted_at IS NULL
+    UNION ALL SELECT id,'property_group',title,{nil},{nil},{nil},{nil} FROM {n}property_group WHERE user_id={b} AND deleted_at IS NULL
+    UNION ALL SELECT id,'dictionary',title,{nil},{nil},{nil},{nil} FROM {n}dictionary WHERE user_id={b} AND deleted_at IS NULL
+    UNION ALL SELECT v.id,'dictionary_value',v.title,{nil},{nil},{nil},d.title FROM {n}dictionary_value v JOIN {n}dictionary d ON d.id=v.dictionary_id WHERE d.user_id={b} AND d.deleted_at IS NULL AND v.deleted_at IS NULL
+    UNION ALL SELECT p.id,'property',p.title,p.type,CASE WHEN p.group_id IS NOT NULL THEN COALESCE(g.title,'') END,CASE WHEN p.unit_id IS NOT NULL THEN COALESCE(u.title_short,'') END,CASE WHEN p.dictionary_id IS NOT NULL THEN COALESCE(d.title,'') END
+    FROM {n}property p LEFT JOIN {n}property_group g ON g.id=p.group_id AND g.user_id=p.user_id AND g.deleted_at IS NULL LEFT JOIN {n}unit u ON u.id=p.unit_id AND u.user_id=p.user_id AND u.deleted_at IS NULL LEFT JOIN {n}dictionary d ON d.id=p.dictionary_id AND d.user_id=p.user_id AND d.deleted_at IS NULL WHERE p.user_id={b} AND p.deleted_at IS NULL")
+}
+pub(crate) fn catalog_index(rows:Vec<(i64,CatalogRow)>)->Result<CatalogIndex>{
+    let mut result=BTreeMap::new();
+    for(id,row)in rows{if result.insert(row.key(),(id,row)).is_some(){return Err(bad("Ambiguous catalog key in database"))}}
+    Ok(result)
+}
+pub(crate) fn catalog_plan(rows:&[CatalogRow],existing:&CatalogIndex)->Value{
+    let mut create=0;let mut matched=0;let mut conflict=0;
+    let entries=rows.iter().map(|r|{
+        let key=r.key();
+        let action=match existing.get(&key){None=>{create+=1;"create"},Some((_,old)) if old==r=>{matched+=1;"match"},Some(_)=>{conflict+=1;"conflict"}};
+        json!({"path":key,"action":action})
+    }).collect::<Vec<_>>();
+    json!({"total":rows.len(),"create":create,"match":matched,"conflict":conflict,"entries":entries})
+}
+pub(crate) fn catalog_ref(index:&CatalogIndex,kind:&str,name:&Option<String>)->Result<Option<i64>>{
+    name.as_ref().map(|name|index.get(&vec![kind.into(),name.clone()]).map(|(id,_)|*id).ok_or_else(||bad("Missing catalog dependency"))).transpose()
+}
+fn catalog_rows(c:&Connection,o:i64)->Result<CatalogIndex>{
+    let mut stmt=c.prepare(&catalog_sql(false))?;
+    let rows=stmt.query_map([o],|r|Ok((r.get(0)?,CatalogRow{kind:r.get(1)?,name:r.get(2)?,detail:r.get(3)?,group:r.get(4)?,unit:r.get(5)?,dictionary:r.get(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    catalog_index(rows)
+}
+fn catalog_import(c:&Connection,o:i64,rows:Vec<CatalogRow>,agent:&str)->ApiResult{
+    let mut existing=catalog_rows(c,o)?;let plan=catalog_plan(&rows,&existing);
+    if plan["conflict"]!=0{return Err(bad("Catalog conflicts: existing records would change"))}
+    for x in rows{
+        if existing.contains_key(&x.key()){continue}
+        let group=catalog_ref(&existing,"property_group",&x.group)?;
+        let unit=catalog_ref(&existing,"unit",&x.unit)?;
+        let dict=catalog_ref(&existing,"dictionary",&x.dictionary)?;
+        match x.kind.as_str(){
+            "unit"=>c.execute("INSERT INTO unit(user_id,title_short,title_full,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,x.name,x.detail])?,
+            "vendor"=>c.execute("INSERT INTO vendor(user_id,title,description,created_at,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,x.name,x.detail])?,
+            "property_group"|"dictionary"=>c.execute(&format!("INSERT INTO {}(user_id,title,created_at,updated_at) VALUES(?1,?2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",x.kind),params![o,x.name])?,
+            "dictionary_value"=>c.execute("INSERT INTO dictionary_value(dictionary_id,title,created_at,updated_at) VALUES(?1,?2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![dict,x.name])?,
+            "property"=>c.execute("INSERT INTO property(user_id,title,type,group_id,unit_id,dictionary_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,x.name,x.detail,group,unit,dict])?,
+            _=>return Err(ApiError::Internal),
+        };
+        let id=c.last_insert_rowid();
+        writes::audit(c,&x.kind,o,id,"created",json!({"snapshot":{"id":id,"record":x},"source":"catalog-pack"}),agent)?;
+        existing.insert(x.key(),(id,x));
+    }Ok(plan)
+}
+async fn export_catalog(Scoped(a):Scoped)->Result<Response>{
+    let rows=a.read(|c,o|Ok(json!(catalog_rows(c,o)?.into_values().collect::<Vec<_>>()))).await?;
+    let rows:Vec<(i64,CatalogRow)>=serde_json::from_value(rows.0).map_err(|_|ApiError::Internal)?;
+    catalog_download(catalog_index(rows)?)
+}
+async fn inspect_catalog(Scoped(a):Scoped,body:Bytes)->Result<Json<Value>>{
+    let rows=catalog_decode(&body)?;
+    a.read(move|c,o|Ok(catalog_plan(&rows,&catalog_rows(c,o)?))).await
+}
+async fn apply_catalog(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<Value>>{
+    let rows=catalog_decode(&body)?;let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|catalog_import(c,o,rows,&agent)).await?))
+}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/data-packs/categories",get(export))
+        .route("/data-packs/catalog",get(export_catalog))
+        .route("/data-packs/catalog/preview",post(inspect_catalog).layer(DefaultBodyLimit::max(MAX_BYTES)))
+        .route("/data-packs/catalog/import",post(apply_catalog).layer(DefaultBodyLimit::max(MAX_BYTES)))
         .route("/data-packs/preview",post(inspect).layer(DefaultBodyLimit::max(MAX_BYTES)))
         .route("/data-packs/import",post(apply).layer(DefaultBodyLimit::max(MAX_BYTES)))
 }
@@ -147,5 +301,37 @@ mod tests{
         tx.commit().unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM audit_log WHERE owner_id=1 AND action='category.created' AND payload LIKE '%data-pack%'",[],|r|r.get::<_,i64>(0)).unwrap(),2);
         assert_eq!(c.query_row("SELECT count(*) FROM category WHERE user_id=2 AND id=999",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests{
+    use super::*;
+    #[test]fn catalog_pack_rebinds_dependencies_and_never_overwrites(){
+        let mut c=crate::tests::fixture();
+        c.execute_batch("INSERT INTO unit(id,user_id,title_short,title_full) VALUES(90,2,'pack-mm','Millimetre'); INSERT INTO property_group(id,user_id,title) VALUES(90,2,'Pack group'); INSERT INTO dictionary(id,user_id,title) VALUES(90,2,'Pack colors'); INSERT INTO dictionary_value(id,dictionary_id,title) VALUES(90,90,'Red'); INSERT INTO property(id,user_id,title,type,group_id,unit_id) VALUES(90,2,'Pack length','float',90,90); INSERT INTO property(id,user_id,title,type,dictionary_id) VALUES(91,2,'Pack color','dictionary',90); INSERT INTO vendor(id,user_id,title,description) VALUES(90,2,'Pack vendor','Description');").unwrap();
+        let source=catalog_rows(&c,2).unwrap();
+        let bytes=catalog_encode(source.into_values().map(|(_,r)|r).collect()).unwrap();
+        let rows=catalog_decode(&bytes).unwrap();
+        assert_eq!(rows.len(),7);
+        let tx=c.transaction().unwrap();
+        assert_eq!(catalog_import(&tx,1,rows.clone(),"test").unwrap()["create"],7);tx.commit().unwrap();
+        let target=catalog_rows(&c,1).unwrap();
+        assert_eq!(catalog_plan(&rows,&target)["match"],7);
+        let id=target[&vec!["property".into(),"Pack length".into()]].0;
+        let unit=target[&vec!["unit".into(),"pack-mm".into()]].0;
+        assert_ne!(unit,90);
+        assert_eq!(c.query_row("SELECT unit_id FROM property WHERE id=?1",[id],|r|r.get::<_,i64>(0)).unwrap(),unit);
+        let tx=c.transaction().unwrap();
+        assert_eq!(catalog_import(&tx,1,rows.clone(),"test").unwrap()["create"],0);tx.commit().unwrap();
+        c.execute("UPDATE unit SET title_full='Different' WHERE id=?1",[unit]).unwrap();
+        let plan=catalog_plan(&rows,&catalog_rows(&c,1).unwrap());
+        assert_eq!(plan["conflict"],1);
+        let mut invalid=rows.clone();invalid.retain(|r|r.kind!="unit");
+        assert!(catalog_encode(invalid).is_err());
+        let tx=c.transaction().unwrap();
+        assert!(catalog_import(&tx,1,rows,"test").is_err());drop(tx);
+        assert_eq!(c.query_row("SELECT title_full FROM unit WHERE id=?1",[unit],|r|r.get::<_,String>(0)).unwrap(),"Different");
+        assert_eq!(c.query_row("SELECT count(*) FROM audit_log WHERE owner_id=1 AND payload LIKE '%catalog-pack%'",[],|r|r.get::<_,i64>(0)).unwrap(),7);
     }
 }

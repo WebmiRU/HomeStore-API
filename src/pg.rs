@@ -730,6 +730,16 @@ mod tests{
         let (status,login)=req(&app,"POST","/api/login",None,json!({"email":"pg-test@example.test","password":"test-password"})).await;
         assert_eq!(status,200,"{login}");
         let token=login["token"].as_str().unwrap();
+        let response=app.clone().oneshot(Request::builder().uri("/api/data-packs/catalog").header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status().as_u16(),200);
+        let pack=to_bytes(response.into_body(),crate::data_packs::MAX_BYTES).await.unwrap();
+        let records=crate::data_packs::catalog_decode(&pack).unwrap();
+        for path in ["preview","import"]{
+            let response=app.clone().oneshot(Request::builder().method("POST").uri(format!("/api/data-packs/catalog/{path}")).header("authorization",format!("Bearer {token}")).body(Body::from(pack.clone())).unwrap()).await.unwrap();
+            assert_eq!(response.status().as_u16(),200);
+            let plan:Value=serde_json::from_slice(&to_bytes(response.into_body(),crate::data_packs::MAX_BYTES).await.unwrap()).unwrap();
+            assert_eq!(plan["match"],records.len());assert_eq!(plan["create"],0);assert_eq!(plan["conflict"],0);
+        }
         let (status,detail)=req(&app,"GET","/api/item/41",Some(token),Value::Null).await;
         assert_eq!(status,200,"{detail}");assert_eq!(detail["data"]["payload"]["title"],"Болт М6");
         let(status,result)=req(&app,"POST","/api/operation",Some(token),json!({"type":"operation.writeoff","payload":[{"code":"ordinary000","quantity":2}]})).await;
