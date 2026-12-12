@@ -16,6 +16,7 @@ import io
 import os
 from s3_smoke import exercise_s3
 from pack_smoke import exercise_packs
+from stock_contention_smoke import exercise_stock_contention
 
 
 def main():
@@ -311,6 +312,7 @@ def main():
                 assert bottle_total() == 20
                 assert js(f"/api/item/{bid}")["data"]["payload"]["quantity"] == 4
                 print("Portable smoke: first launch, local font, ordinary/partial stock, reversals, norm change, PDF, backup/restore passed.")
+                exercise_stock_contention(lambda path, data=None, method=None: js("/api/" + path, data, method))
                 exercise_s3(request, js, iid, restart, install)
             finally:
                 proc.terminate()
