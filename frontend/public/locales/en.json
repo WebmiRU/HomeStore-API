@@ -1468,6 +1468,7 @@
   "packs.cancel_preview": "Cancel preview",
   "packs.preview_network_error": "Could not preview the archive: network error.",
   "packs.import_network_error": "Connection lost. The import may have committed on the server. Preview again before retrying.",
+  "packs.category_images": "Include category images (within the 4 MiB pack limit)",
   "packs.demo_hint": "Choose a Russian-language category tree or a demo workshop with reference data and storage locations. A preview is shown first; images and items are excluded and nothing is imported without confirmation.",
   "packs.demo_electronics": "Electronics",
   "packs.demo_fastener": "Fasteners",

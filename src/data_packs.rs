@@ -414,14 +414,81 @@ async fn apply_locations(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<V
     let rows=locations_decode(&body)?;let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|locations_import(c,o,rows,&agent)).await?))
 }
+// Content-addressed media travels with category paths, never source database IDs.
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PackImage{
+    pub(crate) path:Vec<String>,
+    pub(crate) hash:String,
+    pub(crate) name:String,
+    pub(crate) alt:Option<String>,
+    pub(crate) data:String,
+}
+pub(crate) fn image_hash(data:&[u8])->String{
+    use sha2::{Digest,Sha256};
+    format!("{:x}",Sha256::digest(data))
+}
+pub(crate) fn hex_bytes(s:&str)->Result<Vec<u8>>{
+    if s.len()>MAX_BYTES||s.len()%2!=0||!s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err(bad("Invalid image data"))}
+    (0..s.len()).step_by(2).map(|i|u8::from_str_radix(&s[i..i+2],16).map_err(|_|bad("Invalid image data"))).collect()
+}
+pub(crate) fn pack_image(path:Vec<String>,v:&Value,storage:&crate::media::ImageStore)->Result<PackImage>{
+    let key=v["url"].as_str().and_then(|s|s.strip_prefix("/files/")).ok_or_else(||bad("Missing image path"))?;
+    let data=storage.read(key)?;
+    if data.len()>MAX_BYTES/2{return Err(bad("Image exceeds pack size limit"))}
+    crate::image_write::inspect(&data)?;
+    let hash=image_hash(&data);
+    if v["sha256"].as_str()!=Some(hash.as_str()){return Err(bad("Image checksum mismatch"))}
+    let mut encoded=String::with_capacity(data.len()*2);
+    use std::fmt::Write as _;
+    for b in data{write!(&mut encoded,"{b:02x}").map_err(|_|ApiError::Internal)?;}
+    Ok(PackImage{path,hash,name:v["original_name"].as_str().unwrap_or("image").to_owned(),alt:crate::image_write::alt(&v["alt"])?,data:encoded})
+}
+fn validate_pack_images(rows:Vec<PackImage>,categories:Option<&Paths>)->Result<Vec<PackImage>>{
+    let paths=categories.ok_or_else(||bad("Category images require categories"))?.iter().collect::<BTreeSet<_>>();
+    let mut seen=BTreeSet::new();let mut size=0usize;
+    if rows.len()>MAX_ROWS{return Err(bad("Too many category images"))}
+    for r in &rows{
+        size=size.checked_add(r.data.len()).ok_or_else(||bad("Pack too large"))?;
+        if size>MAX_BYTES||!paths.contains(&r.path)||!seen.insert((&r.path,&r.hash))||r.name.chars().count()>255{return Err(bad("Invalid category image"))}
+        crate::image_write::alt(&json!(r.alt))?;
+        let data=hex_bytes(&r.data)?;
+        if image_hash(&data)!=r.hash{return Err(bad("Image checksum mismatch"))}
+        crate::image_write::inspect(&data)?;
+    }
+    Ok(rows)
+}
+pub(crate) fn image_plan(rows:&[PackImage],existing:&BTreeMap<(Vec<String>,String),Option<String>>)->Value{
+    let(mut create,mut matched,mut conflict)=(0,0,0);
+    let entries=rows.iter().map(|r|{
+        let action=match existing.get(&(r.path.clone(),r.hash.clone())){
+            None=>{create+=1;"create"},
+            Some(alt) if alt==&r.alt=>{matched+=1;"match"},
+            Some(_)=>{conflict+=1;"conflict"}
+        };
+        let mut path=r.path.clone();path.push(r.hash.clone());
+        json!({"path":path,"action":action})
+    }).collect::<Vec<_>>();
+    json!({"total":rows.len(),"create":create,"match":matched,"conflict":conflict,"entries":entries})
+}
+fn sqlite_image_index(c:&Connection,o:i64)->Result<BTreeMap<(Vec<String>,String),Option<String>>>{
+    let mut out=BTreeMap::new();
+    for(path,id)in index(sqlite_rows(c,o)?)?{
+        for v in crate::media::images(c,o,"category",id)?{
+            let hash=v["sha256"].as_str().ok_or(ApiError::Internal)?.to_owned();
+            out.insert((path.clone(),hash),crate::image_write::alt(&v["alt"])?);
+        }
+    }
+    Ok(out)
+}
 const BUNDLE_FORMAT:&str="homestore-bundle-pack-v1";
 const BUNDLE_ENTRY:&str="data/bundle.json";
 #[derive(Default,Deserialize)]
 #[serde(default,deny_unknown_fields)]
-pub(crate) struct BundleSelection{pub(crate) categories:bool,pub(crate) catalog:bool,pub(crate) locations:bool}
+pub(crate) struct BundleSelection{pub(crate) categories:bool,pub(crate) catalog:bool,pub(crate) locations:bool,pub(crate) category_images:bool}
 impl BundleSelection{
     pub(crate) fn check(&self)->Result<()>{
-        if !self.categories&&!self.catalog&&!self.locations{return Err(bad("Select at least one pack section"))}Ok(())
+        if self.category_images&&!self.categories{return Err(bad("Category images require categories"))}if !self.categories&&!self.catalog&&!self.locations{return Err(bad("Select at least one pack section"))}Ok(())
     }
 }
 #[derive(Clone,Default,Deserialize,Serialize)]
@@ -430,17 +497,20 @@ pub(crate) struct Bundle{
     #[serde(skip_serializing_if="Option::is_none")] pub(crate) categories:Option<Paths>,
     #[serde(skip_serializing_if="Option::is_none")] pub(crate) catalog:Option<Vec<CatalogRow>>,
     #[serde(skip_serializing_if="Option::is_none")] pub(crate) locations:Option<Vec<LocationRow>>,
+    #[serde(skip_serializing_if="Option::is_none")] pub(crate) category_images:Option<Vec<PackImage>>,
 }
 impl Bundle{
     fn sections(&self)->Vec<String>{
-        [("categories",self.categories.is_some()),("catalog",self.catalog.is_some()),("locations",self.locations.is_some())].into_iter().filter(|(_,b)|*b).map(|(k,_)|k.into()).collect()
+        [("categories",self.categories.is_some()),("catalog",self.catalog.is_some()),("locations",self.locations.is_some()),("category_images",self.category_images.is_some())].into_iter().filter(|(_,b)|*b).map(|(k,_)|k.into()).collect()
     }
     fn count(&self)->usize{
-        self.categories.as_ref().map_or(0,Vec::len)+self.catalog.as_ref().map_or(0,Vec::len)+self.locations.as_ref().map_or(0,Vec::len)
+        self.categories.as_ref().map_or(0,Vec::len)+self.catalog.as_ref().map_or(0,Vec::len)+self.locations.as_ref().map_or(0,Vec::len)+self.category_images.as_ref().map_or(0,Vec::len)
     }
     fn validate(self)->Result<Self>{
         if self.sections().is_empty(){return Err(bad("Empty bundle selection"))}
-        Ok(Self{categories:self.categories.map(validate).transpose()?,catalog:self.catalog.map(catalog_validate).transpose()?,locations:self.locations.map(locations_validate).transpose()?})
+        let categories=self.categories.map(validate).transpose()?;
+        let category_images=self.category_images.map(|rows|validate_pack_images(rows,categories.as_ref())).transpose()?;
+        Ok(Self{categories,catalog:self.catalog.map(catalog_validate).transpose()?,locations:self.locations.map(locations_validate).transpose()?,category_images})
     }
 }
 pub(crate) fn bundle_decode(bytes:&[u8])->Result<Bundle>{
@@ -480,12 +550,19 @@ pub(crate) fn bundle_plan(plans:Vec<(&str,Value)>)->Value{
     }
     json!({"total":totals[0],"create":totals[1],"match":totals[2],"conflict":totals[3],"entries":entries,"sections":sections})
 }
-fn bundle_read(c:&Connection,o:i64,p:&BundleSelection)->Result<Bundle>{
+fn bundle_read(c:&Connection,o:i64,p:&BundleSelection,storage:Option<&crate::media::ImageStore>)->Result<Bundle>{
     p.check()?;
     Ok(Bundle{
         categories:if p.categories{Some(index(sqlite_rows(c,o)?)?.into_keys().collect())}else{None},
         catalog:if p.catalog{Some(catalog_rows(c,o)?.into_values().map(|(_,r)|r).collect())}else{None},
         locations:if p.locations{Some(locations_rows(c,o)?.into_values().map(|(_,r)|r).collect())}else{None},
+        category_images:if p.category_images{
+            let storage=storage.ok_or_else(||bad("Image storage unavailable"))?;
+            let mut rows=Vec::new();let mut size=0usize;
+            for(path,id)in index(sqlite_rows(c,o)?)?{for v in crate::media::images(c,o,"category",id)?{
+                let r=pack_image(path.clone(),&v,storage)?;size+=r.data.len();if size>MAX_BYTES{return Err(bad("Pack too large"))}rows.push(r);
+            }}Some(rows)
+        }else{None},
     })
 }
 fn bundle_preview(c:&Connection,o:i64,b:&Bundle)->ApiResult{
@@ -493,26 +570,41 @@ fn bundle_preview(c:&Connection,o:i64,b:&Bundle)->ApiResult{
     if let Some(p)=&b.categories{plans.push(("categories",preview(p,&index(sqlite_rows(c,o)?)?)));}
     if let Some(p)=&b.catalog{plans.push(("catalog",catalog_plan(p,&catalog_rows(c,o)?)));}
     if let Some(p)=&b.locations{plans.push(("locations",locations_plan(p,&locations_rows(c,o)?)));}
+    if let Some(p)=&b.category_images{plans.push(("category_images",image_plan(p,&sqlite_image_index(c,o)?)));}
     Ok(bundle_plan(plans))
 }
-fn bundle_import(c:&Connection,o:i64,b:Bundle,agent:&str)->ApiResult{
+fn bundle_import_with_media(c:&Connection,o:i64,b:Bundle,agent:&str,storage:Option<&crate::media::ImageStore>)->ApiResult{
     let plan=bundle_preview(c,o,&b)?;
     if plan["conflict"]!=0{return Err(bad("Bundle conflicts: existing records would change"))}
     if let Some(rows)=b.categories{import(c,o,rows,agent)?;}
     if let Some(rows)=b.catalog{catalog_import(c,o,rows,agent)?;}
     if let Some(rows)=b.locations{locations_import(c,o,rows,agent)?;}
+    if let Some(rows)=b.category_images{
+        let storage=storage.ok_or_else(||bad("Image storage unavailable"))?;
+        let ids=index(sqlite_rows(c,o)?)?;let existing=sqlite_image_index(c,o)?;
+        for r in rows{
+            if existing.contains_key(&(r.path.clone(),r.hash.clone())){continue}
+            let id=*ids.get(&r.path).ok_or(ApiError::Internal)?;
+            let data=hex_bytes(&r.data)?;let meta=crate::image_write::inspect(&data)?;
+            let image=crate::image_write::persist_in(c,o,storage,&r.name,&data,meta)?;
+            crate::image_write::attach_input(c,o,"category",id,&json!([{"id":image["id"],"alt":r.alt}]),agent)?;
+        }
+    }
     Ok(plan)
 }
-async fn export_bundle(Scoped(a):Scoped,axum::extract::Query(p):axum::extract::Query<BundleSelection>)->Result<Response>{
-    let data=a.read(move|c,o|Ok(json!(bundle_read(c,o,&p)?))).await?;
+#[cfg(test)]
+fn bundle_import(c:&Connection,o:i64,b:Bundle,agent:&str)->ApiResult{bundle_import_with_media(c,o,b,agent,None)}
+async fn export_bundle(Scoped(a):Scoped,r:Option<axum::Extension<crate::system::Runtime>>,axum::extract::Query(p):axum::extract::Query<BundleSelection>)->Result<Response>{
+    let storage=crate::media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));
+    let data=a.read(move|c,o|Ok(json!(bundle_read(c,o,&p,storage.as_ref())?))).await?;
     bundle_download(serde_json::from_value(data.0).map_err(|_|ApiError::Internal)?)
 }
 async fn inspect_bundle(Scoped(a):Scoped,body:Bytes)->Result<Json<Value>>{
     let b=bundle_decode(&body)?;a.read(move|c,o|bundle_preview(c,o,&b)).await
 }
-async fn apply_bundle(Scoped(a):Scoped,h:HeaderMap,body:Bytes)->Result<Json<Value>>{
-    let b=bundle_decode(&body)?;let agent=auth::agent(&h);
-    Ok(Json(writes::run(a,move|c,o|bundle_import(c,o,b,&agent)).await?))
+async fn apply_bundle(Scoped(a):Scoped,r:Option<axum::Extension<crate::system::Runtime>>,h:HeaderMap,body:Bytes)->Result<Json<Value>>{
+    let b=bundle_decode(&body)?;let agent=auth::agent(&h);let storage=crate::media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));
+    Ok(Json(writes::run(a,move|c,o|bundle_import_with_media(c,o,b,&agent,storage.as_ref())).await?))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -551,7 +643,7 @@ fn workshop_demo()->Bundle{
             LocationRow{warehouse:Some("Демо: мастерская".into()),path:vec![],print_title:None},
             LocationRow{warehouse:Some("Демо: мастерская".into()),path:vec!["Стеллаж".into()],print_title:None},
             LocationRow{warehouse:Some("Демо: мастерская".into()),path:vec!["Стеллаж".into(),"Ящик".into()],print_title:None},
-        ]),
+        ]),category_images:None,
     }
 }
 pub(crate) fn demo_download(kind:&str)->Result<Response>{
@@ -672,7 +764,7 @@ mod bundle_tests{
     fn bundle()->Bundle{
         Bundle{categories:Some(vec![vec!["Bundle category".into()]]),
             catalog:Some(vec![CatalogRow{kind:"unit".into(),name:"bundle-u".into(),detail:Some("Bundle unit".into()),group:None,unit:None,dictionary:None}]),
-            locations:Some(vec![LocationRow{warehouse:Some("Bundle warehouse".into()),path:vec![],print_title:None}])}
+            locations:Some(vec![LocationRow{warehouse:Some("Bundle warehouse".into()),path:vec![],print_title:None}]),category_images:None}
     }
     #[test]fn bundle_import_is_atomic_across_sections(){
         let mut c=crate::tests::fixture();

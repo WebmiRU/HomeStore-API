@@ -233,12 +233,28 @@ async fn demo_pack(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>)-
 async fn bundle_pack_export(State(s):State<PgState>,h:HeaderMap,Query(p):Query<crate::data_packs::BundleSelection>)->Result<Response>{
     p.check()?;
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let b=crate::data_packs::Bundle{
+    let category_images=if p.category_images{
+        let storage=s.storage.clone().ok_or(ApiError::Missing)?;let mut rows=Vec::new();let mut size=0usize;
+        for(path,id)in crate::data_packs::index(pack_rows(&tx,o).await?)?{
+            for v in super::catalog_pg::images(&tx,o,"category",id).await?{
+                let storage=storage.clone();let path=path.clone();
+                let r=tokio::task::spawn_blocking(move||crate::data_packs::pack_image(path,&v,&storage)).await.map_err(|_|ApiError::Internal)??;
+                size+=r.data.len();if size>crate::data_packs::MAX_BYTES{return Err(ApiError::Validation("pack".into(),"Pack too large".into()))}rows.push(r);
+            }
+        }Some(rows)
+    }else{None};
+    let b=crate::data_packs::Bundle{category_images,
         categories:if p.categories{Some(crate::data_packs::index(pack_rows(&tx,o).await?)?.into_keys().collect())}else{None},
         catalog:if p.catalog{Some(catalog_pack_rows(&tx,o).await?.into_values().map(|(_,r)|r).collect())}else{None},
         locations:if p.locations{Some(locations_pack_rows(&tx,o).await?.into_values().map(|(_,r)|r).collect())}else{None},
     };
     tx.commit().await.map_err(|_|ApiError::Internal)?;crate::data_packs::bundle_download(b)
+}
+async fn pg_pack_image_index(tx:&Transaction<'_>,o:i64)->Result<std::collections::BTreeMap<(Vec<String>,String),Option<String>>>{
+    let mut out=std::collections::BTreeMap::new();
+    for(path,id)in crate::data_packs::index(pack_rows(tx,o).await?)?{for v in super::catalog_pg::images(tx,o,"category",id).await?{
+        let hash=v["sha256"].as_str().ok_or(ApiError::Internal)?.to_owned();out.insert((path.clone(),hash),crate::image_write::alt(&v["alt"])?);
+    }}Ok(out)
 }
 async fn bundle_pack_plan(tx:&Transaction<'_>,o:i64,b:&crate::data_packs::Bundle)->Result<Value>{
     use crate::data_packs::{bundle_plan,preview,index,catalog_plan,locations_plan};
@@ -246,6 +262,7 @@ async fn bundle_pack_plan(tx:&Transaction<'_>,o:i64,b:&crate::data_packs::Bundle
     if let Some(p)=&b.categories{plans.push(("categories",preview(p,&index(pack_rows(tx,o).await?)?)));}
     if let Some(p)=&b.catalog{plans.push(("catalog",catalog_plan(p,&catalog_pack_rows(tx,o).await?)));}
     if let Some(p)=&b.locations{plans.push(("locations",locations_plan(p,&locations_pack_rows(tx,o).await?)));}
+    if let Some(p)=&b.category_images{plans.push(("category_images",crate::data_packs::image_plan(p,&pg_pack_image_index(tx,o).await?)));}
     Ok(bundle_plan(plans))
 }
 async fn bundle_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
@@ -264,6 +281,15 @@ async fn bundle_pack_import(State(s):State<PgState>,h:HeaderMap,body:axum::body:
     if let Some(rows)=b.categories{pack_apply(&tx,o,rows,&agent).await?;}
     if let Some(rows)=b.catalog{catalog_pack_apply(&tx,o,rows,&agent).await?;}
     if let Some(rows)=b.locations{locations_pack_apply(&tx,o,rows,&agent).await?;}
+    if let Some(rows)=b.category_images{
+        let storage=s.storage.clone().ok_or(ApiError::Missing)?;let ids=crate::data_packs::index(pack_rows(&tx,o).await?)?;let existing=pg_pack_image_index(&tx,o).await?;
+        for r in rows{if existing.contains_key(&(r.path.clone(),r.hash.clone())){continue}
+            let id=*ids.get(&r.path).ok_or(ApiError::Internal)?;let data=crate::data_packs::hex_bytes(&r.data)?;
+            let image=super::media_pg::persist(&tx,o,storage.clone(),r.name,data).await?;
+            let iid=image["id"].as_i64().ok_or(ApiError::Internal)?;
+            super::write_pg::attach_as(&tx,o,o,"category",id,iid,r.alt,&agent).await?;
+        }
+    }
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(plan))
 }
 async fn grants(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
