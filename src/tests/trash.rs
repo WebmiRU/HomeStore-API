@@ -68,3 +68,36 @@ fn shared_trash_requires_restore_permission_and_active_parent(){
     c.execute_batch("UPDATE item SET deleted_at=CURRENT_TIMESTAMP WHERE id=1; DELETE FROM access_grant WHERE id=1;").unwrap();
     assert!(matches!(restore(&c,2,false,"shared-item",vec![1],"test"),Err(ApiError::Forbidden)));
 }
+
+
+#[test]
+fn deleted_storage_cannot_be_purged_while_recoverable_items_reference_it(){
+    let mut c=db();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title,deleted_at) VALUES(20,1,'Warehouse',CURRENT_TIMESTAMP); INSERT INTO store(id,user_id,title,warehouse_id,warehouse_root_id,deleted_at) VALUES(20,1,'Shelf',20,20,CURRENT_TIMESTAMP); UPDATE item SET store_id=20 WHERE id=1;").unwrap();
+    {
+        let tx=c.transaction().unwrap();
+        assert!(purge(&tx,1,"warehouse",vec![20],"test").is_err());
+        assert!(purge(&tx,1,"store",vec![20],"test").is_err());
+        tx.rollback().unwrap();
+    }
+    assert_eq!(c.query_row("SELECT store_id FROM item WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),20);
+    assert_eq!(restore(&c,1,false,"item",vec![1],"test").unwrap()["restored"],0);
+    assert_eq!(restore(&c,1,false,"warehouse",vec![20],"test").unwrap()["restored"],1);
+    assert_eq!(restore(&c,1,false,"store",vec![20],"test").unwrap()["restored"],1);
+    assert_eq!(restore(&c,1,false,"item",vec![1],"test").unwrap()["restored"],1);
+    assert_eq!(c.query_row("SELECT store_id FROM item WHERE id=1 AND deleted_at IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),20);
+}
+
+#[test]
+fn restore_refuses_live_scanner_collision_but_keeps_deleted_record(){
+    let c=db();
+    c.execute_batch("INSERT INTO store(id,user_id,title,deleted_at) VALUES(20,1,'Old shelf',CURRENT_TIMESTAMP); INSERT INTO code(user_id,store_id,code) VALUES(1,20,'scanner-collision'); INSERT INTO item(id,user_id,title,quantity) VALUES(30,1,'New item',5); INSERT INTO code(user_id,item_id,code) VALUES(1,30,'scanner-collision');").unwrap();
+    let result=restore(&c,1,false,"store",vec![20],"test").unwrap();
+    assert_eq!(result["restored"],0);
+    assert!(result["failed"]["Old shelf"].is_string());
+    assert_eq!(crate::lookup(&c,1,"scanner-collision").unwrap()["data"]["payload"]["id"],30);
+    c.execute("UPDATE item SET deleted_at=CURRENT_TIMESTAMP WHERE id=30",[]).unwrap();
+    assert_eq!(restore(&c,1,false,"store",vec![20],"test").unwrap()["restored"],1);
+    assert_eq!(restore(&c,1,false,"item",vec![30],"test").unwrap()["restored"],0);
+    assert_eq!(crate::lookup(&c,1,"scanner-collision").unwrap()["data"]["type"],"store");
+}
