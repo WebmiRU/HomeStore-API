@@ -1,4 +1,5 @@
 import FetchFactory from '../factory'
+import { submitStock } from '../stockRequest'
 import type { $Fetch } from 'ofetch'
 
 export type OperationType = 'operation.replenish' | 'operation.writeoff'
@@ -58,7 +59,7 @@ class OperationModule extends FetchFactory<OperationRequest> {
   }
 
   async store(data: OperationRequest): Promise<OperationStoreResult> {
-    const result = await this.call('POST', this.baseUrl, data)
+    const result = await submitStock(this.baseUrl, data, body => this.call('POST', this.baseUrl, body, { retry: 0 }))
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as OperationStoreResult
   }
@@ -73,7 +74,8 @@ class OperationModule extends FetchFactory<OperationRequest> {
     payload: Record<string, unknown>[]
     comment?: string | null
   }): Promise<{ id: number }> {
-    const result = await this.call('POST', `${this.baseUrl}/correction`, data)
+    const url = `${this.baseUrl}/correction`
+    const result = await submitStock(url, data, body => this.call('POST', url, body, { retry: 0 }))
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as { id: number }
   }
