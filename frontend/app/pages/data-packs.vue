@@ -16,6 +16,7 @@
         <legend>{{t('packs.bundle_select')}}</legend>
         <label v-for="section in sections" :key="section"><input v-model="selectedSections" type="checkbox" :value="section" :disabled="busy" /> {{sectionLabel(section)}}</label>
         <label><input v-model="includeCategoryImages" type="checkbox" :disabled="busy || !selectedSections.includes('categories')" /> {{t('packs.category_images')}}</label>
+        <label><input v-model="includeLocationImages" type="checkbox" :disabled="busy || !selectedSections.includes('locations')" /> {{t('packs.location_images')}}</label>
       </fieldset>
       <button :disabled="busy || (kind==='bundle' && !selectedSections.length)" @click="download">{{ t('packs.download') }}</button>
     </section>
@@ -69,10 +70,12 @@ const demos=[
 const sections=['categories','catalog','locations'] as const
 const selectedSections=ref<string[]>([...sections])
 const includeCategoryImages=ref(false)
+const includeLocationImages=ref(false)
 function sectionLabel(key:string){return key==='categories'?t('packs.categories'):key==='catalog'?t('packs.catalog'):t('packs.locations')}
 function displayPath(path:string[],section=kind.value):string{
   if(section==='bundle'){
     const [head,...rest]=path
+    if(head==='location_images')return t('packs.location_images')+' / '+rest.join(' / ')
     if(head==='category_images')return t('packs.category_images')+' / '+rest.join(' / ')
     if(head==='categories'||head==='catalog'||head==='locations')return sectionLabel(head)+' / '+displayPath(rest,head)
   }
@@ -140,7 +143,7 @@ async function perform(fn:()=>Promise<void>) {
 }
 async function download() {
   await perform(async()=>{
-    const query=kind.value==='bundle'?'?'+[...selectedSections.value.map(s=>s+'=true'),...(includeCategoryImages.value&&selectedSections.value.includes('categories')?['category_images=true']:[])].join('&'):''
+    const query=kind.value==='bundle'?'?'+[...selectedSections.value.map(s=>s+'=true'),...(includeCategoryImages.value&&selectedSections.value.includes('categories')?['category_images=true']:[]),...(includeLocationImages.value&&selectedSections.value.includes('locations')?['location_images=true']:[])].join('&'):''
     const blob = await (await request(kind.value+query)).blob()
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a'); link.href=url;link.download='homestore-'+kind.value+'.zip';link.click()

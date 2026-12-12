@@ -105,7 +105,7 @@ def exercise_packs(request):
     }
     def bundle_zip(b):
         return archive("homestore-bundle-pack-v1",
-                       [k for k in ["categories", "catalog", "locations", "category_images"] if k in b],
+                       [k for k in ["categories", "catalog", "locations", "category_images", "location_images"] if k in b],
                        "data/bundle.json", b, sum(len(v) for v in b.values()))
     checked("bundle", bundle_zip(bundle), 3)
     conflict = copy.deepcopy(bundle)
@@ -155,4 +155,15 @@ def exercise_packs(request):
         else:
             raise AssertionError("Invalid media bundle accepted")
     assert post("bundle/preview", bundle_zip(media_bundle))["match"] == 2
+    loc = [{"warehouse": "Pack media warehouse", "path": [], "print_title": None},
+           {"warehouse": "Pack media warehouse", "path": ["Box"], "print_title": None}]
+    loc_images = [dict(image, path=["warehouse", "Pack media warehouse"]),
+                  dict(image, path=["warehouse", "Pack media warehouse", "Box"])]
+    loc_bundle = {"locations": loc, "location_images": loc_images}
+    checked("bundle", bundle_zip(loc_bundle), 4)
+    exported_locations_media = request("/api/data-packs/bundle?locations=true&location_images=true")
+    with zipfile.ZipFile(io.BytesIO(exported_locations_media)) as z:
+        records = json.loads(z.read("data/bundle.json"))["location_images"]
+        assert all(r in records for r in loc_images), records
+    assert post("bundle/preview", exported_locations_media)["conflict"] == 0
     print("Catalog/location/bundle pack imports, conflicts, selection, media and demo previews passed.", flush=True)

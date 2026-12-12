@@ -903,6 +903,7 @@ export type TranslationKey =
   | "packs.demo_food"
   | "packs.demo_hint"
   | "packs.category_images"
+  | "packs.location_images"
   | "packs.import_network_error"
   | "packs.preview_network_error"
   | "packs.cancel_preview"
