@@ -476,7 +476,7 @@ async fn search_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) ->
     app.read(move |c, owner| {let mut r=search(c,owner,&q.q)?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{let kind=v["type"].as_str().unwrap_or("").to_owned();scan_rights(c,&mut v["payload"],owner,&kind);}}Ok(r)}).await
 }
 async fn health() -> Json<Value> {
-    Json(json!({"status":"ok","version":"0.1.0","backend":"rust","read_only":false}))
+    Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION"),"backend":"rust","read_only":false}))
 }
 
 // No remote access, CORS or browser cross-origin embedding for this prototype.
