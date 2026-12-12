@@ -36,7 +36,7 @@ async fn snapshot(c:&impl GenericClient,t:&str,o:i64,id:i64)->Result<Value>{
     crate::parse_json(row.get(0))
 }
 pub(super) async fn image_visible(c:&impl GenericClient,o:i64,id:i64)->Result<bool>{
-    let sql=r#"SELECT EXISTS(SELECT 1 FROM public.rust_image_upload WHERE user_id=$1 AND image_id=$2)
+    let sql=r#"SELECT EXISTS(SELECT 1 FROM public.image_upload WHERE user_id=$1 AND image_id=$2)
         OR EXISTS(SELECT 1 FROM public."user" WHERE id=$1 AND avatar_id=$2 AND deleted_at IS NULL)
         OR EXISTS(SELECT 1 FROM public.vendor WHERE user_id=$1 AND logo_id=$2 AND deleted_at IS NULL)"#;
     if c.query_one(sql,&[&o,&id]).await.map_err(err)?.get::<_,bool>(0){return Ok(true)}

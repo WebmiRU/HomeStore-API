@@ -8,7 +8,7 @@ use std::{collections::HashSet,fs,io::Write,path::Path as FsPath};
 const MAX:usize=20*1024*1024;
 fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 pub(crate) fn init(c:&Connection)->rusqlite::Result<()>{
-    c.execute_batch("CREATE TABLE IF NOT EXISTS rust_image_upload(user_id INTEGER NOT NULL REFERENCES \"user\"(id) ON DELETE CASCADE,image_id INTEGER NOT NULL REFERENCES image(id) ON DELETE CASCADE,PRIMARY KEY(user_id,image_id))")
+    c.execute_batch("CREATE TABLE IF NOT EXISTS image_upload(user_id INTEGER NOT NULL REFERENCES \"user\"(id) ON DELETE CASCADE,image_id INTEGER NOT NULL REFERENCES image(id) ON DELETE CASCADE,PRIMARY KEY(user_id,image_id))")
 }
 fn kind(k:&str)->Result<&str,ApiError>{if matches!(k,"item"|"store"|"category"|"warehouse"){Ok(k)}else{Err(ApiError::Missing)}}
 fn target(c:&Connection,o:i64,k:&str,id:i64)->Result<(),ApiError>{
@@ -20,7 +20,7 @@ fn mutation_owner(c:&Connection,actor:i64,k:&str,id:i64)->Result<i64,ApiError>{
     else{target(c,actor,k,id)?;Ok(actor)}
 }
 pub(crate) fn visible(c:&Connection,o:i64,id:i64)->Result<bool,ApiError>{
-    if c.query_row("SELECT EXISTS(SELECT 1 FROM rust_image_upload WHERE user_id=?1 AND image_id=?2)",params![o,id],|r|r.get::<_,bool>(0))?{return Ok(true)}
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM image_upload WHERE user_id=?1 AND image_id=?2)",params![o,id],|r|r.get::<_,bool>(0))?{return Ok(true)}
     if c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?2 AND avatar_id=?1 AND deleted_at IS NULL)",params![id,o],|r|r.get::<_,bool>(0))?{return Ok(true)}
     if c.query_row("SELECT EXISTS(SELECT 1 FROM vendor WHERE user_id=?2 AND logo_id=?1 AND deleted_at IS NULL)",params![id,o],|r|r.get::<_,bool>(0))?{return Ok(true)}
     for k in ["item","store","category","warehouse"]{
@@ -126,7 +126,7 @@ pub(crate) fn persist_in(c:&Connection,o:i64,storage:&media::ImageStore,name:&st
     let existing=image_row(c,id)?;
     let path=existing["url"].as_str().and_then(|s|s.strip_prefix("/files/")).filter(|s|s.starts_with("images/src/")&&s.rsplit('/').next().is_some_and(|n|n.starts_with(&hash)&&n.len()<=76)&&s.matches('/').count()==2&&!s.contains('\\')).ok_or_else(||bad("file","Некорректный путь существующего изображения"))?;
     storage.put(path,data,meta.mime)?;
-    c.execute("INSERT OR IGNORE INTO rust_image_upload(user_id,image_id) VALUES(?1,?2)",params![o,id])?;
+    c.execute("INSERT OR IGNORE INTO image_upload(user_id,image_id) VALUES(?1,?2)",params![o,id])?;
     Ok(existing)
 }
 async fn upload_body(a:App,r:Option<Extension<crate::system::Runtime>>,h:HeaderMap,mut multipart:Multipart,target_entity:Option<(String,i64)>)->Result<(StatusCode,Json<Value>),ApiError>{

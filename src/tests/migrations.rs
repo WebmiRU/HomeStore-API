@@ -2,7 +2,7 @@ use super::*;
 #[test]
 fn fresh_db_and_idempotent_seed(){
     let mut c=Connection::open_in_memory().unwrap();c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
-    apply(&mut c).unwrap();assert_eq!(version(&c).unwrap(),19);assert!(clean(&c).unwrap());
+    apply(&mut c).unwrap();assert_eq!(version(&c).unwrap(),20);assert!(clean(&c).unwrap());
     assert_eq!(seed_local(&mut c).unwrap(),1);assert_eq!(seed_local(&mut c).unwrap(),1);
     let p=crate::labels::preset(&c,1,1,false).unwrap();assert!(p["is_system"]==true);
     let titles:Vec<String>=c.prepare("SELECT title FROM label_preset WHERE user_id=?1 AND deleted_at IS NULL ORDER BY id").unwrap().query_map([1],|r|r.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
@@ -17,7 +17,7 @@ fn upgrade_v15_preserves_images_and_sequence(){
     let mut c=Connection::open_in_memory().unwrap();c.execute_batch("PRAGMA foreign_keys=ON;CREATE TABLE homestore_go_migrations(version INTEGER PRIMARY KEY,applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)").unwrap();
     for n in 1..=15{c.execute_batch(SQL[n-1]).unwrap();c.execute("INSERT INTO homestore_go_migrations(version) VALUES(?1)",[n as i64]).unwrap();}
     c.execute_batch("INSERT INTO image(id,path,sha256,mime) VALUES(5,'a','hash','image/png');INSERT INTO \"user\"(name,email,avatar_id) VALUES('A','a@b',5);INSERT INTO image(id,path,sha256,mime) VALUES(99,'b','hash2','image/png');DELETE FROM image WHERE id=99;").unwrap();
-    apply(&mut c).unwrap();assert_eq!(version(&c).unwrap(),19);
+    apply(&mut c).unwrap();assert_eq!(version(&c).unwrap(),20);
     assert_eq!(c.query_row("SELECT avatar_id FROM \"user\"",[],|r|r.get::<_,i64>(0)).unwrap(),5);
     c.execute("INSERT INTO image DEFAULT VALUES",[]).unwrap();assert!(c.last_insert_rowid()>99);assert!(clean(&c).unwrap());
     assert_eq!(c.query_row("PRAGMA foreign_keys",[],|r|r.get::<_,i64>(0)).unwrap(),1);
@@ -74,7 +74,7 @@ fn upgrade_populated_go_v16_keeps_stock_history_and_custom_presets(){
     let before=snapshot(&c);
     apply(&mut c).unwrap();
     apply(&mut c).unwrap();
-    assert_eq!(version(&c).unwrap(),19);
+    assert_eq!(version(&c).unwrap(),20);
     assert_eq!(snapshot(&c),before);
     assert!(clean(&c).unwrap());
     assert_eq!(c.query_row("SELECT cell_width FROM label_preset WHERE id=110",[],|r|r.get::<_,f64>(0)).unwrap(),70.);
@@ -90,4 +90,20 @@ fn upgrade_populated_go_v16_keeps_stock_history_and_custom_presets(){
     let p=crate::labels::preset(&c,11,110,false).unwrap();
     assert_eq!(p["cell_width"],70.);
     assert_eq!(p["labels_per_sheet"],24);
+}
+
+#[test]
+fn legacy_names_preserve_upload_permissions_and_migration_history(){
+    let mut c=Connection::open_in_memory().unwrap();
+    c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    apply(&mut c).unwrap();
+    seed_local(&mut c).unwrap();
+    c.execute_batch("INSERT INTO image(id,path,sha256) VALUES(50,'fixture','hash'); INSERT INTO image_upload VALUES(1,50); DELETE FROM migrations WHERE version=20; UPDATE migrations SET applied_at='2026-01-01' WHERE version=19; ALTER TABLE migrations RENAME TO homestore_go_migrations; ALTER TABLE image_upload RENAME TO rust_image_upload;").unwrap();
+    apply(&mut c).unwrap();apply(&mut c).unwrap();
+    assert_eq!(version(&c).unwrap(),20);
+    assert_eq!(c.query_row("SELECT applied_at FROM migrations WHERE version=19",[],|r|r.get::<_,String>(0)).unwrap(),"2026-01-01");
+    assert_eq!(c.query_row("SELECT image_id FROM image_upload WHERE user_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),50);
+    assert!(!table_exists(&c,"homestore_go_migrations").unwrap());
+    assert!(!table_exists(&c,"rust_image_upload").unwrap());
+    assert!(clean(&c).unwrap());
 }

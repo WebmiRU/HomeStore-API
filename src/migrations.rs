@@ -2,7 +2,7 @@
 //! to unversioned imported databases.
 use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
 use std::io;
-const VERSION:i64=19;
+const VERSION:i64=20;
 const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/001.sql"),
     include_str!("../migrations/sqlite/002.sql"),
@@ -26,22 +26,39 @@ const SQL:&[&str]=&[
 ];
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 fn invalid(s:impl Into<String>)->Box<dyn std::error::Error>{io::Error::new(io::ErrorKind::InvalidData,s.into()).into()}
-fn marker(c:&Connection)->rusqlite::Result<bool>{
-    c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='homestore_go_migrations')",[],|r|r.get(0))
+fn table_exists(c:&Connection,name:&str)->rusqlite::Result<bool>{
+    c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",[name],|r|r.get(0))
+}
+fn marker(c:&Connection)->rusqlite::Result<bool>{table_exists(c,"migrations")}
+fn normalize_upload(c:&Connection)->Result<()>{
+    if table_exists(c,"rust_image_upload")?{
+        if table_exists(c,"image_upload")?{return Err(invalid("Both old and new image upload tables exist; refusing to discard data"))}
+        c.execute_batch("ALTER TABLE rust_image_upload RENAME TO image_upload")?;
+    }
+    c.execute_batch(include_str!("../migrations/sqlite/020.sql"))?;
+    Ok(())
+}
+fn normalize_ledger(c:&Connection)->Result<()>{
+    if table_exists(c,"homestore_go_migrations")?{
+        if marker(c)?{return Err(invalid("Both old and new migration ledgers exist; refusing to discard history"))}
+        c.execute_batch("ALTER TABLE homestore_go_migrations RENAME TO migrations")?;
+    }
+    Ok(())
 }
 fn version(c:&Connection)->rusqlite::Result<i64>{
-    c.query_row("SELECT COALESCE(max(version),0) FROM homestore_go_migrations",[],|r|r.get(0))
+    c.query_row("SELECT COALESCE(max(version),0) FROM migrations",[],|r|r.get(0))
 }
 fn clean(c:&Connection)->rusqlite::Result<bool>{
     c.query_row("PRAGMA foreign_key_check",[],|_|Ok(false)).optional().map(|r|r.unwrap_or(true))
 }
 pub(crate) fn apply(c:&mut Connection)->Result<()>{
     let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    normalize_ledger(&tx)?;
     if !marker(&tx)?{
         let tables:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
         if tables>0{
             // The import utility can produce a complete schema without the Go marker.
-            // Verify required columns, leave existing tables and version metadata alone.
+            // Verify required columns before recording the imported schema.
             for sql in [
                 "SELECT id,name,email,password,deleted_at FROM \"user\" LIMIT 0",
                 "SELECT id,user_id,title,title_print,quantity,partial_writeoff,release_code_on_writeoff FROM item LIMIT 0",
@@ -59,20 +76,22 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
             if !has_blocked{tx.execute_batch(SQL[17])?;}
             let has_parent:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('access_grant') WHERE name='parent_grant_id')",[],|r|r.get(0))?;
             if !has_parent{tx.execute_batch(SQL[18])?;}
-            eprintln!("Using compatible unversioned SQLite import");
+            normalize_upload(&tx)?;
+            tx.execute_batch("CREATE TABLE migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); WITH RECURSIVE versions(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM versions WHERE n<20) INSERT INTO migrations(version) SELECT n FROM versions;")?;
+            eprintln!("Registered compatible unversioned SQLite import");
             tx.commit()?;return Ok(())
         }
-        tx.execute_batch("CREATE TABLE homestore_go_migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")?;
+        tx.execute_batch("CREATE TABLE migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")?;
     }
     let v=version(&tx)?;
     if !(0..=VERSION).contains(&v){return Err(invalid(format!("Unsupported SQLite schema version {v}")))}
     // Ensure the ledger has no gaps; prevent accidentally applying changes to
     // a manually altered or partly imported schema.
-    let count:i64=tx.query_row("SELECT count(*) FROM homestore_go_migrations WHERE version BETWEEN 1 AND ?1",[v],|r|r.get(0))?;
+    let count:i64=tx.query_row("SELECT count(*) FROM migrations WHERE version BETWEEN 1 AND ?1",[v],|r|r.get(0))?;
     if count!=v{return Err(invalid("SQLite migration ledger has gaps"))}
     for n in v+1..=15{
         tx.execute_batch(SQL[(n-1) as usize])?;
-        tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(?1)",[n])?;
+        tx.execute("INSERT INTO migrations(version) VALUES(?1)",[n])?;
     }
     tx.commit()?;
     if v<16{
@@ -86,7 +105,7 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
                 15=>{
                     tx.execute_batch(SQL[15])?;
                     if !clean(&tx)?{return Err(invalid("Image migration would leave broken foreign keys"))}
-                    tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(16)",[])?;
+                    tx.execute("INSERT INTO migrations(version) VALUES(16)",[])?;
                 },
                 _=>return Err(invalid("Unexpected version before image migration")),
             }
@@ -99,20 +118,28 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
         // Обычная миграция вслед за перестройкой образов из 16.
         let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(SQL[16])?;
-        tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(17)",[])?;
+        tx.execute("INSERT INTO migrations(version) VALUES(17)",[])?;
         tx.commit()?;
     }
     if v<18{
         let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if version(&tx)?==17{
             tx.execute_batch(SQL[17])?;
-            tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(18)",[])?;
+            tx.execute("INSERT INTO migrations(version) VALUES(18)",[])?;
         }
         tx.commit()?;
     }
     if v<19{
         let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if version(&tx)?==18{tx.execute_batch(SQL[18])?;tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(19)",[])?;}
+        if version(&tx)?==18{tx.execute_batch(SQL[18])?;tx.execute("INSERT INTO migrations(version) VALUES(19)",[])?;}
+        tx.commit()?;
+    }
+    if v<20{
+        let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)?==19{
+            normalize_upload(&tx)?;
+            tx.execute("INSERT INTO migrations(version) VALUES(20)",[])?;
+        }
         tx.commit()?;
     }
     Ok(())

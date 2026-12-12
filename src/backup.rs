@@ -16,7 +16,7 @@ const MAX_IMAGE:usize=20*1024*1024;
 #[path="backup_stream.rs"] mod stream;
 use stream::{write_table,scan_table};
 const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file"];
-const IGNORE:&[&str]=&["homestore_go_migrations","rust_image_upload","migrations","users","password_reset_tokens","sessions","cache","cache_locks","jobs","job_batches","failed_jobs"];
+const IGNORE:&[&str]=&["migrations","image_upload","homestore_go_migrations","rust_image_upload","users","password_reset_tokens","sessions","cache","cache_locks","jobs","job_batches","failed_jobs"];
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Options{pub include_images:bool,pub include_config:bool,pub include_db_credentials:bool,pub include_s3_credentials:bool}
@@ -448,7 +448,7 @@ pub(crate) fn restore_with_storage<R:Read+Seek>(c:&mut Connection,storage:Option
         if !compatible_columns(t,archive.tables[t].columns.iter().map(String::as_str).collect(),cols.iter().map(|(n,_)|n.as_str()).collect()){return Err(bad("Столбцы архива отличаются от текущей базы"))}
     }
     let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute_batch("PRAGMA defer_foreign_keys=ON; DELETE FROM rust_image_upload;")?;
+    tx.execute_batch("PRAGMA defer_foreign_keys=ON; DELETE FROM image_upload;")?;
     for t in dest.iter().rev(){tx.execute(&format!("DELETE FROM {}",qi(t)),[])?;}
     let now:String=tx.query_row("SELECT datetime('now')",[],|r|r.get(0))?;
     for t in &dest{

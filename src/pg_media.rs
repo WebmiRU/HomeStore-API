@@ -51,7 +51,7 @@ pub(super) async fn persist(c:&Transaction<'_>,o:i64,storage:media::ImageStore,n
     let name=name.rsplit(['\\','/']).next().unwrap_or("image").chars().filter(|c|!c.is_control()).take(255).collect::<String>();
     let id=native::image_record(c,&key,&hash,meta.mime,meta.w.map(i64::from),meta.h.map(i64::from),&name,data.len() as i64).await?;
     tokio::task::spawn_blocking(move||storage.put(&key,&data,meta.mime)).await.map_err(|_|ApiError::Internal)??;
-    c.execute("INSERT INTO public.rust_image_upload(user_id,image_id) VALUES($1,$2) ON CONFLICT DO NOTHING",&[&o,&id]).await.map_err(err)?;
+    c.execute("INSERT INTO public.image_upload(user_id,image_id) VALUES($1,$2) ON CONFLICT DO NOTHING",&[&o,&id]).await.map_err(err)?;
     row(c,id).await
 }
 async fn attached(c:&impl GenericClient,o:i64,k:&str,id:i64,img:i64)->Result<Value>{

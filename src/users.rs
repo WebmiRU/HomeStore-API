@@ -225,7 +225,7 @@ fn transfer_preview(c:&Connection,actor:i64,admin:i64,source:i64,target:i64)->Ap
     let mut target_counts=serde_json::Map::new();
     for (key,table,column) in OWNED_TABLES.iter().map(|&t|(t,t,"user_id")).chain([
         ("codes","code","user_id"),("movement_rows","stock_operation_item","owner_id"),
-        ("upload_access","rust_image_upload","user_id"),("outgoing_grants","access_grant","owner_id")
+        ("upload_access","image_upload","user_id"),("outgoing_grants","access_grant","owner_id")
     ]){
         let sql=format!("SELECT count(*) FROM {table} WHERE {column}=?1");
         let n:i64=c.query_row(&sql,[source],|r|r.get(0))?;
@@ -257,7 +257,7 @@ fn transfer(c:&Connection,actor:i64,admin:i64,source:i64,p:TransferConfirmation,
     c.execute("UPDATE code SET user_id=?2,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1",params![source,p.target_id])?;
     c.execute("UPDATE stock_operation_item SET owner_id=?2 WHERE owner_id=?1",params![source,p.target_id])?;
     c.execute("DELETE FROM access_grant WHERE owner_id=?1 OR user_id=?1",[source])?;
-    c.execute("DELETE FROM rust_image_upload WHERE user_id=?1",[source])?;
+    c.execute("DELETE FROM image_upload WHERE user_id=?1",[source])?;
     c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1 AND revoked_at IS NULL",[source])?;
     let data=json!({"source_id":source,"target_id":p.target_id,"reason":reason,"counts":plan["counts"],"old_grants_revoked":true});
     audit(c,actor,source,"ownership_transferred",data.clone(),agent)?;
