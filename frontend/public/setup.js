@@ -4,7 +4,8 @@ const field=name=>form.elements.namedItem(name);
 let ru={},current={},busy=false,languageEpoch=0;
 const t=key=>current['setup.'+key]??ru['setup.'+key]??key;
 async function dictionary(code){const r=await fetch('/locales/'+code+'.json',{cache:'no-store'});if(!r.ok)throw Error('Locale unavailable');return r.json();}
-function render(){document.documentElement.lang=field('locale').value;const all=field('lan_ip').querySelector('option[value="0.0.0.0"]');if(all)all.textContent="0.0.0.0 — "+t("lan_all");document.querySelectorAll('[data-t]').forEach(e=>{e.textContent=t(e.dataset.t)});}
+function renderAddresses(){const all=field('lan_ip').querySelector('option[value="0.0.0.0"]');if(all)all.textContent="0.0.0.0 — "+t("lan_all");}
+function render(){document.documentElement.lang=field('locale').value;renderAddresses();document.querySelectorAll('[data-t]').forEach(e=>{e.textContent=t(e.dataset.t)});}
 async function language(){const epoch=++languageEpoch;try{const d=await dictionary(field('locale').value);if(epoch!==languageEpoch)return;current=d;}catch{if(epoch!==languageEpoch)return;current=ru;}render();}
 function sections(){for(const [id,show] of [['network',true],['admin',field('mode').value==='multi'],['pg',field('database').value==='postgres'],['s3',field('storage').value==='s3']]){
     const f=document.getElementById(id);f.hidden=!show;for(const e of f.querySelectorAll('input,select')){e.disabled=!show;e.required=show&&e.type!=='checkbox'&&e.name!=='password';}
@@ -18,7 +19,7 @@ for(const name of ['mode','database','storage','network_mode'])field(name).addEv
 field('locale').addEventListener('change',language);
 form.addEventListener('input',()=>{if(!busy){status.textContent='';status.className='';}});
 sections();
-async function addresses(){try{const r=await fetch("/api/setup/addresses",{cache:"no-store"});if(!r.ok)return;const list=await r.json();if(!Array.isArray(list))return;const old=field("lan_ip").value;const ips=[...new Set(list.filter(x=>typeof x==="string"&&x!=="0.0.0.0")),"0.0.0.0"];field("lan_ip").replaceChildren(...ips.map(ip=>new Option(ip,ip)));field("lan_ip").value=ips.includes(old)&&old!=="0.0.0.0"?old:ips[0];render();}catch{render();}}
+async function addresses(){try{const r=await fetch("/api/setup/addresses",{cache:"no-store"});if(!r.ok)return;const list=await r.json();if(!Array.isArray(list))return;const old=field("lan_ip").value;const ips=[...new Set(list.filter(x=>typeof x==="string"&&x!=="0.0.0.0")),"0.0.0.0"];field("lan_ip").replaceChildren(...ips.map(ip=>new Option(ip,ip)));field("lan_ip").value=ips.includes(old)&&field("network_mode").value==="lan"?old:ips[0];renderAddresses();}catch{renderAddresses();}}
 void addresses();
 (async()=>{try{ru=await dictionary('ru');current=ru;const r=await fetch('/locales/index.json',{cache:'no-store'});if(r.ok){const list=await r.json();if(Array.isArray(list)&&list.length){field('locale').replaceChildren(...list.map(x=>new Option(x.label,x.value)));field('locale').value='ru';}}}catch{}render();})();
 form.addEventListener('submit',async e=>{
