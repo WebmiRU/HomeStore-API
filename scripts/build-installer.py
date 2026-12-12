@@ -42,7 +42,7 @@ def cargo_release_attempt(opt_level=None):
     if opt_level is not None:
         env["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = opt_level
     with subprocess.Popen(
-        ["cargo", "build", "--release", "--features", "desktop",
+        ["cargo", "build", "--locked", "--release", "--features", "desktop",
          "--message-format=json-render-diagnostics"],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", env=env
