@@ -181,6 +181,7 @@ pub(super) async fn save(c:&Transaction<'_>,actor:i64,id:Option<i64>,body:Value,
     else if !next.is_empty(){quantity=Some(next_q);}
     c.execute("UPDATE public.item SET quantity=$1,release_code_on_writeoff=$2,partial_writeoff=$3 WHERE id=$4 AND user_id=$5",&[&quantity,&release,&!next.is_empty(),&item_id,&o]).await.map_err(err)?;
     if let Some(v)=map.get("images"){write_pg::attach_input_as(c,actor,o,"item",item_id,v,agent).await?;}
+    if let Some(v)=map.get("label_list_ids"){if id.is_some(){return Err(ApiError::Bad("Label list IDs require item creation"))}super::labels_pg::attach_created(c,actor,o,"item",item_id,v).await?;}
     let after=catalog_pg::payload(c,o,"item",item_id).await?;
     let data=if id.is_some(){
         let mut changes=writes::changes(&before,&after);
