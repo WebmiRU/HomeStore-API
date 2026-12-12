@@ -26,7 +26,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
 import { keyToLatin } from '~/utils/scanKey'
-import { ScanBuffer, scanActor, type QueuedScan } from '~/utils/scanBuffer'
+import { ScanBuffer, scanActor, enqueueScan, type QueuedScan } from '~/utils/scanBuffer'
 
 const { $api, $notify } = useNuxtApp()
 const { items, remove: removeNotify } = $notify
@@ -109,11 +109,10 @@ async function submitScan(code: string) {
   // A FIFO independent of navigation preserves consecutive identical scans.
   // Route changes are only for opening the page, not for transporting events.
   if (router.currentRoute.value.path === '/login') return
-  if (scanQueue.value.length >= 1000) {
+  if (!enqueueScan(scanQueue.value, { code, actor: scanActor() })) {
     $notify.add(t('main.scan_queue_full'), { type: 'error', timer: 10 })
     return
   }
-  scanQueue.value.push({ code, actor: scanActor() })
   if (router.currentRoute.value.path === '/' || openingScanner) return
   openingScanner = true
   try {
