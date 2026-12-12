@@ -691,6 +691,7 @@ export type TranslationKey =
   | "main.partial_stock_line"
   | "main.quantity_hint"
   | "main.scan_batch_discard_confirm"
+  | "main.scan_leave_confirm"
   | "main.scan_mode_confirm"
   | "main.scan_queue_discard"
   | "main.scan_queue_discard_confirm"
