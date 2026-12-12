@@ -390,7 +390,7 @@
           v-if="scanList.length"
           type="button"
           class="scan-reset"
-          :disabled="submitting"
+          :disabled="submitting || scanning || !!currentAmbiguity"
           :title="t('main.clear')"
           @click="clearList"
         >
@@ -410,7 +410,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { scanActor, type QueuedScan } from '~/utils/scanBuffer'
+import { scanActor, enqueueScan, completeScan, type QueuedScan } from '~/utils/scanBuffer'
 import type {
   CodeMatch,
   CodeSearchBlank,
@@ -731,8 +731,14 @@ async function refreshFoundItem(code: string) {
       found.value = { type: 'store', payload: result.payload as StorePayload, code: result.code }
       void refreshFoundChain()
     }
-  } catch {
-    // Фоновое обновление: ошибки игнорируем, оставляем текущий результат.
+  } catch (err: any) {
+    if (!alive || generation !== searchGeneration) return
+    const status = err?.response?.status ?? err?.statusCode ?? err?.status
+    if (status === 403 || status === 404) {
+      found.value = null
+      foundChain.value = []
+      notFoundCode.value = code
+    }
   }
 }
 
@@ -751,6 +757,7 @@ async function refreshFoundChain() {
 async function handleScan(code: string): Promise<boolean> {
   const generation = ++searchGeneration
   if (activeMode.value === 'search') {
+    matchChains.value = {}
     found.value = null
     foundChain.value = []
     ambiguousMatches.value = null
@@ -883,7 +890,7 @@ const ambiguityQueue = ref<AmbiguityRequest[]>([])
 const currentAmbiguity = computed<AmbiguityRequest | null>(() => ambiguityQueue.value[0] ?? null)
 
 /** Сколько ещё ждёт после текущего: подсказка в окне, что работа не кончилась. */
-const ambiguityPending = computed(() => Math.max(ambiguityQueue.value.length - 1, 0))
+const ambiguityPending = computed(() => Math.max(ambiguityQueue.value.length - 1, 0) + scanQueue.value.length)
 
 /** Выбор в окне: предмет попадает в список обычным путём, как при точном скане. */
 function onAmbiguityChosen(item: ItemPayload) {
@@ -1002,7 +1009,8 @@ function clearDoneEntries() {
 }
 
 function clearList() {
-  if (submitting.value) return
+  if (submitting.value || scanning.value || currentAmbiguity.value) return
+  if (scanList.value.some(entry => !entry.done) && !window.confirm(t('main.scan_batch_discard_confirm'))) return
   scanList.value = []
   scanChains.value = {}
   matchChains.value = {}
@@ -1031,9 +1039,11 @@ function removeFromScanList(entry: ScanEntry) {
 // именно цепочкой, а не готовой строкой: карточка рисует её сама, через
 // LocationChain, как и строка сканирования.
 async function loadMatchChains(matchList: ItemPayload[]) {
+  const generation = searchGeneration
   for (const m of matchList) {
-    if (matchChains.value[m.id]) continue
-    matchChains.value[m.id] = await chainForStore(m.store_id)
+    if (!alive || generation !== searchGeneration) return
+    const chain = await chainForStore(m.store_id)
+    if (alive && generation === searchGeneration) matchChains.value[m.id] = chain
   }
 }
 
@@ -1211,7 +1221,7 @@ async function drainScans() {
     }
     const ok = await handleScan(next.code)
     if (!alive) return
-    if (ok && scanQueue.value[0] === next) scanQueue.value.shift()
+    if (ok) completeScan(scanQueue.value, next)
     else scanHold.value = true
   } finally { scanning.value = false }
 }
@@ -1231,7 +1241,9 @@ watch(
   (value) => {
     if (!import.meta.client || typeof value !== 'string' || !value) return
     const mode = route.query.mode
-    scanQueue.value.push({ code: value, actor: scanActor(), ...(mode === 'replenish' || mode === 'writeoff' ? { mode } : {}) })
+    if (!enqueueScan(scanQueue.value, { code: value, actor: scanActor(), ...(mode === 'replenish' || mode === 'writeoff' ? { mode } : {}) })) {
+      $notify.add(t('main.scan_queue_full'), { type: 'error', timer: 10 })
+    }
     const rest = { ...route.query }
     delete rest.scan
     delete rest.mode
