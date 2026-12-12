@@ -82,6 +82,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
+      - run: node --experimental-strip-types --test tests/scan-buffer.test.mjs
+        working-directory: frontend
       - run: npm run generate
         working-directory: frontend
       - run: test -s frontend/.output/public/index.html
