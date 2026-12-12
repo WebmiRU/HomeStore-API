@@ -165,6 +165,7 @@ const rightOptions = computed<{ key: AccessRight; label: string }[]>(() => [
   { key: 'move', label: t('access_rights.move') },
   { key: 'catalog', label: t('access_rights.catalog') },
   { key: 'delete', label: t('access_rights.delete') },
+  { key: 'labels', label: t('access_rights.labels') },
   { key: 'restore', label: t('access_rights.restore') },
   { key: 'manage_access', label: t('access_rights.manage_access') },
 ])

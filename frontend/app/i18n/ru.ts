@@ -1387,3 +1387,7 @@ export type TranslationKey =
   | "access_rights.restore"
   | "trash.shared_store"
   | "trash.shared_item"
+  | "access_rights.labels"
+  | "label_lists.shared"
+  | "label_lists.shared_hint"
+  | "label_lists.shared_print"

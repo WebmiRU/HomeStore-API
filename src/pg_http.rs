@@ -474,6 +474,24 @@ async fn generate_labels(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Val
     tx.commit().await.map_err(|_|ApiError::Internal)?;
     Ok(crate::label_pdf::response(bytes,"labels.pdf"))
 }
+async fn shared_label_sets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::labels_pg::shared_sets(&tx,o,f.page.unwrap_or(1)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn generate_shared_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Response>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let owner=super::labels_pg::shared_set_owner(&tx,o,id).await?;
+    super::write_pg::catalog_lock(&tx,owner,true).await?;
+    if super::labels_pg::shared_set_owner(&tx,o,id).await?!=owner{return Err(ApiError::Forbidden)}
+    // Serialize the print snapshot with set links and code mutations, too.
+    tx.batch_execute("LOCK TABLE public.label_list,public.label_preset,public.label_list_m2m_item,public.label_list_m2m_store,public.code IN SHARE MODE").await.map_err(|_|ApiError::Internal)?;
+    if super::labels_pg::shared_set_owner(&tx,o,id).await?!=owner{return Err(ApiError::Forbidden)}
+    let body=super::labels_pg::print_job(&tx,owner,id).await?;
+    super::write_pg::audit_as(&tx,"label_list",o,owner,id,"generated",json!({"count":body["labels"].as_array().map(Vec::len).unwrap_or(0),"shared":true}),&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
+    Ok(crate::label_pdf::response(crate::label_pdf::build(body).await?,"labels.pdf"))
+}
 async fn generate_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Response>{
     let(mut c,o,t)=s.scoped(&h).await?;
     let tx=read(&mut c.client,o,t.as_deref()).await?;
@@ -697,9 +715,9 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/image/{kind}/{id}/image/reorder",post(image_reorder))
         .route("/vendor/{id}/logo",post(vendor_logo).delete(vendor_logo_remove).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
-        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/blank",post(create_blank))
+        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/shared",get(shared_label_sets)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/{kind}/{target}",post(attach_label).delete(detach_label))
-        .route("/label/generate",post(generate_labels)).route("/label-list/{id}/generate",get(generate_set)).route("/code/orphans/preview",get(orphan_preview))
+        .route("/label/generate",post(generate_labels)).route("/label-list/{id}/generate",get(generate_set)).route("/label-list/shared/{id}/generate",get(generate_shared_set)).route("/code/orphans/preview",get(orphan_preview))
         .route("/trash/counts",get(trash_counts)).route("/trash/{section}",get(trash_list)).route("/trash/{section}/restore",post(trash_restore)).route("/trash/{section}/purge",post(trash_purge))
         .route("/user",get(users).post(create_user)).route("/user/all",get(all_users)).route("/user/{id}",get(user_detail).put(update_user).delete(delete_user))
         .route("/user/recovery",get(recovery_users))

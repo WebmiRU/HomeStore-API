@@ -164,6 +164,22 @@ pub(super) async fn listing(c:&impl GenericClient,o:i64,presets:bool,page:Option
     }else{Ok(json!({"data":out}))}
 }
 
+fn shared_scope()->(String,String){
+    let(_,from)=crate::labels::shared_scope(true);
+    let tree=super::access_pg::TREE.replace("g.rights @> '[\"view\"]'::jsonb","g.rights @> '[\"view\",\"labels\"]'::jsonb");
+    (tree,from)
+}
+pub(super) async fn shared_set_owner(c:&impl GenericClient,actor:i64,id:i64)->Result<i64>{
+    let(tree,from)=shared_scope();
+    Ok(c.query_opt(&format!("{tree} SELECT l.user_id {from} AND l.id=$2"),&[&actor,&id]).await.map_err(err)?.ok_or(ApiError::Forbidden)?.get(0))
+}
+pub(super) async fn shared_sets(c:&impl GenericClient,actor:i64,page:u32)->Result<Value>{
+    let page=page.max(1);
+    let(tree,from)=shared_scope();
+    let total=c.query_one(&format!("{tree} SELECT count(*) {from}"),&[&actor]).await.map_err(err)?.get::<_,i64>(0);
+    let data=c.query(&format!("{tree} SELECT l.id,l.title,u.name,p.title {from} ORDER BY l.id DESC LIMIT 50 OFFSET $2"),&[&actor,&(i64::from(page-1)*50)]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"owner_name":r.get::<_,String>(2),"preset_title":r.get::<_,String>(3)})).collect();
+    Ok(crate::catalog::pagination(data,page,50,total))
+}
 pub(super) async fn print_job(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
     let set=set_base(c,o,id).await?;
     let p=set["label_preset_id"].as_i64().ok_or_else(||bad("options","Шаблон не указан"))?;

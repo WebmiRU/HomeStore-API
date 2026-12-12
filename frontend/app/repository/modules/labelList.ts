@@ -49,6 +49,8 @@ type PaginatedResponse<T> = {
   }
 }
 
+export type SharedLabelSet={id:number;title:string;owner_name:string;preset_title:string}
+
 class LabelListModule extends FetchFactory<any> {
   private readonly baseUrl = '/label-list'
 
@@ -63,6 +65,12 @@ class LabelListModule extends FetchFactory<any> {
     return result as unknown as PaginatedResponse<LabelListResponse>
   }
 
+  async shared(page:number):Promise<PaginatedResponse<SharedLabelSet>>{
+    return await this.call('GET',`${this.baseUrl}/shared`,undefined,{params:{page}}) as PaginatedResponse<SharedLabelSet>
+  }
+  async generateShared(id:number):Promise<Blob>{
+    return await this.call('GET',`${this.baseUrl}/shared/${id}/generate`,undefined,{responseType:'blob'}) as Blob
+  }
   async get(id: number): Promise<LabelListResponse> {
     const result = await this.call('GET', `${this.baseUrl}/${id}`)
     const unwrapped = (result as any)?.data ?? result

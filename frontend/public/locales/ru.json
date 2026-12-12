@@ -1386,5 +1386,9 @@
   "access_rights.history_parent_revoked": "Отозвано вследствие изменения исходного разрешения.",
   "access_rights.restore": "Восстановление из корзины",
   "trash.shared_store": "Общие хранилища",
-  "trash.shared_item": "Общие товары"
+  "trash.shared_item": "Общие товары",
+  "access_rights.labels": "Печать общих этикеток",
+  "label_lists.shared": "Общие наборы этикеток",
+  "label_lists.shared_hint": "Доступны только наборы, все объекты которых разрешено печатать. Изменять наборы может владелец.",
+  "label_lists.shared_print": "Скачать PDF"
 }

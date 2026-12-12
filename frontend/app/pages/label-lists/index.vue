@@ -82,12 +82,26 @@
         </a>
       </template>
     </IndexTable>
+    <section v-if="sharedLists.length || sharedError" class="shared-lists">
+      <h4>{{t('label_lists.shared')}}</h4>
+      <p>{{t('label_lists.shared_hint')}}</p>
+      <p v-if="sharedError">{{sharedError}}</p>
+      <div v-for="list in sharedLists" :key="list.id" class="shared-row">
+        <span>{{list.title}} — {{list.owner_name}} ({{list.preset_title}})</span>
+        <button type="button" :disabled="downloading!==null" @click="downloadPdf(list.id,true)">{{t('label_lists.shared_print')}}</button>
+      </div>
+      <div v-if="sharedLast>1" class="page-actions">
+        <button type="button" :disabled="sharedPage<=1" @click="loadShared(sharedPage-1)">{{t('common.back')}}</button>
+        <span>{{sharedPage}} / {{sharedLast}}</span>
+        <button type="button" :disabled="sharedPage>=sharedLast" @click="loadShared(sharedPage+1)">{{t('common.forward')}}</button>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
-import type { LabelListResponse } from '~/repository/modules/labelList'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import type { LabelListResponse, SharedLabelSet } from '~/repository/modules/labelList'
 import { formatApiError, readBlobApiError } from '~/composables/formatApiError'
 import { useCurrentUser } from '~/composables/useCurrentUser'
 
@@ -98,6 +112,24 @@ const route = useRoute()
 const router = useRouter()
 
 const lists = ref<LabelListResponse[]>([])
+const sharedLists=ref<SharedLabelSet[]>([])
+const sharedPage=ref(1)
+const sharedLast=ref(1)
+const sharedError=ref('')
+let sharedTimer:ReturnType<typeof setInterval>|undefined
+let sharedSeq=0
+async function loadShared(page=sharedPage.value){
+  const seq=++sharedSeq
+  try{
+    const result=await $api.labelList.shared(page)
+    if(seq!==sharedSeq)return
+    sharedLists.value=result.data;sharedPage.value=result.meta.current_page;sharedLast.value=result.meta.last_page;sharedError.value=''
+  }catch(e:any){
+    if(seq!==sharedSeq)return
+    sharedLists.value=[];sharedError.value=formatApiError(e,t('label_lists.download_failed'))
+  }
+}
+function refreshShared(){void loadShared()}
 const loading = ref(true)
 const error = ref<string | null>(null)
 const meta = ref<{ current_page: number; last_page: number }>({ current_page: 0, last_page: 0 })
@@ -147,10 +179,10 @@ function goToPage(page: number) {
   router.push({ query: { page } })
 }
 
-async function downloadPdf(id: number) {
+async function downloadPdf(id: number, shared=false) {
   downloading.value = id
   try {
-    const blob = await $api.labelList.generate(id)
+    const blob = await (shared?$api.labelList.generateShared(id):$api.labelList.generate(id))
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -161,6 +193,7 @@ async function downloadPdf(id: number) {
     URL.revokeObjectURL(url)
     $notify.add(t('label_lists.download_started'), { type: 'success' })
   } catch (err: any) {
+    if(shared)void loadShared()
     $notify.add(await readBlobApiError(err, t('label_lists.download_failed')), {
       type: 'error',
       timer: 10,
@@ -191,7 +224,14 @@ async function deleteList(list: LabelListResponse) {
 
 onMounted(() => {
   const page = Number(route.query.page) || 1
-  loadLists(page)
+  loadLists(page);void loadShared(1)
+  window.addEventListener('focus',refreshShared)
+  window.addEventListener('homestore-access-denied',refreshShared)
+  sharedTimer=setInterval(()=>{if(document.visibilityState==='visible')refreshShared()},15000)
+})
+onBeforeUnmount(()=>{
+  ++sharedSeq;window.removeEventListener('focus',refreshShared);window.removeEventListener('homestore-access-denied',refreshShared)
+  if(sharedTimer!==undefined)clearInterval(sharedTimer)
 })
 
 watch(
@@ -204,6 +244,8 @@ watch(
 </script>
 
 <style scoped>
+.shared-lists{margin-top:24px}
+.shared-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px;border-bottom:1px solid var(--border)}
 .page-header {
   display: flex;
   align-items: center;

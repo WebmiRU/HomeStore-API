@@ -98,3 +98,22 @@ fn print_job_selects_primary_all_and_blank_codes_without_foreign_items(){
     assert_eq!(rows[5]["code"],"blank000");
     assert!(set_job(&c,2,10).is_err());
 }
+
+#[test]
+fn shared_sets_require_print_access_to_every_link_and_exclude_blank_codes(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'Shared'); UPDATE store SET warehouse_id=10,warehouse_root_id=10 WHERE id=1; INSERT INTO access_grant(owner_id,user_id,entity_type,entity_id,rights) VALUES(1,2,'warehouse',10,'[\"view\"]'); INSERT INTO label_list(id,user_id,title,label_preset_id) VALUES(10,1,'Shared set',1); INSERT INTO label_list_m2m_item(label_list_id,item_id) VALUES(10,1);").unwrap();
+    assert!(labels::shared_set_owner(&c,2,10).is_err());
+    c.execute("UPDATE access_grant SET rights='[\"view\",\"labels\"]'",[]).unwrap();
+    assert_eq!(labels::shared_set_owner(&c,2,10).unwrap(),1);
+    assert!(!set_job(&c,1,10).unwrap()["labels"].as_array().unwrap().is_empty());
+    c.execute("INSERT INTO label_list_m2m_item(label_list_id,item_id) VALUES(10,3)",[]).unwrap();
+    assert!(labels::shared_set_owner(&c,2,10).is_err());
+    c.execute("DELETE FROM label_list_m2m_item WHERE label_list_id=10 AND item_id=3",[]).unwrap();
+    c.execute("INSERT INTO code(code,user_id,label_list_id) VALUES('private-blank',1,10)",[]).unwrap();
+    assert!(labels::shared_set_owner(&c,2,10).is_err());
+    c.execute("DELETE FROM code WHERE label_list_id=10",[]).unwrap();
+    assert!(labels::shared_set_owner(&c,2,10).is_ok());
+    c.execute("DELETE FROM access_grant",[]).unwrap();
+    assert!(labels::shared_set_owner(&c,2,10).is_err());
+}

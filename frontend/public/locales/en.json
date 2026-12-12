@@ -1386,5 +1386,9 @@
   "access_rights.history_parent_revoked": "Revoked due to a change in the parent grant.",
   "access_rights.restore": "Restore from trash",
   "trash.shared_store": "Shared storage locations",
-  "trash.shared_item": "Shared items"
+  "trash.shared_item": "Shared items",
+  "access_rights.labels": "Print shared labels",
+  "label_lists.shared": "Shared label sets",
+  "label_lists.shared_hint": "Only sets for which every linked object permits printing are available. The owner manages the sets.",
+  "label_lists.shared_print": "Download PDF"
 }

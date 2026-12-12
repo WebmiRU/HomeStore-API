@@ -185,6 +185,16 @@ async fn generate(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<R
     writes::run(a,move|c,o|{c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,'label.generate',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,json!({"count":count}).to_string(),agent])?;Ok(Value::Null)}).await?;
     Ok(response(bytes,"labels.pdf"))
 }
+async fn generate_shared_set(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<Response,ApiError>{
+    let agent=auth::agent(&h);
+    let job=writes::run(a,move|c,actor|{
+        let owner=labels::shared_set_owner(c,actor,id)?;
+        let job=set_job(c,owner,id)?;
+        writes::audit_as(c,"label_list",actor,owner,id,"generated",json!({"count":job["labels"].as_array().map(Vec::len).unwrap_or(0),"shared":true}),&agent)?;
+        Ok(job)
+    }).await?;
+    Ok(response(build(job).await?,"labels.pdf"))
+}
 async fn generate_set(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Response,ApiError>{
     let job=a.read(move|c,o|set_job(c,o,id)).await?.0;
     Ok(response(build(job).await?,"labels.pdf"))
@@ -205,7 +215,7 @@ async fn orphans(Scoped(a):Scoped,Query(q):Query<Age>)->Result<Response,ApiError
     res.headers_mut().insert("x-codes-rendered",rendered.to_string().parse().map_err(|_|ApiError::Internal)?);Ok(res)
 }
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/label/generate",post(generate)).route("/label-list/{id}/generate",get(generate_set)).route("/code/orphans/preview",get(orphans))
+    Router::new().route("/label/generate",post(generate)).route("/label-list/{id}/generate",get(generate_set)).route("/label-list/shared/{id}/generate",get(generate_shared_set)).route("/code/orphans/preview",get(orphans))
 }
 #[cfg(test)]
 #[path="tests/label_pdf.rs"]

@@ -120,6 +120,39 @@ fn link(c:&Connection,o:i64,id:i64,k:&str,target:i64,attach:bool)->ApiResult{
     else{c.execute(&format!("DELETE FROM label_list_m2m_{k} WHERE label_list_id=?1 AND {k}_id=?2"),params![id,target])?;}
     Ok(if attach{json!({"attached":true})}else{json!({"detached":true})})
 }
+// A shared print set is atomic: all linked objects must be active and
+// accessible with labels permission. Blank/generated codes and mixed scopes
+// are deliberately excluded; no foreign titles, codes or presets are exposed.
+pub(crate) fn shared_scope(pg:bool)->(String,String){
+    let (tree,bind,ns)=if pg{
+        ("","$1","public.")
+    }else{
+        (crate::access::TREE,"?1","")
+    };
+    let tree=tree.replace("AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')","AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='labels')");
+    let from=format!(r#"FROM {ns}label_list l JOIN {ns}"user" u ON u.id=l.user_id AND u.deleted_at IS NULL
+        JOIN {ns}label_preset p ON p.id=l.label_preset_id AND p.deleted_at IS NULL AND (p.user_id=l.user_id OR p.is_system)
+        WHERE l.user_id<>{bind} AND l.deleted_at IS NULL
+        AND (EXISTS(SELECT 1 FROM {ns}label_list_m2m_item m WHERE m.label_list_id=l.id) OR EXISTS(SELECT 1 FROM {ns}label_list_m2m_store m WHERE m.label_list_id=l.id))
+        AND NOT EXISTS(SELECT 1 FROM {ns}code c WHERE c.label_list_id=l.id)
+        AND NOT EXISTS(SELECT 1 FROM {ns}label_list_m2m_item m LEFT JOIN {ns}item i ON i.id=m.item_id WHERE m.label_list_id=l.id AND NOT EXISTS(SELECT 1 FROM shared_store s WHERE s.id=i.store_id AND s.owner_id=i.user_id AND i.user_id=l.user_id AND i.deleted_at IS NULL))
+        AND NOT EXISTS(SELECT 1 FROM {ns}label_list_m2m_store m LEFT JOIN {ns}store x ON x.id=m.store_id WHERE m.label_list_id=l.id AND NOT EXISTS(SELECT 1 FROM shared_store s WHERE s.id=x.id AND s.owner_id=x.user_id AND x.user_id=l.user_id AND x.deleted_at IS NULL))
+        AND NOT EXISTS(SELECT 1 FROM {ns}code c WHERE (c.item_id IN(SELECT item_id FROM {ns}label_list_m2m_item WHERE label_list_id=l.id) OR c.store_id IN(SELECT store_id FROM {ns}label_list_m2m_store WHERE label_list_id=l.id)) AND (c.user_id IS NULL OR c.user_id<>l.user_id))"#);
+    (tree,from)
+}
+pub(crate) fn shared_set_owner(c:&Connection,actor:i64,id:i64)->Result<i64,ApiError>{
+    let(tree,from)=shared_scope(false);
+    c.query_row(&format!("{tree} SELECT l.user_id {from} AND l.id=?2"),params![actor,id],|r|r.get(0)).optional()?.ok_or(ApiError::Forbidden)
+}
+fn shared_sets(c:&Connection,actor:i64,page:u32)->ApiResult{
+    let page=page.max(1);
+    let(tree,from)=shared_scope(false);
+    let total=c.query_row(&format!("{tree} SELECT count(*) {from}"),[actor],|r|r.get::<_,i64>(0))?;
+    let mut stmt=c.prepare(&format!("{tree} SELECT l.id,l.title,u.name,p.title {from} ORDER BY l.id DESC LIMIT 50 OFFSET ?2"))?;
+    let data=stmt.query_map(params![actor,i64::from(page-1)*50],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"owner_name":r.get::<_,String>(2)?,"preset_title":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(catalog::pagination(data,page,50,total))
+}
+async fn shared_list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|shared_sets(c,o,p.page.unwrap_or(1))).await}
 #[derive(Deserialize)]struct Page{page:Option<u32>}
 fn listing(c:&Connection,o:i64,presets:bool,page:Option<u32>)->ApiResult{
     let (query,count)=if presets{(format!("{} AND p.deleted_at IS NULL ORDER BY p.id DESC",preset_query()),"SELECT count(*) FROM label_preset WHERE deleted_at IS NULL AND (user_id=?1 OR is_system=1)")}else{(format!("{SET} ORDER BY l.id DESC"),"SELECT count(*) FROM label_list WHERE user_id=?1 AND deleted_at IS NULL")};
@@ -147,7 +180,7 @@ async fn attach(Scoped(a):Scoped,Path((id,k,target)):Path<(i64,String,i64)>)->Re
 async fn detach(Scoped(a):Scoped,Path((id,k,target)):Path<(i64,String,i64)>)->Result<Json<Value>,ApiError>{Ok(Json(writes::run(a,move|c,o|link(c,o,id,&k,target,false)).await?))}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
-        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all)).route("/label-list/blank",post(create_blank))
+        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all)).route("/label-list/shared",get(shared_list)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/{kind}/{target}",post(attach).delete(detach))
 }
 #[cfg(test)]
