@@ -70,6 +70,26 @@ async fn begin<'a>(c:&'a mut Client,owner:i64,token:Option<&str>)->Result<Transa
     super::session::check_actor(&tx,owner,token).await?;
     Ok(tx)
 }
+// Serialize only requests carrying the same identity. A receipt is written
+// in the stock transaction, so neither a failed write nor a lost response
+// can cause a second successful mutation when the client reuses its key.
+async fn check_request(tx:&Transaction<'_>,actor:i64,key:Option<&str>)->Result<()>{
+    if let Some(key)=key{
+        tx.query_one("SELECT pg_advisory_xact_lock(70461218,hashtext($1))",&[&key]).await.map_err(db_error)?;
+        if let Some(row)=tx.query_opt("SELECT (payload->>'operation_id')::bigint FROM public.audit_log WHERE owner_id=$1 AND actor_id=$1 AND action=$2 AND payload->>'request_id'=$3 ORDER BY id DESC LIMIT 1",&[&actor,&crate::operations::REQUEST_ACTION,&key]).await.map_err(db_error)?{
+            return Err(crate::operations::already_committed(row.get(0)))
+        }
+    }
+    Ok(())
+}
+async fn finish_request(tx:&Transaction<'_>,actor:i64,key:Option<&str>,result:&Value)->Result<()>{
+    if let Some(key)=key{
+        let id=result["id"].as_i64().ok_or(ApiError::Internal)?;
+        let payload=json!({"request_id":key,"operation_id":id}).to_string();
+        tx.execute("INSERT INTO public.audit_log(actor_id,owner_id,action,payload,created_at) VALUES($1,$1,$2,$3::text::jsonb,CURRENT_TIMESTAMP)",&[&actor,&crate::operations::REQUEST_ACTION,&payload]).await.map_err(db_error)?;
+    }
+    Ok(())
+}
 async fn lock_stock(tx:&Transaction<'_>,owner:i64,ids:Vec<i64>)->Result<BTreeMap<i64,Stock>>{
     let ids=ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
     let rows=tx.query("SELECT id,title,COALESCE(quantity,1),release_code_on_writeoff,partial_writeoff
@@ -142,12 +162,13 @@ pub(super) async fn ordinary_batch(c:&mut Client,owner:i64,lines:&[OrdinaryLine]
     scan_batch(c,owner,&lines,writeoff,comment,agent).await
 }
 pub(super) async fn scan_batch(c:&mut Client,owner:i64,lines:&[ScanLine],writeoff:bool,comment:Option<&str>,agent:&str)->Result<Value>{
-    scan_batch_as(c,owner,None,lines,writeoff,comment,agent).await
+    scan_batch_as(c,owner,None,lines,writeoff,comment,agent,None).await
 }
-pub(super) async fn scan_batch_as(c:&mut Client,owner:i64,token:Option<&str>,lines:&[ScanLine],writeoff:bool,comment:Option<&str>,agent:&str)->Result<Value>{
+pub(super) async fn scan_batch_as(c:&mut Client,owner:i64,token:Option<&str>,lines:&[ScanLine],writeoff:bool,comment:Option<&str>,agent:&str,request:Option<&str>)->Result<Value>{
     validate_lines(lines,comment)?;
     let actor=owner;
     let tx=begin(c,actor,token).await?;
+    check_request(&tx,actor,request).await?;
     let mut resolved=Vec::new();
     for l in lines{
         let(a,b,d)=crate::candidates(&l.code);
@@ -214,6 +235,7 @@ pub(super) async fn scan_batch_as(c:&mut Client,owner:i64,token:Option<&str>,lin
     }).collect::<Vec<_>>();
     let mut result=record_as(&tx,actor,owner,if writeoff{"writeoff"}else{"replenish"},comment,None,entries,agent).await?;
     result["scan_rows"]=json!(scan_rows);
+    finish_request(&tx,actor,request,&result).await?;
     tx.commit().await.map_err(db_error)?;Ok(result)
 }
 
@@ -227,9 +249,9 @@ fn direction(entries:&[Entry])->Result<&'static str>{
 }
 pub(super) struct Correction{pub id:i64,pub quantity:Option<i64>,pub actual:Vec<(i64,Decimal)>}
 pub(super) async fn correct(c:&mut Client,owner:i64,lines:&[Correction],comment:Option<&str>,agent:&str)->Result<Value>{
-    correct_as(c,owner,None,lines,comment,agent).await
+    correct_as(c,owner,None,lines,comment,agent,None).await
 }
-pub(super) async fn correct_as(c:&mut Client,owner:i64,token:Option<&str>,lines:&[Correction],comment:Option<&str>,agent:&str)->Result<Value>{
+pub(super) async fn correct_as(c:&mut Client,owner:i64,token:Option<&str>,lines:&[Correction],comment:Option<&str>,agent:&str,request:Option<&str>)->Result<Value>{
     if lines.is_empty()||lines.len()>50||comment.is_some_and(|s|s.chars().count()>1000)||lines.iter().any(|l|l.id<=0||l.actual.len()>100){
         return Err(bad("Некорректная корректировка"))
     }
@@ -237,6 +259,7 @@ pub(super) async fn correct_as(c:&mut Client,owner:i64,token:Option<&str>,lines:
     if ids.len()!=lines.len(){return Err(bad("Предмет указан дважды"))}
     let actor=owner;
     let tx=begin(c,actor,token).await?;
+    check_request(&tx,actor,request).await?;
     let ids=ids.into_iter().collect::<Vec<_>>();
     let owner=super::access_pg::stock_owner(&tx,actor,&ids,"correct").await?;
     let stock=lock_stock(&tx,owner,ids).await?;
@@ -273,21 +296,23 @@ pub(super) async fn correct_as(c:&mut Client,owner:i64,token:Option<&str>,lines:
     let dir=direction(&entries)?;
     let label=match comment.map(str::trim).filter(|s|!s.is_empty()){Some(s)=>format!("Корректировка: {s}"),None=>"Корректировка".into()};
     let result=record_as(&tx,actor,owner,dir,Some(&label),None,entries,agent).await?;
+    finish_request(&tx,actor,request,&result).await?;
     tx.commit().await.map_err(db_error)?;Ok(result)
 }
 
 pub(super) struct ReturnLine{pub row_id:i64,pub quantity:i64,pub amount:Option<Decimal>}
 struct Selected{rid:i64,id:i64,title:String,quantity:i64,amount:Option<Decimal>,pid:Option<i64>,released:Option<i64>,writeoff:bool,done:Decimal}
 pub(super) async fn reverse(c:&mut Client,owner:i64,op:i64,lines:&[ReturnLine],comment:Option<&str>,agent:&str)->Result<Value>{
-    reverse_as(c,owner,None,op,lines,comment,agent).await
+    reverse_as(c,owner,None,op,lines,comment,agent,None).await
 }
-pub(super) async fn reverse_as(c:&mut Client,owner:i64,token:Option<&str>,op:i64,lines:&[ReturnLine],comment:Option<&str>,agent:&str)->Result<Value>{
+pub(super) async fn reverse_as(c:&mut Client,owner:i64,token:Option<&str>,op:i64,lines:&[ReturnLine],comment:Option<&str>,agent:&str,request:Option<&str>)->Result<Value>{
     if op<=0||lines.is_empty()||lines.len()>1000||comment.is_some_and(|s|s.chars().count()>1000)||
         lines.iter().any(|l|l.row_id<=0||l.quantity<=0){return Err(bad("Некорректный возврат"))}
     let ids=lines.iter().map(|l|l.row_id).collect::<BTreeSet<_>>();
     if ids.len()!=lines.len(){return Err(bad("Строка указана дважды"))}
     let actor=owner;
     let tx=begin(c,actor,token).await?;
+    check_request(&tx,actor,request).await?;
     let ids=ids.into_iter().collect::<Vec<_>>();
     let rows=tx.query("SELECT item_id,owner_id FROM public.stock_operation_item WHERE operation_id=$1 AND id=ANY($2)",&[&op,&ids]).await.map_err(db_error)?;
     if rows.len()!=ids.len(){return Err(ApiError::Missing)}
@@ -373,5 +398,6 @@ pub(super) async fn reverse_as(c:&mut Client,owner:i64,token:Option<&str>,op:i64
     let label=comment.map(str::trim).filter(|s|!s.is_empty()).unwrap_or(&fallback);
     let result=record_as(&tx,actor,owner,dir,Some(label),Some(op),entries,agent).await?;
     tx.execute("UPDATE public.stock_operation SET reversed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1",&[&op]).await.map_err(db_error)?;
+    finish_request(&tx,actor,request,&result).await?;
     tx.commit().await.map_err(db_error)?;Ok(result)
 }
