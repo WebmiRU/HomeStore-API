@@ -416,7 +416,7 @@ def exercise_store_series(js):
     b = js("store", {"title": "Auto-code empty", "code": ""})["data"]
     for row in (a, b):
         assert uuid.UUID(row["code"]), row
-        scan = js("code/search?q=" + row["code"])
+        scan = js("code/search?q=" + row["code"])["data"]
         assert scan["type"] == "store" and scan["payload"]["id"] == row["id"], scan
     assert a["code"] != b["code"]
     custom = js("store", {"title": "Explicit code", "code": "series-explicit-code"})["data"]
