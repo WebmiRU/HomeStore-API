@@ -26,6 +26,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
 import { keyToLatin } from '~/utils/scanKey'
+import { ScanBuffer, scanActor, type QueuedScan } from '~/utils/scanBuffer'
 
 const { $api, $notify } = useNuxtApp()
 const { items, remove: removeNotify } = $notify
@@ -57,11 +58,10 @@ const { next: triggerSearch } = useSearchTrigger()
 // Клавиатурный буфер-сканер, работающий на любой странице: отсканированный
 // код «эмулирует» переход на главную с ?scan=<code>, где его обрабатывает
 // главная страница (в сохранённом режиме сессии).
-let buffer = ''
+const buffer = new ScanBuffer()
 let scanTimer: ReturnType<typeof setTimeout> | null = null
-
-const MIN_CODE_LEN = 8
-const MAX_CODE_LEN = 256
+const scanQueue = useState<QueuedScan[]>('hardware-scan-queue', () => [])
+let openingScanner = false
 const SCAN_DEBOUNCE_MS = 100
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -70,33 +70,59 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable
 }
 
-function onKeydown(e: KeyboardEvent) {
-  if (isEditableTarget(e.target)) return
-  if (e.ctrlKey || e.metaKey || e.altKey) return
-
-  // keyToLatin вернёт пустую строку для непечатных клавиш (Enter, Tab,
-  // стрелки): key у них многобайтный, и длина тут не равна единице.
-  const key = keyToLatin(e)
-  if (key === '') return
-
-  buffer += key
-  if (buffer.length > MAX_CODE_LEN) {
-    buffer = buffer.slice(0, MAX_CODE_LEN)
-  }
-
+function finishScan() {
   if (scanTimer) clearTimeout(scanTimer)
-  scanTimer = setTimeout(() => {
-    const code = buffer
-    buffer = ''
-    if (code.length >= MIN_CODE_LEN) {
-      submitScan(code)
-    }
-  }, SCAN_DEBOUNCE_MS)
+  scanTimer = null
+  const result = buffer.finish()
+  if (result.overflow) {
+    $notify.add(t('main.scan_too_long'), { type: 'error', timer: 8 })
+  } else if (result.code) {
+    void submitScan(result.code)
+  }
 }
 
-function submitScan(code: string) {
-  // Сканирование с любой страницы: обрабатывается главной через ?scan=.
-  router.push({ path: '/', query: { scan: code } })
+function onKeydown(e: KeyboardEvent) {
+  if (isEditableTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) {
+    if (buffer.pending) {
+      buffer.finish()
+      if (scanTimer) clearTimeout(scanTimer)
+      scanTimer = null
+    }
+    return
+  }
+  if (e.repeat || router.currentRoute.value.path === '/login') return
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    if (buffer.pending) {
+      e.preventDefault()
+      finishScan()
+    }
+    return
+  }
+  const key = keyToLatin(e)
+  if (!key) return
+  buffer.append(key)
+  if (scanTimer) clearTimeout(scanTimer)
+  scanTimer = setTimeout(finishScan, SCAN_DEBOUNCE_MS)
+}
+
+async function submitScan(code: string) {
+  // A FIFO independent of navigation preserves consecutive identical scans.
+  // Route changes are only for opening the page, not for transporting events.
+  if (router.currentRoute.value.path === '/login') return
+  if (scanQueue.value.length >= 1000) {
+    $notify.add(t('main.scan_queue_full'), { type: 'error', timer: 10 })
+    return
+  }
+  scanQueue.value.push({ code, actor: scanActor() })
+  if (router.currentRoute.value.path === '/' || openingScanner) return
+  openingScanner = true
+  try {
+    await router.push({ path: '/' })
+  } catch (err) {
+    $notify.add(formatApiError(err, t('notify.search_failed')), { type: 'error', timer: 10 })
+  } finally {
+    openingScanner = false
+  }
 }
 
 onMounted(() => {
