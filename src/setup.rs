@@ -14,6 +14,7 @@ fn io_error(_:io::Error)->ApiError{bad("setup","Не удалось записа
 #[serde(deny_unknown_fields)]
 struct Input{
     locale:String,single_user_mode:bool,database:String,storage:String,
+    #[serde(default)] lan_ip:Option<String>,
     #[serde(default)] postgres:Value,
     #[serde(default)] s3:Value,
     #[serde(default)] admin:Value,
@@ -94,7 +95,13 @@ async fn configure(s:&Setup,input:Input)->Result<()>{
     if !matches!(input.database.as_str(),"sqlite"|"postgres")||!matches!(input.storage.as_str(),"local"|"s3"){return Err(bad("setup","Некорректный режим"))}
     // Never use a missing config as permission to overwrite an existing DB.
     if !absent(&db_path(&s.config))?{return Err(bad("database","Найдена существующая SQLite. Восстановите config.json; база не изменена."))}
-    let mut c=Config{single_user_mode:input.single_user_mode,admin_user_id:1,..Config::default()};
+    let lan=crate::system::lan_address(input.lan_ip.as_deref())?;
+    if lan.is_some()&&input.single_user_mode{return Err(bad("lan_ip","Сетевой режим требует входа по паролю"))}
+    if let Some(ip)=lan{
+        let probe=tokio::net::TcpListener::bind((ip,s.port)).await.map_err(|_|bad("lan_ip","Адрес недоступен или порт занят"))?;
+        drop(probe);
+    }
+    let mut c=Config{single_user_mode:input.single_user_mode,admin_user_id:1,lan_ip:lan.map(|ip|ip.to_string()),..Config::default()};
     c.database.driver=input.database;
     c.images.kind=input.storage;
     let id=crate::item_write::fresh_code()?;
@@ -182,10 +189,15 @@ async fn guard(State(s):State<Setup>,req:Request,next:Next)->Response{crate::gua
 // Duplicating the OS socket and registering it twice can interfere with
 // Windows IOCP readiness notifications during the router handover.
 #[derive(Clone)]
-pub(crate) struct Listener(Arc<tokio::net::TcpListener>);
+pub(crate) struct Listener(Arc<tokio::net::TcpListener>,Option<Arc<tokio::net::TcpListener>>);
 impl Listener {
     pub(crate) async fn bind(port:u16)->io::Result<Self>{
-        Ok(Self(Arc::new(tokio::net::TcpListener::bind(("127.0.0.1",port)).await?)))
+        Ok(Self(Arc::new(tokio::net::TcpListener::bind(("127.0.0.1",port)).await?),None))
+    }
+}
+impl Listener{
+    pub(crate) async fn enable_lan(&mut self,ip:std::net::Ipv4Addr,port:u16)->io::Result<()>{
+        self.1=Some(Arc::new(tokio::net::TcpListener::bind((ip,port)).await?));Ok(())
     }
 }
 impl axum::serve::Listener for Listener {
@@ -193,7 +205,10 @@ impl axum::serve::Listener for Listener {
     type Addr=std::net::SocketAddr;
     async fn accept(&mut self)->(Self::Io,Self::Addr){
         loop{
-            match self.0.accept().await{
+            let connection=if let Some(lan)=&self.1{
+                tokio::select!{r=self.0.accept()=>r,r=lan.accept()=>r}
+            }else{self.0.accept().await};
+            match connection{
                 Ok(connection)=>return connection,
                 Err(e)=>{
                     eprintln!("HomeStore listener accept: {e}");

@@ -149,6 +149,7 @@ struct Config {
     console_colors: Option<bool>,
     admin_user_id: i64,
     listen: Option<String>,
+    lan_ip: Option<String>,
     database: Database,
     images: ImageConfig,
     s3: Vec<Value>,
@@ -481,15 +482,16 @@ async fn health() -> Json<Value> {
 // No remote access, CORS or browser cross-origin embedding for this prototype.
 // Static UI pages must be reloadable irrespective of navigation provenance.
 // Keep DNS-rebinding protection and reject cross-origin access to data/mutations.
-async fn local_only(State(app): State<App>, req: Request, next: Next) -> Response {
-    guard_local(app.port,app.frontend.is_some(),req,next).await
-}
 pub(crate) async fn guard_local(port:u16,has_frontend:bool,req:Request,next:Next)->Response{
+    guard_network(port,has_frontend,None,req,next).await
+}
+pub(crate) async fn guard_network(port:u16,has_frontend:bool,lan:Option<std::net::Ipv4Addr>,req:Request,next:Next)->Response{
     use axum::http::Method;
     let host=req.headers().get(header::HOST).and_then(|v|v.to_str().ok()).unwrap_or("");
     if !host.eq_ignore_ascii_case(&format!("127.0.0.1:{}",port)) &&
-       !host.eq_ignore_ascii_case(&format!("localhost:{}",port)) {
-        return (StatusCode::FORBIDDEN,"HomeStore: invalid Host header; use localhost or 127.0.0.1").into_response();
+       !host.eq_ignore_ascii_case(&format!("localhost:{}",port)) &&
+       !lan.is_some_and(|ip|host==format!("{ip}:{port}")) {
+        return (StatusCode::FORBIDDEN,"HomeStore: invalid Host header; use a configured address").into_response();
     }
     let path=req.uri().path();
     let safe=matches!(*req.method(),Method::GET|Method::HEAD);
@@ -518,7 +520,9 @@ pub(crate) async fn guard_local(port:u16,has_frontend:bool,req:Request,next:Next
     response
 }
 
-fn router(app: App) -> Router {
+fn router(app: App) -> Router {router_network(app,None)}
+fn router_network(app:App,lan:Option<std::net::Ipv4Addr>)->Router{
+    let port=app.port;let has_frontend=app.frontend.is_some();
     let api = Router::new()
         .route("/health", get(health))
         .route("/code/search", get(code_api))
@@ -556,7 +560,7 @@ fn router(app: App) -> Router {
         root = root.route("/", get(web::scanner)).merge(api.clone());
     }
     root.nest("/api", api)
-        .layer(middleware::from_fn_with_state(app.clone(), local_only))
+        .layer(middleware::from_fn(move|req:Request,next:Next|guard_network(port,has_frontend,lan,req,next)))
         .with_state(app)
 }
 
@@ -633,7 +637,11 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     let postgres=args.db.is_none()&&config.database.driver=="postgres";
     // Bind before creating a database, so a failed second startup does not
     // modify the destination. PostgreSQL never opens the configured SQLite file.
-    let listener=match setup_listener{Some(l)=>l,None=>setup::Listener::bind(port).await?};
+    let mut listener=match setup_listener{Some(l)=>l,None=>setup::Listener::bind(port).await?};
+    let lan=system::lan_address(config.lan_ip.as_deref()).map_err(|_|bad_input("Invalid LAN IPv4 address"))?;
+    if lan.is_some()&&(config.single_user_mode||args.owner.is_some()){
+        return Err(bad_input("LAN requires multi-user password login; disable lan_ip before using --owner").into())
+    }
     let sqlite=if postgres{None}else{
     let path=match args.db.as_ref(){
         Some(p)=>p.clone(),
@@ -668,6 +676,9 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if let Some((db,_))=&sqlite{
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL)", [owner], |r| r.get(0))?;
     if owner>0 && !exists { return Err(bad_input("Owner does not exist in this database").into()); }
+    if lan.is_some()&&!system::password_ready(db,config.admin_user_id).map_err(|_|bad_input("Cannot verify administrator password"))?{
+        return Err(bad_input("LAN requires an active administrator with a password").into())
+    }
     // Fail early on an incompatible schema rather than silently creating tables.
     db.prepare(&format!("{ITEM} LIMIT 0"))?;
     db.prepare("SELECT code,item_id,store_id,label_list_id FROM code LIMIT 0")?;
@@ -709,14 +720,21 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         None
     }else{return Err(bad_input("Unknown image storage type").into())};
 
+    if let Some(ip)=lan{
+        if frontend.is_none(){return Err(bad_input("LAN requires the built frontend").into())}
+        listener.enable_lan(ip,port).await?;
+        println!("HomeStore LAN: http://{ip}:{port}/ (unencrypted HTTP; trusted local network only)");
+    }
     let router=if let Some((db,path))=sqlite{
         let app=App{db:Arc::new(Mutex::new(db)),owner,port,frontend,image_root,request_token:None,login_limit:Default::default()};
         let mut runtime=system::Runtime::new(&config_path,&path,config.admin_user_id,owner,port,app.image_root.clone())?;
         if let Some((profile,cache))=remote_images{runtime.set_remote_images(profile,cache);}
-        router(app).layer(axum::Extension(runtime))
+        runtime.set_lan(lan);
+        router_network(app,lan).layer(axum::Extension(runtime))
     }else{
         let mut runtime=system::Runtime::new_postgres(&config_path,config.database.postgres.clone(),config.admin_user_id,owner,port,image_root)?;
         if let Some((profile,cache))=remote_images{runtime.set_remote_images(profile,cache);}
+        runtime.set_lan(lan);
         pg::http::production(config.database.postgres,owner,config.admin_user_id,runtime,frontend,port)
     };
     #[cfg(all(windows,feature="desktop"))]

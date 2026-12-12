@@ -6,10 +6,13 @@ const t=key=>current['setup.'+key]??ru['setup.'+key]??key;
 async function dictionary(code){const r=await fetch('/locales/'+code+'.json',{cache:'no-store'});if(!r.ok)throw Error('Locale unavailable');return r.json();}
 function render(){document.documentElement.lang=field('locale').value;document.querySelectorAll('[data-t]').forEach(e=>{e.textContent=t(e.dataset.t)});}
 async function language(){const epoch=++languageEpoch;try{const d=await dictionary(field('locale').value);if(epoch!==languageEpoch)return;current=d;}catch{if(epoch!==languageEpoch)return;current=ru;}render();}
-function sections(){for(const [id,show] of [['admin',field('mode').value==='multi'],['pg',field('database').value==='postgres'],['s3',field('storage').value==='s3']]){
+function sections(){for(const [id,show] of [['network',field('mode').value==='multi'],['admin',field('mode').value==='multi'],['pg',field('database').value==='postgres'],['s3',field('storage').value==='s3']]){
     const f=document.getElementById(id);f.hidden=!show;for(const e of f.querySelectorAll('input,select')){e.disabled=!show;e.required=show&&e.type!=='checkbox'&&e.name!=='password';}
-}}
-for(const name of ['mode','database','storage'])field(name).addEventListener('change',sections);
+}
+    const lan=field('mode').value==='multi'&&field('network_mode').value==='lan';
+    document.getElementById('lan_field').hidden=!lan;field('lan_ip').disabled=!lan;field('lan_ip').required=lan;
+}
+for(const name of ['mode','database','storage','network_mode'])field(name).addEventListener('change',sections);
 field('locale').addEventListener('change',language);
 form.addEventListener('input',()=>{if(!busy){status.textContent='';status.className='';}});
 sections();
@@ -18,6 +21,7 @@ form.addEventListener('submit',async e=>{
     e.preventDefault();if(busy)return;
     const value=name=>field(name).value;
     const body={locale:value('locale'),single_user_mode:value('mode')==='single',database:value('database'),storage:value('storage')};
+    if(!body.single_user_mode&&value('network_mode')==='lan')body.lan_ip=value('lan_ip').trim();
     if(!body.single_user_mode)body.admin={name:value('name'),email:value('email'),password:value('admin_password')};
     if(body.database==='postgres')body.postgres={host:value('host'),port:Number(value('port')),database:value('database_name'),user:value('user'),password:value('password'),ssl_mode:value('ssl_mode')};
     if(body.storage==='s3')body.s3={endpoint:value('endpoint'),region:value('region'),bucket:value('bucket'),access_key:value('access_key'),secret_key:value('secret_key'),path_style:field('path_style').checked};

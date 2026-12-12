@@ -12,12 +12,12 @@ type Result<T>=std::result::Result<T,ApiError>;
 #[path="backup_jobs.rs"] mod jobs;
 #[derive(Clone)]
 pub(crate) struct Runtime(Arc<Inner>);
-struct Inner{config:PathBuf,db:PathBuf,postgres:Option<Value>,admin:i64,owner:i64,port:u16,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>,jobs:jobs::Store}
+struct Inner{config:PathBuf,db:PathBuf,postgres:Option<Value>,admin:i64,owner:i64,port:u16,lan:Option<std::net::Ipv4Addr>,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>,jobs:jobs::Store}
 enum BackupTarget{Local(PathBuf),S3(Value)}
 fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 fn io_error(e:io::Error)->ApiError{eprintln!("system I/O: {e}");ApiError::Internal}
 fn defaults(port:u16)->Value{json!({
-    "version":1,"single_user_mode":true,"console_colors":true,"listen":format!("127.0.0.1:{port}"),"admin_user_id":1,
+    "version":1,"single_user_mode":true,"console_colors":true,"listen":format!("127.0.0.1:{port}"),"admin_user_id":1,"lan_ip":null,
     "database":{"driver":"sqlite","sqlite_path":"data/database.sqlite","postgres":{"host":"","port":5432,"database":"","user":"","password":"","ssl_mode":"require"}},
     "images":{"type":"local","path":"data/files","s3_id":""},
     "backup":{"type":"local","path":"data/backups","s3_id":"","include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false},"s3":[]
@@ -45,6 +45,12 @@ pub(crate) fn configured_port(path:&Path,listen:Option<&str>)->io::Result<u16>{
         return Ok(port)
     }
     Ok(8082)
+}
+pub(crate) fn lan_address(value:Option<&str>)->Result<Option<std::net::Ipv4Addr>>{
+    let Some(s)=value.filter(|s|!s.trim().is_empty())else{return Ok(None)};
+    let ip=s.trim().parse::<std::net::Ipv4Addr>().map_err(|_|invalid("lan_ip","Укажите частный IPv4-адрес этого компьютера"))?;
+    if !ip.is_private(){return Err(invalid("lan_ip","Допускается только частный IPv4-адрес (10.x, 172.16–31.x, 192.168.x)"))}
+    Ok(Some(ip))
 }
 fn local_port(v:&Value)->Result<u16>{
     let s=v.as_str().ok_or_else(||invalid("listen","Некорректный адрес"))?;
@@ -110,7 +116,7 @@ pub(crate) fn selected_s3(profiles:&Value,id:&str)->Result<Value>{
         .ok_or_else(||invalid("s3_id","Хранилище S3 не найдено"))?;
     Ok(merge_s3_profiles(&json!([p]),&json!([]))?[0].clone())
 }
-fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
+pub(crate) fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
     let h=c.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL",[id],|r|r.get::<_,Option<String>>(0)).optional()?;
     Ok(h.flatten().is_some_and(|s|auth::valid_password_hash(&s)))
 }
@@ -118,12 +124,14 @@ impl Runtime{
     pub(crate) fn new(path:&Path,db:&Path,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{
         let base=std::env::current_dir()?;
         let config=base.join(path);let jobs=jobs::Store::new(config.with_extension("backup-jobs.json"));
-        Ok(Self(Arc::new(Inner{config,db:db.canonicalize()?,postgres:None,admin,owner,port,images,remote_images:None,gate:Mutex::new(()),jobs})))
+        Ok(Self(Arc::new(Inner{config,db:db.canonicalize()?,postgres:None,admin,owner,port,lan:None,images,remote_images:None,gate:Mutex::new(()),jobs})))
     }
     pub(crate) fn new_postgres(path:&Path,profile:Value,admin:i64,owner:i64,port:u16,images:Option<PathBuf>)->io::Result<Self>{
         let config=std::env::current_dir()?.join(path);let jobs=jobs::Store::new(config.with_extension("backup-jobs.json"));
-        Ok(Self(Arc::new(Inner{config,db:PathBuf::new(),postgres:Some(profile),admin,owner,port,images,remote_images:None,gate:Mutex::new(()),jobs})))
+        Ok(Self(Arc::new(Inner{config,db:PathBuf::new(),postgres:Some(profile),admin,owner,port,lan:None,images,remote_images:None,gate:Mutex::new(()),jobs})))
     }
+    pub(crate) fn set_lan(&mut self,lan:Option<std::net::Ipv4Addr>){Arc::get_mut(&mut self.0).expect("runtime not shared before startup").lan=lan;}
+    pub(crate) fn active_lan(&self)->Option<std::net::Ipv4Addr>{self.0.lan}
     pub(crate) fn set_remote_images(&mut self,profile:Value,cache:PathBuf){
         Arc::get_mut(&mut self.0).expect("runtime not shared before startup").remote_images=Some((profile,cache));
     }
@@ -163,8 +171,11 @@ impl Runtime{
         if let Some(s)=c["s3"].as_array_mut(){for v in s{v["access_key"]=json!("");v["secret_key"]=json!("");}}
         let port=configured_port(&self.0.config,c["listen"].as_str()).unwrap_or(self.0.port);
         c["listen"]=json!(format!("127.0.0.1:{port}"));
-        let pending=port!=self.0.port||pending;
-        json!({"config":c,"restart_required":pending,"active_driver":if self.0.postgres.is_some(){"postgres"}else{"sqlite"},"active_single_user_mode":self.0.owner>0})
+        let lan=lan_address(c["lan_ip"].as_str());
+        let pending=port!=self.0.port||pending||lan.as_ref().map_or(true,|ip|*ip!=self.0.lan);
+        let mut urls=vec![format!("http://127.0.0.1:{}/",self.0.port)];
+        if let Some(ip)=self.0.lan{urls.push(format!("http://{ip}:{}/",self.0.port));}
+        json!({"config":c,"restart_required":pending,"active_urls":urls,"active_driver":if self.0.postgres.is_some(){"postgres"}else{"sqlite"},"active_single_user_mode":self.0.owner>0})
     }
     fn save(&self,c:&Value)->Result<()>{
         let data=serde_json::to_vec_pretty(c).map_err(|_|ApiError::Internal)?;
@@ -296,6 +307,19 @@ fn save_settings_common(r:&Runtime,a:Option<&App>,body:Value)->Result<Value>{
             }
             old["single_user_mode"]=json!(single);
         }
+        if let Some(v)=body.get("lan_ip"){
+            if !v.is_null()&&!v.is_string(){return Err(invalid("lan_ip","Некорректный адрес"))}
+            let ip=lan_address(v.as_str())?;
+            if ip.is_some()&&old["single_user_mode"]!=false{return Err(invalid("lan_ip","Сначала включите многопользовательский режим"))}
+            if let Some(ip)=ip{
+                if Some(ip)!=r.0.lan{
+                    let port=local_port(&old["listen"])?;
+                    std::net::TcpListener::bind((ip,port)).map_err(|_|invalid("lan_ip","Адрес недоступен или порт занят"))?;
+                }
+            }
+            old["lan_ip"]=json!(ip.map(|ip|ip.to_string()));
+        }
+        if old["single_user_mode"]==true&&lan_address(old["lan_ip"].as_str())?.is_some(){return Err(invalid("lan_ip","Отключите сетевой режим перед переходом к одному пользователю"))}
         if let Some(v)=body.get("backup"){
             let mut next=old["backup"].clone();overlay(&mut next,v.clone());
             let _:backup::Options=options(&next)?;

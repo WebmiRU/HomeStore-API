@@ -23,16 +23,27 @@
           <h4>{{ t('system.server') }}</h4>
           <label class="field">
             <span>{{ t('system.listen_ip') }}</span>
-            <input v-model.trim="listenIP" placeholder="127.0.0.1" required />
+            <input value="127.0.0.1" readonly />
           </label>
           <p class="hint">{{ t('system.listen_ip_hint') }}</p>
+          <label class="field"><span>{{t('system.network_mode')}}</span>
+            <select :value="config.lan_ip===null?'local':'lan'" @change="changeNetwork">
+              <option value="local">{{t('system.network_local')}}</option>
+              <option value="lan" :disabled="config.single_user_mode">{{t('system.network_lan')}}</option>
+            </select>
+          </label>
+          <label v-if="config.lan_ip!==null" class="field"><span>{{t('system.lan_ip')}}</span>
+            <input v-model.trim="config.lan_ip" placeholder="192.168.1.10" required />
+          </label>
+          <p v-if="config.lan_ip!==null" class="hint">{{t('system.lan_warning')}}</p>
+          <div class="field"><span>{{t('system.active_urls')}}</span><a v-for="url in activeUrls" :key="url" :href="url">{{url}}</a></div>
           <label class="field"
             ><span>{{ t('system.port') }}</span
             ><input v-model.number="port" type="number" min="1" max="65535" step="1" required
           /></label>
           <p class="hint">{{ t('system.listen') }}: {{ config.listen }}</p>
           <p
-            v-if="config.single_user_mode && !['127.0.0.1', '::1', 'localhost'].includes(listenIP)"
+            v-if="config.single_user_mode && config.lan_ip!==null"
             class="error"
             >{{ t('system.network_warning') }}</p
           >
@@ -228,6 +239,11 @@ const pgProfileReady = computed(() => {
   return !!p && !!p.host && !!p.database && !!p.user && JSON.stringify(p) === storedPostgres.value
 })
 const sslModes = ['disable', 'prefer', 'require', 'verify-full']
+const activeUrls=ref<string[]>([])
+const storedLan=ref<string|null>(null)
+function changeNetwork(e:Event){
+  if(config.value)config.value.lan_ip=(e.target as HTMLSelectElement).value==='lan'?'':null
+}
 const listenIP = computed({
   get: () => {
     const address = config.value?.listen || '127.0.0.1:8081'
@@ -250,6 +266,8 @@ const port = computed({
 })
 function apply(response: SettingsResponse) {
   config.value = response.config
+  activeUrls.value=response.active_urls??[]
+  storedLan.value=response.config.lan_ip??null
   storedPostgres.value = JSON.stringify(response.config.database.postgres)
   pgCheck.value = null
   pgTransferMessage.value = ''
@@ -363,6 +381,7 @@ async function load() {
 }
 async function save() {
   if (!config.value) return
+  if (config.value.lan_ip && config.value.lan_ip!==storedLan.value && !window.confirm(t('system.lan_warning')))return
   if (config.value.database.driver !== activeDriver.value && !window.confirm(t('system.db_switch_confirm'))) return
   busy.value = true
   error.value = ''

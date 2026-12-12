@@ -128,3 +128,10 @@ fn s3_profile_edits_do_not_reuse_keys_for_another_destination(){
     assert!(merge_s3_profiles(&duplicate,&saved).is_err());
     assert_eq!(merge_s3_profiles(&json!([]),&saved).unwrap(),json!([]));
 }
+
+#[test]
+fn lan_addresses_are_explicit_and_private(){
+    assert_eq!(lan_address(None).unwrap(),None);
+    for ip in ["192.168.1.10","10.0.0.5","172.16.0.2"]{assert!(lan_address(Some(ip)).unwrap().is_some());}
+    for ip in ["0.0.0.0","127.0.0.1","8.8.8.8","169.254.1.1","::1","localhost","172.32.0.1"]{assert!(lan_address(Some(ip)).is_err(),"{ip}");}
+}

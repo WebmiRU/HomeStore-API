@@ -225,3 +225,21 @@ fn detail_list_and_cyrillic_search() {
     assert_eq!(search(&c,1,"БОЛТ").unwrap()["data"][0]["payload"]["id"],1);
     assert_eq!(search(&c,1,"ПОЛКА").unwrap()["data"][0]["type"],"store");
 }
+
+#[tokio::test]
+async fn lan_guard_allows_only_configured_host_and_same_origin(){
+    use tower::ServiceExt;
+    use axum::{body::Body,http::Request};
+    let ip="192.168.1.10".parse().unwrap();
+    let app=router_network(App{db:Arc::new(Mutex::new(fixture())),owner:0,port:8082,frontend:None,image_root:None,request_token:None,login_limit:Default::default()},Some(ip));
+    for(host,origin,status) in [
+        ("192.168.1.10:8082","http://192.168.1.10:8082",401),
+        ("192.168.1.11:8082","http://192.168.1.11:8082",403),
+        ("evil.example:8082","http://evil.example:8082",403),
+        ("192.168.1.10:8082","http://evil.example",403),
+        ("127.0.0.1:8082","http://127.0.0.1:8082",401),
+    ]{
+        let res=app.clone().oneshot(Request::builder().uri("/api/item/1").header("host",host).header("origin",origin).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status().as_u16(),status,"{host} {origin}");
+    }
+}

@@ -695,6 +695,7 @@ pub(crate) fn production(profile:Value,owner:i64,admin:i64,runtime:crate::system
     build(profile,owner,admin,storage,Some(runtime),Some((frontend,port)))
 }
 fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageStore>,runtime:Option<crate::system::Runtime>,production:Option<(Option<std::path::PathBuf>,u16)>)->Router{
+    let lan=runtime.as_ref().and_then(|r|r.active_lan());
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage,runtime};
     let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
         .route("/system/access",get(system_access)).route("/system/settings",get(settings).put(save_settings)).route("/system/postgres/check",post(check_profile)).route("/system/postgres/profile",post(save_profile)).route("/system/backups",get(backup_list).post(backup_create)).route("/system/backups/progress",post(backup_progress)).route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",post(jobs_retry)).route("/system/backups/restore",post(backup_restore)).route("/system/backups/{name}",get(backup_download)).route("/system/postgres/export",post(export_pg)).route("/system/s3/{id}/check",post(check_s3))
@@ -746,7 +747,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         root=root.route("/scanner",get(move||crate::web::scanner_at(scanner.clone())));
         if has_frontend{root=root.fallback(move|req:axum::extract::Request|crate::web::frontend_at(frontend.clone(),req));}
         else{root=root.route("/",get(move||crate::web::scanner_at(root_scanner.clone()))).fallback(crate::web::not_implemented);}
-        root=root.layer(axum::middleware::from_fn(move|req:axum::extract::Request,next:axum::middleware::Next|crate::guard_local(port,has_frontend,req,next)));
+        root=root.layer(axum::middleware::from_fn(move|req:axum::extract::Request,next:axum::middleware::Next|crate::guard_network(port,has_frontend,lan,req,next)));
     }
     root
 }

@@ -20,6 +20,7 @@ export type SystemConfig = {
   single_user_mode: boolean
   console_colors: boolean
   listen: string
+  lan_ip: string|null
   admin_user_id: number
   database: {
     driver: 'sqlite' | 'postgres'
@@ -42,6 +43,7 @@ export type SettingsResponse = {
   restart_required: boolean
   active_driver: string
   active_single_user_mode: boolean
+  active_urls: string[]
 }
 export type BackupJob = {
   id: string
