@@ -8,6 +8,23 @@ from threading import Barrier
 from urllib.error import HTTPError
 
 
+def parallel(call, count=8):
+    barrier = Barrier(count, timeout=15)
+
+    def worker(_):
+        barrier.wait()
+        try:
+            return call()
+        except HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            if exc.code != 422:
+                raise AssertionError(f"Unexpected HTTP {exc.code}: {body}") from exc
+            return None
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        return list(pool.map(worker, range(count)))
+
+
 def exercise_stock_contention(js):
     code = "stock-contention-smoke"
     item_id = js("item", {"title": "Concurrent stock fixture", "quantity": 0,
@@ -18,22 +35,6 @@ def exercise_stock_contention(js):
 
     def journal_count():
         return js(f"item/{item_id}/movements")["meta"]["total"]
-
-    def parallel(call, count=8):
-        barrier = Barrier(count, timeout=15)
-
-        def worker(_):
-            barrier.wait()
-            try:
-                return call()
-            except HTTPError as exc:
-                body = exc.read().decode("utf-8", errors="replace")
-                if exc.code != 422:
-                    raise AssertionError(f"Unexpected HTTP {exc.code}: {body}") from exc
-                return None
-
-        with ThreadPoolExecutor(max_workers=count) as pool:
-            return list(pool.map(worker, range(count)))
 
     def movement(direction, quantity):
         return js("operation", {"type": "operation." + direction, "payload": [
@@ -61,6 +62,7 @@ def exercise_stock_contention(js):
     assert journal_count() == before + 11, "Reversal journal mismatch"
     print("Concurrent stock smoke passed: 8 replenishments, 2/8 writeoffs, 1/8 reversals.")
     exercise_scan_identity(js)
+    exercise_fractional_contention(js)
     return item_id
 
 
@@ -143,3 +145,49 @@ def exercise_scan_identity(js):
     assert card(iid)["payload"]["quantity"] == 1
     assert scan(label)["data"]["payload"]["id"] == location
     print("Scan identity smoke passed: UUID aliases, physical label release/return, ambiguous barcode, explicit selection and reassignment.")
+
+
+def exercise_fractional_contention(js):
+    """Check exact decimal arithmetic at stock and reversal boundaries."""
+    prop = js("property", {"title": "Concurrent fractional volume", "type": "float"})["data"]["id"]
+    code = "fractional-contention-smoke"
+    iid = js("item", {"title": "Fractional stock fixture", "quantity": 1,
+                      "codes": [code],
+                      "properties": [{"property_id": prop, "values": [{"value": "1"}]}],
+                      "partial_properties": [{"property_id": prop, "step": 0.1}]})["data"]["payload"]["id"]
+
+    def current():
+        item = js(f"item/{iid}")["data"]
+        return item["payload"]["quantity"], item["partial"][0]["total"]
+
+    def count():
+        return js(f"item/{iid}/movements")["meta"]["total"]
+
+    def consume(amount):
+        return js("operation", {"type": "operation.writeoff", "payload": [
+            {"code": code, "item_id": iid, "parts": [{"property_id": prop, "amount": amount}]}
+        ]})["operation"]
+
+    before = count()
+    assert current() == (1, 1)
+    results = parallel(lambda: consume("0.3"))
+    accepted = [x for x in results if x is not None]
+    assert len(accepted) == 3, results
+    assert current() == (1, 0.1), current()
+    assert count() == before + 3
+
+    results = parallel(lambda: consume("0.1"))
+    assert sum(x is not None for x in results) == 1, results
+    assert current() == (0, 0), current()
+    assert count() == before + 4
+
+    op = accepted[0]
+    rid = op["rows"][0]["id"]
+    results = parallel(lambda: js(f"stock-operation/{op['id']}/reverse",
+                                 {"rows": [{"row_id": rid, "quantity": 1, "amount": "0.1"}]}))
+    assert sum(x is not None for x in results) == 3, results
+    assert current() == (1, 0.3), current()
+    assert count() == before + 7
+    detail = js(f"stock-operation/{op['id']}")["data"]
+    assert detail["rows"][0]["remaining"] == 0, detail
+    print("Fractional stock contention passed: exact 0.3/0.1 writeoffs and bounded concurrent returns.")
