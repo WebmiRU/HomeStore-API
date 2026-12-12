@@ -1,15 +1,50 @@
 <template>
   <div class="create-page">
-    <h3 class="page-title">{{ t('stores.create_title') }}</h3>
+    <h3 class="page-title">{{ t(seriesMode ? 'stores.series_create' : 'stores.create_title') }}</h3>
 
     <TabBar :tabs="tabs" class="create-tabs" />
 
     <div v-if="loading" class="loading">{{ t('form.loading') }}</div>
     <div v-else-if="loadError" class="error">{{ loadError }}</div>
 
-    <template v-else-if="activeTab === 'main'">
-      <form @submit.prevent="save" class="create-form">
+    <form v-else-if="activeTab === 'series'" class="create-form" @submit.prevent="save">
+      <fieldset :disabled="saving" class="series-fields">
         <label class="field">
+          <span class="field-label">{{ t('form.title') }}</span>
+          <input v-model="form.title" class="field-input" type="text" maxlength="500" required />
+          <small class="field-hint">{{ t('stores.series_counter_hint') }}</small>
+        </label>
+        <label class="field">
+          <span class="field-label">{{ t('stores.series_preset') }}</span>
+          <select v-model.number="series.preset" class="field-select">
+            <option :value="null">{{ t('stores.series_no_preset') }}</option>
+            <option v-for="p in presets" :key="p.id" :value="p.id" :disabled="!p.labels_per_sheet || p.labels_per_sheet > 1000">
+              {{ p.title }} ({{ p.labels_per_sheet }})
+            </option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">{{ t('stores.series_count') }}</span>
+          <input v-model.number="series.count" class="field-input" type="number" :min="seriesStep" :step="seriesStep" :max="seriesMax" required />
+          <small v-if="series.preset" class="field-hint">{{ t('stores.series_sheet_hint', { count: seriesStep }) }}</small>
+        </label>
+        <label v-if="series.preset" class="field">
+          <span class="field-label">{{ t('stores.series_list_title') }}</span>
+          <input v-model="series.labelTitle" :placeholder="defaultListTitle" class="field-input" maxlength="500" />
+        </label>
+        <p v-if="seriesPreview" class="field-hint">{{ seriesPreview.first }} — {{ seriesPreview.last }}</p>
+        <p v-if="series.preset && seriesValid" class="field-hint">{{ t('stores.series_sheets', { count: Number(series.count) / seriesStep }) }}</p>
+        <p class="field-hint">{{ t('stores.series_common_hint') }}</p>
+        <div class="form-actions">
+          <NuxtLink :to="{ query: { ...route.query, tab: 'main' } }" class="btn-save-copy">{{ t('stores.main_tab') }}</NuxtLink>
+          <button type="submit" class="btn-save" :disabled="saving || !seriesValid">{{ t('stores.series_create') }}</button>
+          <NuxtLink to="/stores" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
+        </div>
+      </fieldset>
+    </form>
+    <template v-else-if="activeTab === 'main'">
+      <form @submit.prevent="save" class="create-form" :inert="saving">
+        <label v-if="!seriesMode" class="field">
           <span class="field-label">{{ t('form.title') }}</span>
           <input v-model="form.title" type="text" class="field-input" maxlength="500" required />
         </label>
@@ -17,6 +52,7 @@
         <label class="field">
           <span class="field-label">{{ t('form.title_print') }}</span>
           <input v-model="form.title_print" type="text" class="field-input" maxlength="500" />
+          <small v-if="seriesMode" class="field-hint">{{ t('stores.series_print_hint') }}</small>
         </label>
 
         <label class="field">
@@ -45,7 +81,7 @@
           </select>
         </label>
 
-        <label class="field">
+        <label v-if="!seriesMode" class="field">
           <span class="field-label">{{ t('form.code') }}</span>
           <input
             v-model="form.code"
@@ -54,11 +90,12 @@
             maxlength="256"
             @keydown="onKeydown"
           />
+          <small class="field-hint">{{ t('stores.auto_code_hint') }}</small>
         </label>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
-          <button type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving">{{
+          <button type="submit" class="btn-save" :disabled="saving || (seriesMode && !seriesValid)">{{ t(seriesMode ? 'stores.series_create' : 'form.save') }}</button>
+          <button v-if="!seriesMode" type="button" @click="saveAndCopy" class="btn-save-copy" :disabled="saving">{{
             t('form.save_and_clone')
           }}</button>
           <NuxtLink to="/stores" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
@@ -66,12 +103,12 @@
       </form>
     </template>
 
-    <div v-else class="create-form">
+    <div v-else class="create-form" :inert="saving">
       <ImagesTable v-model="images" entity="store" />
 
       <div class="form-actions">
-        <button type="button" @click="save" class="btn-save" :disabled="saving">{{
-          t('form.save')
+        <button type="button" @click="save" class="btn-save" :disabled="saving || (seriesMode && !seriesValid)">{{
+          t(seriesMode ? 'stores.series_create' : 'form.save')
         }}</button>
         <NuxtLink to="/stores" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
       </div>
@@ -82,6 +119,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import type { StoreResponse } from '~/repository/modules/store'
+import type { LabelPresetResponse } from '~/repository/modules/labelPreset'
 import type { WarehouseResponse } from '~/repository/modules/warehouse'
 import type { ImageResponse } from '~/repository/modules/image'
 import { useScanIntoField } from '~/composables/useScanIntoField'
@@ -102,13 +140,15 @@ const copyParentId =
 const copyWarehouseId =
   typeof route.query.copy_warehouse_id === 'string' ? Number(route.query.copy_warehouse_id) : null
 
+const seriesMode = computed(() => route.query.series === '1')
 const tabs = computed(() => [
+  ...(seriesMode.value ? [{ key: 'series', label: t('stores.series_tab') }] : []),
   { key: 'main', label: t('stores.main_tab') },
   { key: 'images', label: t('images.title') },
 ])
 
 /** Активная вкладка живёт в адресе: перезагрузка и «назад» её не теряют. */
-const activeTab = computed(() => (route.query.tab === 'images' ? 'images' : 'main'))
+const activeTab = computed(() => tabs.value.some(tab => tab.key === route.query.tab) ? String(route.query.tab) : tabs.value[0]!.key)
 
 /**
  * Фото, загруженные до создания склада.
@@ -124,13 +164,33 @@ const loadError = ref<string | null>(null)
 const saving = ref(false)
 
 const form = reactive({
-  title: copyTitle,
+  title: seriesMode.value ? t('stores.series_default_title') : copyTitle,
   title_print: copyTitlePrint,
   warehouse_id: copyWarehouseId,
   parent_id: copyParentId,
   code: scannedCode,
 })
 
+const presets = ref<LabelPresetResponse[]>([])
+const series = reactive({ count: 1, preset: null as number | null, labelTitle: '' })
+const seriesStep = computed(() => presets.value.find(p => p.id === series.preset)?.labels_per_sheet || 1)
+const seriesMax = computed(() => Math.floor(1000 / seriesStep.value) * seriesStep.value)
+watch(() => series.preset, () => {
+  const step = seriesStep.value
+  series.count = Math.min(seriesMax.value, Math.max(step, Math.ceil(Number(series.count || 1) / step) * step))
+})
+const seriesPreview = computed(() => {
+  const match = /^([^{}]*)\{(\d+)\}([^{}]*)$/.exec(form.title.trim())
+  const count = Number(series.count)
+  if (!match || !Number.isSafeInteger(count) || count < 1 || count > 1000) return null
+  const start = Number(match[2])
+  const end = start + count - 1
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null
+  return { first: match[1] + start + match[3], last: match[1] + end + match[3] }
+})
+const seriesValid = computed(() => !!seriesPreview.value && Number(series.count) >= seriesStep.value &&
+  Number(series.count) <= seriesMax.value && Number(series.count) % seriesStep.value === 0)
+const defaultListTitle = computed(() => seriesPreview.value ? (seriesPreview.value.first + ' — ' + seriesPreview.value.last).slice(0, 500) : '')
 const warehouseOptions = ref<WarehouseResponse[]>([])
 watch(() => form.warehouse_id, id => { if (id !== null) form.parent_id = null })
 watch(() => form.parent_id, id => { if (id !== null) form.warehouse_id = null })
@@ -195,6 +255,12 @@ async function load() {
   try {
     const [stores, warehouses] = await Promise.all([$api.store.list(), $api.warehouse.all()])
     warehouseOptions.value = warehouses
+    if (seriesMode.value) {
+      const first = await $api.labelPreset.list(1)
+      const pages = [first.data]
+      for (let page = 2; page <= first.meta.last_page; page++) pages.push((await $api.labelPreset.list(page)).data)
+      presets.value = pages.flat()
+    }
     const canCreateIn = (s: StoreResponse): boolean => s.can_create === true
     const tree = buildTree(stores.filter(canCreateIn))
     parentOptions.value = flattenTree(tree)
@@ -206,8 +272,28 @@ async function load() {
 }
 
 async function save() {
+  if (saving.value) return
+  if (seriesMode.value && !seriesValid.value) {
+    $notify.add(t('stores.series_invalid'), { type: 'error' })
+    return
+  }
   saving.value = true
   try {
+    if (seriesMode.value) {
+      const result = await $api.store.createSeries({
+        title: form.title,
+        title_print: form.title_print || null,
+        parent_id: form.parent_id,
+        warehouse_id: form.warehouse_id,
+        count: Number(series.count),
+        label_preset_id: series.preset,
+        label_list_title: series.preset ? series.labelTitle.trim() || defaultListTitle.value : null,
+        images: imagesPayload(),
+      })
+      $notify.add(t('stores.series_created', { count: result.store_ids.length }), { type: 'success' })
+      await router.push(result.label_list_id ? `/label-lists/${result.label_list_id}` : '/stores')
+      return
+    }
     const created = await $api.store.create({
       title: form.title,
       title_print: form.title_print || null,
@@ -226,6 +312,7 @@ async function save() {
 }
 
 async function saveAndCopy() {
+  if (saving.value || seriesMode.value) return
   saving.value = true
   try {
     const created = await $api.store.create({
@@ -281,6 +368,8 @@ onMounted(load)
   width: 100%;
 }
 
+.series-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.field-hint { display: block; font-size: 13px; color: var(--text-muted); margin: 6px 0 12px; }
 .field {
   display: block;
   margin-bottom: 14px;
