@@ -6,8 +6,9 @@ on:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +43,10 @@ jobs:
       - if: runner.os == 'Linux'
         name: Test isolated Go-to-Rust migration
         run: python -u scripts/smoke-go-migration.py build/portable/homestore
+      - if: runner.os == 'Linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - if: runner.os == 'Linux'
         name: Install browser acceptance test dependencies
         run: |
