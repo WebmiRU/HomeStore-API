@@ -13,6 +13,7 @@ use windows_sys::Win32::{
 const CLASS:&str="HomeStoreRustTray";
 const TRAY:u32=WM_APP+1;
 const OPEN:u32=WM_APP+2;
+const SET_PORT:u32=WM_APP+3;
 const LOG_CLASS:&str="HomeStoreRustConsole";
 thread_local!{
     static PORT:Cell<u16>=const{Cell::new(0)};
@@ -202,6 +203,7 @@ unsafe extern "system" fn wndproc(w:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT{
     match msg{
         TRAY=>{if HAS_TRAY.with(Cell::get){match lp as u32{WM_LBUTTONDBLCLK=>open_browser(),WM_RBUTTONUP=>menu(w),_=>{}}}0},
         OPEN=>{open_browser();0},
+        SET_PORT=>{PORT.with(|p|p.set(wp as u16));0},
         WM_TIMER=>{refresh_log();0},
         WM_QUERYENDSESSION=>1,
         WM_ENDSESSION=>{if wp!=0{DestroyWindow(w);}0},
@@ -211,6 +213,9 @@ unsafe extern "system" fn wndproc(w:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT{
     }
 }
 pub(crate) struct Tray{hwnd:usize,thread:Option<thread::JoinHandle<()>>}
+impl Tray{
+    pub(crate) fn set_port(&self,port:u16){unsafe{PostMessageW(self.hwnd as HWND,SET_PORT,port as WPARAM,0);}}
+}
 impl Drop for Tray{
     fn drop(&mut self){
         if let Some(t)=self.thread.take(){
