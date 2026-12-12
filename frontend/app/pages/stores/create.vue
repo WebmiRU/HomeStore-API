@@ -104,7 +104,8 @@
     </template>
 
     <div v-else class="create-form" :inert="saving">
-      <ImagesTable v-model="images" entity="store" />
+      <LabelMembership v-if="activeTab === 'labels'" kind="store" v-model="labelListIds" :disabled="saving" />
+      <ImagesTable v-else v-model="images" entity="store" />
 
       <div class="form-actions">
         <button type="button" @click="save" class="btn-save" :disabled="saving || (seriesMode && !seriesValid)">{{
@@ -145,6 +146,7 @@ const tabs = computed(() => [
   ...(seriesMode.value ? [{ key: 'series', label: t('stores.series_tab') }] : []),
   { key: 'main', label: t('stores.main_tab') },
   { key: 'images', label: t('images.title') },
+  { key: 'labels', label: t('label_lists.membership_tab') },
 ])
 
 /** Активная вкладка живёт в адресе: перезагрузка и «назад» её не теряют. */
@@ -158,6 +160,8 @@ const activeTab = computed(() => tabs.value.some(tab => tab.key === route.query.
  * склад, и он не останется без части фотографий из-за ошибки на середине.
  */
 const images = ref<ImageResponse[]>([])
+const labelListIds = ref<number[]>([])
+const copyFrom = typeof route.query.copy_from === 'string' ? Number(route.query.copy_from) : null
 
 const loading = ref(true)
 const loadError = ref<string | null>(null)
@@ -253,6 +257,11 @@ async function load() {
   loading.value = true
   loadError.value = null
   try {
+    if (copyFrom && Number.isSafeInteger(copyFrom) && copyFrom > 0) {
+      const original = await $api.store.get(copyFrom)
+      images.value = (original.images ?? []).map(image => ({ ...image }))
+      labelListIds.value = original.is_owner === false ? [] : (await $api.labelList.choices('store', copyFrom)).filter(row => row.selected).map(row => row.id)
+    }
     const [stores, warehouses] = await Promise.all([$api.store.list(), $api.warehouse.all()])
     warehouseOptions.value = warehouses
     if (seriesMode.value) {
@@ -289,6 +298,7 @@ async function save() {
         label_preset_id: series.preset,
         label_list_title: series.preset ? series.labelTitle.trim() || defaultListTitle.value : null,
         images: imagesPayload(),
+        ...(labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
       })
       $notify.add(t('stores.series_created', { count: result.store_ids.length }), { type: 'success' })
       await router.push(result.label_list_id ? `/label-lists/${result.label_list_id}` : '/stores')
@@ -301,6 +311,7 @@ async function save() {
       parent_id: form.parent_id,
       code: form.code.trim() || null,
       images: imagesPayload(),
+        ...(labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
     })
     $notify.add(t('form.created', { title: t('stores.one') }), { type: 'success' })
     router.push(`/stores/${created.id}`)
@@ -322,11 +333,14 @@ async function saveAndCopy() {
       parent_id: form.parent_id,
       code: form.code.trim() || null,
       images: imagesPayload(),
+        ...(labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
     })
     $notify.add(t('form.created', { title: t('stores.one') }), { type: 'success' })
+    form.code = ''
     router.push({
       path: '/stores/create',
       query: {
+        copy_from: created.id,
         copy_title: form.title,
         copy_title_print: form.title_print,
         copy_parent_id: form.parent_id,
