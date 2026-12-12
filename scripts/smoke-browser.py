@@ -112,6 +112,33 @@ def run(binary):
                     other.keyboard.press("Enter")
                     expect(other.locator(".found")).to_contain_text("Browser fixture")
                     expect(other.locator(".found .item-card__stock")).to_contain_text("7")
+                    # Series form reuses the ordinary fields and creates the print list.
+                    page.goto(origin + "/stores")
+                    page.get_by_role("link", name="Create series", exact=True).click()
+                    expect(page.get_by_role("tab", name="Series")).to_have_attribute("aria-selected", "true")
+                    count = page.locator('input[type="number"]')
+                    expect(count).to_have_value("1")
+                    preset = next(p for p in page.request.get(origin + "/api/label-preset").json()["data"]
+                                  if 1 <= p["labels_per_sheet"] <= 100)
+                    page.locator(".series-fields select").select_option(str(preset["id"]))
+                    step = str(preset["labels_per_sheet"])
+                    expect(count).to_have_attribute("min", step)
+                    expect(count).to_have_attribute("step", step)
+                    expect(count).to_have_value(step)
+                    page.locator(".series-fields input[type=text]").first.fill("Browser shelf {51}")
+                    count.fill(str(int(step) * 2))
+                    page.locator(".series-fields input[type=text]").last.fill("Browser shelf labels")
+                    page.get_by_role("tab", name="Main", exact=True).click()
+                    page.get_by_role("tab", name="Series", exact=True).click()
+                    expect(count).to_have_value(str(int(step) * 2))
+                    page.get_by_role("button", name="Create series", exact=True).click()
+                    expect(page).to_have_url(re.compile(r"/label-lists/\d+$"), timeout=30000)
+                    list_id = int(page.url.rsplit("/", 1)[-1])
+                    label_list = page.request.get(origin + f"/api/label-list/{list_id}").json()["data"]
+                    assert label_list["title"] == "Browser shelf labels"
+                    assert len(label_list["stores"]) == int(step) * 2
+                    assert all(s["code"] for s in label_list["stores"])
+                    assert label_list["stores"][0]["title"] == "Browser shelf 51"
                     browser.close()
                 print("Browser smoke passed: first-run English, mobile viewport, repeated scans, cancelled navigation, unknown code, network recovery and committed balance.")
             finally:
