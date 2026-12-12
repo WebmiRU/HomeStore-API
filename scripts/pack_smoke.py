@@ -125,4 +125,10 @@ def exercise_packs(request):
         data = request("/api/data-packs/demo/" + demo)
         plan = post("preview", data)
         assert plan["total"] == count, plan
+    workshop = request("/api/data-packs/demo/workshop")
+    with zipfile.ZipFile(io.BytesIO(workshop)) as z:
+        manifest = json.loads(z.read("manifest.json"))
+        assert manifest["entities"] == ["categories", "catalog", "locations"]
+        assert manifest["count"] == 11
+    checked("bundle", workshop, 11)
     print("Catalog/location/bundle pack imports, conflicts, selection and demo previews passed.", flush=True)

@@ -57,6 +57,7 @@ const demos=[
   {key:'electronics',label:'packs.demo_electronics',count:457},
   {key:'fastener',label:'packs.demo_fastener',count:253},
   {key:'food',label:'packs.demo_food',count:300},
+  {key:'workshop',label:'packs.demo_workshop',count:11},
 ] as const
 const sections=['categories','catalog','locations'] as const
 const selectedSections=ref<string[]>([...sections])
@@ -108,11 +109,11 @@ async function download() {
   })
 }
 async function loadDemo(key:string){
-  kind.value='categories';file.value=null;resetPlan()
+  kind.value=key==='workshop'?'bundle':'categories';file.value=null;resetPlan()
   await perform(async()=>{
     const blob=await (await request('demo/'+key)).blob()
     file.value=new File([blob],'homestore-'+key+'.zip',{type:'application/zip'})
-    plan.value=await (await request('preview',file.value)).json()
+    plan.value=await (await request(endpoint('preview'),file.value)).json()
   })
 }
 async function inspect() {

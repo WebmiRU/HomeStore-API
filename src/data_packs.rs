@@ -534,7 +534,28 @@ fn demo_paths(kind:&str)->Result<Paths>{
     }
     let mut out=Vec::new();walk(roots,&[],&mut out)?;validate(out)
 }
+// A small, explicitly namespaced starter workshop. No inventory balances,
+ // accounts, secrets or source identifiers are included.
+fn workshop_demo()->Bundle{
+    let catalog:Vec<CatalogRow>=serde_json::from_value(json!([
+        {"kind":"unit","name":"демо-шт","detail":"Демо: штука"},
+        {"kind":"property_group","name":"Демо: размеры"},
+        {"kind":"property","name":"Демо: длина","detail":"float","group":"Демо: размеры"},
+        {"kind":"dictionary","name":"Демо: состояние"},
+        {"kind":"dictionary_value","name":"Новое","dictionary":"Демо: состояние"}
+    ])).expect("static workshop catalog");
+    Bundle{
+        categories:Some(vec![vec!["Демо: мастерская".into()],vec!["Демо: мастерская".into(),"Инструменты".into()],vec!["Демо: мастерская".into(),"Радиодетали".into()]]),
+        catalog:Some(catalog),
+        locations:Some(vec![
+            LocationRow{warehouse:Some("Демо: мастерская".into()),path:vec![],print_title:None},
+            LocationRow{warehouse:Some("Демо: мастерская".into()),path:vec!["Стеллаж".into()],print_title:None},
+            LocationRow{warehouse:Some("Демо: мастерская".into()),path:vec!["Стеллаж".into(),"Ящик".into()],print_title:None},
+        ]),
+    }
+}
 pub(crate) fn demo_download(kind:&str)->Result<Response>{
+    if kind=="workshop"{return bundle_download(workshop_demo())}
     let bytes=encode(demo_paths(kind)?)?;
     Ok(([("content-type","application/zip"),("content-disposition","attachment; filename=homestore-demo-categories.zip")],bytes).into_response())
 }
@@ -683,4 +704,17 @@ fn existing_demo_category_trees_are_valid_packs(){
         let bytes=encode(paths.clone()).unwrap();assert_eq!(decode(&bytes).unwrap(),paths);
     }
     assert!(matches!(demo_paths("unknown"),Err(ApiError::Missing)));
+}
+
+#[test]
+fn workshop_demo_is_valid_and_repeatable(){
+    let b=bundle_decode(&bundle_encode(workshop_demo()).unwrap()).unwrap();
+    assert_eq!(b.count(),11);
+    let mut c=crate::tests::fixture();
+    assert_eq!(bundle_preview(&c,1,&b).unwrap()["create"],11);
+    let tx=c.transaction().unwrap();
+    assert_eq!(bundle_import(&tx,1,b.clone(),"test").unwrap()["create"],11);
+    tx.commit().unwrap();
+    assert_eq!(bundle_preview(&c,1,&b).unwrap()["match"],11);
+    assert_eq!(bundle_preview(&c,2,&b).unwrap()["create"],11);
 }

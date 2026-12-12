@@ -1462,8 +1462,9 @@
   "packs.bundle": "Combined pack",
   "packs.bundle_select": "Sections to export",
   "packs.demo": "Ready-made category packs",
-  "packs.demo_hint": "Choose an existing Russian-language category tree. A preview is shown first; images and items are excluded and nothing is imported without confirmation.",
+  "packs.demo_hint": "Choose a Russian-language category tree or a demo workshop with reference data and storage locations. A preview is shown first; images and items are excluded and nothing is imported without confirmation.",
   "packs.demo_electronics": "Electronics",
   "packs.demo_fastener": "Fasteners",
-  "packs.demo_food": "Food"
+  "packs.demo_food": "Food",
+  "packs.demo_workshop": "Demo workshop"
 }

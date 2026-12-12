@@ -902,6 +902,7 @@ export type TranslationKey =
   | "packs.demo_fastener"
   | "packs.demo_food"
   | "packs.demo_hint"
+  | "packs.demo_workshop"
   | "packs.dictionary"
   | "packs.dictionary_value"
   | "packs.done"
