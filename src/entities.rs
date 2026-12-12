@@ -94,6 +94,7 @@ fn save_record(c:&Connection,actor:i64,o:i64,t:&str,id:Option<i64>,body:Value,ag
         }
     };
     if let Some(v)=map.get("images"){crate::image_write::attach_input_as(c,actor,o,t,next,v,agent)?;}
+    if let Some(v)=map.get("label_list_ids"){if t!="store"||id.is_some(){return Err(ApiError::Bad("Label list IDs require store creation"))}crate::labels::attach_created(c,actor,o,t,next,v)?;}
     let after=row(c,o,t,next)?;
     let mut changes=writes::changes(&before,&after);
     if t=="store"&&map.contains_key("code"){changes["codes_changed"]=json!(true);}
