@@ -139,6 +139,46 @@ def run(binary):
                     assert len(label_list["stores"]) == int(step) * 2
                     assert all(s["code"] for s in label_list["stores"])
                     assert {s["title"] for s in label_list["stores"]} == {f"Browser shelf {i}" for i in range(51, 51 + int(step) * 2)}
+                    # Membership is editable directly in either card. The
+                    # copied store must reuse the original image, not its code.
+                    shelf = label_list["stores"][0]
+                    sid = shelf["id"]
+                    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="blue"/></svg>'
+                    uploaded = page.request.post(origin + f"/api/image/store/{sid}", multipart={
+                        "file": {"name": "copy-photo.svg", "mimeType": "image/svg+xml", "buffer": svg}})
+                    assert uploaded.ok, uploaded.text()
+                    photo = uploaded.json()["data"]
+                    page.goto(origin + f"/stores/{sid}?tab=labels")
+                    label = page.locator(".membership-row").filter(has_text="Browser shelf labels").locator("input")
+                    expect(label).to_be_checked()
+                    label.uncheck()
+                    expect(label).to_be_enabled()
+                    assert not next(r for r in page.request.get(origin + f"/api/label-list/choices?kind=store&target={sid}").json()["data"] if r["id"] == list_id)["selected"]
+                    label.check()
+                    expect(label).to_be_enabled()
+                    page.get_by_role("link", name="Create a copy", exact=True).click()
+                    page.get_by_role("tab", name="Labels", exact=True).click()
+                    expect(page.locator(".membership-row").filter(has_text="Browser shelf labels").locator("input")).to_be_checked()
+                    page.get_by_role("tab", name="Main parameters", exact=True).click()
+                    page.locator("input[type=text]").first.fill("Browser copied shelf")
+                    page.get_by_role("button", name="Save", exact=True).click()
+                    expect(page).to_have_url(re.compile(r"/stores/\d+$"))
+                    copy_id = int(page.url.rsplit("/", 1)[-1])
+                    cloned = page.request.get(origin + f"/api/store/{copy_id}").json()["data"]
+                    assert cloned["code"] and cloned["code"] != shelf["code"]
+                    assert photo["id"] in [im["id"] for im in cloned["images"]]
+                    assert copy_id != sid
+                    assert next(r for r in page.request.get(origin + f"/api/label-list/choices?kind=store&target={copy_id}").json()["data"] if r["id"] == list_id)["selected"]
+                    page.goto(origin + f"/items/{iid}?tab=labels")
+                    item_label = page.locator(".membership-row").filter(has_text="Browser shelf labels").locator("input")
+                    expect(item_label).not_to_be_checked()
+                    item_label.check()
+                    expect(item_label).to_be_enabled()
+                    page.reload()
+                    expect(item_label).to_be_checked()
+                    item_label.uncheck()
+                    expect(item_label).to_be_enabled()
+                    assert not next(r for r in page.request.get(origin + f"/api/label-list/choices?kind=item&target={iid}").json()["data"] if r["id"] == list_id)["selected"]
                     browser.close()
                 print("Browser smoke passed: first-run English, mobile viewport, repeated scans, cancelled navigation, unknown code, network recovery and committed balance.")
             finally:
