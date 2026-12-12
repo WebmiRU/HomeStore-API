@@ -519,6 +519,7 @@
   "label_lists.delete_confirm": "Удалить набор «{title}»?",
   "label_lists.delete_confirm_codes": "Удалить набор «{title}»?\n\nС {count} безымянными кодами набора ничего не случится — наклейки останутся рабочими. Позже их можно убрать в разделе «Чистка кодов».",
   "label_lists.delete_done": "Набор удалён",
+  "label_lists.save_before_print": "Сохраните изменения набора перед печатью.",
   "label_lists.download": "Скачать",
   "label_lists.download_failed": "Ошибка скачивания",
   "label_lists.download_started": "Документ отправлен на загрузку",
