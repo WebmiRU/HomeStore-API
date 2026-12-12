@@ -424,7 +424,12 @@ fn create_backup(source:BackupSource,r:Runtime,opt:backup::Options,report:&mut b
     let result=(||->Result<Value>{
         let mut opts=fs::OpenOptions::new();opts.read(true).write(true).create_new(true);
         #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
+        // Arm cleanup only after create_new succeeds, and declare it before
+        // the file so Windows closes the handle before removal on errors.
+        // Also remove the unpublished archive during panic unwinding.
+        let _cleanup;
         let file=opts.open(&temp).map_err(io_error)?;
+        _cleanup=Staged(temp.clone());
         report("prepare",1,1)?;
         // Write the consistent SQLite snapshot into the ZIP, then release
         // the transaction and DB mutex BEFORE reading remote originals.
@@ -466,7 +471,7 @@ fn create_backup(source:BackupSource,r:Runtime,opt:backup::Options,report:&mut b
         let _=report("publish",1,1);
         Ok(json!({"name":name,"manifest":m}))
     })();
-    let _=fs::remove_file(temp);result
+    result
 }
 // Job polling and cancellation must not wait on the SQLite snapshot's
 // application mutex. Authenticate against a separate read-only connection.
