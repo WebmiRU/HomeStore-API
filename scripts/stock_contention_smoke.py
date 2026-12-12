@@ -306,6 +306,7 @@ def exercise_trash_integrity(js):
     op = js("operation", {"type": "operation.writeoff", "payload": [
         {"code": code, "item_id": iid, "quantity": 2}]})["operation"]
     erase("item", iid)
+    assert js(f"stock-operation/{op['id']}")["data"]["rows"][0]["can_return"] is False
     erase("store", shelf)
     erase("warehouse", warehouse)
     rejected(lambda: purge("warehouse", warehouse))
@@ -318,12 +319,14 @@ def exercise_trash_integrity(js):
     payload = js(f"item/{iid}")["data"]["payload"]
     assert payload["store_id"] == shelf and payload["quantity"] == 3, payload
     assert js(f"stock-operation/{op['id']}")["data"]["rows"][0]["item_id"] == iid
+    assert js(f"stock-operation/{op['id']}")["data"]["rows"][0]["can_return"] is True
 
     # Explicit item purge preserves the immutable historical movement row.
     erase("item", iid)
     assert purge("item", iid)["purged"] == 1
     row = js(f"stock-operation/{op['id']}")["data"]["rows"][0]
     assert row["item_id"] is None and row["item_title"] == "Trash history item", row
+    assert row["can_return"] is False, row
     assert row["before"] == 5 and row["after"] == 3 and row["quantity"] == 2, row
     rejected(lambda: js(f"stock-operation/{op['id']}/reverse",
                         {"rows": [{"row_id": row["id"], "quantity": 1}]}), 404)
