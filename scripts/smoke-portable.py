@@ -15,6 +15,7 @@ import zipfile
 import io
 import os
 from s3_smoke import exercise_s3
+from pack_smoke import exercise_packs
 
 
 def main():
@@ -135,6 +136,7 @@ def main():
                 assert (install / "data/frontend/fonts/UFL.txt").is_file()
                 assert request("/items/1?tab=images")[0] == 200
                 assert js("/api/system/session")["single_user_mode"] is True
+                exercise_packs(lambda *args: request(*args)[1])
                 item = js("/api/item", {"title": "Болт М6", "quantity": 3,
                                        "codes": ["0123456789012"]})
                 iid = item["data"]["payload"]["id"]

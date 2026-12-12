@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from pack_smoke import exercise_packs
 
 
 def run(binary):
@@ -100,6 +101,7 @@ def run(binary):
             assert response["restart_required"] and response["active_driver"] == "sqlite"
             start("postgres")
             assert js("system/session")["catalog_write"]
+            exercise_packs(request)
             assert js(f"item/{item}")["data"]["payload"]["quantity"] == 3
             # Verify actual PG-only writes and no automatic fallback to SQLite.
             js(f"item/{item}", {"quantity": 7}, "PUT")
