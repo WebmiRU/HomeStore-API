@@ -447,6 +447,7 @@ interface ScanEntry {
   spendable: boolean
   /** Остатки по свойствам до отправки: нужны, чтобы показать, что списать нельзя. */
   partStock: Record<number, number>
+  partAvailable: Record<number, number>
 }
 
 /** Одно поле расхода в строке скана. */
@@ -458,6 +459,7 @@ interface EntryPart {
   norm: number
   /** Остаток внутри текущей штуки: показывается в скобках рядом с общим. */
   remaining: number
+  available: number
 }
 
 const { $api, $notify } = useNuxtApp()
@@ -1049,7 +1051,9 @@ async function submitList() {
   const pending = scanList.value.filter((entry) => !entry.done)
   const rows: OperationRow[] = pending.map((entry) => ({
     code: entry.code,
-    ...(entry.matches.length > 1 ? { item_id: entry.item_id } : {}),
+    // Bind even a formerly unambiguous scan to its original card. A code can
+    // be reassigned, or the actor can lose access, before the batch is sent.
+    item_id: entry.item_id,
     // У расходуемого предмета расход идёт в parts, а количество не отправляется:
     // сервер сам решает, сколько штук из этого ушло, по опустевшим свойствам.
     ...(entry.spendable
@@ -1091,38 +1095,35 @@ async function submitList() {
       payload: rows,
       comment: comment.value || null,
     })
-    const rowsByKey = new Map(
-      (result?.rows ?? []).map((row) => [`${row.code}|${row.item_id}`, row]),
-    )
+    const rowsByKey = new Map<string, NonNullable<typeof result.rows>>()
+    for (const row of result.rows ?? []) {
+      const key = `${row.code}|${row.item_id}`
+      const applied = rowsByKey.get(key) ?? []
+      applied.push(row)
+      rowsByKey.set(key, applied)
+    }
     const now = new Date().toISOString()
 
     for (const entry of pending) {
-      const applied = rowsByKey.get(keyOf(entry))
-      const sign = isReplenish ? 1 : -1
-
-      if (entry.spendable) {
-        // Количество штук меняет сервер, и в ответе оно уже новое. Остатки по
-        // свойствам сервер не отдаёт, поэтому они считаются здесь: на величину
-        // расхода, с ограничением снизу нулём.
-        if (applied) {
-          entry.payload.quantity = applied.after
-          entry.doneDelta = applied.delta
+      const applied = rowsByKey.get(keyOf(entry)) ?? []
+      // Never recompute committed quantities from the stale scan snapshot.
+      // Another client may have changed the stock since this item was scanned.
+      const last = applied[applied.length - 1]
+      if (last) {
+        entry.payload.quantity = last.after
+        entry.doneDelta = entry.spendable
+          ? Math.abs((last.after ?? 0) - (applied[0]?.before ?? 0))
+          : Math.abs(last.delta)
+        for (const row of applied) {
+          if (row.property_id != null && row.property_after != null) {
+            entry.partStock[row.property_id] = row.property_after
+          }
         }
-
-        for (const part of entry.parts) {
-          entry.partStock[part.property_id] = Math.max(
-            0,
-            round3((entry.partStock[part.property_id] ?? 0) + sign * part.amount),
-          )
-        }
-      } else if (applied) {
-        entry.payload.quantity = applied.after
-        entry.doneDelta = applied.delta
       } else {
-        // Сервер не вернул строки (например, старый api) — считаем остаток локально.
-        const base = entry.payload.quantity != null ? entry.payload.quantity : 1
-        entry.payload.quantity = isReplenish ? base + entry.count : base - entry.count
-        entry.doneDelta = entry.count
+        // A successful HTTP response is a committed operation, but absent
+        // details are not a license to invent a balance or submit it again.
+        entry.payload.quantity = null
+        entry.doneDelta = 0
       }
       entry.done = true
       entry.doneAt = now
