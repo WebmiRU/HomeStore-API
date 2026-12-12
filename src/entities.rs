@@ -15,11 +15,11 @@ pub(crate) fn bind(c:&Connection,o:i64,id:i64,code:&str)->Result<(),ApiError>{
     let(a,b,d)=super::candidates(code);
     let collision:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM code x LEFT JOIN item i ON i.id=x.item_id LEFT JOIN store s ON s.id=x.store_id WHERE x.code IN(?2,?3,?4) AND ((i.user_id=?1 AND i.deleted_at IS NULL) OR (s.user_id=?1 AND s.id<>?5 AND s.deleted_at IS NULL) OR (x.user_id=?1 AND x.item_id IS NOT NULL)))",params![o,a,b,d,id],|r|r.get(0))?;
     if collision{return Err(invalid("code","Код уже используется"))}
-    let existing:Option<i64>=c.query_row("SELECT id FROM code WHERE store_id=?1 AND code=?2 ORDER BY id LIMIT 1",params![id,code],|r|r.get(0)).optional()?;
-    let keep=if let Some(cid)=existing{cid}else if let Some(cid)=c.query_row("SELECT id FROM code WHERE user_id=?1 AND code=?2 AND item_id IS NULL AND store_id IS NULL ORDER BY id DESC LIMIT 1",params![o,code],|r|r.get::<_,i64>(0)).optional()?{
+    let existing:Option<i64>=c.query_row("SELECT id FROM code WHERE store_id=?1 AND code IN(?2,?3,?4) ORDER BY CASE WHEN code=?2 THEN 0 ELSE 1 END,id LIMIT 1",params![id,a,b,d],|r|r.get(0)).optional()?;
+    let keep=if let Some(cid)=existing{cid}else if let Some(cid)=c.query_row("SELECT id FROM code WHERE user_id=?1 AND code IN(?2,?3,?4) AND item_id IS NULL AND store_id IS NULL ORDER BY CASE WHEN code=?2 THEN 0 ELSE 1 END,id DESC LIMIT 1",params![o,a,b,d],|r|r.get::<_,i64>(0)).optional()?{
         c.execute("UPDATE code SET store_id=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2",params![id,cid])?;cid
     }else{
-        c.execute("INSERT INTO code(code,user_id,store_id,sort,created_at,updated_at) VALUES(?1,?2,?3,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![code,o,id])?;c.last_insert_rowid()
+        c.execute("INSERT INTO code(code,user_id,store_id,sort,created_at,updated_at) VALUES(?1,?2,?3,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![d,o,id])?;c.last_insert_rowid()
     };
     c.execute("UPDATE code SET store_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE store_id=?1 AND id<>?2 AND label_list_id IS NOT NULL",params![id,keep])?;
     c.execute("DELETE FROM code WHERE store_id=?1 AND id<>?2",params![id,keep])?;
