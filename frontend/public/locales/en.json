@@ -1333,5 +1333,22 @@
   "team.transfer_kind_dictionary_value": "Dictionary values",
   "team.transfer_kind_mixed_stock_operation": "Mixed-owner operations",
   "team.transfer_kind_system_label": "System label presets",
-  "team.transfer_kind_foreign_grant": "Foreign grants"
+  "team.transfer_kind_foreign_grant": "Foreign grants",
+  "team.object_transfer": "Transfer selected object",
+  "team.object_transfer_hint": "Choose a warehouse with its contents or an unassigned item. The source account and other data are unchanged. References to catalogs and label sets outside the selection block transfer.",
+  "team.object_search": "Search by title",
+  "team.object_select": "Object",
+  "team.object_confirm": "I confirm transfer of the selected object and revocation of grants on the transferred warehouse.",
+  "team.object_error_source_missing": "Source account not found.",
+  "team.object_error_target_not_active": "Recipient must be active and unblocked.",
+  "team.object_error_object_missing": "Object not found, deleted, or not owned by source.",
+  "team.object_error_foreign_object": "Objects or grants of another owner were found.",
+  "team.object_error_external_store": "A storage link crosses the selected tree.",
+  "team.object_error_catalog_links": "Catalog or property references outside the selection were found.",
+  "team.object_error_label_links": "Label-set references were found.",
+  "team.object_error_mixed_history": "Movement history references objects outside the selection.",
+  "team.object_error_warehouse_conflict": "Recipient already has a warehouse with this name.",
+  "team.object_error_code_conflict": "Recipient already has a matching code.",
+  "team.object_error_scope_too_large": "Too many objects in one operation (10,000 per type).",
+  "team.transfer_kind_access_grant": "Grants to revoke"
 }

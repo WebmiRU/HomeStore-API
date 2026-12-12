@@ -174,6 +174,14 @@ pub(super) async fn transfer(c:&Transaction<'_>,actor:i64,admin:i64,source:i64,p
     audit(c,actor,p.target_id,"ownership_received",data,agent).await?;
     Ok(json!({"data":plan}))
 }
+pub(super) async fn object_list(c:&impl GenericClient,actor:i64,admin:i64,source:i64,p:&crate::users::ObjectListQuery)->Result<Value>{
+    if actor!=admin{return Err(ApiError::Forbidden)}
+    let (page,q,table,extra)=crate::users::object_list_params(p)?;
+    let filter=format!("user_id=$1 AND deleted_at IS NULL{extra} AND ($2::text='' OR strpos(lower(title),lower($2))>0)");
+    let total=c.query_one(&format!("SELECT count(*) FROM public.{table} WHERE {filter}"),&[&source,&q]).await.map_err(err)?.get::<_,i64>(0);
+    let data=c.query(&format!("SELECT id,title FROM public.{table} WHERE {filter} ORDER BY id LIMIT 100 OFFSET $3"),&[&source,&q,&(i64::from(page-1)*100)]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1)})).collect();
+    Ok(catalog::pagination(data,page,100,total))
+}
 pub(super) async fn object_preview(c:&impl GenericClient,actor:i64,admin:i64,source:i64,p:&crate::users::ObjectTarget)->Result<Value>{
     use crate::users::{validate_object,object_cte,object_checks,object_plan,OBJECT_TABLES,OBJECT_LIMIT};
     validate_object(actor,admin,source,p)?;

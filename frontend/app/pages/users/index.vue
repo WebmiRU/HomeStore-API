@@ -23,6 +23,7 @@
       <template #cell-status="{ row: u }">{{ u.id === currentUserId && allowed ? 'root' : u.blocked_at ? t('team.blocked') : t('team.active') }}</template>
       <template #cell-created_at="{ row: u }">{{ formatDate(u.created_at) }}</template>
       <template #actions="{ row: u }">
+        <button v-if="allowed" type="button" :disabled="busy" @click="openScoped(u.id)">{{ t('team.object_transfer') }}</button>
         <button v-if="allowed && u.id !== currentUserId" type="button" :disabled="busy" @click="toggleBlocked(u)">
           {{ u.blocked_at ? t('team.unblock') : t('team.block') }}
         </button>
@@ -56,10 +57,61 @@
         <strong>{{ u.name }} ({{ u.email }})</strong>
         <span>{{ t('team.owned_counts', {warehouses:u.warehouses,stores:u.stores,items:u.items}) }}</span>
         <button type="button" :disabled="busy" @click="showOwnership(u.id)">{{ t('team.ownership_preview') }}</button>
+        <button type="button" :disabled="busy" @click="openScoped(u.id)">{{ t('team.object_transfer') }}</button>
         <button type="button" :disabled="busy" @click="openTransfer(u.id)">{{ t('team.transfer') }}</button>
         <button type="button" :disabled="busy" @click="restoreUser(u.id)">{{ t('team.restore_blocked') }}</button>
       </div>
     </section>
+    <dialog ref="scopedDialog" @close="clearScoped">
+      <form @submit.prevent="applyScoped">
+        <h3>{{t('team.object_transfer')}}</h3>
+        <p>{{t('team.object_transfer_hint')}}</p>
+        <label>{{t('team.transfer_type')}}
+          <select v-model="scopedKind" :disabled="busy" @change="changeScopedKind">
+            <option value="warehouse">{{t('team.transfer_kind_warehouse')}}</option>
+            <option value="item">{{t('team.transfer_kind_item')}}</option>
+          </select>
+        </label>
+        <label>{{t('team.object_search')}}
+          <input v-model="scopedSearch" :disabled="busy" maxlength="255" @keydown.enter.prevent="loadScopedObjects(1)" />
+        </label>
+        <button type="button" :disabled="busy" @click="loadScopedObjects(1)">{{t('team.object_search')}}</button>
+        <label>{{t('team.object_select')}}
+          <select v-model.number="scopedEntity" :disabled="busy" @change="resetScopedPlan">
+            <option :value="0">—</option>
+            <option v-for="o in scopedObjects" :key="o.id" :value="o.id">{{o.title}} (#{{o.id}})</option>
+          </select>
+        </label>
+        <div v-if="scopedLastPage>1" class="recovery-row">
+          <button type="button" :disabled="busy||scopedPage<=1" @click="loadScopedObjects(scopedPage-1)">{{t('common.back')}}</button>
+          <span>{{scopedPage}} / {{scopedLastPage}}</span>
+          <button type="button" :disabled="busy||scopedPage>=scopedLastPage" @click="loadScopedObjects(scopedPage+1)">{{t('common.forward')}}</button>
+        </div>
+        <label>{{t('team.transfer_target')}}
+          <select v-model.number="scopedTarget" :disabled="busy" @change="resetScopedPlan">
+            <option :value="0">—</option>
+            <option v-for="u in scopedRecipients" :key="u.id" :value="u.id">{{u.name}} ({{u.email}})</option>
+          </select>
+        </label>
+        <button type="button" :disabled="busy||!scopedEntity||!scopedTarget" @click="loadScopedPlan">{{t('team.ownership_preview')}}</button>
+        <template v-if="scopedPlan">
+          <table class="transfer-counts">
+            <thead><tr><th>{{t('team.transfer_type')}}</th><th>{{t('team.transfer_source_count')}}</th></tr></thead>
+            <tbody><tr v-for="(n,k) in scopedPlan.counts" :key="k"><td>{{transferKind(String(k))}}</td><td>{{n}}</td></tr></tbody>
+          </table>
+          <p v-for="b in scopedPlan.blockers" :key="b">{{t(('team.object_error_'+b) as TranslationKey)}}</p>
+          <template v-if="scopedPlan.allowed">
+            <label>{{t('team.current_password')}} <input v-model="scopedPassword" type="password" autocomplete="current-password" maxlength="72" required /></label>
+            <label>{{t('team.transfer_reason')}} <input v-model="scopedReason" maxlength="255" required /></label>
+            <label><input v-model="scopedConfirmed" type="checkbox" required />{{t('team.object_confirm')}}</label>
+          </template>
+        </template>
+        <div class="recovery-row">
+          <button type="submit" :disabled="busy||!scopedPlan?.allowed||!scopedConfirmed">{{t('team.object_transfer')}}</button>
+          <button type="button" :disabled="busy" @click="scopedDialog?.close()">{{t('form.cancel')}}</button>
+        </div>
+      </form>
+    </dialog>
     <dialog ref="transferDialog" @close="clearTransfer">
       <form @submit.prevent="applyTransfer">
         <h3>{{ t('team.transfer') }}</h3>
@@ -108,7 +160,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
 import type { TranslationKey } from '~/i18n/ru'
-import type { UserProfileResponse, DeletedUser, TransferPlan } from '~/repository/modules/userProfile'
+import type { UserProfileResponse, DeletedUser, TransferPlan, ObjectKind, TransferObject, ObjectTransferPlan } from '~/repository/modules/userProfile'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
@@ -119,6 +171,64 @@ const router = useRouter()
 
 const users = ref<UserProfileResponse[]>([])
 const busy = ref(false)
+const scopedDialog=ref<HTMLDialogElement|null>(null)
+const scopedSource=ref<number|null>(null)
+const scopedKind=ref<ObjectKind>('warehouse')
+const scopedSearch=ref('')
+const scopedObjects=ref<TransferObject[]>([])
+const scopedPage=ref(1)
+const scopedLastPage=ref(1)
+const scopedEntity=ref(0)
+const scopedTarget=ref(0)
+const scopedRecipients=ref<UserProfileResponse[]>([])
+const scopedPlan=ref<ObjectTransferPlan|null>(null)
+const scopedPassword=ref('')
+const scopedReason=ref('')
+const scopedConfirmed=ref(false)
+function resetScopedPlan(){
+  scopedPlan.value=null;scopedPassword.value='';scopedReason.value='';scopedConfirmed.value=false
+}
+function clearScoped(){
+  scopedSource.value=null;scopedKind.value='warehouse';scopedSearch.value='';scopedObjects.value=[]
+  scopedEntity.value=0;scopedTarget.value=0;scopedPage.value=1;scopedLastPage.value=1
+  resetScopedPlan()
+}
+async function fetchScopedObjects(page:number){
+  const id=scopedSource.value
+  if(id===null)return
+  scopedEntity.value=0;resetScopedPlan();scopedObjects.value=[]
+  const result=await $api.userProfile.transferObjects(id,scopedKind.value,page,scopedSearch.value)
+  scopedObjects.value=result.data;scopedPage.value=result.meta.current_page;scopedLastPage.value=result.meta.last_page
+}
+async function openScoped(id:number){
+  await adminAction(async()=>{
+    clearScoped();scopedSource.value=id
+    scopedRecipients.value=(await $api.userProfile.all()).filter(u=>u.id!==id&&!u.blocked_at)
+    await fetchScopedObjects(1)
+    scopedDialog.value?.showModal()
+  })
+}
+async function loadScopedObjects(page:number){await adminAction(()=>fetchScopedObjects(page))}
+async function changeScopedKind(){scopedSearch.value='';await loadScopedObjects(1)}
+async function loadScopedPlan(){
+  const id=scopedSource.value
+  if(id===null||!scopedEntity.value||!scopedTarget.value)return
+  await adminAction(async()=>{
+    resetScopedPlan()
+    scopedPlan.value=await $api.userProfile.objectTransferPreview(id,scopedKind.value,scopedEntity.value,scopedTarget.value)
+  })
+}
+async function applyScoped(){
+  const id=scopedSource.value,plan=scopedPlan.value
+  if(id===null||!plan?.allowed||!scopedConfirmed.value)return
+  await adminAction(async()=>{
+    const password=scopedPassword.value;scopedPassword.value=''
+    await $api.userProfile.objectTransfer(id,plan,password,scopedReason.value)
+    scopedDialog.value?.close()
+    if(recoveryLoaded.value)await fetchRecovery()
+    await loadUsers(meta.value.current_page)
+  })
+}
 const transferDialog=ref<HTMLDialogElement|null>(null)
 const transferSource=ref<number|null>(null)
 const transferTarget=ref(0)

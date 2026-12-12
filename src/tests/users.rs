@@ -151,6 +151,9 @@ fn scoped_warehouse_transfer_preserves_other_owner_data_and_grants(){
         INSERT INTO stock_operation(id,user_id,direction) VALUES(92,2,'replenish');
         INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity) VALUES(92,92,2,'Part',5);
         INSERT INTO access_grant(owner_id,user_id,entity_type,entity_id,rights) VALUES(2,1,'warehouse',92,'[\"view\"]'),(2,1,'warehouse',93,'[\"view\"]');").unwrap();
+    let list=ObjectListQuery{kind:"warehouse".into(),page:None,q:Some("Moved".into())};
+    assert_eq!(object_list(&c,1,1,2,&list).unwrap()["data"][0]["id"],92);
+    assert!(matches!(object_list(&c,2,1,2,&list),Err(ApiError::Forbidden)));
     let p=ObjectTarget{kind:"warehouse".into(),entity_id:92,target_id:3};
     assert!(matches!(object_preview(&c,2,1,2,&p),Err(ApiError::Forbidden)));
     c.execute("UPDATE item SET category_id=99 WHERE id=92",[]).unwrap();

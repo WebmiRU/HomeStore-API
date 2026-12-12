@@ -1333,5 +1333,22 @@
   "team.transfer_kind_dictionary_value": "Значения словарей",
   "team.transfer_kind_mixed_stock_operation": "Операции нескольких владельцев",
   "team.transfer_kind_system_label": "Системные шаблоны этикеток",
-  "team.transfer_kind_foreign_grant": "Чужие разрешения"
+  "team.transfer_kind_foreign_grant": "Чужие разрешения",
+  "team.object_transfer": "Передать отдельный объект",
+  "team.object_transfer_hint": "Выберите склад со всем его содержимым или товар без хранилища. Аккаунт и остальные данные владельца сохраняются. Ссылки на непередаваемые справочники и этикетки блокируют перенос.",
+  "team.object_search": "Поиск по названию",
+  "team.object_select": "Объект",
+  "team.object_confirm": "Подтверждаю перенос выбранного объекта и отзыв разрешений на передаваемый склад.",
+  "team.object_error_source_missing": "Исходный аккаунт не найден.",
+  "team.object_error_target_not_active": "Получатель должен быть действующим и не заблокированным.",
+  "team.object_error_object_missing": "Объект не найден, удалён или не принадлежит исходному владельцу.",
+  "team.object_error_foreign_object": "Обнаружены объекты или разрешения другого владельца.",
+  "team.object_error_external_store": "Обнаружена связь с хранилищем вне выбранного дерева.",
+  "team.object_error_catalog_links": "Обнаружены связи со справочниками или свойствами вне переноса.",
+  "team.object_error_label_links": "Обнаружены связи с наборами этикеток.",
+  "team.object_error_mixed_history": "История движений связана с объектами вне переноса.",
+  "team.object_error_warehouse_conflict": "У получателя уже есть склад с таким названием.",
+  "team.object_error_code_conflict": "У получателя уже есть совпадающий код.",
+  "team.object_error_scope_too_large": "Слишком много объектов в одной операции (лимит 10 000 на тип).",
+  "team.transfer_kind_access_grant": "Отзываемые разрешения"
 }

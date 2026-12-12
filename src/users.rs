@@ -387,6 +387,28 @@ fn object_apply(c:&Connection,actor:i64,admin:i64,source:i64,p:ObjectConfirmatio
     audit(c,actor,p.target_id,"object_received",summary,agent)?;
     Ok(json!({"data":plan}))
 }
+#[derive(Deserialize)]
+pub(crate) struct ObjectListQuery{pub(crate) kind:String,pub(crate) page:Option<u32>,pub(crate) q:Option<String>}
+pub(crate) fn object_list_params(p:&ObjectListQuery)->Result<(u32,String,&'static str,&'static str),ApiError>{
+    let (table,extra)=match p.kind.as_str(){"warehouse"=>("warehouse",""),"item"=>("item"," AND store_id IS NULL"),_=>return Err(transfer_error("Неизвестный тип объекта"))};
+    let q=p.q.as_deref().unwrap_or("").trim();
+    if q.chars().count()>255{return Err(transfer_error("Слишком длинная строка поиска"))}
+    // instr/strpos are literal substring search, not wildcard patterns.
+    Ok((p.page.unwrap_or(1).max(1),q.to_owned(),table,extra))
+}
+fn object_list(c:&Connection,actor:i64,admin:i64,source:i64,p:&ObjectListQuery)->ApiResult{
+    if actor!=admin{return Err(ApiError::Forbidden)}
+    let (page,q,table,extra)=object_list_params(p)?;
+    let filter=format!("user_id=?1 AND deleted_at IS NULL{extra} AND instr(lower(title),lower(?2))>0");
+    let total=c.query_row(&format!("SELECT count(*) FROM {table} WHERE {filter}"),params![source,q],|r|r.get::<_,i64>(0))?;
+    let mut stmt=c.prepare(&format!("SELECT id,title FROM {table} WHERE {filter} ORDER BY id LIMIT 100 OFFSET ?3"))?;
+    let data=stmt.query_map(params![source,q,i64::from(page-1)*100],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(catalog::pagination(data,page,100,total))
+}
+async fn list_objects(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,Query(p):Query<ObjectListQuery>)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    let admin=a.owner;a.read(move|c,o|object_list(c,o,admin,id,&p)).await
+}
 async fn preview_object(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,Json(p):Json<ObjectTarget>)->Result<Json<Value>,ApiError>{
     if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
     let admin=a.owner;a.read(move|c,o|object_preview(c,o,admin,id,&p)).await
@@ -473,6 +495,7 @@ pub(crate) fn routes()->Router<App>{
         .route("/user/{id}/ownership-preview",get(preview_ownership))
         .route("/user/{id}/transfer-preview",post(preview_transfer))
         .route("/user/{id}/transfer",post(apply_transfer))
+        .route("/user/{id}/transfer-objects",get(list_objects))
         .route("/user/{id}/object-transfer-preview",post(preview_object))
         .route("/user/{id}/object-transfer",post(apply_object))
         .route("/user/{id}/recover",post(recovery_apply))

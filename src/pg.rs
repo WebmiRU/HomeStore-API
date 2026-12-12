@@ -1023,6 +1023,10 @@ mod tests{
         let scoped=client.query_one("INSERT INTO public.warehouse(user_id,title) VALUES($1,'Scoped transfer') RETURNING id",&[&recipient]).await.unwrap().get::<_,i64>(0);
         let box_id=client.query_one("INSERT INTO public.store(user_id,title,warehouse_id,warehouse_root_id) VALUES($1,'Scoped box',$2,$2) RETURNING id",&[&recipient,&scoped]).await.unwrap().get::<_,i64>(0);
         let item_id=client.query_one("INSERT INTO public.item(user_id,title,store_id,quantity) VALUES($1,'Scoped item',$2,4) RETURNING id",&[&recipient,&box_id]).await.unwrap().get::<_,i64>(0);
+        let list_path=format!("/api/user/{recipient}/transfer-objects?kind=warehouse&q=Scoped%20transfer");
+        assert_eq!(req(&app,"GET",&list_path,Some(recipient_token),Value::Null).await.0,403);
+        let(status,options)=req(&app,"GET",&list_path,Some(token),Value::Null).await;
+        assert_eq!(status,200,"{options}");assert_eq!(options["data"][0]["id"],scoped);
         let scoped_preview=format!("/api/user/{recipient}/object-transfer-preview");
         let body=json!({"kind":"warehouse","entity_id":scoped,"target_id":1});
         assert_eq!(req(&app,"POST",&scoped_preview,Some(recipient_token),body.clone()).await.0,403);

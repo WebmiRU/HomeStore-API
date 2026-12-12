@@ -22,6 +22,9 @@ export type UserProfileResponse = {
 }
 
 export type TransferPlan = {source_id:number; target_id:number; counts:Record<string,number>; target_counts:Record<string,number>; allowed:boolean; blockers:string[]}
+export type ObjectKind = 'warehouse' | 'item'
+export type TransferObject = {id:number;title:string}
+export type ObjectTransferPlan = {source_id:number;target_id:number;kind:ObjectKind;entity_id:number;ids:Record<string,number[]>;counts:Record<string,number>;allowed:boolean;blockers:string[]}
 export type DeletedUser = { id:number; name:string; email:string; deleted_at:string; warehouses:number; stores:number; items:number }
 
 type PaginatedResponse<T> = {
@@ -109,6 +112,16 @@ class UserProfileModule extends FetchFactory<any> {
   }
   async transfer(id:number,target_id:number,expected:TransferPlan,password:string,reason:string,confirm_revoke:boolean){
     return await this.call('POST', `${this.baseUrl}/${id}/transfer`, {target_id,expected,password,reason,confirm_revoke})
+  }
+  async transferObjects(id:number,kind:ObjectKind,page:number,q:string):Promise<PaginatedResponse<TransferObject>>{
+    return await this.call('GET', `${this.baseUrl}/${id}/transfer-objects`,undefined,{params:{kind,page,q}}) as PaginatedResponse<TransferObject>
+  }
+  async objectTransferPreview(id:number,kind:ObjectKind,entity_id:number,target_id:number):Promise<ObjectTransferPlan>{
+    return await this.call('POST', `${this.baseUrl}/${id}/object-transfer-preview`,{kind,entity_id,target_id}) as ObjectTransferPlan
+  }
+  async objectTransfer(id:number,expected:ObjectTransferPlan,password:string,reason:string){
+    const {kind,entity_id,target_id}=expected
+    return await this.call('POST', `${this.baseUrl}/${id}/object-transfer`,{kind,entity_id,target_id,expected,password,reason,confirm_revoke:true})
   }
   async recovery():Promise<{data:DeletedUser[];truncated:boolean}> {
     return await this.call('GET', `${this.baseUrl}/recovery`) as any
