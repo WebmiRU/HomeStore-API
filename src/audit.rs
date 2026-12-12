@@ -27,6 +27,23 @@ fn date_filters(c:&Connection,f:&Filter,sql:&mut String,args:&mut Vec<Sql>,colum
     if let (Some(a),Some(b))=(&f.date_from,&f.date_to){if !a.is_empty()&&!b.is_empty()&&c.query_row("SELECT julianday(?1)>julianday(?2)",rusqlite::params![a,b],|r|r.get::<_,bool>(0))?{return Err(bad("date_to"))}}
     Ok(())
 }
+// A recipient may read historical logs for a specific currently owned entity,
+// never the former owner's general account audit. The original owner/actor IDs
+// are immutable. Only real foreign-key links and root transfer events count;
+// payload-only entity hints cannot grant access. Cutoffs follow transfer order.
+pub(crate) fn historical_scope(kind:&str,owner:&str,entity:&str,pg:bool)->Option<String>{
+    let schema=if pg{"public."}else{""};
+    let owned=if crate::users::OWNED_TABLES.contains(&kind){
+        format!("SELECT 1 FROM {schema}{kind} x WHERE x.id={entity} AND x.user_id={owner}")
+    }else if kind=="dictionary_value"{
+        format!("SELECT 1 FROM {schema}dictionary_value x JOIN {schema}dictionary d ON d.id=x.dictionary_id WHERE x.id={entity} AND d.user_id={owner}")
+    }else{return None};
+    // Text IDs avoid overflow/cast errors in imported historical JSON. Only
+    // canonical decimal IDs from numeric payloads can match a real owner ID.
+    let numeric=if pg{"jsonb_typeof(tr.payload->'source_id')='number'"}else{"json_type(tr.payload,'$.source_id')='integer'"};
+    let source="CAST(tr.payload->>'source_id' AS TEXT)";
+    Some(format!("(a.owner_id={owner} OR ({}={entity} AND EXISTS({owned}) AND EXISTS(WITH RECURSIVE predecessors(owner_text,cutoff) AS (SELECT CAST({owner} AS TEXT),CAST(9223372036854775807 AS BIGINT) UNION SELECT {source},tr.id FROM {schema}audit_log tr JOIN predecessors p ON CAST(tr.owner_id AS TEXT)=p.owner_text WHERE tr.action='user.ownership_received' AND tr.target_user_id=tr.owner_id AND tr.id<p.cutoff AND {numeric}) SELECT 1 FROM predecessors p WHERE p.owner_text=CAST(a.owner_id AS TEXT) AND a.id<p.cutoff)))",col(kind)))
+}
 fn filters(c:&Connection,o:i64,f:&Filter)->Result<(String,Vec<Sql>),ApiError>{
     let mut sql=String::from("a.owner_id=?1");let mut args=vec![Sql::Integer(o)];
     if let Some(s)=f.action.as_ref().filter(|s|!s.is_empty()){sql.push_str(&format!(" AND a.action={}",bind(&mut args,Sql::Text(s.clone()))));}
@@ -37,6 +54,7 @@ fn filters(c:&Connection,o:i64,f:&Filter)->Result<(String,Vec<Sql>),ApiError>{
         let column=col(k);let key=bind(&mut args,Sql::Text(k.to_owned()));
         if let Some(id)=f.entity_id{
             let p=bind(&mut args,Sql::Integer(id));
+            if let Some(scope)=historical_scope(k,"?1",&p,false){sql.replace_range(.. "a.owner_id=?1".len(),&scope);}
             sql.push_str(&format!(" AND ({column}={p} OR (a.payload->>'entity_type'={key} AND CAST(a.payload->>'entity_id' AS TEXT)=CAST({p} AS TEXT)))"));
         }else{sql.push_str(&format!(" AND ({column} IS NOT NULL OR a.payload->>'entity_type'={key})"))}
     }

@@ -31,3 +31,30 @@ fn partial_history_sums_decimal_amounts_by_property_and_direction(){
     assert_eq!(v["data"][0]["replenish"],json!(0.05));
     assert_eq!(partial(&c,2,&f).unwrap()["data"],json!([]));
 }
+
+#[test]
+fn historical_entity_audit_follows_transfer_without_exposing_personal_logs(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO \"user\"(id,name,email) VALUES(3,'Recipient','three@example.test'),(4,'Next','four@example.test'),(5,'Unrelated','five@example.test');
+        INSERT INTO audit_log(owner_id,actor_id,item_id,action,payload) VALUES(2,2,3,'item.updated','{}');
+        INSERT INTO audit_log(owner_id,actor_id,target_user_id,action,payload) VALUES(2,2,2,'user.updated','{}');
+        INSERT INTO audit_log(owner_id,actor_id,action,payload) VALUES(2,2,'item.fake','{\"entity_type\":\"item\",\"entity_id\":3}');
+        UPDATE item SET user_id=3 WHERE id=3;
+        INSERT INTO audit_log(owner_id,actor_id,target_user_id,action,payload) VALUES(3,1,3,'user.ownership_received','{\"source_id\":2,\"target_id\":3}');
+        INSERT INTO audit_log(owner_id,actor_id,item_id,action,payload) VALUES(2,2,3,'item.after_transfer','{}');
+        INSERT INTO audit_log(owner_id,actor_id,item_id,action,payload) VALUES(3,3,3,'item.updated','{}');
+        UPDATE item SET user_id=4 WHERE id=3;
+        INSERT INTO audit_log(owner_id,actor_id,target_user_id,action,payload) VALUES(4,1,4,'user.ownership_received','{\"source_id\":3,\"target_id\":4}');").unwrap();
+    let f=Filter{entity_type:Some("item".into()),entity_id:Some(3),..Default::default()};
+    let v=listing(&c,4,&f).unwrap();
+    assert_eq!(v["meta"]["total"],2,"{v}");
+    assert!(v["data"].as_array().unwrap().iter().all(|r|r["action"]=="item.updated"));
+    assert_eq!(stats(&c,4,&f).unwrap()["data"][0]["count"],2);
+    assert_eq!(listing(&c,5,&f).unwrap()["meta"]["total"],0);
+    // Generic audit remains scoped to the current account, not all predecessors.
+    assert_eq!(listing(&c,4,&Filter::default()).unwrap()["meta"]["total"],1);
+    let account=Filter{entity_type:Some("user".into()),entity_id:Some(2),..Default::default()};
+    assert_eq!(listing(&c,4,&account).unwrap()["meta"]["total"],0);
+    // The prior recipient no longer inherits owner 2's entity history.
+    assert_eq!(listing(&c,3,&f).unwrap()["meta"]["total"],1);
+}

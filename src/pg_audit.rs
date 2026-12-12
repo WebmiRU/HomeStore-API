@@ -1,7 +1,7 @@
 //! PostgreSQL audit resources and stock analytics. Same filters and
 //! decimal accumulation as SQLite; imported credential snapshots are scrubbed.
 use super::Result;
-use crate::{ApiError,catalog,audit::{Filter,TYPES,col,scrub,AmountTotal}};
+use crate::{ApiError,catalog,audit::{Filter,TYPES,col,scrub,AmountTotal,historical_scope}};
 use serde_json::{json,Value};
 use std::collections::BTreeMap;
 use tokio_postgres::{GenericClient,types::ToSql};
@@ -55,6 +55,7 @@ fn filters(o:i64,f:&Filter)->Result<Bound>{
         let column=col(k);let key=b.push(k.to_owned());
         if let Some(id)=f.entity_id{
             let n=b.push(id);
+            if let Some(scope)=historical_scope(k,"$1",&format!("${n}"),true){b.sql.replace_range(.. "a.owner_id=$1".len(),&scope);}
             b.sql.push_str(&format!(" AND ({column}=${n} OR (a.payload->>'entity_type'=${key} AND a.payload->>'entity_id'=${n}::bigint::text))"));
         }else{b.sql.push_str(&format!(" AND ({column} IS NOT NULL OR a.payload->>'entity_type'=${key})"))}
     }

@@ -1002,6 +1002,7 @@ mod tests{
         assert_eq!(status,201,"{recipient}");let recipient=recipient["data"]["id"].as_i64().unwrap();
         let owned=client.query_one("INSERT INTO public.warehouse(user_id,title) VALUES($1,'Transfer test') RETURNING id",&[&uid]).await.unwrap().get::<_,i64>(0);
         let existing=client.query_one("INSERT INTO public.warehouse(user_id,title) VALUES($1,'Transfer test') RETURNING id",&[&recipient]).await.unwrap().get::<_,i64>(0);
+        client.execute("INSERT INTO public.audit_log(actor_id,owner_id,warehouse_id,action,payload) VALUES($1,$1,$2,'warehouse.transfer_history','{}')",&[&uid,&owned]).await.unwrap();
         assert_eq!(req(&app,"DELETE",&format!("/api/user/{uid}"),Some(token),Value::Null).await.0,204);
         let(status,conflict)=req(&app,"POST",&format!("/api/user/{uid}/transfer-preview"),Some(token),json!({"target_id":recipient})).await;
         assert_eq!(status,200,"{conflict}");assert_eq!(conflict["allowed"],false);
@@ -1012,6 +1013,13 @@ mod tests{
         let(status,result)=req(&app,"POST",&format!("/api/user/{uid}/transfer"),Some(token),json!({"target_id":recipient,"expected":plan,"password":"test-password","reason":"transfer test","confirm_revoke":true})).await;
         assert_eq!(status,200,"{result}");
         assert_eq!(client.query_one("SELECT user_id FROM public.warehouse WHERE id=$1",&[&owned]).await.unwrap().get::<_,i64>(0),recipient);
+        let(status,recipient_login)=req(&app,"POST","/api/login",None,json!({"email":"transfer-recipient@example.test","password":"fixture-password"})).await;
+        assert_eq!(status,200,"{recipient_login}");
+        let recipient_token=recipient_login["token"].as_str().unwrap();
+        let(status,history)=req(&app,"GET",&format!("/api/audit-log?entity_type=warehouse&entity_id={owned}&action=warehouse.transfer_history"),Some(recipient_token),Value::Null).await;
+        assert_eq!(status,200,"{history}");assert_eq!(history["meta"]["total"],1);
+        assert_eq!(history["data"][0]["owner_id"],uid);
+        assert_eq!(req(&app,"GET","/api/audit-log?action=warehouse.transfer_history",Some(recipient_token),Value::Null).await.1["meta"]["total"],0);
         let payload=json!({"snapshot":{"password":"secret","title":"fixture"},"changes":{"token":["a","b"]}}).to_string();
         client.execute("INSERT INTO public.audit_log(owner_id,actor_id,item_id,action,payload,created_at) VALUES(1,1,41,'item.fixture',$1::text::jsonb,'2026-01-01 10:00:00')",&[&payload]).await.unwrap();
         let(status,log)=req(&app,"GET","/api/audit-log?entity_type=item&entity_id=41&action=item.fixture",Some(token),Value::Null).await;
