@@ -32,6 +32,10 @@ jobs:
         run: python -u scripts/smoke-portable.py build/portable/HomeStore.exe
       - if: runner.os == 'Linux'
         run: python scripts/smoke-portable.py build/portable/homestore
+      - if: runner.os == 'Linux'
+        name: Test real private IPv4 listener in both user modes
+        timeout-minutes: 5
+        run: python scripts/smoke-lan.py build/portable/homestore --require-private-ip
       - if: runner.os == 'Windows'
         name: Build original NSIS installer with Rust
         shell: pwsh
