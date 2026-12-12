@@ -90,6 +90,14 @@ fn conflicts(c:&Connection,o:i64,id:i64)->ApiResult{
     for r in rows{let (code,id,title)=r?;result.entry(code).or_default().push(json!({"id":id,"title":title}));}
     Ok(if result.is_empty(){json!([])}else{json!(result)})
 }
+pub(crate) fn check_expected_stock(expected:&Value,before:&Value,codes:&[String])->Result<(),ApiError>{
+    let obj=expected.as_object().ok_or(ApiError::Bad("Invalid stock expectation"))?;
+    if obj.len()!=3||!obj.contains_key("quantity")||!obj.contains_key("codes")||!obj.contains_key("release_code_on_writeoff"){return Err(ApiError::Bad("Incomplete stock expectation"))}
+    if expected["quantity"]!=before["quantity"]||expected["codes"]!=json!(codes)||expected["release_code_on_writeoff"]!=before["release_code_on_writeoff"]{
+        return Err(invalid("expected_stock","Остаток или коды изменились после открытия карточки. Обновите карточку перед изменением количества или кодов."));
+    }
+    Ok(())
+}
 fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let o=if let Some(id)=id{
         if crate::access::owner(c,actor,"item",id)?!=actor{
@@ -106,6 +114,13 @@ fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult
     };
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{payload(c,o,"item",id)?}else{Value::Null};
+    if let Some(expected)=map.get("expected_stock"){
+        if actor!=o{return Err(ApiError::Forbidden)}
+        let id=id.ok_or(ApiError::Bad("Stock expectation requires an existing item"))?;
+        let mut stmt=c.prepare("SELECT code FROM code WHERE item_id=?1 ORDER BY sort,id")?;
+        let codes=stmt.query_map([id],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        check_expected_stock(expected,&before,&codes)?;
+    }
     let old=if let Some(id)=id{crate::operations::settings(c,o,id)?}else{Vec::new()};
     if before["partial_writeoff"]==true&&old.is_empty(){return Err(invalid("partial_properties","Некорректные старые настройки"))}
     let old_coded=before["release_code_on_writeoff"]==true;
