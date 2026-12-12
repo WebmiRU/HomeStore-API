@@ -618,7 +618,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
             if let Some(parent)=config_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
             let mut control=desktop::start(&config_path,port,args.background,args.console)?;
             tokio::select!{
-                result=setup::serve(wizard,config_path.clone(),frontend,port)=>result?,
+                result=setup::serve(wizard,config_path.clone(),frontend,port)=>{if let Some(l)=result?{setup_listener=Some(l);}},
                 _=&mut control.1=>return Ok(()),
                 _=tokio::signal::ctrl_c(), if args.console=>return Ok(()),
             }
@@ -626,7 +626,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(not(all(windows,feature="desktop")))]
         tokio::select!{
-            result=setup::serve(wizard,config_path.clone(),frontend,port)=>result?,
+            result=setup::serve(wizard,config_path.clone(),frontend,port)=>{if let Some(l)=result?{setup_listener=Some(l);}},
             _=tokio::signal::ctrl_c()=>return Ok(()),
         }
     }
@@ -640,12 +640,12 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => return Err(e.into()),
     };
     consolelog::set_colors(config.console_colors.unwrap_or(true));
-    let port=match args.port {Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&config_path,config.listen.as_deref())?};
+    let port=if setup_listener.is_some(){system::configured_port(&config_path,config.listen.as_deref())?}else{match args.port {Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&config_path,config.listen.as_deref())?}};
     let postgres=args.db.is_none()&&config.database.driver=="postgres";
     // Bind before creating a database, so a failed second startup does not
     // modify the destination. PostgreSQL never opens the configured SQLite file.
-    let mut listener=match setup_listener{Some(l)=>l,None=>setup::Listener::bind(port).await?};
     let lan=system::lan_address(config.lan_ip.as_deref()).map_err(|_|bad_input("Invalid LAN IPv4 address"))?;
+    let mut listener=match setup_listener{Some(l) if l.port()?==port=>l,_=>setup::Listener::bind_for(port,lan).await?};
     // Normal single-user mode is independent of the listener. The CLI
     // owner override remains a local-only diagnostic/development option.
     if lan.is_some()&&args.owner.is_some(){
@@ -754,7 +754,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     {
         // Console mode has only the hidden control window. It does not create
         // a tray icon, log window or launch a browser on startup.
-        let (_control,stop)=match desktop_control{Some(c)=>c,None=>desktop::start(&config_path,port,args.background,args.console)?};
+        let (_control,stop)=match desktop_control{Some(c)=>{c.0.set_port(port);c},None=>desktop::start(&config_path,port,args.background,args.console)?};
         let console=args.console;
         axum::serve(listener,router).with_graceful_shutdown(async move{
             if console{tokio::select!{_ = stop => {}, _ = tokio::signal::ctrl_c() => {}}}
