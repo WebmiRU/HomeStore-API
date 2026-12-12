@@ -1376,5 +1376,12 @@
   "access_rights.delegated_by_me": "Permissions delegated by me",
   "access_rights.delegate_hint": "You may grant only a subset of your own rights. Further delegation is prohibited; revocation of the parent grant may remove dependent grants.",
   "access_rights.revoke_delegated": "Revoke grant",
-  "access_rights.sensitive_confirm": "Confirm permission change. Dependent delegated grants may be revoked."
+  "access_rights.sensitive_confirm": "Confirm permission change. Dependent delegated grants may be revoked.",
+  "access_rights.history": "Permission history",
+  "access_rights.history_empty": "No grant or revocation events.",
+  "access_rights.history_actor": "Actor",
+  "access_rights.history_created": "Access granted",
+  "access_rights.history_updated": "Permissions changed",
+  "access_rights.history_revoked": "Access revoked",
+  "access_rights.history_parent_revoked": "Revoked due to a change in the parent grant."
 }

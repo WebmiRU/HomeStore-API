@@ -54,17 +54,56 @@
     </dialog>
     <h4>{{ t('access_rights.outgoing') }}</h4>
     <AccessGrants />
+    <section class="incoming">
+      <div class="page-header">
+        <h4>{{t('access_rights.history')}}</h4>
+        <button type="button" :disabled="historyBusy" @click="loadHistory(1)">{{t('access_rights.refresh')}}</button>
+      </div>
+      <p v-if="historyError">{{historyError}}</p>
+      <p v-else-if="historyBusy">{{t('form.loading')}}</p>
+      <p v-else-if="!historyRows.length">{{t('access_rights.history_empty')}}</p>
+      <article v-for="row in historyRows" :key="row.id" class="incoming-card">
+        <strong>{{historyAction(row.action)}} — {{row.warehouse||('#'+row.grant_id)}}</strong>
+        <div>{{t('access_rights.owner')}}: {{row.owner||'—'}} · {{t('access_rights.history_actor')}}: {{row.actor||'—'}}</div>
+        <div>{{t('access_rights.user')}}: {{row.recipient||'—'}}</div>
+        <div v-if="row.rights">{{row.rights.map(rightLabel).join(' · ')}}</div>
+        <div v-if="row.reason==='parent_revoked'">{{t('access_rights.history_parent_revoked')}}</div>
+        <small>{{formatDate(row.created_at)}}</small>
+      </article>
+      <div v-if="historyLast>1" class="dialog-actions">
+        <button type="button" :disabled="historyBusy||historyPage<=1" @click="loadHistory(historyPage-1)">{{t('common.back')}}</button>
+        <span>{{historyPage}} / {{historyLast}}</span>
+        <button type="button" :disabled="historyBusy||historyPage>=historyLast" @click="loadHistory(historyPage+1)">{{t('common.forward')}}</button>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
 import { formatApiError } from '~/composables/formatApiError'
 import type { UserProfileResponse } from '~/repository/modules/userProfile'
-import type { AccessRight, IncomingGrant, AccessGrantResponse } from '~/repository/modules/access'
+import type { AccessRight, IncomingGrant, AccessGrantResponse, AccessHistoryRow } from '~/repository/modules/access'
 const { t } = useI18n()
 const {$api,$notify}=useNuxtApp()
 const {currentUserId}=useCurrentUser()
 const delegated=ref<AccessGrantResponse[]>([])
+const historyRows=ref<AccessHistoryRow[]>([])
+const historyPage=ref(1)
+const historyLast=ref(1)
+const historyBusy=ref(false)
+const historyError=ref('')
+function historyAction(action:string){
+  return action==='access_grant.created'?t('access_rights.history_created'):action==='access_grant.updated'?t('access_rights.history_updated'):t('access_rights.history_revoked')
+}
+async function loadHistory(page:number){
+  if(historyBusy.value)return
+  historyBusy.value=true;historyError.value=''
+  try{
+    const result=await $api.access.history(page)
+    historyRows.value=result.data;historyPage.value=result.meta.current_page;historyLast.value=result.meta.last_page
+  }catch(e:any){historyRows.value=[];historyError.value=e?.data?.error||e?.message||String(e)}
+  finally{historyBusy.value=false}
+}
 const delegateDialog=ref<HTMLDialogElement|null>(null)
 const selected=ref<IncomingGrant|null>(null)
 const recipients=ref<UserProfileResponse[]>([])
@@ -85,14 +124,14 @@ async function applyDelegate(){
   busy.value=true
   try{
     await $api.access.delegate(selected.value.id,recipient.value,['view',...chosen.value])
-    delegateDialog.value?.close();await loadIncoming()
+    delegateDialog.value?.close();await loadIncoming();await loadHistory(1)
   }catch(e:any){$notify.add(formatApiError(e,t('access_rights.grant_failed')),{type:'error',timer:10})}
   finally{busy.value=false}
 }
 async function revoke(id:number){
   if(busy.value||!confirm(t('access_rights.sensitive_confirm')))return
   busy.value=true
-  try{await $api.access.revokeDelegated(id);await loadIncoming()}
+  try{await $api.access.revokeDelegated(id);await loadIncoming();await loadHistory(1)}
   catch(e:any){$notify.add(formatApiError(e,t('access_rights.revoke_failed')),{type:'error',timer:10})}
   finally{busy.value=false}
 }
@@ -125,7 +164,7 @@ async function loadIncoming(){
   finally{loading.value=false}
 }
 onMounted(()=>{
-  void loadIncoming()
+  void loadIncoming();void loadHistory(1)
   window.addEventListener('focus',loadIncoming)
   window.addEventListener('homestore-access-denied',loadIncoming)
   timer=setInterval(()=>{if(document.visibilityState==='visible')void loadIncoming()},15000)

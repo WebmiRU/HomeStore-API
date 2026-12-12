@@ -273,6 +273,24 @@ fn incoming(c:&Connection,actor:i64)->ApiResult{
     let rows=stmt.query_map([actor],|r|r.get::<_,String>(0))?;
     Ok(json!({"data":rows.map(|r|canonical_grant(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
+#[derive(serde::Deserialize)]
+pub(crate) struct HistoryQuery{pub(crate) page:Option<u32>}
+pub(crate) fn history_row(mut v:Value)->ApiResult{
+    if v["rights"].is_array(){v=canonical_grant(v)?;}
+    Ok(v)
+}
+fn history(c:&Connection,actor:i64,page:u32)->ApiResult{
+    let page=page.max(1);
+    // Only access-specific projected fields; never return arbitrary audit JSON.
+    let scope=r#"a.action IN('access_grant.created','access_grant.updated','access_grant.deleted') AND (a.owner_id=?1 OR a.actor_id=?1 OR CAST(a.payload->>'$.snapshot.user.id' AS TEXT)=CAST(?1 AS TEXT))"#;
+    let total:i64=c.query_row(&format!("SELECT count(*) FROM audit_log a WHERE {scope}"),[actor],|r|r.get(0))?;
+    let sql=format!(r#"SELECT json_object('id',a.id,'action',a.action,'grant_id',COALESCE(a.payload->>'entity_id',a.access_grant_id),'owner',o.name,'actor',u.name,'warehouse',a.payload->>'$.snapshot.warehouse.title','recipient',a.payload->>'$.snapshot.user.name','rights',json(a.payload->'$.snapshot.rights'),'reason',a.payload->>'reason','created_at',CAST(a.created_at AS TEXT)) FROM audit_log a LEFT JOIN "user" o ON o.id=a.owner_id LEFT JOIN "user" u ON u.id=a.actor_id WHERE {scope} ORDER BY a.id DESC LIMIT 100 OFFSET ?2"#);
+    let mut stmt=c.prepare(&sql)?;
+    let rows=stmt.query_map(params![actor,i64::from(page-1)*100],|r|r.get::<_,String>(0))?;
+    let data=rows.map(|r|history_row(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok(crate::catalog::pagination(data,page,100,total))
+}
+async fn history_list(Scoped(a):Scoped,axum::extract::Query(p):axum::extract::Query<HistoryQuery>)->Result<Json<Value>,ApiError>{a.read(move|c,o|history(c,o,p.page.unwrap_or(1))).await}
 async fn incoming_list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|incoming(c,o)).await}
 pub(crate) const RIGHTS:[&str;11]=["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete","manage_access"];
 // Stored pre-release grants/backups may contain edit (stock only). Normalize
@@ -324,6 +342,20 @@ fn delegated(c:&Connection,actor:i64)->ApiResult{
 async fn delegate_apply(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|delegate(c,o,id,v,&agent)).await?)))}
 async fn delegate_revoke(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{let agent=auth::agent(&h);writes::run(a,move|c,o|revoke_delegate(c,o,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)}
 async fn delegated_list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|delegated(c,o)).await}
+// Preserve a minimal immutable snapshot for dependent revocations, including
+// recipients who were subsequently deleted. Do not copy email or credentials.
+fn revoke_children(c:&Connection,o:i64,parent:i64,next:Option<&str>,agent:&str)->ApiResult{
+    let mut stmt=c.prepare(r#"SELECT json_object('id',g.id,'parent_grant_id',g.parent_grant_id,'warehouse',json_object('id',g.entity_id,'title',w.title),'user',json_object('id',g.user_id,'name',u.name),'rights',json(g.rights)) FROM access_grant g LEFT JOIN warehouse w ON w.id=g.entity_id LEFT JOIN "user" u ON u.id=g.user_id WHERE g.owner_id=?1 AND g.parent_grant_id=?2 AND (?3 IS NULL OR NOT EXISTS(SELECT 1 FROM json_each(?3) WHERE value='manage_access') OR EXISTS(SELECT 1 FROM json_each(g.rights) q WHERE NOT EXISTS(SELECT 1 FROM json_each(?3) p WHERE p.value=q.value)))"#)?;
+    let rows=stmt.query_map(params![o,parent,next],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    for raw in rows{
+        let v=parse_json(raw)?;let id=v["id"].as_i64().ok_or(ApiError::Internal)?;
+        let payload=json!({"entity_type":"access_grant","entity_id":id,"snapshot":v,"reason":"parent_revoked"});
+        c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,'access_grant.deleted',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,payload.to_string(),agent])?;
+        c.execute("DELETE FROM access_grant WHERE id=?1 AND owner_id=?2",params![id,o])?;
+    }
+    Ok(Value::Null)
+}
 fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
     let rights=rights(&v["rights"])?;
     let before=if let Some(id)=id{grant(c,o,id)?}else{Value::Null};
@@ -331,7 +363,7 @@ fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
         if !before["parent_grant_id"].is_null(){return Err(bad("rights","Отзовите делегированное разрешение и выдайте прямое"))}
         c.execute("UPDATE access_grant SET rights=?1,updated_at=CURRENT_TIMESTAMP WHERE owner_id=?2 AND id=?3",params![rights,o,id])?;
         // Never allow a revoked capability to reappear via later expansion.
-        c.execute("DELETE FROM access_grant WHERE parent_grant_id=?1 AND (NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value='manage_access') OR EXISTS(SELECT 1 FROM json_each(access_grant.rights) q WHERE NOT EXISTS(SELECT 1 FROM json_each(?2) p WHERE p.value=q.value)))",params![id,rights])?;id
+        revoke_children(c,o,id,Some(&rights),agent)?;id
     }else{
         let warehouse=crate::item_write::number(&v["warehouse_id"],"warehouse_id",1)?.ok_or_else(||bad("warehouse_id","Выберите склад"))?;
         let user=crate::item_write::number(&v["user_id"],"user_id",1)?.filter(|u|*u!=o).ok_or_else(||bad("user_id","Выберите другого пользователя"))?;
@@ -340,14 +372,14 @@ fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
         c.execute("INSERT INTO access_grant(owner_id,user_id,entity_type,entity_id,rights,created_at,updated_at) VALUES(?1,?2,'warehouse',?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,user,warehouse,rights])?;c.last_insert_rowid()
     };
     let after=grant(c,o,id)?;
-    writes::audit(c,"access_grant",o,id,if before.is_null(){"created"}else{"updated"},if before.is_null(){json!({"snapshot":after})}else{json!({"changes":writes::changes(&before,&after)})},agent)?;
+    writes::audit(c,"access_grant",o,id,if before.is_null(){"created"}else{"updated"},if before.is_null(){json!({"snapshot":after})}else{json!({"changes":writes::changes(&before,&after),"snapshot":after})},agent)?;
     Ok(json!({"data":after}))
 }
 fn remove(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
     let v=grant(c,o,id)?;
     // No FK to a deleted grant in the audit row.
     c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,'access_grant.deleted',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,json!({"entity_type":"access_grant","entity_id":id,"snapshot":v}).to_string(),agent])?;
-    c.execute("DELETE FROM access_grant WHERE parent_grant_id=?1 AND owner_id=?2",params![id,o])?;
+    revoke_children(c,o,id,None,agent)?;
     c.execute("DELETE FROM access_grant WHERE id=?1 AND owner_id=?2",params![id,o])?;Ok(Value::Null)
 }
 async fn choices(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|catalog_choices(c,o,id)).await}
@@ -357,7 +389,7 @@ async fn create(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(Statu
 async fn update(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|save(c,o,Some(id),v,&agent)).await?))}
 async fn delete(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{let agent=auth::agent(&h);writes::run(a,move|c,o|remove(c,o,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/access",get(list).post(create)).route("/access/incoming",get(incoming_list)).route("/access/delegated",get(delegated_list)).route("/access/delegate/{id}",axum::routing::post(delegate_apply).delete(delegate_revoke)).route("/access/warehouse/{id}",get(warehouse)).route("/access/catalog/{id}",get(choices)).route("/access/{id}",put(update).delete(delete))
+    Router::new().route("/access",get(list).post(create)).route("/access/incoming",get(incoming_list)).route("/access/delegated",get(delegated_list)).route("/access/history",get(history_list)).route("/access/delegate/{id}",axum::routing::post(delegate_apply).delete(delegate_revoke)).route("/access/warehouse/{id}",get(warehouse)).route("/access/catalog/{id}",get(choices)).route("/access/{id}",put(update).delete(delete))
 }
 #[cfg(test)]
 #[path="tests/access.rs"]

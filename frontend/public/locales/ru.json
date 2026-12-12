@@ -1376,5 +1376,12 @@
   "access_rights.delegated_by_me": "Делегированные мной разрешения",
   "access_rights.delegate_hint": "Можно выдать только часть собственных прав. Повторное делегирование запрещено; отзыв исходного права может удалить зависимые разрешения.",
   "access_rights.revoke_delegated": "Отозвать разрешение",
-  "access_rights.sensitive_confirm": "Подтвердите изменение прав. Зависимые делегированные разрешения могут быть отозваны."
+  "access_rights.sensitive_confirm": "Подтвердите изменение прав. Зависимые делегированные разрешения могут быть отозваны.",
+  "access_rights.history": "История разрешений",
+  "access_rights.history_empty": "Нет событий выдачи или отзыва.",
+  "access_rights.history_actor": "Исполнитель",
+  "access_rights.history_created": "Доступ выдан",
+  "access_rights.history_updated": "Права изменены",
+  "access_rights.history_revoked": "Доступ отозван",
+  "access_rights.history_parent_revoked": "Отозвано вследствие изменения исходного разрешения."
 }

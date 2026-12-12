@@ -211,6 +211,12 @@ fn delegated_rights_cannot_escalate_or_survive_parent_revocation(){
     assert!(authorize(&c,3,"item",1,"writeoff").is_ok());
     save(&c,1,Some(parent),json!({"rights":["view","manage_access"]}),"test").unwrap();
     assert!(owner(&c,3,"item",1).is_err());
+    let h=history(&c,3,1).unwrap();
+    assert_eq!(h["meta"]["total"],2,"{h}");
+    assert_eq!(h["data"][0]["action"],"access_grant.deleted");
+    assert_eq!(h["data"][0]["reason"],"parent_revoked");
+    assert_eq!(history(&c,4,1).unwrap()["meta"]["total"],0);
+    assert!(h["data"][0].get("payload").is_none());
     save(&c,1,Some(parent),json!({"rights":["view","writeoff","manage_access"]}),"test").unwrap();
     assert!(owner(&c,3,"item",1).is_err());
     let child=delegate(&c,2,parent,request(3,json!(["view"])),"test").unwrap()["data"]["id"].as_i64().unwrap();

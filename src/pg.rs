@@ -908,6 +908,9 @@ mod tests{
         assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view"]})).await.0,200);
         assert_eq!(req(&app,"GET","/api/warehouse/300",Some(dt),Value::Null).await.0,404);
         assert_eq!(req(&app,"GET","/api/access/incoming",Some(dt),Value::Null).await.1["data"],json!([]));
+        let(status,history)=req(&app,"GET","/api/access/history",Some(dt),Value::Null).await;
+        assert_eq!(status,200,"{history}");assert_eq!(history["meta"]["total"],2);
+        assert_eq!(history["data"][0]["reason"],"parent_revoked");
         assert_eq!(req(&app,"GET","/api/access/warehouse/300",Some(token),Value::Null).await.1["data"].as_array().unwrap().len(),1);
         let(status,shared)=req(&app,"GET","/api/item/200",Some(other_token),Value::Null).await;
         assert_eq!(status,200,"{shared}");assert_eq!(shared["data"]["is_owner"],false);

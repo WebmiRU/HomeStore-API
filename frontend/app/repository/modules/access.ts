@@ -38,6 +38,9 @@ export type IncomingGrant = {
   updated_at:string
 }
 
+export type AccessHistoryRow={id:number;action:string;grant_id:string|number|null;owner:string|null;actor:string|null;warehouse:string|null;recipient:string|null;rights:AccessRight[]|null;reason:string|null;created_at:string}
+export type AccessHistoryPage={data:AccessHistoryRow[];meta:{current_page:number;last_page:number;total:number}}
+
 class AccessModule extends FetchFactory<any> {
   private readonly baseUrl = '/access'
 
@@ -50,6 +53,9 @@ class AccessModule extends FetchFactory<any> {
     return (result as any)?.data ?? result
   }
 
+  async history(page:number):Promise<AccessHistoryPage>{
+    return await this.call('GET',`${this.baseUrl}/history`,undefined,{params:{page}}) as AccessHistoryPage
+  }
   async delegated():Promise<AccessGrantResponse[]> {
     const result=await this.call('GET',`${this.baseUrl}/delegated`)
     return (result as any)?.data ?? result
