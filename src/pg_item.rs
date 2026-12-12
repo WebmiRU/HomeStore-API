@@ -34,7 +34,7 @@ pub(super) async fn codes(c:&Transaction<'_>,o:i64,id:i64,input:&Value,release:b
         }else if let Some(row)=c.query_opt("SELECT id FROM public.code WHERE user_id=$1 AND code IN($2,$3,$4) AND item_id IS NULL AND store_id IS NULL ORDER BY CASE WHEN code=$2 THEN 0 ELSE 1 END,id DESC LIMIT 1 FOR UPDATE",&[&o,&a,&b,&d]).await.map_err(err)?{
             let n:i64=row.get(0);c.execute("UPDATE public.code SET item_id=$1,sort=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3",&[&id,&sort,&n]).await.map_err(err)?;
         }else{
-            c.execute("INSERT INTO public.code(code,item_id,user_id,sort,created_at,updated_at) VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",&[&code,&id,&o,&sort]).await.map_err(err)?;
+            c.execute("INSERT INTO public.code(code,item_id,user_id,sort,created_at,updated_at) VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",&[&d,&id,&o,&sort]).await.map_err(err)?;
         }
     }
     for(n,_)in old{if !used.contains(&n){
