@@ -5,6 +5,7 @@
         type="button"
         class="mode-btn mode-btn--search"
         :class="{ 'mode-btn--active': hydrated && activeMode === 'search' }"
+        :disabled="submitting || scanBusy || !!currentAmbiguity"
         @click="setMode('search')"
       >
         <svg
@@ -25,7 +26,7 @@
       <button
         type="button"
         class="mode-btn mode-btn--replenish"
-        :disabled="readOnly && !stockWrite"
+         :disabled="(readOnly && !stockWrite) || submitting || scanBusy || !!currentAmbiguity"
         :class="{ 'mode-btn--active': hydrated && activeMode === 'replenish' }"
         @click="setMode('replenish')"
       >
@@ -47,7 +48,7 @@
       <button
         type="button"
         class="mode-btn mode-btn--writeoff"
-        :disabled="readOnly && !stockWrite"
+         :disabled="(readOnly && !stockWrite) || submitting || scanBusy || !!currentAmbiguity"
         :class="{ 'mode-btn--active': hydrated && activeMode === 'writeoff' }"
         @click="setMode('writeoff')"
       >
@@ -66,6 +67,12 @@
         </svg>
         <span class="mode-label">{{ t('options_page.mode_writeoff') }}</span>
       </button>
+    </div>
+
+    <div v-if="scanBusy || scanHold" role="status" class="scan-queue-status">
+      {{ t('main.scan_queue_waiting', { count: scanQueue.length }) }}
+      <button v-if="scanHold" type="button" :disabled="submitting || scanning" @click="resumeScans">{{ t('main.scan_queue_resume') }}</button>
+      <button v-if="scanHold && scanQueue.length" type="button" :disabled="submitting || scanning" @click="discardQueuedScans">{{ t('main.scan_queue_discard') }}</button>
     </div>
 
     <!-- Режим «Поиск»: код найден ровно у одного предмета или хранилища -->
@@ -271,6 +278,7 @@
                   <span class="scan-row__part-title">{{ part.title }}</span>
                   <input
                     v-model.number="part.amount"
+                    :disabled="submitting"
                     type="number"
                     min="0"
                     step="any"
@@ -298,6 +306,7 @@
               <input
                 v-else-if="entry.payload.quantity != null"
                 v-model.number="entry.count"
+                :disabled="submitting"
                 type="number"
                 min="1"
                 step="1"
@@ -312,6 +321,7 @@
             class="scan-row__remove"
             :aria-label="t('main.delete_entry', { title: entry.payload.title })"
             :title="t('common.delete')"
+            :disabled="submitting"
             @click="removeFromScanList(entry)"
           >
             <svg
@@ -354,7 +364,7 @@
           type="button"
           class="scan-submit"
           :class="`scan-submit--${activeMode}`"
-          :disabled="submitting || pendingEntries === 0"
+           :disabled="submitting || scanning || (!scanHold && scanQueue.length > 0) || !!currentAmbiguity || pendingEntries === 0"
           @click="submitList"
         >
           {{
@@ -399,7 +409,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { scanActor, type QueuedScan } from '~/utils/scanBuffer'
 import type {
   CodeMatch,
   CodeSearchBlank,
@@ -488,7 +499,7 @@ onMounted(() => {
 const activeMode = ref<Mode>(savedMode.value)
 
 watch(savedMode, (next) => {
-  activeMode.value = next
+  if (!scanning.value && !submitting.value && !scanList.value.some(e => !e.done)) activeMode.value = next
 })
 
 const found = ref<FoundResult | null>(null)
@@ -513,6 +524,13 @@ const foundChain = ref<ChainCrumb[]>([])
 const scanChains = ref<Record<string, ChainCrumb[]>>({})
 const matchChains = ref<Record<number, ChainCrumb[]>>({})
 const submitting = ref(false)
+const scanQueue = useState<QueuedScan[]>('hardware-scan-queue', () => [])
+const scanning = ref(false)
+const scanHold = ref(false)
+const scanBusy = computed(() => scanning.value || scanQueue.value.length > 0)
+let alive = true
+let searchGeneration = 0
+onBeforeUnmount(() => { alive = false; searchGeneration++ })
 
 // Комментарий на всю операцию: пользователь сканирует пачку кодов и объясняет
 // её одним текстом — «куда списали». После отправки очищается: следующая пачка
@@ -635,10 +653,13 @@ const foundLink = computed(() => {
     : `/stores/${found.value.payload.id}`
 })
 
-function setMode(mode: Mode) {
+function setMode(mode: Mode, fromQueue = false) {
+  if (submitting.value || (!fromQueue && scanBusy.value) || currentAmbiguity.value) return
   if (readOnly.value && !stockWrite.value && mode !== 'search') return
   const prev = activeMode.value
   if (prev === mode) return
+  if (scanList.value.some(entry => !entry.done) && !window.confirm(t('main.scan_mode_confirm'))) return
+  searchGeneration++
 
   // Запоминаем выбранный режим в настройках: при следующем сканировании
   // (с любой страницы и на любом устройстве) автоматически включится он же.
@@ -696,9 +717,10 @@ function setMode(mode: Mode) {
 }
 
 async function refreshFoundItem(code: string) {
+  const generation = ++searchGeneration
   try {
     const result = await $api.code.search(code)
-    if (activeMode.value !== 'search') return
+    if (!alive || generation !== searchGeneration || activeMode.value !== 'search') return
     // Безымянная наклейка и неоднозначный код сюда не попадают: вызывающий
     // уже показал нужный экран, перерисовывать его незачем.
     if (isBlank(result) || isAmbiguous(result)) return
@@ -720,13 +742,14 @@ async function refreshFoundChain() {
     foundChain.value = []
     return
   }
-  foundChain.value =
-    f.type === 'item'
+  const chain = f.type === 'item'
       ? await chainForStore(f.payload.store_id)
       : await chainForStore(f.payload.id, false)
+  if (alive && found.value === f) foundChain.value = chain
 }
 
-async function handleScan(code: string) {
+async function handleScan(code: string): Promise<boolean> {
+  const generation = ++searchGeneration
   if (activeMode.value === 'search') {
     found.value = null
     foundChain.value = []
@@ -737,6 +760,7 @@ async function handleScan(code: string) {
 
   try {
     const result = await $api.code.search(code)
+    if (!alive || generation !== searchGeneration) return false
 
     // Безымянная этикетка: код есть, привязки нет. В режиме поиска —
     // отдельный экран с предложением завести предмет или хранилище;
@@ -750,9 +774,9 @@ async function handleScan(code: string) {
         // Из режима операций тоже показываем сиреневый блок, а не красный
         // «Код не найден в Базе»: код-то найден, отсутствие привязки здесь не
         // ошибка, а нормальный этап жизни наклейки.
-        handleBlankCode(result.code, result.label_set ?? null)
+        // Preserve the existing batch. A blank label is not a stock operation.
       }
-      return
+      return true
     }
 
     if (isAmbiguous(result)) {
@@ -767,13 +791,13 @@ async function handleScan(code: string) {
           ambiguousMatches.value = items
           void loadMatchChains(items.map((m) => m.payload))
         }
-        return
+        return true
       }
 
       clearDoneEntries()
       if (items.length === 0) {
         handleCodeNotFound(code)
-        return
+        return true
       }
       // Неоднозначный код в режимах операций требует выбора: молча поставить
       // «первый» предмет — это тихое списание не того, а человек узнаёт об
@@ -787,7 +811,7 @@ async function handleScan(code: string) {
           preselectedId: chosenMatchByCode.value[result.code] ?? null,
         },
       ]
-      return
+      return true
     }
 
     if (result.type === 'item' && result.payload) {
@@ -811,6 +835,7 @@ async function handleScan(code: string) {
       handleCodeNotFound(code)
     }
   } catch (err: any) {
+    if (!alive || generation !== searchGeneration) return false
     if (activeMode.value === 'search') {
       if (
         err?.statusCode === 404 ||
@@ -821,11 +846,18 @@ async function handleScan(code: string) {
         notFoundCode.value = code
       } else {
         $notify.add(formatApiError(err, t('notify.search_failed')), { type: 'error', timer: 10 })
+        return false
       }
     } else {
-      handleCodeNotFound(code)
+      const status = err?.response?.status ?? err?.statusCode ?? err?.status
+      if (status === 404 || status === 400) handleCodeNotFound(code)
+      else {
+        $notify.add(formatApiError(err, t('notify.search_failed')), { type: 'error', timer: 10 })
+        return false
+      }
     }
   }
+  return true
 }
 
 function isAmbiguous(
@@ -970,6 +1002,7 @@ function clearDoneEntries() {
 }
 
 function clearList() {
+  if (submitting.value) return
   scanList.value = []
   scanChains.value = {}
   matchChains.value = {}
@@ -981,10 +1014,13 @@ function clearList() {
 }
 
 async function setScanChain(key: string, payload: ItemPayload) {
-  scanChains.value[key] = await chainForStore(payload.store_id)
+  const entry = scanList.value.find(e => keyOf(e) === key)
+  const chain = await chainForStore(payload.store_id)
+  if (alive && entry && scanList.value.includes(entry)) scanChains.value[key] = chain
 }
 
 function removeFromScanList(entry: ScanEntry) {
+  if (submitting.value) return
   const key = keyOf(entry)
   scanList.value = scanList.value.filter((item) => item !== entry)
   delete scanChains.value[key]
@@ -1009,30 +1045,8 @@ async function loadMatchChains(matchList: ItemPayload[]) {
  * handleCodeNotFound, и на главной появлялось «Код не найден в Базе» про
  * код, который только что напечатали, — обидно и неверно.
  */
-function handleBlankCode(code: string, set: { id: number; title: string } | null) {
-  activeMode.value = 'search'
-  found.value = null
-  foundChain.value = []
-  ambiguousMatches.value = null
-  scanList.value = []
-  scanChains.value = {}
-  matchChains.value = {}
-  notFoundCode.value = ''
-  blankCode.value = { value: code, set }
-}
-
-// Код не найден: переключаемся в «Поиск» и показываем предложение
-// добавить предмет или хранилище.
 function handleCodeNotFound(code: string) {
-  activeMode.value = 'search'
-  found.value = null
-  foundChain.value = []
-  ambiguousMatches.value = null
-  scanList.value = []
-  scanChains.value = {}
-  matchChains.value = {}
-  notFoundCode.value = code
-  blankCode.value = null
+  $notify.add(`${t('main.not_found')}: ${code}`, { type: 'warning', timer: 8 })
 }
 
 function notifyStoreBlocked(store: StorePayload) {
@@ -1046,7 +1060,7 @@ function notifyStoreBlocked(store: StorePayload) {
 }
 
 async function submitList() {
-  if (submitting.value) return
+  if (submitting.value || scanning.value || (!scanHold.value && scanQueue.value.length) || currentAmbiguity.value || !isListMode.value) return
 
   const pending = scanList.value.filter((entry) => !entry.done)
   const rows: OperationRow[] = pending.map((entry) => ({
@@ -1140,6 +1154,7 @@ async function submitList() {
     const sign = isReplenish ? '+' : '−'
     const verb = isReplenish ? t('main.done_replenish') : t('main.done_writeoff')
     comment.value = ''
+    scanHold.value = false
     // «позиция» — это строка операции, «шт.» — единицы внутри неё. Раньше здесь
     // стояло «предмет», и при списании одного наименования пачкой сообщение
     // читалось как противоречие: «1 предмет (−10 шт.)».
@@ -1157,6 +1172,7 @@ async function submitList() {
       },
     )
   } catch (err: any) {
+    scanHold.value = true
     $notify.add(formatApiError(err, t('main.operation_failed_short')), { type: 'error', timer: 10 })
   } finally {
     submitting.value = false
@@ -1174,33 +1190,52 @@ function formatDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('ru-RU')
 }
 
-// Поле «КОД» в футере эмулирует сканер, а глобальный сканер (app.vue)
-// обрабатывает код с устройства на любой странице: всё сводится к переходу
-// на главную с ?scan=<code>. Здесь код обрабатываем так же, как если бы он
-// пришёл с устройства ввода.
-// `?mode=replenish|writeoff` (из результатов поиска) сразу включает нужный
-// режим — предмет попадает в список, как при сканировании.
-// Без `?mode` включается последний сохранённый в сессии режим.
+// Hardware and direct scan links use the same FIFO. Stop on network errors
+// and unresolved ambiguity, and never modify the pending batch during POST.
+async function drainScans() {
+  if (!import.meta.client || !alive || scanning.value || submitting.value || scanHold.value || currentAmbiguity.value) return
+  const next = scanQueue.value[0]
+  if (!next) return
+  if (next.actor !== scanActor()) {
+    scanQueue.value.shift()
+    return
+  }
+  scanning.value = true
+  try {
+    if (next.mode && next.mode !== activeMode.value) {
+      setMode(next.mode, true)
+      if (activeMode.value !== next.mode) {
+        scanHold.value = true
+        return
+      }
+    }
+    const ok = await handleScan(next.code)
+    if (!alive) return
+    if (ok && scanQueue.value[0] === next) scanQueue.value.shift()
+    else scanHold.value = true
+  } finally { scanning.value = false }
+}
+function resumeScans() { scanHold.value = false; void drainScans() }
+function discardQueuedScans() {
+  if (submitting.value || scanning.value || !window.confirm(t('main.scan_queue_discard_confirm'))) return
+  scanQueue.value = []
+  scanHold.value = false
+}
+watch(
+  () => [scanQueue.value.length, submitting.value, scanning.value, scanHold.value, currentAmbiguity.value],
+  () => { void drainScans() },
+  { flush: 'post', immediate: true },
+)
 watch(
   () => route.query.scan,
   (value) => {
-    if (!import.meta.client) return
-    if (typeof value !== 'string' || !value) return
-
+    if (!import.meta.client || typeof value !== 'string' || !value) return
+    const mode = route.query.mode
+    scanQueue.value.push({ code: value, actor: scanActor(), ...(mode === 'replenish' || mode === 'writeoff' ? { mode } : {}) })
     const rest = { ...route.query }
     delete rest.scan
-
-    const modeParam = route.query.mode
-    if (modeParam === 'replenish' || modeParam === 'writeoff') {
-      setMode(modeParam)
-      delete rest.mode
-    } else {
-      // Сканирование без явного режима — работаем в сохранённом из сессии.
-      setMode(savedMode.value)
-    }
-
+    delete rest.mode
     void router.replace({ query: rest })
-    void handleScan(value)
   },
   { immediate: true },
 )
