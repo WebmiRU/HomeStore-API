@@ -187,3 +187,36 @@ fn incoming_access_is_recipient_scoped_and_reflects_revocation(){
     remove(&c,1,grant,"test").unwrap();
     assert_eq!(incoming(&c,2).unwrap()["data"],json!([]));
 }
+
+#[test]
+fn delegated_rights_cannot_escalate_or_survive_parent_revocation(){
+    let c=crate::tests::fixture();
+    c.execute_batch("INSERT INTO \"user\"(id,name,email) VALUES(3,'Recipient','three@example.test'),(4,'Outsider','four@example.test'); INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'Shared'); UPDATE store SET warehouse_id=10,warehouse_root_id=10 WHERE id=1;").unwrap();
+    let parent=save(&c,1,None,json!({"warehouse_id":10,"user_id":2,"rights":["view","writeoff","manage_access"]}),"test").unwrap()["data"]["id"].as_i64().unwrap();
+    let request=|user,rights:Value|json!({"user_id":user,"rights":rights});
+    assert!(delegate(&c,4,parent,request(3,json!(["view"])),"test").is_err());
+    assert!(delegate(&c,2,parent,request(3,json!(["view","replenish"])),"test").is_err());
+    assert!(delegate(&c,2,parent,request(3,json!(["view","manage_access"])),"test").is_err());
+    let child=delegate(&c,2,parent,request(3,json!(["view","writeoff"])),"test").unwrap()["data"]["id"].as_i64().unwrap();
+    assert_eq!(owner(&c,3,"item",1).unwrap(),1);
+    assert!(authorize(&c,3,"item",1,"writeoff").is_ok());
+    assert!(authorize(&c,3,"item",1,"replenish").is_err());
+    assert!(delegate(&c,3,child,request(4,json!(["view"])),"test").is_err());
+    assert!(save(&c,1,Some(child),json!({"rights":["view","manage_access"]}),"test").is_err());
+    assert!(revoke_delegate(&c,4,child,"test").is_err());
+    assert_eq!(delegated(&c,2).unwrap()["data"][0]["id"],child);
+    c.execute("UPDATE \"user\" SET blocked_at=CURRENT_TIMESTAMP WHERE id=2",[]).unwrap();
+    assert!(owner(&c,3,"item",1).is_err());assert_eq!(incoming(&c,3).unwrap()["data"],json!([]));
+    c.execute("UPDATE \"user\" SET blocked_at=NULL WHERE id=2",[]).unwrap();
+    assert!(authorize(&c,3,"item",1,"writeoff").is_ok());
+    save(&c,1,Some(parent),json!({"rights":["view","manage_access"]}),"test").unwrap();
+    assert!(owner(&c,3,"item",1).is_err());
+    save(&c,1,Some(parent),json!({"rights":["view","writeoff","manage_access"]}),"test").unwrap();
+    assert!(owner(&c,3,"item",1).is_err());
+    let child=delegate(&c,2,parent,request(3,json!(["view"])),"test").unwrap()["data"]["id"].as_i64().unwrap();
+    revoke_delegate(&c,2,child,"test").unwrap();
+    assert!(owner(&c,3,"item",1).is_err());
+    delegate(&c,2,parent,request(3,json!(["view"])),"test").unwrap();
+    remove(&c,1,parent,"test").unwrap();
+    assert!(owner(&c,3,"item",1).is_err());
+}

@@ -20,18 +20,82 @@
         <NuxtLink :to="`/warehouses/${grant.warehouse.id}`">{{grant.warehouse.title}}</NuxtLink>
         <div>{{t('access_rights.owner')}}: {{grant.owner.name}}</div>
         <div class="rights">{{grant.rights.map(rightLabel).join(' · ')}}</div>
+        <button v-if="grant.rights.includes('manage_access') && !grant.parent_grant_id" type="button" @click="openDelegate(grant)">{{t('access_rights.delegate')}}</button>
         <small>{{t('common.created')}}: {{formatDate(grant.created_at)}} · {{t('access_rights.changed_at')}}: {{formatDate(grant.updated_at)}}</small>
       </article>
     </section>
+    <section v-if="delegated.length" class="incoming">
+      <h4>{{t('access_rights.delegated_by_me')}}</h4>
+      <article v-for="grant in delegated" :key="grant.id" class="incoming-card">
+        <div>{{grant.warehouse?.title}} — {{grant.user?.name}}</div>
+        <div>{{grant.rights.map(rightLabel).join(' · ')}}</div>
+        <button type="button" :disabled="busy" @click="revoke(grant.id)">{{t('access_rights.revoke_delegated')}}</button>
+      </article>
+    </section>
+    <dialog ref="delegateDialog" @close="clearDelegate">
+      <form @submit.prevent="applyDelegate">
+        <h4>{{t('access_rights.delegate')}}</h4>
+        <p>{{t('access_rights.delegate_hint')}}</p>
+        <p>{{selected?.warehouse.title}}</p>
+        <label>{{t('access_rights.user')}}
+          <select v-model.number="recipient" required :disabled="busy">
+            <option :value="0" disabled>—</option>
+            <option v-for="u in recipients" :key="u.id" :value="u.id">{{u.name}} ({{u.email}})</option>
+          </select>
+        </label>
+        <label v-for="right in selected?.rights.filter(r=>r!=='view'&&r!=='manage_access')" :key="right">
+          <input v-model="chosen" type="checkbox" :value="right" :disabled="busy" />{{rightLabel(right)}}
+        </label>
+        <div class="dialog-actions">
+          <button type="submit" :disabled="busy||!recipient">{{t('access_rights.grant_submit')}}</button>
+          <button type="button" :disabled="busy" @click="delegateDialog?.close()">{{t('form.cancel')}}</button>
+        </div>
+      </form>
+    </dialog>
     <h4>{{ t('access_rights.outgoing') }}</h4>
     <AccessGrants />
   </div>
 </template>
 
 <script setup lang="ts">
-import type { AccessRight, IncomingGrant } from '~/repository/modules/access'
+import { formatApiError } from '~/composables/formatApiError'
+import type { UserProfileResponse } from '~/repository/modules/userProfile'
+import type { AccessRight, IncomingGrant, AccessGrantResponse } from '~/repository/modules/access'
 const { t } = useI18n()
-const {$api}=useNuxtApp()
+const {$api,$notify}=useNuxtApp()
+const {currentUserId}=useCurrentUser()
+const delegated=ref<AccessGrantResponse[]>([])
+const delegateDialog=ref<HTMLDialogElement|null>(null)
+const selected=ref<IncomingGrant|null>(null)
+const recipients=ref<UserProfileResponse[]>([])
+const recipient=ref(0)
+const chosen=ref<AccessRight[]>([])
+const busy=ref(false)
+function clearDelegate(){selected.value=null;recipient.value=0;chosen.value=[];recipients.value=[]}
+async function openDelegate(grant:IncomingGrant){
+  try{
+    clearDelegate()
+    recipients.value=(await $api.userProfile.all()).filter(u=>u.id!==currentUserId.value&&u.id!==grant.owner.id&&!u.blocked_at)
+    selected.value=grant;delegateDialog.value?.showModal()
+  }catch(e:any){$notify.add(formatApiError(e,t('access_rights.grant_failed')),{type:'error',timer:10})}
+}
+async function applyDelegate(){
+  if(!selected.value||!recipient.value||busy.value)return
+  if(!confirm(t('access_rights.sensitive_confirm')))return
+  busy.value=true
+  try{
+    await $api.access.delegate(selected.value.id,recipient.value,['view',...chosen.value])
+    delegateDialog.value?.close();await loadIncoming()
+  }catch(e:any){$notify.add(formatApiError(e,t('access_rights.grant_failed')),{type:'error',timer:10})}
+  finally{busy.value=false}
+}
+async function revoke(id:number){
+  if(busy.value||!confirm(t('access_rights.sensitive_confirm')))return
+  busy.value=true
+  try{await $api.access.revokeDelegated(id);await loadIncoming()}
+  catch(e:any){$notify.add(formatApiError(e,t('access_rights.revoke_failed')),{type:'error',timer:10})}
+  finally{busy.value=false}
+}
 const incoming=ref<IncomingGrant[]>([])
 const loading=ref(false)
 const error=ref('')
@@ -40,7 +104,7 @@ function rightLabel(r:AccessRight){
   const labels:Record<AccessRight,ReturnType<typeof t>>={
     view:t('access_rights.view'), create:t('access_rights.create'), modify:t('access_rights.edit'),
     move:t('access_rights.move'), catalog:t('access_rights.catalog'), replenish:t('access_rights.replenish'),
-    writeoff:t('access_rights.writeoff'),correct:t('access_rights.correct'),return:t('access_rights.return'),delete:t('access_rights.delete')
+    writeoff:t('access_rights.writeoff'),correct:t('access_rights.correct'),return:t('access_rights.return'),delete:t('access_rights.delete'),manage_access:t('access_rights.manage_access')
   }
   return labels[r]
 }
@@ -52,8 +116,12 @@ async function loadIncoming(){
   if(loading.value)return
   loading.value=true
   error.value=''
-  try{incoming.value=await $api.access.incoming()}
-  catch(e:any){incoming.value=[];error.value=e?.data?.error||e?.message||String(e)}
+  try{
+    const [grants,children]=await Promise.all([$api.access.incoming(),$api.access.delegated()])
+    incoming.value=grants;delegated.value=children
+    if(selected.value&&!grants.some(g=>g.id===selected.value?.id&&g.rights.includes('manage_access')))delegateDialog.value?.close()
+  }
+  catch(e:any){incoming.value=[];delegated.value=[];delegateDialog.value?.close();error.value=e?.data?.error||e?.message||String(e)}
   finally{loading.value=false}
 }
 onMounted(()=>{
@@ -74,6 +142,9 @@ onBeforeUnmount(()=>{
 .incoming-card{border:1px solid var(--border);border-radius:8px;padding:12px;margin:8px 0;display:grid;gap:6px}
 .incoming-card small,.rights{font-size:13px;color:var(--text-secondary)}
 .refresh{cursor:pointer}
+dialog{background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:8px;max-width:90vw}
+dialog form{display:grid;gap:12px}
+.dialog-actions{display:flex;gap:8px}
 
 .page-header {
   display: flex;

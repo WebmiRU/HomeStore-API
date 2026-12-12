@@ -7,7 +7,7 @@ import type { PropertyResponse } from './property'
 import type { DictionaryResponse } from './dictionary'
 export type CatalogChoices = { categories: CategoryResponse[]; vendors: VendorResponse[]; properties: PropertyResponse[]; dictionaries: DictionaryResponse[] }
 
-export type AccessRight = 'view' | 'create'  | 'delete' | 'modify' | 'move' | 'catalog' | 'replenish' | 'writeoff' | 'correct' | 'return'
+export type AccessRight = 'view' | 'create'  | 'delete' | 'modify' | 'move' | 'catalog' | 'replenish' | 'writeoff' | 'correct' | 'return' | 'manage_access'
 export const STOCK_RIGHTS = ['replenish','writeoff','correct','return'] as const
 export const ACCESS_PRESETS: Record<'observer'|'keeper'|'editor'|'manager', AccessRight[]> = {
   observer: ['view'],
@@ -18,6 +18,7 @@ export const ACCESS_PRESETS: Record<'observer'|'keeper'|'editor'|'manager', Acce
 
 export type AccessGrantResponse = {
   id: number
+  parent_grant_id?: number | null
   entity_type: string
   entity_id: number | null
   warehouse: { id: number; title: string } | null
@@ -29,6 +30,7 @@ export type AccessGrantResponse = {
 
 export type IncomingGrant = {
   id:number
+  parent_grant_id?:number|null
   warehouse:{id:number;title:string}
   owner:{id:number;name:string}
   rights:AccessRight[]
@@ -48,6 +50,16 @@ class AccessModule extends FetchFactory<any> {
     return (result as any)?.data ?? result
   }
 
+  async delegated():Promise<AccessGrantResponse[]> {
+    const result=await this.call('GET',`${this.baseUrl}/delegated`)
+    return (result as any)?.data ?? result
+  }
+  async delegate(parent:number,user_id:number,rights:AccessRight[]){
+    return await this.call('POST',`${this.baseUrl}/delegate/${parent}`,{user_id,rights})
+  }
+  async revokeDelegated(id:number){
+    await this.call('DELETE',`${this.baseUrl}/delegate/${id}`)
+  }
   async incoming(): Promise<IncomingGrant[]> {
     const result = await this.call('GET', `${this.baseUrl}/incoming`)
     return (result as any)?.data ?? result

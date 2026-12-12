@@ -21,6 +21,7 @@
             }}</td>
             <td :data-label="t('access_rights.user')">
               <div class="grant-user">{{ grant.user?.name ?? '—' }}</div>
+              <small v-if="grant.parent_grant_id != null">{{t('access_rights.delegated')}}</small>
               <div v-if="grant.user" class="grant-email">{{ grant.user.email }}</div>
             </td>
             <td :data-label="t('access_rights.access')">
@@ -44,7 +45,7 @@
                   <input
                     type="checkbox"
                     :checked="effectiveRightsFor(grant).includes(opt.key)"
-                    :disabled="savingRow !== null"
+                    :disabled="savingRow !== null || grant.parent_grant_id != null"
                     @click.prevent="toggleRight(grant, opt.key)"
                   />
                   <span>{{ opt.label }}</span>
@@ -164,6 +165,7 @@ const rightOptions = computed<{ key: AccessRight; label: string }[]>(() => [
   { key: 'move', label: t('access_rights.move') },
   { key: 'catalog', label: t('access_rights.catalog') },
   { key: 'delete', label: t('access_rights.delete') },
+  { key: 'manage_access', label: t('access_rights.manage_access') },
 ])
 
 const loading = ref(true)
@@ -254,6 +256,7 @@ async function load() {
 async function addGrant() {
   if (!form.warehouse_id || !form.user_id) return
 
+  if(form.rights.some(r=>r==='manage_access'||r==='delete') && !confirm(t('access_rights.sensitive_confirm')))return
   sending.value = true
   try {
     await $api.access.create({
@@ -292,12 +295,12 @@ async function toggleRight(grant: AccessGrantResponse, right: AccessRight) {
     return
   }
 
+  if(grant.parent_grant_id!=null)return
+  if((right==='manage_access'||right==='delete'||currentRights.includes('manage_access'))&&!confirm(t('access_rights.sensitive_confirm')))return
   savingRow.value = grant.id
   try {
     const updated = await $api.access.update(grant.id, { rights })
-    grants.value = grants.value.map((g) =>
-      g.id === grant.id ? { ...g, rights: normalizeRights(updated.rights) } : g,
-    )
+    await load()
     $notify.add(t('access_rights.updated'), { type: 'success', timer: 3 })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('access_rights.update_failed')), { type: 'error', timer: 10 })
@@ -312,7 +315,7 @@ async function removeGrant(grant: AccessGrantResponse) {
   savingRow.value = grant.id
   try {
     await $api.access.delete(grant.id)
-    grants.value = grants.value.filter((g) => g.id !== grant.id)
+    await load()
     $notify.add(t('access_rights.revoked'), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('access_rights.revoke_failed')), { type: 'error', timer: 10 })
