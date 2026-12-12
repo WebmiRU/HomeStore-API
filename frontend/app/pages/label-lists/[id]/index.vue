@@ -2,7 +2,7 @@
   <div class="edit-page">
     <div class="page-header">
       <h3 class="page-title">{{ t('label_lists.edit_title', { id }) }}</h3>
-      <button class="btn-download" :disabled="downloading" @click="downloadPdf">
+      <button class="btn-download" :disabled="busy || loading || !!loadError" @click="downloadPdf">
         {{ downloading ? t('form.loading') : t('label_lists.download') }}
       </button>
     </div>
@@ -13,7 +13,7 @@
     <template v-else>
       <TabBar :tabs="tabs" class="edit-tabs" />
 
-      <form v-if="activeTab === 'main'" @submit.prevent="save" class="edit-form">
+      <form v-if="activeTab === 'main'" @submit.prevent="save" class="edit-form" :inert="busy">
         <fieldset class="fieldset">
           <legend class="legend">{{ t('label_presets.legend_main') }}</legend>
           <label class="field">
@@ -37,7 +37,7 @@
         </fieldset>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save" :disabled="saving">{{ t('form.save') }}</button>
+          <button type="submit" class="btn-save" :disabled="busy">{{ t('form.save') }}</button>
           <NuxtLink to="/label-lists" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
         </div>
       </form>
@@ -132,7 +132,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import type { LabelListCreateData } from '~/repository/modules/labelList'
 import type { LabelPresetResponse } from '~/repository/modules/labelPreset'
 import type { ItemResponse } from '~/repository/modules/item'
 import type { StoreResponse } from '~/repository/modules/store'
@@ -168,6 +169,10 @@ const listStores = ref<StoreResponse[]>([])
 const removingItem = ref<number | null>(null)
 const removingStore = ref<number | null>(null)
 const downloading = ref(false)
+const busy = computed(() => saving.value || downloading.value || removingItem.value !== null || removingStore.value !== null)
+let alive = true
+onBeforeUnmount(() => { alive = false })
+let baseline: LabelListCreateData | null = null
 
 const form = reactive({
   title: '',
@@ -186,6 +191,7 @@ async function load() {
     form.title = list.title
     form.label_preset_id = list.label_preset_id
     form.print_all_codes = list.print_all_codes ?? false
+    baseline = { ...form }
     presets.value = presetsResult.data
     listItems.value = list.items ?? []
     listStores.value = list.stores ?? []
@@ -197,13 +203,22 @@ async function load() {
 }
 
 async function save() {
+  if (busy.value || loading.value || !baseline) return
   saving.value = true
   try {
-    await $api.labelList.update(Number(id), {
-      title: form.title,
-      label_preset_id: form.label_preset_id,
-      print_all_codes: form.print_all_codes,
-    })
+    const patch: Partial<LabelListCreateData> = {}
+    if (form.title !== baseline.title) patch.title = form.title
+    if (form.label_preset_id !== baseline.label_preset_id) patch.label_preset_id = form.label_preset_id
+    if (form.print_all_codes !== baseline.print_all_codes) patch.print_all_codes = form.print_all_codes
+    if (!Object.keys(patch).length) return
+    const saved = await $api.labelList.update(Number(id), patch)
+    if (!alive) return
+    form.title = saved.title
+    form.label_preset_id = saved.label_preset_id
+    form.print_all_codes = saved.print_all_codes ?? false
+    baseline = { ...form }
+    listItems.value = saved.items ?? []
+    listStores.value = saved.stores ?? []
     $notify.add(t('form.saved', { title: t('label_lists.one') }), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })
@@ -213,6 +228,7 @@ async function save() {
 }
 
 async function removeItem(itemId: number) {
+  if (busy.value || loading.value || !listItems.value.some(i => i.payload.id === itemId)) return
   removingItem.value = itemId
   try {
     await $api.labelList.detachItem(Number(id), itemId)
@@ -226,6 +242,7 @@ async function removeItem(itemId: number) {
 }
 
 async function removeStore(storeId: number) {
+  if (busy.value || loading.value || !listStores.value.some(s => s.id === storeId)) return
   removingStore.value = storeId
   try {
     await $api.labelList.detachStore(Number(id), storeId)
@@ -239,9 +256,15 @@ async function removeStore(storeId: number) {
 }
 
 async function downloadPdf() {
+  if (busy.value || loading.value || loadError.value || !baseline) return
+  if (form.title !== baseline.title || form.label_preset_id !== baseline.label_preset_id || form.print_all_codes !== baseline.print_all_codes) {
+    $notify.add(t('label_lists.save_before_print'), { type: 'warning', timer: 8 })
+    return
+  }
   downloading.value = true
   try {
     const blob = await $api.labelList.generate(Number(id))
+    if (!alive) return
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -249,7 +272,7 @@ async function downloadPdf() {
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
     $notify.add(t('label_lists.download_started'), { type: 'success' })
   } catch (err: any) {
     $notify.add(await readBlobApiError(err, t('label_lists.download_failed')), {
