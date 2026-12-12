@@ -23,6 +23,7 @@ async fn hydrate(c:&impl GenericClient,owner:i64,v:&mut Value,item:Option<i64>)-
     let id=v["id"].as_i64().ok_or(ApiError::Internal)?;
     let rows=c.query(r#"SELECT jsonb_build_object('id',r.id,'item_id',r.item_id,'item_title',r.item_title,
         'source_row_id',r.source_row_id,'quantity',r.quantity,'reversed_quantity',r.reversed_quantity,
+        'can_return',EXISTS(SELECT 1 FROM public.item i WHERE i.id=r.item_id AND i.user_id=r.owner_id AND i.deleted_at IS NULL),
         'remaining',CASE WHEN r.amount IS NULL THEN greatest(0,r.quantity-r.reversed_quantity)::numeric ELSE greatest(0,r.amount-r.reversed_amount)::numeric END,
         'before',r.before,'after',r.after,'is_returned',r.reversed_quantity>0 OR r.reversed_amount>0,'is_partial',r.amount IS NOT NULL,
         'property_id',r.property_id,'property_title',r.property_title,'amount',r.amount,'property_before',r.property_before,
