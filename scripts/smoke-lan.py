@@ -38,7 +38,7 @@ def private_address():
     return None
 
 
-def run(binary, frontend, ip, single):
+def run(binary, frontend, ip, single, wildcard=False):
     with tempfile.TemporaryDirectory(prefix="homestore-lan-") as tmp:
         root = Path(tmp)
         config = root / "config.json"
@@ -112,8 +112,10 @@ def run(binary, frontend, ip, single):
                 proc = start()
                 assert ready(loopback, "setup")["required"]
                 disconnected()  # first-run wizard must be local-only
+                choices = request(loopback, "setup/addresses")
+                assert choices[-1] == "0.0.0.0" and ip in choices, choices
                 body = dict(locale="en", single_user_mode=single, database="sqlite",
-                            storage="local", lan_ip=ip)
+                            storage="local", lan_ip="0.0.0.0" if wildcard else ip)
                 if not single:
                     body["admin"] = dict(name="LAN test", **credentials)
                 assert request(loopback, "setup", body)["ok"]
@@ -132,7 +134,12 @@ def run(binary, frontend, ip, single):
                 iid = created["data"]["payload"]["id"]
                 assert request(loopback, f"item/{iid}", auth=True)["data"]["payload"]["quantity"] == 3
                 settings = request(lan, "system/settings", auth=True)
-                assert set(settings["active_urls"]) == {loopback + "/", lan + "/"}
+                if wildcard:
+                    assert {loopback + "/", lan + "/"} <= set(settings["active_urls"])
+                    assert settings["config"]["lan_ip"] == "0.0.0.0"
+                    assert settings["network_addresses"][-1] == "0.0.0.0"
+                else:
+                    assert set(settings["active_urls"]) == {loopback + "/", lan + "/"}
                 assert settings["config"]["single_user_mode"] is single
                 response = request(lan, "system/settings", {"lan_ip": None}, "PUT", auth=True)
                 assert response["restart_required"]
@@ -167,3 +174,4 @@ if __name__ == "__main__":
     else:
         for single in (True, False):
             run(binary, frontend, ip, single)
+            run(binary, frontend, ip, single, wildcard=True)
