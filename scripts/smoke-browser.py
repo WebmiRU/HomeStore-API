@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real Chromium browser acceptance on a disposable portable installation."""
 import argparse
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -69,12 +70,22 @@ def run(binary):
                     scan(code)
                     scan(code)
                     expect(page.locator(".scan-row__count")).to_have_value("2")
+                    # Opening a card must not silently discard an unfinished batch.
+                    decisions = []
+                    def stay(dialog):
+                        decisions.append(dialog.message)
+                        dialog.dismiss()
+                    page.once("dialog", stay)
+                    page.locator(".scan-row .item-card__title--link").click()
+                    expect(page.locator(".scan-row__count")).to_have_value("2")
+                    assert decisions and "unsaved stock operation" in decisions[0]
+                    assert page.url.rstrip("/") == origin
                     # An unknown scan must not delete the pending batch.
                     scan("9999999999999")
                     expect(page.locator(".scan-queue-status")).to_have_count(0)
                     expect(page.locator(".scan-row__count")).to_have_value("2")
                     # Simulate a real connection interruption at the browser.
-                    pattern = "**/api/code/search?**"
+                    pattern = re.compile(r"/api/code/search(?:\?|$)")
                     page.route(pattern, lambda route: route.abort("failed"))
                     scan(code)
                     resume = page.get_by_role("button", name="Resume processing")
@@ -92,15 +103,17 @@ def run(binary):
                     # Verify that a new browser session still sees server state.
                     other = browser.new_page(viewport={"width": 1280, "height": 800})
                     other.goto(origin + "/")
-                    expect(other.locator(".mode-btn--search")).to_be_visible(timeout=30000)
+                    expect(other.locator(".mode-btn--writeoff.mode-btn--active")).to_be_visible(timeout=30000)
                     other.locator(".mode-btn--search").click()
+                    expect(other.locator(".mode-btn--search.mode-btn--active")).to_be_visible()
                     other.evaluate("document.activeElement?.blur()")
                     for digit in code:
                         other.keyboard.press(digit)
                     other.keyboard.press("Enter")
                     expect(other.locator(".found")).to_contain_text("Browser fixture")
+                    expect(other.locator(".found .item-card__stock")).to_contain_text("7")
                     browser.close()
-                print("Browser smoke passed: first-run English, mobile viewport, repeated scans, unknown code, network recovery and committed balance.")
+                print("Browser smoke passed: first-run English, mobile viewport, repeated scans, cancelled navigation, unknown code, network recovery and committed balance.")
             finally:
                 proc.terminate()
                 proc.wait(timeout=20)
