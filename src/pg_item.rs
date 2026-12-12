@@ -18,7 +18,10 @@ pub(super) async fn codes(c:&Transaction<'_>,o:i64,id:i64,input:&Value,release:b
         let s=x.as_str().ok_or_else(||bad("codes","Expected a string"))?.trim();
         if s.is_empty(){continue}
         if !(8..=256).contains(&s.len()){return Err(bad("codes","Invalid code length"))}
-        if seen.insert(s.to_owned()){wanted.push(s.to_owned())}
+        // UUID spellings refer to the same physical label. Preserve the
+        // original spelling of an existing row, but do not count aliases twice.
+        let key=crate::candidates(s).2;
+        if seen.insert(key){wanted.push(s.to_owned())}
     }
     if wanted.is_empty()&&!release{wanted.push(fresh_code()?)}
     let old=c.query("SELECT id,code FROM public.code WHERE item_id=$1 ORDER BY sort,id FOR UPDATE",&[&id]).await.map_err(err)?.into_iter().map(|r|(r.get::<_,i64>(0),r.get::<_,String>(1))).collect::<Vec<_>>();
@@ -26,9 +29,9 @@ pub(super) async fn codes(c:&Transaction<'_>,o:i64,id:i64,input:&Value,release:b
     for (sort,code) in wanted.iter().enumerate(){
         let sort=sort as i64;let(a,b,d)=crate::candidates(code);
         if c.query_one("SELECT EXISTS(SELECT 1 FROM public.code c JOIN public.store s ON s.id=c.store_id WHERE s.user_id=$1 AND s.deleted_at IS NULL AND c.code IN($2,$3,$4))",&[&o,&a,&b,&d]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("codes","Код уже привязан к хранилищу"))}
-        if let Some((n,_))=old.iter().find(|(n,s)|s==code&&!used.contains(n)){
+        if let Some((n,_))=old.iter().find(|(n,s)|crate::candidates(s).2==d&&!used.contains(n)){
             used.insert(*n);c.execute("UPDATE public.code SET sort=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND item_id=$3",&[&sort,&n,&id]).await.map_err(err)?;
-        }else if let Some(row)=c.query_opt("SELECT id FROM public.code WHERE user_id=$1 AND code=$2 AND item_id IS NULL AND store_id IS NULL ORDER BY id DESC LIMIT 1 FOR UPDATE",&[&o,&code]).await.map_err(err)?{
+        }else if let Some(row)=c.query_opt("SELECT id FROM public.code WHERE user_id=$1 AND code IN($2,$3,$4) AND item_id IS NULL AND store_id IS NULL ORDER BY CASE WHEN code=$2 THEN 0 ELSE 1 END,id DESC LIMIT 1 FOR UPDATE",&[&o,&a,&b,&d]).await.map_err(err)?{
             let n:i64=row.get(0);c.execute("UPDATE public.code SET item_id=$1,sort=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3",&[&id,&sort,&n]).await.map_err(err)?;
         }else{
             c.execute("INSERT INTO public.code(code,item_id,user_id,sort,created_at,updated_at) VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",&[&code,&id,&o,&sort]).await.map_err(err)?;
