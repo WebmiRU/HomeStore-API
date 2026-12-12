@@ -73,6 +73,22 @@ async fn entry(c:&impl GenericClient,o:i64,admin:bool,k:&str,id:i64)->Result<Opt
 }
 async fn exists(c:&impl GenericClient,q:&str,o:i64,id:i64)->Result<bool>{Ok(c.query_one(q,&[&o,&id]).await.map_err(err)?.get(0))}
 async fn restore_guard(c:&impl GenericClient,o:i64,k:&str,id:i64)->Result<Option<&'static str>>{
+    // A code of a deleted location can have been assigned elsewhere meanwhile.
+    // Restoring it must not shadow a live item or another location in the scanner.
+    if matches!(k,"store"|"item"){
+        let field=if k=="store"{"store_id"}else{"item_id"};
+        let sql=format!("SELECT code FROM public.code WHERE {field}=$1");
+        for row in c.query(&sql,&[&id]).await.map_err(err)?{
+            let code:String=row.get(0);
+            let(a,b,d)=crate::candidates(&code);
+            let collision=if k=="store"{
+                c.query_one("SELECT EXISTS(SELECT 1 FROM public.code c JOIN public.item i ON i.id=c.item_id WHERE i.user_id=$1 AND i.deleted_at IS NULL AND c.code IN($2,$3,$4)) OR EXISTS(SELECT 1 FROM public.code c JOIN public.store s ON s.id=c.store_id WHERE s.user_id=$1 AND s.deleted_at IS NULL AND c.code IN($2,$3,$4))",&[&o,&a,&b,&d]).await.map_err(err)?.get::<_,bool>(0)
+            }else{
+                c.query_one("SELECT EXISTS(SELECT 1 FROM public.code c JOIN public.store s ON s.id=c.store_id WHERE s.user_id=$1 AND s.deleted_at IS NULL AND c.code IN($2,$3,$4))",&[&o,&a,&b,&d]).await.map_err(err)?.get::<_,bool>(0)
+            };
+            if collision{return Ok(Some("Код уже используется действующим предметом или хранилищем"))}
+        }
+    }
     // Require active ancestors before restoring a child. Do not silently detach it.
     let q=match k{
         "store"=>"SELECT EXISTS(SELECT 1 FROM store x WHERE x.id=$2 AND (x.parent_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM store p WHERE p.id=x.parent_id AND p.user_id=$1 AND p.deleted_at IS NULL) OR x.warehouse_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM warehouse w WHERE w.id=x.warehouse_id AND w.user_id=$1 AND w.deleted_at IS NULL)))",
@@ -131,11 +147,11 @@ async fn purge_guard(c:&impl GenericClient,o:i64,k:&str,id:i64)->Result<()>{
         if exists(c,&q,o,id).await?{return Err(reject())}
         // Store/category descendants are explicitly checked before any cascade.
         let field=if k=="store"{"store_id"}else{"category_id"};
-        let q=format!("WITH RECURSIVE tree(id) AS (SELECT $2::bigint UNION SELECT s.id FROM {t} s JOIN tree t ON s.parent_id=t.id) SELECT EXISTS(SELECT 1 FROM item i JOIN tree t ON t.id=i.{field} WHERE i.user_id IS DISTINCT FROM $1)");
+        let q=format!("WITH RECURSIVE tree(id) AS (SELECT $2::bigint UNION SELECT s.id FROM {t} s JOIN tree t ON s.parent_id=t.id) SELECT EXISTS(SELECT 1 FROM item i JOIN tree t ON t.id=i.{field} WHERE i.user_id IS DISTINCT FROM $1 OR ($1=i.user_id AND '{k}'='store'))");
         if exists(c,&q,o,id).await?{return Err(reject())}
     }
     let checks:&[&str]=match k{
-        "warehouse"=>&["SELECT EXISTS(SELECT 1 FROM store WHERE (warehouse_id=$2 OR warehouse_root_id=$2) AND user_id IS DISTINCT FROM $1)"],
+        "warehouse"=>&["SELECT EXISTS(SELECT 1 FROM store WHERE (warehouse_id=$2 OR warehouse_root_id=$2) AND $1::bigint>0)"],
         "vendor"=>&["SELECT EXISTS(SELECT 1 FROM item WHERE vendor_id=$2 AND user_id IS DISTINCT FROM $1)"],
         "unit"=>&["SELECT EXISTS(SELECT 1 FROM property WHERE unit_id=$2 AND user_id IS DISTINCT FROM $1)"],
         "property-group"=>&["SELECT EXISTS(SELECT 1 FROM property WHERE group_id=$2 AND user_id IS DISTINCT FROM $1)"],
