@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from access_permissions_smoke import exercise_access_permissions
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from s3_smoke import ACCESS, SECRET, BUCKET, REGION, PREFIX, verify
 
@@ -70,14 +71,15 @@ def run(binary):
                             s3=dict(endpoint=f"http://127.0.0.1:{server.server_port}", region=REGION,
                                     bucket=BUCKET, path_style=True, access_key=ACCESS, secret_key=SECRET))
 
-                def request(path, data=None, token=None):
+                def request(path, data=None, token=None, method=None):
                     headers = {"Content-Type": "application/json"}
                     if token:
                         headers["Authorization"] = "Bearer " + token
                     req = urllib.request.Request(origin + "/api/" + path,
-                         data=json.dumps(data).encode() if data is not None else None, headers=headers)
+                         data=json.dumps(data).encode() if data is not None else None, headers=headers, method=method)
                     with opener.open(req, timeout=60) as response:
-                        return json.load(response)
+                        raw = response.read()
+                        return json.loads(raw) if raw else None
 
                 def reject(path, data, status):
                     try:
@@ -126,6 +128,7 @@ def run(binary):
                         login = request("login", credentials)
                         assert login["user"]["id"] == 1
                         assert request("item", token=login["token"])["meta"]["total"] == 0
+                        exercise_access_permissions(request, login["token"])
                         assert not objects and not errors, (objects, errors)
                         print(f"First run passed: {engine}/{storage}, multi-user login, failed setup retry.")
                     finally:
