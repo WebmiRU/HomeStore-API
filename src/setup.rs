@@ -178,7 +178,33 @@ async fn ui(State(s):State<Setup>,req:Request)->Response{
     else{(StatusCode::SERVICE_UNAVAILABLE,"HomeStore requires setup. Install frontend assets or POST /api/setup.").into_response()}
 }
 async fn guard(State(s):State<Setup>,req:Request,next:Next)->Response{crate::guard_local(s.port,true,req,next).await}
-pub(crate) async fn serve(listener:tokio::net::TcpListener,config:PathBuf,frontend:Option<PathBuf>,port:u16)->io::Result<()>{
+// Both the wizard and the regular HTTP server share one Tokio listener.
+// Duplicating the OS socket and registering it twice can interfere with
+// Windows IOCP readiness notifications during the router handover.
+#[derive(Clone)]
+pub(crate) struct Listener(Arc<tokio::net::TcpListener>);
+impl Listener {
+    pub(crate) async fn bind(port:u16)->io::Result<Self>{
+        Ok(Self(Arc::new(tokio::net::TcpListener::bind(("127.0.0.1",port)).await?)))
+    }
+}
+impl axum::serve::Listener for Listener {
+    type Io=tokio::net::TcpStream;
+    type Addr=std::net::SocketAddr;
+    async fn accept(&mut self)->(Self::Io,Self::Addr){
+        loop{
+            match self.0.accept().await{
+                Ok(connection)=>return connection,
+                Err(e)=>{
+                    eprintln!("HomeStore listener accept: {e}");
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
+    fn local_addr(&self)->io::Result<Self::Addr>{self.0.local_addr()}
+}
+pub(crate) async fn serve(listener:Listener,config:PathBuf,frontend:Option<PathBuf>,port:u16)->io::Result<()>{
     match recover(&config).await{
         Ok(true)=>return Ok(()),
         Ok(false)=>{},

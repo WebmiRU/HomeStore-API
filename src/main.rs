@@ -598,10 +598,8 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.db.is_none()&&args.owner.is_none()&&fs::symlink_metadata(&config_path).is_err_and(|e|e.kind()==io::ErrorKind::NotFound){
         let port=match args.port{Some(p) if p>0=>p,Some(_)=>return Err(bad_input("Port must be nonzero").into()),None=>system::configured_port(&config_path,None)?};
         let frontend=web::find_frontend(args.frontend.clone())?;
-        let socket=std::net::TcpListener::bind(("127.0.0.1",port))?;
-        socket.set_nonblocking(true)?;
-        let wizard=tokio::net::TcpListener::from_std(socket.try_clone()?)?;
-        setup_listener=Some(tokio::net::TcpListener::from_std(socket)?);
+        let wizard=setup::Listener::bind(port).await?;
+        setup_listener=Some(wizard.clone());
         #[cfg(all(windows,feature="desktop"))]
         {
             if let Some(parent)=config_path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
@@ -633,7 +631,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     let postgres=args.db.is_none()&&config.database.driver=="postgres";
     // Bind before creating a database, so a failed second startup does not
     // modify the destination. PostgreSQL never opens the configured SQLite file.
-    let listener=match setup_listener{Some(l)=>l,None=>tokio::net::TcpListener::bind(("127.0.0.1",port)).await?};
+    let listener=match setup_listener{Some(l)=>l,None=>setup::Listener::bind(port).await?};
     let sqlite=if postgres{None}else{
     let path=match args.db.as_ref(){
         Some(p)=>p.clone(),

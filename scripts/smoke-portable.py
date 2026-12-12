@@ -38,12 +38,13 @@ def main():
         origin = f"http://127.0.0.1:{port}"
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-        def request(path, data=None, method=None, content_type="application/json"):
+        def request(path, data=None, method=None, content_type="application/json", timeout=30):
             if data is not None and not isinstance(data, bytes):
                 data = json.dumps(data, ensure_ascii=False).encode()
             req = urllib.request.Request(origin + path, data=data, method=method,
                                          headers={"Content-Type": content_type})
-            with opener.open(req, timeout=30) as res:
+            print(f"{method or ('POST' if data is not None else 'GET')} {path}", flush=True)
+            with opener.open(req, timeout=timeout) as res:
                 return res.status, res.read(), res.headers
 
         def js(path, data=None, method=None):
@@ -54,11 +55,12 @@ def main():
             proc = subprocess.Popen([str(executable), "--port", str(port), "--console"],
                                     cwd=cwd, stdout=stream, stderr=subprocess.STDOUT)
             def wait_ready():
-                for _ in range(120):
+                deadline = time.monotonic() + 40
+                while time.monotonic() < deadline:
                     if proc.poll() is not None:
                         raise RuntimeError(f"Server exited: {proc.returncode}")
                     try:
-                        if js("/api/health")["status"] == "ok":
+                        if json.loads(request("/api/health", timeout=2)[1])["status"] == "ok":
                             break
                     except OSError:
                         time.sleep(0.25)
@@ -74,11 +76,12 @@ def main():
                 wait_ready()
 
             try:
-                for _ in range(120):
+                deadline = time.monotonic() + 40
+                while time.monotonic() < deadline:
                     if proc.poll() is not None:
                         raise RuntimeError(f"Server exited: {proc.returncode}")
                     try:
-                        if js("/api/setup")["required"]:
+                        if json.loads(request("/api/setup", timeout=2)[1])["required"]:
                             break
                     except OSError:
                         time.sleep(.25)
