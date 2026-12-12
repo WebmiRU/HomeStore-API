@@ -365,15 +365,42 @@ fn reverse_body(c:&Connection,actor:i64,op:i64,body:Value,agent:&str)->ApiResult
     c.execute("UPDATE stock_operation SET reversed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1",[op])?;
     Ok(json!({"data":crate::journal::detail(c,o,id)?}))
 }
+// Optional client-generated request identity. Receipts are committed in the
+// same transaction as the stock change, including the movement and audit.
+// No cached resource data is returned after permissions may have changed.
+pub(crate) fn request_id(body:&Value)->Result<Option<String>,ApiError>{
+    match body.get("request_id"){
+        None=>Ok(None),
+        Some(v)=>v.as_str().filter(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')))
+            .map(|s|Some(s.to_owned())).ok_or_else(||ApiError::Validation("request_id".into(),"Некорректный идентификатор операции".into()))
+    }
+}
+pub(crate) const REQUEST_ACTION:&str="stock.request_committed";
+pub(crate) fn already_committed(id:i64)->ApiError{
+    ApiError::Validation("request_id".into(),format!("Операция №{id} уже выполнена; повторное изменение остатка не произведено. Проверьте журнал движений."))
+}
+fn with_request(c:&Connection,actor:i64,key:Option<&str>,run:impl FnOnce()->ApiResult)->ApiResult{
+    if let Some(key)=key{
+        let found:Option<i64>=c.query_row("SELECT CAST(json_extract(payload,'$.operation_id') AS INTEGER) FROM audit_log WHERE owner_id=?1 AND actor_id=?1 AND action=?2 AND json_extract(payload,'$.request_id')=?3 ORDER BY id DESC LIMIT 1",params![actor,REQUEST_ACTION,key],|r|r.get(0)).optional()?;
+        if let Some(id)=found{return Err(already_committed(id))}
+    }
+    let result=run()?;
+    if let Some(key)=key{
+        let id=result["operation"]["id"].as_i64().or_else(||result["data"]["id"].as_i64()).ok_or(ApiError::Internal)?;
+        let payload=json!({"request_id":key,"operation_id":id}).to_string();
+        c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,created_at) VALUES(?1,?1,?2,?3,CURRENT_TIMESTAMP)",params![actor,REQUEST_ACTION,payload])?;
+    }
+    Ok(result)
+}
 pub(crate) async fn correct(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{
-    let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|correct_body(c,o,body,&agent)).await?)))
+    let key=request_id(&body)?;let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|with_request(c,o,key.as_deref(),||correct_body(c,o,body,&agent))).await?)))
 }
 pub(crate) async fn reverse(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(body):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{
-    let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|reverse_body(c,o,id,body,&agent)).await?)))
+    let key=request_id(&body)?;let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|with_request(c,o,key.as_deref(),||reverse_body(c,o,id,body,&agent))).await?)))
 }
 
 pub(crate) async fn apply(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>,ApiError>{
-    let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|apply_body(c,o,body,&agent)).await?))
+    let key=request_id(&body)?;let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|with_request(c,o,key.as_deref(),||apply_body(c,o,body,&agent))).await?))
 }
 #[cfg(test)]
 #[path = "tests/operations.rs"]
