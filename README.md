@@ -96,6 +96,19 @@ python3 scripts/package-release.py --binary build/rust/linux/homestore --smoke
 
 The Rust executable contains code, database migrations and native Windows icon metadata, not frontend HTML or font data. The compiled Nuxt frontend (including the standalone `scanner.html`) is packaged in `data/frontend/`, PDF fonts in `data/fonts/`. A source checkout may use `frontend/public/scanner.html` before Nuxt is built. Missing scanner assets return an explicit 404, rather than silently embedding another UI. Portable and installer builds keep these resources outside the executable and preserve user data.
 
+## Проверка переноса с Go на Rust
+
+Для существующей локальной SQLite-установки с локальными изображениями сначала остановите Go-программу, сохраните независимую резервную копию и соберите Rust portable. Создайте отдельную тестовую папку **вне исходной установки**, например:
+
+```powershell
+python scripts/prepare-migration-test.py --source-config "D:\HomeStore-Go\config.json" --binary "build\rust\windows\HomeStore.exe" --output "D:\HomeStore-Rust-Test" --port 18082
+& "D:\HomeStore-Rust-Test\HomeStore.exe" --console
+```
+
+Утилита создаёт согласованный снимок SQLite через SQLite Backup API в режиме read-only для источника, проверяет целостность и внешние ключи, копирует локальные изображения и программные ресурсы. Папка должна быть новой; при ошибке удаляется только созданная копия. Существующий пользовательский режим сохраняется, но LAN отключается, настройки PostgreSQL/S3 не копируются. Если в старом config.json нет ID администратора, укажите `--owner ID`. Программа работает на отдельном порту; откройте http://127.0.0.1:18082/. В `migration-counts.json` записано исходное количество строк основных таблиц.
+
+Проверьте карточки, остатки, историю, изображения, этикетки и пробную складскую операцию. Для исходной PostgreSQL или S3 используйте независимый тестовый сервер и бакет с восстановлением из резервной копии: скрипт намеренно откажется подключать внешнее хранилище. Тестовая папка содержит реальные частные данные и не предназначена для распространения. Не переносите её обратно в рабочую установку. Приёмка описана в [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md).
+
 ## PostgreSQL 19
 
 Создайте отдельную пустую базу PostgreSQL 19.x и укажите профиль в настройках. Для переноса существующих данных SQLite сначала сохраните профиль и выполните «Копировать в пустую PostgreSQL». Затем выберите PostgreSQL, сохраните настройки и перезапустите. Для новой базы копирование необязательно; пустая схема и локальный пользователь ID 1 создаются при запуске. Для password-login требуется заранее перенесённый пользователь с действительным bcrypt-хешем. Смена движка сама по себе не копирует и не удаляет данные. Резервные копии активной PostgreSQL используют общий ZIP JSON, с опциональными оригиналами local/S3 и конфигурацией. Восстановление требует явного подтверждения, заменяет данные текущей базы и отзывает токены. Общие склады и права также поддерживаются в PostgreSQL. Сохраняйте исходную SQLite и резервные копии до завершения приёмки. CI выполняет отдельный production smoke на PostgreSQL 19.
