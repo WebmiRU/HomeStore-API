@@ -272,6 +272,9 @@ const categories = ref<CategoryResponse[]>([])
 const vendors = ref<VendorResponse[]>([])
 const stores = ref<StoreResponse[]>([])
 const loading = ref(true)
+let loadGeneration = 0
+let labelsGeneration = 0
+const deleting = ref(new Set<number>())
 const error = ref<string | null>(null)
 const meta = ref<{ current_page: number; last_page: number }>({ current_page: 0, last_page: 0 })
 const selected = ref<Set<number>>(new Set())
@@ -367,7 +370,7 @@ function objectLink(
   return `/items?${filterKey}=${id}`
 }
 
-const selectedIds = computed(() => [...selected.value])
+const selectedIds = computed(() => loading.value ? [] : [...selected.value].filter(id => items.value.some(i => i.payload.id === id && i.is_owner !== false)))
 const someSelected = computed(() => selected.value.size > 0)
 const allSelected = computed(
   () => items.value.length > 0 && items.value.every((i) => selected.value.has(i.payload.id)),
@@ -396,14 +399,16 @@ const canEdit = (item: ItemResponse): boolean => (rightsOf(item).includes('modif
 const canDelete = (item: ItemResponse): boolean => rightsOf(item).includes('delete')
 
 function toggleAll() {
+  if (loading.value) return
   if (allSelected.value) {
     selected.value = new Set()
   } else {
-    selected.value = new Set(items.value.map((i) => i.payload.id))
+    selected.value = new Set(items.value.filter(i => i.is_owner !== false).map((i) => i.payload.id))
   }
 }
 
 function toggleOne(id: number) {
+  if (loading.value || !items.value.some(i => i.payload.id === id && i.is_owner !== false)) return
   const next = new Set(selected.value)
   if (next.has(id)) {
     next.delete(id)
@@ -440,8 +445,11 @@ function formatDate(iso: string): string {
 }
 
 async function loadItems(page?: number) {
+  const generation = ++loadGeneration
   loading.value = true
   error.value = null
+  selected.value = new Set()
+  items.value = []
   try {
     const result = await $api.item.list(
       page,
@@ -449,21 +457,23 @@ async function loadItems(page?: number) {
       vendorFilter.value,
       storeFilter.value,
     )
+    if (generation !== loadGeneration) return
     items.value = result.data
     meta.value = {
       current_page: result.meta.current_page,
       last_page: result.meta.last_page,
     }
     selected.value = new Set()
-    await loadLabelListInfo()
+    void loadLabelListInfo()
   } catch (err: any) {
-    error.value = err?.data?.error || err?.message || String(err)
+    if (generation === loadGeneration) error.value = formatApiError(err, t('form.load_failed'))
   } finally {
-    loading.value = false
+    if (generation === loadGeneration) loading.value = false
   }
 }
 
 async function loadLabelListInfo() {
+  const generation = ++labelsGeneration
   try {
     const lists = await $api.labelList.all()
     const ids = new Set<number>()
@@ -472,7 +482,7 @@ async function loadLabelListInfo() {
         ids.add(item.payload.id)
       }
     }
-    itemsInLists.value = ids
+    if (generation === labelsGeneration) itemsInLists.value = ids
   } catch {
     // silently ignore — indicator is optional
   }
@@ -506,20 +516,23 @@ function onStoreChange(event: Event) {
 /** Сброс снимает оба фильтра разом: сбросили категорию — остался производитель. */
 function resetFilters() {
   router.push({
-    query: { ...route.query, page: undefined, category_id: undefined, vendor_id: undefined },
+    query: { ...route.query, page: undefined, category_id: undefined, vendor_id: undefined, store_id: undefined },
   })
 }
 
 async function deleteItem(id: number) {
   const item = items.value.find((i) => i.payload.id === id)
-  if (item && !canDelete(item)) return
+  if (loading.value || !item || !canDelete(item) || deleting.value.has(id)) return
   if (!confirm(t('items.delete_confirm'))) return
+  deleting.value.add(id)
   try {
     await $api.item.delete(id)
     $notify.add(t('items.delete_done'), { type: 'success' })
-    await loadItems(meta.value.current_page)
+    await loadItems(Number(route.query.page) || 1)
   } catch (err: any) {
     $notify.add(formatApiError(err, t('items.delete_failed')), { type: 'error', timer: 10 })
+  } finally {
+    deleting.value.delete(id)
   }
 }
 
@@ -548,6 +561,7 @@ onMounted(async () => {
 watch(
   () => [route.query.page, route.query.category_id, route.query.vendor_id, route.query.store_id],
   () => loadItems(Number(route.query.page) || 1),
+  { flush: 'sync' },
 )
 </script>
 
