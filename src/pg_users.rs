@@ -216,7 +216,8 @@ pub(super) async fn object_apply(c:&Transaction<'_>,actor:i64,admin:i64,source:i
     for &(table,sel,col) in OBJECT_TABLES{
         let sql=if table=="access_grant"{format!("{cte}DELETE FROM public.{table} WHERE id IN(SELECT id FROM {sel})")}
             else{format!("{cte}UPDATE public.{table} SET {col}=$2{} WHERE id IN(SELECT id FROM {sel}) AND {col}=$1",if table=="stock_operation_item"{""}else{",updated_at=CURRENT_TIMESTAMP"})};
-        if c.execute(&sql,args).await.map_err(err)?!=object_count(&plan,table)?{return Err(ApiError::Internal)}
+        let affected=c.execute(&sql,args).await.map_err(err)?;
+        if table=="access_grant"{if c.query_one(&format!("{cte}SELECT count(*) FROM g"),args).await.map_err(err)?.get::<_,i64>(0)!=0{return Err(ApiError::Internal)}}else if affected!=object_count(&plan,table)?{return Err(ApiError::Internal)}
     }
     for table in ["warehouse","store","item"]{
         for entity in plan["ids"][table].as_array().ok_or(ApiError::Internal)?{

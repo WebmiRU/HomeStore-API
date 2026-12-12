@@ -2,7 +2,7 @@
 //! to unversioned imported databases.
 use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
 use std::io;
-const VERSION:i64=18;
+const VERSION:i64=19;
 const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/001.sql"),
     include_str!("../migrations/sqlite/002.sql"),
@@ -22,6 +22,7 @@ const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/016.sql"),
     include_str!("../migrations/sqlite/017.sql"),
     include_str!("../migrations/sqlite/018.sql"),
+    include_str!("../migrations/sqlite/019.sql"),
 ];
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 fn invalid(s:impl Into<String>)->Box<dyn std::error::Error>{io::Error::new(io::ErrorKind::InvalidData,s.into()).into()}
@@ -56,6 +57,8 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
             // The one additive account-status field is safe on compatible imports.
             let has_blocked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('user') WHERE name='blocked_at')",[],|r|r.get(0))?;
             if !has_blocked{tx.execute_batch(SQL[17])?;}
+            let has_parent:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('access_grant') WHERE name='parent_grant_id')",[],|r|r.get(0))?;
+            if !has_parent{tx.execute_batch(SQL[18])?;}
             eprintln!("Using compatible unversioned SQLite import");
             tx.commit()?;return Ok(())
         }
@@ -105,6 +108,11 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
             tx.execute_batch(SQL[17])?;
             tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(18)",[])?;
         }
+        tx.commit()?;
+    }
+    if v<19{
+        let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)?==18{tx.execute_batch(SQL[18])?;tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(19)",[])?;}
         tx.commit()?;
     }
     Ok(())

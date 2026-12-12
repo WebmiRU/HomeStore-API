@@ -9,6 +9,7 @@ pub(crate) const TREE:&str=r#"WITH RECURSIVE granted(owner_id,warehouse_id) AS (
     JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL
     JOIN "user" u ON u.id=g.owner_id AND u.deleted_at IS NULL
     WHERE g.user_id=?1 AND g.entity_type='warehouse' AND g.owner_id<>?1
+      AND (g.parent_grant_id IS NULL OR EXISTS(SELECT 1 FROM access_grant p JOIN "user" d ON d.id=p.user_id AND d.deleted_at IS NULL AND d.blocked_at IS NULL WHERE p.id=g.parent_grant_id AND p.parent_grant_id IS NULL AND p.owner_id=g.owner_id AND p.entity_id=g.entity_id AND p.entity_type=g.entity_type AND p.user_id<>g.user_id AND p.user_id<>g.owner_id AND EXISTS(SELECT 1 FROM json_each(p.rights) WHERE value='manage_access') AND EXISTS(SELECT 1 FROM json_each(p.rights) WHERE value='view') AND NOT EXISTS(SELECT 1 FROM json_each(g.rights) q WHERE q.value='manage_access' OR NOT EXISTS(SELECT 1 FROM json_each(p.rights) pr WHERE pr.value=q.value))))
       AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view')
 ), shared_store(owner_id,id) AS (
     SELECT s.user_id,s.id FROM store s JOIN granted g ON g.owner_id=s.user_id AND g.warehouse_id=s.warehouse_id
@@ -255,7 +256,7 @@ pub(crate) fn image_read(c:&Connection,actor:i64,id:i64)->Result<bool,ApiError>{
         if c.query_row(&q,params![actor,id],|r|r.get::<_,bool>(0))?{return Ok(true)}
     }Ok(false)
 }
-const GRANTS:&str=r#"SELECT json_object('id',g.id,'entity_type',g.entity_type,'entity_id',g.entity_id,'warehouse',json_object('id',w.id,'title',w.title),'user',json_object('id',u.id,'name',u.name,'email',u.email),'rights',json(g.rights),'created_at',CAST(g.created_at AS TEXT),'updated_at',CAST(g.updated_at AS TEXT)) FROM access_grant g JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN "user" u ON u.id=g.user_id AND u.deleted_at IS NULL WHERE g.owner_id=?1 AND g.entity_type='warehouse'"#;
+const GRANTS:&str=r#"SELECT json_object('id',g.id,'parent_grant_id',g.parent_grant_id,'entity_type',g.entity_type,'entity_id',g.entity_id,'warehouse',json_object('id',w.id,'title',w.title),'user',json_object('id',u.id,'name',u.name,'email',u.email),'rights',json(g.rights),'created_at',CAST(g.created_at AS TEXT),'updated_at',CAST(g.updated_at AS TEXT)) FROM access_grant g JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN "user" u ON u.id=g.user_id AND u.deleted_at IS NULL WHERE g.owner_id=?1 AND g.entity_type='warehouse'"#;
 fn grant(c:&Connection,o:i64,id:i64)->ApiResult{
     let v=c.query_row(&format!("{GRANTS} AND g.id=?2"),params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)?;
     canonical_grant(v)
@@ -268,12 +269,12 @@ fn listing(c:&Connection,o:i64,wh:Option<i64>)->ApiResult{
 }
 // Only effective incoming grants: same active warehouse/owner checks as TREE.
 fn incoming(c:&Connection,actor:i64)->ApiResult{
-    let mut stmt=c.prepare(r#"SELECT json_object('id',g.id,'warehouse',json_object('id',w.id,'title',w.title),'owner',json_object('id',u.id,'name',u.name),'rights',json(g.rights),'created_at',CAST(g.created_at AS TEXT),'updated_at',CAST(g.updated_at AS TEXT)) FROM access_grant g JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN "user" u ON u.id=g.owner_id AND u.deleted_at IS NULL WHERE g.user_id=?1 AND g.owner_id<>?1 AND g.entity_type='warehouse' AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') ORDER BY w.title,g.id"#)?;
+    let mut stmt=c.prepare(r#"SELECT json_object('id',g.id,'parent_grant_id',g.parent_grant_id,'warehouse',json_object('id',w.id,'title',w.title),'owner',json_object('id',u.id,'name',u.name),'rights',json(g.rights),'created_at',CAST(g.created_at AS TEXT),'updated_at',CAST(g.updated_at AS TEXT)) FROM access_grant g JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN "user" u ON u.id=g.owner_id AND u.deleted_at IS NULL WHERE g.user_id=?1 AND g.owner_id<>?1 AND g.entity_type='warehouse' AND (g.parent_grant_id IS NULL OR EXISTS(SELECT 1 FROM access_grant p JOIN "user" d ON d.id=p.user_id AND d.deleted_at IS NULL AND d.blocked_at IS NULL WHERE p.id=g.parent_grant_id AND p.parent_grant_id IS NULL AND p.owner_id=g.owner_id AND p.entity_id=g.entity_id AND p.entity_type=g.entity_type AND p.user_id<>g.user_id AND p.user_id<>g.owner_id AND EXISTS(SELECT 1 FROM json_each(p.rights) WHERE value='manage_access') AND EXISTS(SELECT 1 FROM json_each(p.rights) WHERE value='view') AND NOT EXISTS(SELECT 1 FROM json_each(g.rights) q WHERE q.value='manage_access' OR NOT EXISTS(SELECT 1 FROM json_each(p.rights) pr WHERE pr.value=q.value)))) AND EXISTS(SELECT 1 FROM json_each(g.rights) WHERE value='view') ORDER BY w.title,g.id"#)?;
     let rows=stmt.query_map([actor],|r|r.get::<_,String>(0))?;
     Ok(json!({"data":rows.map(|r|canonical_grant(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
 async fn incoming_list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|incoming(c,o)).await}
-pub(crate) const RIGHTS:[&str;10]=["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete"];
+pub(crate) const RIGHTS:[&str;11]=["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete","manage_access"];
 // Stored pre-release grants/backups may contain edit (stock only). Normalize
 // at the read boundary; the current API never emits or accepts that token.
 pub(crate) fn canonical_grant(mut v:Value)->ApiResult{
@@ -287,11 +288,50 @@ pub(crate) fn rights(v:&Value)->Result<String,ApiError>{
     if !a.iter().any(|x|x.as_str()==Some("view"))||a.iter().any(|x|!x.as_str().is_some_and(|s|RIGHTS.contains(&s))){return Err(bad("rights","Неизвестное право доступа или отсутствует просмотр"))}
     Ok(json!(RIGHTS.into_iter().filter(|r|a.iter().any(|x|x.as_str()==Some(*r))).collect::<Vec<_>>()).to_string())
 }
+// One-level delegation; no second-level delegation and no editing direct grants.
+pub(crate) fn delegation_rights(request:&Value,parent:&Value)->Result<String,ApiError>{
+    let s=rights(request)?;
+    let granted=parent.as_array().ok_or(ApiError::Forbidden)?;
+    if !granted.iter().any(|v|v=="manage_access")||!granted.iter().any(|v|v=="view"){return Err(ApiError::Forbidden)}
+    if request.as_array().ok_or(ApiError::Forbidden)?.iter().any(|v|v=="manage_access"||!granted.contains(v)){return Err(ApiError::Forbidden)}
+    Ok(s)
+}
+fn delegate(c:&Connection,actor:i64,parent:i64,v:Value,agent:&str)->ApiResult{
+    let (o,warehouse,raw):(i64,i64,String)=c.query_row("SELECT g.owner_id,g.entity_id,g.rights FROM access_grant g JOIN warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN \"user\" u ON u.id=g.owner_id AND u.deleted_at IS NULL WHERE g.id=?1 AND g.user_id=?2 AND g.parent_grant_id IS NULL AND g.entity_type='warehouse'",params![parent,actor],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(ApiError::Forbidden)?;
+    auth::active(c,actor)?;
+    let user=crate::item_write::number(&v["user_id"],"user_id",1)?.filter(|u|*u!=o&&*u!=actor).ok_or(ApiError::Forbidden)?;
+    auth::active(c,user)?;
+    let rights=delegation_rights(&v["rights"],&parse_json(raw)?)?;
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM access_grant WHERE owner_id=?1 AND entity_type='warehouse' AND entity_id=?2 AND user_id=?3)",params![o,warehouse,user],|r|r.get::<_,bool>(0))?{return Err(bad("user_id","Доступ уже выдан"))}
+    c.execute("INSERT INTO access_grant(owner_id,user_id,entity_type,entity_id,rights,parent_grant_id,created_at,updated_at) VALUES(?1,?2,'warehouse',?3,?4,?5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,user,warehouse,rights,parent])?;
+    let id=c.last_insert_rowid();let after=grant(c,o,id)?;
+    writes::audit_as(c,"access_grant",actor,o,id,"created",json!({"snapshot":after}),agent)?;
+    Ok(json!({"data":after}))
+}
+fn revoke_delegate(c:&Connection,actor:i64,id:i64,agent:&str)->ApiResult{
+    let o:i64=c.query_row("SELECT g.owner_id FROM access_grant g JOIN access_grant p ON p.id=g.parent_grant_id WHERE g.id=?1 AND p.user_id=?2 AND p.parent_grant_id IS NULL",params![id,actor],|r|r.get(0)).optional()?.ok_or(ApiError::Forbidden)?;
+    let v=grant(c,o,id)?;
+    c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,'access_grant.deleted',?3,'127.0.0.1',?4,CURRENT_TIMESTAMP)",params![actor,o,json!({"entity_type":"access_grant","entity_id":id,"snapshot":v}).to_string(),agent])?;
+    c.execute("DELETE FROM access_grant WHERE id=?1 AND owner_id=?2",params![id,o])?;
+    Ok(Value::Null)
+}
+fn delegated(c:&Connection,actor:i64)->ApiResult{
+    let sql=GRANTS.replace("WHERE g.owner_id=?1","WHERE EXISTS(SELECT 1 FROM access_grant p WHERE p.id=g.parent_grant_id AND p.user_id=?1 AND p.parent_grant_id IS NULL)");
+    let mut stmt=c.prepare(&format!("{sql} ORDER BY g.id"))?;
+    let rows=stmt.query_map([actor],|r|r.get::<_,String>(0))?;
+    Ok(json!({"data":rows.map(|r|canonical_grant(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?}))
+}
+async fn delegate_apply(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|delegate(c,o,id,v,&agent)).await?)))}
+async fn delegate_revoke(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{let agent=auth::agent(&h);writes::run(a,move|c,o|revoke_delegate(c,o,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)}
+async fn delegated_list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|delegated(c,o)).await}
 fn save(c:&Connection,o:i64,id:Option<i64>,v:Value,agent:&str)->ApiResult{
     let rights=rights(&v["rights"])?;
     let before=if let Some(id)=id{grant(c,o,id)?}else{Value::Null};
     let id=if let Some(id)=id{
-        c.execute("UPDATE access_grant SET rights=?1,updated_at=CURRENT_TIMESTAMP WHERE owner_id=?2 AND id=?3",params![rights,o,id])?;id
+        if !before["parent_grant_id"].is_null(){return Err(bad("rights","Отзовите делегированное разрешение и выдайте прямое"))}
+        c.execute("UPDATE access_grant SET rights=?1,updated_at=CURRENT_TIMESTAMP WHERE owner_id=?2 AND id=?3",params![rights,o,id])?;
+        // Never allow a revoked capability to reappear via later expansion.
+        c.execute("DELETE FROM access_grant WHERE parent_grant_id=?1 AND (NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value='manage_access') OR EXISTS(SELECT 1 FROM json_each(access_grant.rights) q WHERE NOT EXISTS(SELECT 1 FROM json_each(?2) p WHERE p.value=q.value)))",params![id,rights])?;id
     }else{
         let warehouse=crate::item_write::number(&v["warehouse_id"],"warehouse_id",1)?.ok_or_else(||bad("warehouse_id","Выберите склад"))?;
         let user=crate::item_write::number(&v["user_id"],"user_id",1)?.filter(|u|*u!=o).ok_or_else(||bad("user_id","Выберите другого пользователя"))?;
@@ -307,6 +347,7 @@ fn remove(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
     let v=grant(c,o,id)?;
     // No FK to a deleted grant in the audit row.
     c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,'access_grant.deleted',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,json!({"entity_type":"access_grant","entity_id":id,"snapshot":v}).to_string(),agent])?;
+    c.execute("DELETE FROM access_grant WHERE parent_grant_id=?1 AND owner_id=?2",params![id,o])?;
     c.execute("DELETE FROM access_grant WHERE id=?1 AND owner_id=?2",params![id,o])?;Ok(Value::Null)
 }
 async fn choices(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|catalog_choices(c,o,id)).await}
@@ -316,7 +357,7 @@ async fn create(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(Statu
 async fn update(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|save(c,o,Some(id),v,&agent)).await?))}
 async fn delete(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<StatusCode,ApiError>{let agent=auth::agent(&h);writes::run(a,move|c,o|remove(c,o,id,&agent)).await?;Ok(StatusCode::NO_CONTENT)}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/access",get(list).post(create)).route("/access/incoming",get(incoming_list)).route("/access/warehouse/{id}",get(warehouse)).route("/access/catalog/{id}",get(choices)).route("/access/{id}",put(update).delete(delete))
+    Router::new().route("/access",get(list).post(create)).route("/access/incoming",get(incoming_list)).route("/access/delegated",get(delegated_list)).route("/access/delegate/{id}",axum::routing::post(delegate_apply).delete(delegate_revoke)).route("/access/warehouse/{id}",get(warehouse)).route("/access/catalog/{id}",get(choices)).route("/access/{id}",put(update).delete(delete))
 }
 #[cfg(test)]
 #[path="tests/access.rs"]

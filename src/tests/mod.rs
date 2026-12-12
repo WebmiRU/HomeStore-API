@@ -6,7 +6,7 @@ pub(crate) fn fixture() -> Connection {
     CREATE TABLE store(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,title_print TEXT,parent_id INTEGER,warehouse_id INTEGER,warehouse_root_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
     CREATE TABLE category(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,parent_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
     CREATE TABLE vendor(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,description TEXT,logo_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT);
-    CREATE TABLE access_grant(id INTEGER PRIMARY KEY,owner_id INTEGER,user_id INTEGER,entity_type TEXT,entity_id INTEGER,rights TEXT,created_at TEXT,updated_at TEXT,UNIQUE(owner_id,entity_type,entity_id,user_id));
+    CREATE TABLE access_grant(id INTEGER PRIMARY KEY,owner_id INTEGER,user_id INTEGER,entity_type TEXT,entity_id INTEGER,rights TEXT,created_at TEXT,updated_at TEXT,parent_grant_id INTEGER REFERENCES access_grant(id) ON DELETE CASCADE,UNIQUE(owner_id,entity_type,entity_id,user_id));
     CREATE TABLE warehouse(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT);
     CREATE TABLE "user"(id INTEGER PRIMARY KEY,name TEXT,email TEXT,password TEXT,avatar_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT,blocked_at TEXT);
     INSERT INTO "user"(id,name,email,password) VALUES(1,'Test','test@example.test','$2y$04$R7tl8Bm0T7a9qz18QX3OWOXFrM1bR37SAF2pAmL4ZZSksFrk.Tfk2'),(2,'Other','other@example.test',NULL);

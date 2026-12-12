@@ -372,7 +372,8 @@ fn object_apply(c:&Connection,actor:i64,admin:i64,source:i64,p:ObjectConfirmatio
     for &(table,sel,col) in OBJECT_TABLES{
         let sql=if table=="access_grant"{format!("{cte}DELETE FROM {table} WHERE id IN(SELECT id FROM {sel})")}
             else{format!("{cte}UPDATE {table} SET {col}=?2{} WHERE id IN(SELECT id FROM {sel}) AND {col}=?1",if table=="stock_operation_item"{""}else{",updated_at=CURRENT_TIMESTAMP"})};
-        if c.execute(&sql,args)? as u64!=object_count(&plan,table)?{return Err(ApiError::Internal)}
+        let affected=c.execute(&sql,args)? as u64;
+        if table=="access_grant"{if c.query_row(&format!("{cte}SELECT count(*) FROM g"),args,|r|r.get::<_,i64>(0))?!=0{return Err(ApiError::Internal)}}else if affected!=object_count(&plan,table)?{return Err(ApiError::Internal)}
     }
     // Real FK links per moved entity: do not grant history of unrelated data.
     for table in ["warehouse","store","item"]{

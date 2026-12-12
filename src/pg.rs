@@ -178,7 +178,7 @@ async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::bac
     tx.batch_execute("SET LOCAL search_path=public").await.map_err(|_|bad("Не удалось выбрать схему public"))?;
     tx.batch_execute(SCHEMA).await.map_err(|e|{eprintln!("PostgreSQL schema initialization failed: {}",e.code().map(|c|c.code()).unwrap_or("unknown"));bad("Не удалось создать схему PostgreSQL")})?;
     let mut result=load_tables(&tx,tables,false,None).await?;
-    tx.execute("INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(1),(2)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
+    tx.execute("INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(1),(2),(3)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
     tx.commit().await.map_err(|_|bad("Не удалось подтвердить перенос PostgreSQL"))?;
     result["active_driver"]=json!("sqlite");
     Ok(result)
@@ -376,7 +376,7 @@ pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::Tra
     tx.query_one("SELECT pg_catalog.pg_advisory_xact_lock(70461217::bigint)",&[]).await.map_err(|_|ApiError::Internal)?;
     session::check_actor(&tx,actor,token).await?;
     let marker=tx.query_opt("SELECT version FROM public.homestore_rust_pg_migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|ApiError::Internal)?;
-    if marker.is_none_or(|r|r.get::<_,i64>(0)!=2){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    if marker.is_none_or(|r|r.get::<_,i64>(0)!=3){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
     load_tables(&tx,tables,true,Some(archive)).await?;
     let row=tx.query_opt("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL AND blocked_at IS NULL",&[&admin]).await.map_err(|_|ApiError::Internal)?.ok_or_else(||bad("В архиве отсутствует администратор"))?;
     if owner==0&&!row.get::<_,Option<String>>(0).as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
@@ -440,10 +440,11 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
     }
     let marker=c.query_opt("SELECT version FROM public.homestore_rust_pg_migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|bad("Схема PostgreSQL не принадлежит HomeStore; данные не изменены"))?;
     let mut schema_version=marker.map(|r|r.get::<_,i64>(0)).ok_or_else(||bad("Неподдерживаемая версия схемы PostgreSQL"))?;
-    if !matches!(schema_version,1|2){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    if !matches!(schema_version,1|2|3){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
     let mut expected=tokio::task::spawn_blocking(expected_schema).await.map_err(|_|ApiError::Internal)??;
-    if schema_version==1{
-        expected["user"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="blocked_at");
+    if schema_version<3{
+        if schema_version==1{expected["user"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="blocked_at");}
+        expected["access_grant"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="parent_grant_id");
         if probe(profile.clone(),expected.clone()).await?["columns_match"]!=true{return Err(bad("Старая схема PostgreSQL не соответствует HomeStore"))}
         if initialize{
             let mut cfg=config(&profile)?;
@@ -456,14 +457,17 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
             let version:i64=tx.query_one("SELECT max(version) FROM public.homestore_rust_pg_migrations",&[]).await.map_err(|_|ApiError::Internal)?.get(0);
             if version==1{
                 tx.batch_execute("ALTER TABLE public.\"user\" ADD COLUMN blocked_at TIMESTAMP; INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(2)").await.map_err(|_|bad("Не удалось обновить схему аккаунтов PostgreSQL"))?;
-            }else if version!=2{return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+            }else if !matches!(version,2|3){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+            if version<3{
+                tx.batch_execute("ALTER TABLE public.access_grant ADD COLUMN parent_grant_id BIGINT REFERENCES public.access_grant(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED; CREATE INDEX access_grant_parent_idx ON public.access_grant(parent_grant_id); INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(3)").await.map_err(|_|bad("Не удалось обновить схему разрешений PostgreSQL"))?;
+            }
             tx.commit().await.map_err(|_|ApiError::Internal)?;
-            schema_version=2;
+            schema_version=3;
             expected=tokio::task::spawn_blocking(expected_schema).await.map_err(|_|ApiError::Internal)??;
         }
     }
     if probe(profile,expected).await?["columns_match"]!=true{return Err(bad("Схема PostgreSQL не соответствует HomeStore"))}
-    let active=if schema_version==2{" AND blocked_at IS NULL"}else{""};
+    let active=if schema_version>=2{" AND blocked_at IS NULL"}else{""};
     let row=c.query_opt(&format!("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL{active}"),&[&admin]).await.map_err(|_|ApiError::Internal)?.ok_or_else(||bad("В PostgreSQL отсутствует действующий администратор"))?;
     if owner==0&&!row.get::<_,Option<String>>(0).as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В PostgreSQL отсутствует пароль администратора"))}
     if owner>0&&owner!=admin&&c.query_opt(&format!("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL{active}"),&[&owner]).await.map_err(|_|ApiError::Internal)?.is_none(){return Err(bad("В PostgreSQL отсутствует выбранный пользователь"))}
