@@ -5,6 +5,10 @@ param([Parameter(Mandatory=$true)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:TEMP ('HomeStore-install-smoke-' + [Guid]::NewGuid().ToString('N'))
 $setup = (Resolve-Path $Installer).Path
+$hashFile = $setup + '.sha256'
+if (-not (Test-Path -LiteralPath $hashFile)) { throw 'Installer SHA-256 file missing' }
+$expectedHash = ((Get-Content -LiteralPath $hashFile -Raw).Trim() -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expectedHash) { throw 'Installer hash mismatch' }
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'HomeStore.lnk'
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'HomeStore.lnk'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'HomeStore.lnk'
@@ -79,6 +83,7 @@ try {
         }catch{Start-Sleep -Milliseconds 200}
     }
     if($health.status -ne 'ok'){throw 'Installed application did not start'}
+    if ((Get-ItemPropertyValue $unreg DisplayVersion) -ne $health.version) { throw 'Installer version does not match running executable' }
     # A duplicate background launch exits without replacing the active server.
     $duplicate=Start-Process -FilePath (Join-Path $root 'HomeStore.exe') -ArgumentList @('--background','--port',"$port") -WorkingDirectory $root -Wait -PassThru
     if($duplicate.ExitCode -ne 0 -or $server.HasExited){throw 'Duplicate background launch failed'}
