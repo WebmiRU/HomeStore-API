@@ -92,6 +92,15 @@ def exercise_access_permissions(request, admin):
     assert get(ordinary)["payload"]["quantity"] == 5
     assert get(ordinary)["payload"]["title"] == "Ordinary source"
     assert call(guest, f"item/{coded}")["data"]["payload"]["id"] == coded
+    # The scanner pinned the original ID before revocation. A now-visible
+    # replacement with the same barcode must not receive the stale writeoff.
+    replacement = call(guest, "item", {"title": "Replacement after revocation", "quantity": 3,
+                                       "codes": ["access-smoke-ordinary"]})["data"]["payload"]["id"]
+    assert call(guest, "code/search?q=access-smoke-ordinary")["data"]["payload"]["id"] == replacement
+    rejected(guest, "operation", {"type": "operation.writeoff", "payload": [
+        {"code": "access-smoke-ordinary", "item_id": ordinary, "quantity": 1}]}, statuses=(422,))
+    assert call(guest, f"item/{replacement}")["data"]["payload"]["quantity"] == 3
+    assert get(ordinary)["payload"]["quantity"] == 5
 
     call(admin, f"user/{uid}/blocked", {"blocked": True}, "PUT")
     rejected(guest, f"item/{private}", statuses=(401,))
