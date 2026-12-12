@@ -65,6 +65,7 @@ def exercise_stock_contention(js, restart=None):
     exercise_scan_identity(js)
     exercise_fractional_contention(js)
     exercise_request_replay(js, restart)
+    exercise_trash_integrity(js)
     return item_id
 
 
@@ -257,3 +258,77 @@ def exercise_request_replay(js, restart=None):
         rejected(lambda: js("operation/correction", correction), duplicate=True)
         assert current() == 9 and count() == before + 4
     print("Stock request replay smoke passed: concurrent duplicate, failed transaction, reversal, correction, cross-route reuse and restart.")
+
+
+def exercise_trash_integrity(js):
+    """Preserve scanner identity, deleted descendants and historical movements."""
+    label = "12345678-1234-7123-8123-123456789aff"
+
+    def erase(kind, ident):
+        js(f"{kind}/{ident}", None, "DELETE")
+
+    def restore(kind, ident):
+        return js(f"trash/{kind}/restore", {"ids": [ident]})
+
+    def purge(kind, ident):
+        return js(f"trash/{kind}/purge", {"ids": [ident]})
+
+    def rejected(call, status=422):
+        try:
+            call()
+        except HTTPError as exc:
+            assert exc.code == status, (exc.code, exc.read())
+        else:
+            raise AssertionError("Unsafe trash operation accepted")
+
+    # A formerly deleted location must not shadow a newly created item.
+    location = js("store", {"title": "Trash scanner location", "code": label})["data"]["id"]
+    erase("store", location)
+    item = js("item", {"title": "Trash scanner item", "quantity": 3,
+                       "codes": [label.replace("-", "").upper()]})["data"]["payload"]["id"]
+    result = restore("store", location)
+    assert result["restored"] == 0 and result["failed"], result
+    assert js("code/search?q=" + label)["data"]["payload"]["id"] == item
+    erase("item", item)
+    assert restore("store", location)["restored"] == 1
+    result = restore("item", item)
+    assert result["restored"] == 0 and result["failed"], result
+    assert js("code/search?q=" + label)["data"]["type"] == "store"
+    erase("store", location)
+    assert restore("item", item)["restored"] == 1
+
+    # Purge cannot silently detach a recoverable item from its original shelf.
+    warehouse = js("warehouse", {"title": "Trash history warehouse"})["data"]["id"]
+    shelf = js("store", {"title": "Trash history shelf", "warehouse_id": warehouse})["data"]["id"]
+    code = "trash-history-item"
+    iid = js("item", {"title": "Trash history item", "quantity": 5,
+                      "store_id": shelf, "codes": [code]})["data"]["payload"]["id"]
+    op = js("operation", {"type": "operation.writeoff", "payload": [
+        {"code": code, "item_id": iid, "quantity": 2}]})["operation"]
+    erase("item", iid)
+    erase("store", shelf)
+    erase("warehouse", warehouse)
+    rejected(lambda: purge("warehouse", warehouse))
+    rejected(lambda: purge("store", shelf))
+    assert restore("item", iid)["restored"] == 0
+    assert restore("store", shelf)["restored"] == 0
+    assert restore("warehouse", warehouse)["restored"] == 1
+    assert restore("store", shelf)["restored"] == 1
+    assert restore("item", iid)["restored"] == 1
+    payload = js(f"item/{iid}")["data"]["payload"]
+    assert payload["store_id"] == shelf and payload["quantity"] == 3, payload
+    assert js(f"stock-operation/{op['id']}")["data"]["rows"][0]["item_id"] == iid
+
+    # Explicit item purge preserves the immutable historical movement row.
+    erase("item", iid)
+    assert purge("item", iid)["purged"] == 1
+    row = js(f"stock-operation/{op['id']}")["data"]["rows"][0]
+    assert row["item_id"] is None and row["item_title"] == "Trash history item", row
+    assert row["before"] == 5 and row["after"] == 3 and row["quantity"] == 2, row
+    rejected(lambda: js(f"stock-operation/{op['id']}/reverse",
+                        {"rows": [{"row_id": row["id"], "quantity": 1}]}), 404)
+    erase("store", shelf)
+    assert purge("store", shelf)["purged"] == 1
+    erase("warehouse", warehouse)
+    assert purge("warehouse", warehouse)["purged"] == 1
+    print("Trash integrity smoke passed: code collisions, original storage links and preserved movement history.")
