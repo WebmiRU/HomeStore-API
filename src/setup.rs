@@ -249,6 +249,21 @@ pub(crate) async fn serve(listener:Listener,config:PathBuf,frontend:Option<PathB
 mod listener_tests{
     use super::*;
     #[tokio::test]
+    async fn wildcard_replaces_setup_socket_and_keeps_loopback(){
+        let mut listener=Listener::bind(0).await.unwrap();
+        let port=listener.0.local_addr().unwrap().port();
+        let wizard=listener.clone();
+        let client=tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).await.unwrap();
+        let (server,_)=wizard.0.accept().await.unwrap();
+        drop(client);drop(server);drop(wizard);
+        listener.enable_lan(std::net::Ipv4Addr::UNSPECIFIED,port).await.unwrap();
+        assert_eq!(listener.0.local_addr().unwrap().ip(),std::net::Ipv4Addr::UNSPECIFIED);
+        assert!(listener.1.is_none());
+        let client=tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).await.unwrap();
+        let (server,_)=tokio::time::timeout(std::time::Duration::from_secs(3),axum::serve::Listener::accept(&mut listener)).await.unwrap();
+        assert_eq!(server.local_addr().unwrap().port(),port);drop(client);
+    }
+    #[tokio::test]
     async fn both_sockets_accept_connections(){
         // Use two ephemeral loopback sockets to test the accept/handover
         // mechanism without requiring a specific LAN interface on CI.
