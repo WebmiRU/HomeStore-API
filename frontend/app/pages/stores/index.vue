@@ -31,7 +31,7 @@
       <template #cell-select="{ row: node }">
         <input
           type="checkbox"
-          :checked="selected.has(node.store.id)"
+          :checked="selected.has(node.store.id)" :disabled="loading || node.store.is_owner === false"
           @change="toggleOne(node.store.id)"
         />
       </template>
@@ -108,6 +108,9 @@ const route = useRoute()
 const router = useRouter()
 
 const loading = ref(true)
+let loadGeneration = 0
+let labelsGeneration = 0
+const deleting = ref(new Set<number>())
 const error = ref<string | null>(null)
 const flatList = ref<{ store: StoreResponse; depth: number }[]>([])
 const selected = ref<Set<number>>(new Set())
@@ -141,11 +144,12 @@ function syncPage() {
   page.value = Math.min(Math.max(1, Number(route.query.page) || 1), lastPage.value)
 }
 
-const selectedIds = computed(() => [...selected.value])
+const selectable = computed(() => pageList.value.filter(n => n.store.is_owner !== false).map(n => n.store.id))
+const selectedIds = computed(() => loading.value ? [] : [...selected.value].filter(id => selectable.value.includes(id)))
 const someSelected = computed(() => selected.value.size > 0)
 // «Выделить все» отмечает то, что видно на странице, а не всё дерево разом.
 const allSelected = computed(
-  () => pageList.value.length > 0 && pageList.value.every((n) => selected.value.has(n.store.id)),
+  () => selectable.value.length > 0 && selectable.value.every(id => selected.value.has(id)),
 )
 const showOwnerColumn = computed(() => !singleUserMode.value && flatList.value.some((n) => n.store.user && n.store.user.id))
 
@@ -163,14 +167,16 @@ const canEdit = (store: StoreResponse): boolean => (rightsOf(store).includes('mo
 const canDelete = (store: StoreResponse): boolean => rightsOf(store).includes('delete')
 
 function toggleAll() {
+  if (loading.value) return
   if (allSelected.value) {
     selected.value = new Set()
   } else {
-    selected.value = new Set(pageList.value.map((n) => n.store.id))
+    selected.value = new Set(selectable.value)
   }
 }
 
 function toggleOne(id: number) {
+  if (loading.value || !selectable.value.includes(id)) return
   const next = new Set(selected.value)
   if (next.has(id)) {
     next.delete(id)
@@ -244,25 +250,29 @@ function flattenTree(
 }
 
 async function load() {
+  const generation = ++loadGeneration
   loading.value = true
   error.value = null
+  selected.value = new Set()
   try {
     const stores = await $api.store.list()
+    if (generation !== loadGeneration) return
     const tree = buildTree(stores)
     flatList.value = flattenTree(tree)
     selected.value = new Set()
     // Читаем страницу из адреса после того, как известно общее число записей:
     // хранилище могли удалить, и страниц могло остаться больше, чем есть.
     syncPage()
-    await loadLabelListInfo()
+    void loadLabelListInfo()
   } catch (err: any) {
-    error.value = err?.data?.error || err?.message || String(err)
+    if (generation === loadGeneration) { flatList.value = []; error.value = formatApiError(err, t('form.load_failed')) }
   } finally {
-    loading.value = false
+    if (generation === loadGeneration) loading.value = false
   }
 }
 
 async function loadLabelListInfo() {
+  const generation = ++labelsGeneration
   try {
     const lists = await $api.labelList.all()
     const ids = new Set<number>()
@@ -271,7 +281,7 @@ async function loadLabelListInfo() {
         ids.add(store.id)
       }
     }
-    storesInLists.value = ids
+    if (generation === labelsGeneration) storesInLists.value = ids
   } catch {
     // silently ignore
   }
@@ -279,22 +289,21 @@ async function loadLabelListInfo() {
 
 async function deleteStore(id: number) {
   const store = flatList.value.find((n) => n.store.id === id)?.store
-  if (store && !canDelete(store)) return
+  if (loading.value || !store || !canDelete(store) || deleting.value.has(id)) return
   if (!confirm(t('stores.delete_confirm'))) return
+  deleting.value.add(id)
   try {
     await $api.store.delete(id)
     $notify.add(t('stores.delete_done'), { type: 'success' })
     await load()
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
-  }
+  } finally { deleting.value.delete(id) }
 }
 
 onMounted(load)
 
-onMounted(load)
-
-watch(() => route.query.page, syncPage)
+watch(() => route.query.page, () => { selected.value = new Set(); syncPage() }, {flush:'sync'})
 </script>
 
 <style scoped>
