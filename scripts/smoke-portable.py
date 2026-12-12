@@ -50,7 +50,8 @@ def main():
                 return res.status, res.read(), res.headers
 
         def js(path, data=None, method=None):
-            return json.loads(request(path, data, method)[1])
+            raw = request(path, data, method)[1]
+            return json.loads(raw) if raw else None
 
         log = root / "server.log"
         with log.open("wb") as stream:
