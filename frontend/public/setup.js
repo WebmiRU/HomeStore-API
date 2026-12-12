@@ -19,13 +19,14 @@ for(const name of ['mode','database','storage','network_mode'])field(name).addEv
 field('locale').addEventListener('change',language);
 form.addEventListener('input',()=>{if(!busy){status.textContent='';status.className='';}});
 sections();
+field('listen_port').value=location.port||'80';
 async function addresses(){try{const r=await fetch("/api/setup/addresses",{cache:"no-store"});if(!r.ok)return;const list=await r.json();if(!Array.isArray(list))return;const old=field("lan_ip").value;const ips=[...new Set(list.filter(x=>typeof x==="string"&&x!=="0.0.0.0")),"0.0.0.0"];field("lan_ip").replaceChildren(...ips.map(ip=>new Option(ip,ip)));field("lan_ip").value=ips.includes(old)&&field("network_mode").value==="lan"?old:ips[0];renderAddresses();}catch{renderAddresses();}}
 void addresses();
 (async()=>{try{ru=await dictionary('ru');current=ru;const r=await fetch('/locales/index.json',{cache:'no-store'});if(r.ok){const list=await r.json();if(Array.isArray(list)&&list.length){field('locale').replaceChildren(...list.map(x=>new Option(x.label,x.value)));field('locale').value='ru';}}}catch{}render();})();
 form.addEventListener('submit',async e=>{
     e.preventDefault();if(busy)return;
     const value=name=>field(name).value;
-    const body={locale:value('locale'),single_user_mode:value('mode')==='single',database:value('database'),storage:value('storage')};
+    const body={locale:value('locale'),single_user_mode:value('mode')==='single',database:value('database'),storage:value('storage'),listen_port:Number(value('listen_port'))};
     if(value('network_mode')==='lan'){
         body.lan_ip=value('lan_ip').trim();
         if(body.single_user_mode&&!window.confirm(t('lan_no_login')))return;
@@ -45,6 +46,13 @@ form.addEventListener('submit',async e=>{
         }
         document.cookie='home-store-locale='+encodeURIComponent(body.locale)+'; Path=/; SameSite=Lax';
         status.textContent=t('success');
+        const target=new URL(location.href);target.port=String(result.port||body.listen_port);target.pathname='/';target.search='';target.hash='';
+        if(target.origin!==location.origin){
+            // Cross-origin response bodies are intentionally inaccessible. Wait
+            // for the new socket to answer, then navigate to its own origin.
+            for(let i=0;i<60;i++){try{await fetch(new URL('/api/health',target),{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(1000)});location.replace(target.href);return;}catch{}await new Promise(r=>setTimeout(r,500));}
+            location.replace(target.href);return;
+        }
         // Wait for the normal API, not merely the wizard's successful POST.
         for(let i=0;i<120;i++){try{const res=await fetch('/api/health',{cache:'no-store'});if(res.ok&&(await res.json()).status==='ok'){location.replace('/');return;}}catch{}await new Promise(r=>setTimeout(r,500));}
         throw Error(t('error'));
