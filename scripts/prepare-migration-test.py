@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
+import sys
 
 
 def resolved(base, value):
@@ -44,6 +45,8 @@ def prepare(config_path, binary, output, port=18082, owner=None):
     image_path = resolved(source, images.get("path", "data/files"))
     if not db_path.is_file():
         raise ValueError("Source database missing")
+    if config_path.is_relative_to(image_path) or db_path.is_relative_to(image_path):
+        raise ValueError("Image root overlaps source configuration or database")
     if output == source or output.is_relative_to(source) or output.is_relative_to(image_path) or source.is_relative_to(output):
         raise ValueError("Choose a separate new directory outside the source installation")
     if not binary.is_file() or not (binary.parent / "data/frontend/index.html").is_file() or not (binary.parent / "data/fonts/robotocondensedb.z").is_file():
@@ -104,6 +107,9 @@ def prepare(config_path, binary, output, port=18082, owner=None):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='backslashreplace')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-config", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
