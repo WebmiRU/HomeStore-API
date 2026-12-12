@@ -638,6 +638,7 @@
   "main.scan_queue_resume": "Resume processing",
   "main.scan_queue_discard": "Clear queue",
   "main.scan_queue_discard_confirm": "Discard all unprocessed scans?",
+  "main.scan_batch_discard_confirm": "Discard the list of pending stock operations?",
   "main.scan_mode_confirm": "There are pending stock operations. Change mode? Switching to search clears the list.",
   "main.not_found": "Nothing found",
   "main.operation_done": "{verb}: {count} ({amount} pcs)",
