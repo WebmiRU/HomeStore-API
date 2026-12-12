@@ -16,6 +16,8 @@ import type { OperationMode } from '~/repository/modules/option'
  */
 export function useOperationMode() {
   const { options, save } = useOptions()
+  const { $notify } = useNuxtApp()
+  const { t } = useI18n()
 
   /** Помнить режим или каждый раз начинать с умолчания. */
   const remember = computed(() => options.value.remember_operation_mode)
@@ -50,7 +52,8 @@ export function useOperationMode() {
     try {
       await save({ operation_mode: next })
     } catch {
-      touched = false
+      // A settings failure must never change the active operation direction.
+      if (mode.value === next) $notify.add(t('options_page.save_failed'), { type: 'error', timer: 8 })
     }
   }
 
