@@ -55,10 +55,19 @@ def main():
             continue
         for match in pattern.finditer(path.read_text(encoding="utf-8")):
             function, _, key = match.groups()
+            # Concatenated keys are dynamic; check known finite sets below.
+            if re.match(r"\s*\+", path.read_text(encoding="utf-8")[match.end():]):
+                continue
             needed = [key] if function == "t" else [f"{key}.{p}" for p in PLURALS]
             for k in needed:
                 if k not in expected:
                     errors.append(f"{path.relative_to(ROOT)}: missing {k}")
+    for suffix in ("queued", "running", "cancelling", "cancelled", "completed", "failed", "interrupted"):
+        if "system.backup_job_" + suffix not in expected:
+            errors.append(f"Missing backup status: {suffix}")
+    for suffix in ("prepare", "database", "images", "config", "archive", "publish"):
+        if "system.backup_stage_" + suffix not in expected:
+            errors.append(f"Missing backup stage: {suffix}")
     setup = FRONT / "public/setup.html"
     for key in re.findall(r'data-t="([^"]+)"', setup.read_text(encoding="utf-8")):
         if "setup." + key not in expected:
