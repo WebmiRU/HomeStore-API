@@ -540,6 +540,19 @@ async fn apply_transfer(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,J
     let v=super::users_pg::transfer(&tx,o,s.admin,id,p,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
+async fn preview_object(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(p):Json<crate::users::ObjectTarget>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;if o!=s.admin{return Err(ApiError::Forbidden)}
+    let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=super::users_pg::object_preview(&tx,o,s.admin,id,&p).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn apply_object(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(p):Json<crate::users::ObjectConfirmation>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;if o!=s.admin{return Err(ApiError::Forbidden)}
+    if !s.limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
+    let tx=super::users_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::users_pg::object_apply(&tx,o,s.admin,id,p,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 async fn recovery_users(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;if o!=s.admin{return Err(ApiError::Forbidden)}
     let tx=read(&mut c.client,o,t.as_deref()).await?;
@@ -663,6 +676,8 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user/{id}/ownership-preview",get(preview_ownership))
         .route("/user/{id}/transfer-preview",post(preview_transfer))
         .route("/user/{id}/transfer",post(apply_transfer))
+        .route("/user/{id}/object-transfer-preview",post(preview_object))
+        .route("/user/{id}/object-transfer",post(apply_object))
         .route("/user/{id}/recover",post(recover_user))
         .route("/user/{id}/blocked",axum::routing::put(block_user))
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))

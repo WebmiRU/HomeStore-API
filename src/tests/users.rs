@@ -137,3 +137,46 @@ fn transfer_deleted_owner_to_existing_account_preserves_ids_and_actor(){
     assert_eq!(transfer_preview(&c,1,1,2,3).unwrap()["allowed"],false);
     assert!(profile(&c,2).is_err());
 }
+
+#[test]
+fn scoped_warehouse_transfer_preserves_other_owner_data_and_grants(){
+    let mut c=crate::tests::fixture();
+    c.execute("INSERT INTO \"user\"(id,name,email) VALUES(3,'Recipient','recipient@example.test')",[]).unwrap();
+    c.execute("UPDATE \"user\" SET password=?1 WHERE id=1",[bcrypt::hash("root-test",4).unwrap()]).unwrap();
+    c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(92,2,'Moved'),(93,2,'Kept');
+        INSERT INTO store(id,user_id,title,warehouse_id,warehouse_root_id) VALUES(92,2,'Box',92,92);
+        INSERT INTO store(id,user_id,title,parent_id,warehouse_root_id,deleted_at) VALUES(93,2,'Nested',92,92,CURRENT_TIMESTAMP);
+        INSERT INTO item(id,user_id,title,store_id,quantity) VALUES(92,2,'Part',93,5);
+        INSERT INTO code(code,user_id,item_id) VALUES('scoped-code',2,92);
+        INSERT INTO stock_operation(id,user_id,direction) VALUES(92,2,'replenish');
+        INSERT INTO stock_operation_item(operation_id,item_id,owner_id,item_title,quantity) VALUES(92,92,2,'Part',5);
+        INSERT INTO access_grant(owner_id,user_id,entity_type,entity_id,rights) VALUES(2,1,'warehouse',92,'[\"view\"]'),(2,1,'warehouse',93,'[\"view\"]');").unwrap();
+    let p=ObjectTarget{kind:"warehouse".into(),entity_id:92,target_id:3};
+    assert!(matches!(object_preview(&c,2,1,2,&p),Err(ApiError::Forbidden)));
+    c.execute("UPDATE item SET category_id=99 WHERE id=92",[]).unwrap();
+    assert!(object_preview(&c,1,1,2,&p).unwrap()["blockers"].as_array().unwrap().iter().any(|b|b=="catalog_links"));
+    c.execute("UPDATE item SET category_id=NULL WHERE id=92",[]).unwrap();
+    let plan=object_preview(&c,1,1,2,&p).unwrap();
+    assert_eq!(plan["allowed"],true,"{plan}");
+    assert_eq!(plan["counts"]["store"],2);
+    let payload=|expected|ObjectConfirmation{kind:"warehouse".into(),entity_id:92,target_id:3,expected,password:"root-test".into(),reason:"test".into(),confirm_revoke:true};
+    {
+        let tx=c.transaction().unwrap();
+        assert!(object_apply(&tx,1,1,2,payload(Value::Null),"test").is_err());
+    }
+    {
+        let tx=c.transaction().unwrap();
+        object_apply(&tx,1,1,2,payload(plan),"test").unwrap();tx.commit().unwrap();
+    }
+    assert_eq!(c.query_row("SELECT user_id FROM item WHERE id=92",[],|r|r.get::<_,i64>(0)).unwrap(),3);
+    assert_eq!(c.query_row("SELECT user_id FROM warehouse WHERE id=93",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(c.query_row("SELECT count(*) FROM access_grant WHERE owner_id=2 AND entity_id=93",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(c.query_row("SELECT count(*) FROM access_grant WHERE entity_id=92",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert!(auth::active(&c,2).is_ok());
+    let p=ObjectTarget{kind:"item".into(),entity_id:3,target_id:3};
+    let plan=object_preview(&c,1,1,2,&p).unwrap();assert_eq!(plan["allowed"],true,"{plan}");
+    let tx=c.transaction().unwrap();
+    object_apply(&tx,1,1,2,ObjectConfirmation{kind:"item".into(),entity_id:3,target_id:3,expected:plan,password:"root-test".into(),reason:"test".into(),confirm_revoke:true},"test").unwrap();
+    tx.commit().unwrap();
+    assert_eq!(c.query_row("SELECT user_id FROM item WHERE id=3",[],|r|r.get::<_,i64>(0)).unwrap(),3);
+}

@@ -174,6 +174,52 @@ pub(super) async fn transfer(c:&Transaction<'_>,actor:i64,admin:i64,source:i64,p
     audit(c,actor,p.target_id,"ownership_received",data,agent).await?;
     Ok(json!({"data":plan}))
 }
+pub(super) async fn object_preview(c:&impl GenericClient,actor:i64,admin:i64,source:i64,p:&crate::users::ObjectTarget)->Result<Value>{
+    use crate::users::{validate_object,object_cte,object_checks,object_plan,OBJECT_TABLES,OBJECT_LIMIT};
+    validate_object(actor,admin,source,p)?;
+    let cte=object_cte(&p.kind,["$1","$2","$3"]);
+    let args:&[&(dyn tokio_postgres::types::ToSql+Sync)]=&[&source,&p.target_id,&p.entity_id];
+    let mut blockers=Vec::new();let mut ids=serde_json::Map::new();
+    for (key,sql) in object_checks(&p.kind){
+        if c.query_one(&format!("{cte}{sql}"),args).await.map_err(err)?.get::<_,bool>(0){blockers.push(key.into())}
+    }
+    for &(table,sel,_) in OBJECT_TABLES{
+        let rows=c.query(&format!("{cte}SELECT id FROM {sel} ORDER BY id LIMIT {}",OBJECT_LIMIT+1),args).await.map_err(err)?.into_iter().map(|r|r.get::<_,i64>(0)).collect::<Vec<_>>();
+        if rows.len()>OBJECT_LIMIT{blockers.push("scope_too_large".into())}
+        ids.insert(table.into(),json!(rows));
+    }
+    Ok(object_plan(source,p,ids,blockers))
+}
+pub(super) async fn object_apply(c:&Transaction<'_>,actor:i64,admin:i64,source:i64,p:crate::users::ObjectConfirmation,agent:&str)->Result<Value>{
+    use crate::users::{validate_object,object_cte,object_count,transfer_error,OBJECT_TABLES};
+    let selection=p.selection();validate_object(actor,admin,source,&selection)?;
+    let reason=crate::users::recovery_reason(&p.reason)?;
+    verify_root(c,actor,p.password,false).await?;
+    if !p.confirm_revoke{return Err(transfer_error("Подтвердите отзыв разрешений на передаваемый склад"))}
+    // Prevent in-flight owner-scoped mutations from using stale authorization.
+    for o in [source.min(p.target_id),source.max(p.target_id)]{super::write_pg::catalog_lock(c,o,true).await?}
+    c.batch_execute("LOCK TABLE public.access_grant,public.category,public.code,public.dictionary,public.dictionary_value,public.item,public.item_partial_property,public.item_partial_remaining,public.item_property,public.label_list,public.label_list_m2m_item,public.label_list_m2m_store,public.label_preset,public.property,public.property_group,public.stock_operation,public.stock_operation_item,public.store,public.unit,public.vendor,public.warehouse IN SHARE ROW EXCLUSIVE MODE").await.map_err(err)?;
+    let plan=object_preview(c,actor,admin,source,&selection).await?;
+    if plan!=p.expected||plan["allowed"]!=true{return Err(transfer_error("План изменился или перенос невозможен; обновите предпросмотр"))}
+    let cte=object_cte(&p.kind,["$1","$2","$3"]);
+    let args:&[&(dyn tokio_postgres::types::ToSql+Sync)]=&[&source,&p.target_id,&p.entity_id];
+    for &(table,sel,col) in OBJECT_TABLES{
+        let sql=if table=="access_grant"{format!("{cte}DELETE FROM public.{table} WHERE id IN(SELECT id FROM {sel})")}
+            else{format!("{cte}UPDATE public.{table} SET {col}=$2{} WHERE id IN(SELECT id FROM {sel}) AND {col}=$1",if table=="stock_operation_item"{""}else{",updated_at=CURRENT_TIMESTAMP"})};
+        if c.execute(&sql,args).await.map_err(err)?!=object_count(&plan,table)?{return Err(ApiError::Internal)}
+    }
+    for table in ["warehouse","store","item"]{
+        for entity in plan["ids"][table].as_array().ok_or(ApiError::Internal)?{
+            let id=entity.as_i64().ok_or(ApiError::Internal)?;
+            let payload=json!({"entity_type":table,"entity_id":id,"source_id":source,"target_id":p.target_id,"reason":reason}).to_string();
+            c.execute(&format!("INSERT INTO public.audit_log(actor_id,owner_id,{table}_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$2,$3,'ownership.entity_received',$4::text::jsonb,'127.0.0.1',$5,CURRENT_TIMESTAMP)"),&[&actor,&p.target_id,&id,&payload,&agent]).await.map_err(err)?;
+        }
+    }
+    let summary=json!({"source_id":source,"target_id":p.target_id,"kind":p.kind,"object_id":p.entity_id,"reason":reason,"counts":plan["counts"]});
+    audit(c,actor,source,"object_transferred",summary.clone(),agent).await?;
+    audit(c,actor,p.target_id,"object_received",summary,agent).await?;
+    Ok(json!({"data":plan}))
+}
 pub(super) async fn recovery_rows(c:&impl GenericClient)->Result<Value>{
     let rows=c.query(r#"SELECT jsonb_build_object('id',u.id,'name',u.name,'email',u.email,'deleted_at',u.deleted_at::text,'warehouses',(SELECT count(*) FROM public.warehouse WHERE user_id=u.id AND deleted_at IS NULL),'stores',(SELECT count(*) FROM public.store WHERE user_id=u.id AND deleted_at IS NULL),'items',(SELECT count(*) FROM public.item WHERE user_id=u.id AND deleted_at IS NULL))::text FROM public."user" u WHERE u.deleted_at IS NOT NULL ORDER BY u.id LIMIT 501"#,&[]).await.map_err(err)?;
     let truncated=rows.len()>500;

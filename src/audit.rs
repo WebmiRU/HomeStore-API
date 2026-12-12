@@ -42,7 +42,8 @@ pub(crate) fn historical_scope(kind:&str,owner:&str,entity:&str,pg:bool)->Option
     // canonical decimal IDs from numeric payloads can match a real owner ID.
     let numeric=if pg{"jsonb_typeof(tr.payload->'source_id')='number'"}else{"json_type(tr.payload,'$.source_id')='integer'"};
     let source="CAST(tr.payload->>'source_id' AS TEXT)";
-    Some(format!("(a.owner_id={owner} OR ({}={entity} AND EXISTS({owned}) AND EXISTS(WITH RECURSIVE predecessors(owner_text,cutoff) AS (SELECT CAST({owner} AS TEXT),CAST(9223372036854775807 AS BIGINT) UNION SELECT {source},tr.id FROM {schema}audit_log tr JOIN predecessors p ON CAST(tr.owner_id AS TEXT)=p.owner_text WHERE tr.action='user.ownership_received' AND tr.target_user_id=tr.owner_id AND tr.id<p.cutoff AND {numeric}) SELECT 1 FROM predecessors p WHERE p.owner_text=CAST(a.owner_id AS TEXT) AND a.id<p.cutoff)))",col(kind)))
+    let fk=col(kind).replace("a.","tr.");
+    Some(format!("(a.owner_id={owner} OR ({}={entity} AND EXISTS({owned}) AND EXISTS(WITH RECURSIVE predecessors(owner_text,cutoff) AS (SELECT CAST({owner} AS TEXT),CAST(9223372036854775807 AS BIGINT) UNION SELECT {source},tr.id FROM {schema}audit_log tr JOIN predecessors p ON CAST(tr.owner_id AS TEXT)=p.owner_text WHERE ((tr.action='user.ownership_received' AND tr.target_user_id=tr.owner_id) OR (tr.action='ownership.entity_received' AND {fk}={entity})) AND tr.id<p.cutoff AND {numeric}) SELECT 1 FROM predecessors p WHERE p.owner_text=CAST(a.owner_id AS TEXT) AND a.id<p.cutoff)))",col(kind)))
 }
 fn filters(c:&Connection,o:i64,f:&Filter)->Result<(String,Vec<Sql>),ApiError>{
     let mut sql=String::from("a.owner_id=?1");let mut args=vec![Sql::Integer(o)];

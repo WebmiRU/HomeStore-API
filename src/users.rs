@@ -274,6 +274,129 @@ async fn apply_transfer(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):P
     let admin=a.owner;let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|transfer(c,o,admin,id,p,&agent)).await?))
 }
+// Root-only scoped transfer. Includes soft-deleted descendants, never
+// copies a catalog or silently detaches an object from its original storage.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ObjectTarget{pub(crate) kind:String,pub(crate) entity_id:i64,pub(crate) target_id:i64}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ObjectConfirmation{
+    pub(crate) kind:String,pub(crate) entity_id:i64,pub(crate) target_id:i64,
+    pub(crate) expected:Value,pub(crate) password:String,pub(crate) reason:String,pub(crate) confirm_revoke:bool,
+}
+impl ObjectConfirmation{
+    pub(crate) fn selection(&self)->ObjectTarget{ObjectTarget{kind:self.kind.clone(),entity_id:self.entity_id,target_id:self.target_id}}
+}
+pub(crate) fn validate_object(actor:i64,admin:i64,source:i64,p:&ObjectTarget)->Result<(),ApiError>{
+    if actor!=admin{return Err(ApiError::Forbidden)}
+    if source<=0||p.target_id<=0||source==p.target_id||p.entity_id<=0||!matches!(p.kind.as_str(),"warehouse"|"item"){
+        return Err(transfer_error("Некорректный объект или получатель"))
+    }Ok(())
+}
+// All SQL identifiers below are fixed by the implementation.
+pub(crate) fn object_cte(kind:&str,bind:[&str;3])->String{
+    let [a,b,id]=bind;
+    let (w,s,i)=if kind=="warehouse"{
+        ("SELECT root_id FROM p",
+         "SELECT x.id FROM store x,p WHERE x.warehouse_id=p.root_id OR x.warehouse_root_id=p.root_id UNION SELECT x.id FROM store x JOIN s ON x.parent_id=s.id",
+         "SELECT x.id FROM item x JOIN s ON x.store_id=s.id")
+    }else{
+        ("SELECT id FROM warehouse WHERE 1=0","SELECT id FROM store WHERE 1=0","SELECT root_id FROM p")
+    };
+    format!("WITH RECURSIVE p(source_id,target_id,root_id) AS (SELECT CAST({a} AS BIGINT),CAST({b} AS BIGINT),CAST({id} AS BIGINT)), w(id) AS ({w}), s(id) AS ({s}), i(id) AS ({i}), c(id) AS (SELECT id FROM code WHERE item_id IN(SELECT id FROM i) OR store_id IN(SELECT id FROM s)), m(id) AS (SELECT id FROM stock_operation_item WHERE item_id IN(SELECT id FROM i)), g(id) AS (SELECT id FROM access_grant WHERE entity_type='warehouse' AND entity_id IN(SELECT id FROM w)) ")
+}
+pub(crate) const OBJECT_TABLES:&[(&str,&str,&str)]=&[
+    ("warehouse","w","user_id"),("store","s","user_id"),("item","i","user_id"),
+    ("code","c","user_id"),("stock_operation_item","m","owner_id"),("access_grant","g","owner_id"),
+];
+pub(crate) fn object_checks(kind:&str)->Vec<(&'static str,String)>{
+    let mut q=Vec::new();
+    q.push(("source_missing","SELECT NOT EXISTS(SELECT 1 FROM \"user\" u,p WHERE u.id=p.source_id)".into()));
+    q.push(("target_not_active","SELECT NOT EXISTS(SELECT 1 FROM \"user\" u,p WHERE u.id=p.target_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL)".into()));
+    q.push(("object_missing",format!("SELECT NOT EXISTS(SELECT 1 FROM {kind} x,p WHERE x.id=p.root_id AND x.user_id=p.source_id AND x.deleted_at IS NULL)")));
+    for &(table,sel,col) in OBJECT_TABLES{
+        q.push(("foreign_object",format!("SELECT EXISTS(SELECT 1 FROM {table} x,p WHERE x.id IN(SELECT id FROM {sel}) AND COALESCE(x.{col},0)<>p.source_id)")));
+    }
+    q.push(("external_store","SELECT EXISTS(SELECT 1 FROM store x WHERE x.id IN(SELECT id FROM s) AND ((x.parent_id IS NOT NULL AND x.parent_id NOT IN(SELECT id FROM s)) OR (x.warehouse_id IS NOT NULL AND x.warehouse_id NOT IN(SELECT id FROM w)) OR (x.warehouse_root_id IS NOT NULL AND x.warehouse_root_id NOT IN(SELECT id FROM w))))".into()));
+    q.push(("external_store","SELECT EXISTS(SELECT 1 FROM item x WHERE x.id IN(SELECT id FROM i) AND x.store_id IS NOT NULL AND x.store_id NOT IN(SELECT id FROM s))".into()));
+    q.push(("catalog_links","SELECT EXISTS(SELECT 1 FROM item x WHERE x.id IN(SELECT id FROM i) AND (x.category_id IS NOT NULL OR x.vendor_id IS NOT NULL))".into()));
+    for table in ["item_property","item_partial_property","item_partial_remaining"]{
+        q.push(("catalog_links",format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE item_id IN(SELECT id FROM i))")));
+    }
+    q.push(("label_links","SELECT EXISTS(SELECT 1 FROM code WHERE id IN(SELECT id FROM c) AND label_list_id IS NOT NULL)".into()));
+    q.push(("label_links","SELECT EXISTS(SELECT 1 FROM label_list_m2m_item WHERE item_id IN(SELECT id FROM i))".into()));
+    q.push(("label_links","SELECT EXISTS(SELECT 1 FROM label_list_m2m_store WHERE store_id IN(SELECT id FROM s))".into()));
+    q.push(("mixed_history","SELECT EXISTS(SELECT 1 FROM stock_operation_item a JOIN stock_operation_item b ON b.operation_id=a.operation_id WHERE a.id IN(SELECT id FROM m) AND b.id NOT IN(SELECT id FROM m))".into()));
+    q.push(("mixed_history","SELECT EXISTS(SELECT 1 FROM stock_operation_item a WHERE a.id IN(SELECT id FROM m) AND (a.property_id IS NOT NULL OR (a.released_code_id IS NOT NULL AND a.released_code_id NOT IN(SELECT id FROM c)) OR (a.source_row_id IS NOT NULL AND a.source_row_id NOT IN(SELECT id FROM m))))".into()));
+    q.push(("mixed_history","SELECT EXISTS(SELECT 1 FROM stock_operation_item a WHERE a.id NOT IN(SELECT id FROM m) AND (a.source_row_id IN(SELECT id FROM m) OR a.released_code_id IN(SELECT id FROM c)))".into()));
+    q.push(("mixed_history","SELECT EXISTS(SELECT 1 FROM stock_operation a JOIN stock_operation b ON a.reversed_operation_id=b.id WHERE (a.id IN(SELECT operation_id FROM stock_operation_item WHERE id IN(SELECT id FROM m)))<>(b.id IN(SELECT operation_id FROM stock_operation_item WHERE id IN(SELECT id FROM m))))".into()));
+    q.push(("warehouse_conflict","SELECT EXISTS(SELECT 1 FROM warehouse a JOIN warehouse b ON a.title=b.title CROSS JOIN p WHERE a.id IN(SELECT id FROM w) AND b.user_id=p.target_id)".into()));
+    q.push(("code_conflict","SELECT EXISTS(SELECT 1 FROM code a JOIN code b ON (CASE WHEN length(replace(a.code,'-',''))=32 THEN lower(replace(a.code,'-','')) ELSE a.code END)=(CASE WHEN length(replace(b.code,'-',''))=32 THEN lower(replace(b.code,'-','')) ELSE b.code END) CROSS JOIN p WHERE a.id IN(SELECT id FROM c) AND b.user_id=p.target_id)".into()));
+    q
+}
+pub(crate) fn object_plan(source:i64,p:&ObjectTarget,ids:serde_json::Map<String,Value>,mut blockers:Vec<String>)->Value{
+    blockers.sort();blockers.dedup();
+    let counts=ids.iter().map(|(k,v)|(k.clone(),json!(v.as_array().map_or(0,Vec::len)))).collect::<serde_json::Map<String,Value>>();
+    json!({"source_id":source,"target_id":p.target_id,"kind":p.kind,"entity_id":p.entity_id,"ids":ids,"counts":counts,"allowed":blockers.is_empty(),"blockers":blockers})
+}
+pub(crate) const OBJECT_LIMIT:usize=10000;
+pub(crate) fn object_count(plan:&Value,table:&str)->Result<u64,ApiError>{
+    plan["counts"][table].as_u64().ok_or(ApiError::Internal)
+}
+fn object_preview(c:&Connection,actor:i64,admin:i64,source:i64,p:&ObjectTarget)->ApiResult{
+    validate_object(actor,admin,source,p)?;
+    let cte=object_cte(&p.kind,["?1","?2","?3"]);
+    let args=params![source,p.target_id,p.entity_id];
+    let mut blockers=Vec::new();let mut ids=serde_json::Map::new();
+    for (key,sql) in object_checks(&p.kind){
+        if c.query_row(&format!("{cte}{sql}"),args,|r|r.get::<_,bool>(0))?{blockers.push(key.into())}
+    }
+    for &(table,sel,_) in OBJECT_TABLES{
+        let mut stmt=c.prepare(&format!("{cte}SELECT id FROM {sel} ORDER BY id LIMIT {}",OBJECT_LIMIT+1))?;
+        let rows=stmt.query_map(args,|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.len()>OBJECT_LIMIT{blockers.push("scope_too_large".into())}
+        ids.insert(table.into(),json!(rows));
+    }
+    Ok(object_plan(source,p,ids,blockers))
+}
+fn object_apply(c:&Connection,actor:i64,admin:i64,source:i64,p:ObjectConfirmation,agent:&str)->ApiResult{
+    let selection=p.selection();validate_object(actor,admin,source,&selection)?;
+    let reason=recovery_reason(&p.reason)?;
+    require_password(&p.password,root_password(c,actor)?.as_deref())?;
+    if !p.confirm_revoke{return Err(transfer_error("Подтвердите отзыв разрешений на передаваемый склад"))}
+    let plan=object_preview(c,actor,admin,source,&selection)?;
+    if plan!=p.expected||plan["allowed"]!=true{return Err(transfer_error("План изменился или перенос невозможен; обновите предпросмотр"))}
+    let cte=object_cte(&p.kind,["?1","?2","?3"]);
+    let args=params![source,p.target_id,p.entity_id];
+    for &(table,sel,col) in OBJECT_TABLES{
+        let sql=if table=="access_grant"{format!("{cte}DELETE FROM {table} WHERE id IN(SELECT id FROM {sel})")}
+            else{format!("{cte}UPDATE {table} SET {col}=?2{} WHERE id IN(SELECT id FROM {sel}) AND {col}=?1",if table=="stock_operation_item"{""}else{",updated_at=CURRENT_TIMESTAMP"})};
+        if c.execute(&sql,args)? as u64!=object_count(&plan,table)?{return Err(ApiError::Internal)}
+    }
+    // Real FK links per moved entity: do not grant history of unrelated data.
+    for table in ["warehouse","store","item"]{
+        for entity in plan["ids"][table].as_array().ok_or(ApiError::Internal)?{
+            let id=entity.as_i64().ok_or(ApiError::Internal)?;
+            let payload=json!({"entity_type":table,"entity_id":id,"source_id":source,"target_id":p.target_id,"reason":reason});
+            c.execute(&format!("INSERT INTO audit_log(actor_id,owner_id,{table}_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,'ownership.entity_received',?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)"),params![actor,p.target_id,id,payload.to_string(),agent])?;
+        }
+    }
+    let summary=json!({"source_id":source,"target_id":p.target_id,"kind":p.kind,"object_id":p.entity_id,"reason":reason,"counts":plan["counts"]});
+    audit(c,actor,source,"object_transferred",summary.clone(),agent)?;
+    audit(c,actor,p.target_id,"object_received",summary,agent)?;
+    Ok(json!({"data":plan}))
+}
+async fn preview_object(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,Json(p):Json<ObjectTarget>)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    let admin=a.owner;a.read(move|c,o|object_preview(c,o,admin,id,&p)).await
+}
+async fn apply_object(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap,Json(p):Json<ObjectConfirmation>)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    if !a.login_limit.lock().map_err(|_|ApiError::Internal)?.allow(){return Err(ApiError::RateLimited)}
+    let admin=a.owner;let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|object_apply(c,o,admin,id,p,&agent)).await?))
+}
 fn recovery_rows(c:&Connection)->ApiResult{
     let mut q=c.prepare(r#"SELECT json_object('id',u.id,'name',u.name,'email',u.email,'deleted_at',CAST(u.deleted_at AS TEXT),'warehouses',(SELECT count(*) FROM warehouse WHERE user_id=u.id AND deleted_at IS NULL),'stores',(SELECT count(*) FROM store WHERE user_id=u.id AND deleted_at IS NULL),'items',(SELECT count(*) FROM item WHERE user_id=u.id AND deleted_at IS NULL)) FROM "user" u WHERE u.deleted_at IS NOT NULL ORDER BY u.id LIMIT 501"#)?;
     let rows=q.query_map([],|r|r.get::<_,String>(0))?.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
@@ -350,6 +473,8 @@ pub(crate) fn routes()->Router<App>{
         .route("/user/{id}/ownership-preview",get(preview_ownership))
         .route("/user/{id}/transfer-preview",post(preview_transfer))
         .route("/user/{id}/transfer",post(apply_transfer))
+        .route("/user/{id}/object-transfer-preview",post(preview_object))
+        .route("/user/{id}/object-transfer",post(apply_object))
         .route("/user/{id}/recover",post(recovery_apply))
         .route("/user/{id}/blocked",axum::routing::put(block))
         .route("/user/{id}/avatar",post(avatar).layer(DefaultBodyLimit::max(21*1024*1024)))

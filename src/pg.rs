@@ -1020,6 +1020,18 @@ mod tests{
         assert_eq!(status,200,"{history}");assert_eq!(history["meta"]["total"],1);
         assert_eq!(history["data"][0]["owner_id"],uid);
         assert_eq!(req(&app,"GET","/api/audit-log?action=warehouse.transfer_history",Some(recipient_token),Value::Null).await.1["meta"]["total"],0);
+        let scoped=client.query_one("INSERT INTO public.warehouse(user_id,title) VALUES($1,'Scoped transfer') RETURNING id",&[&recipient]).await.unwrap().get::<_,i64>(0);
+        let box_id=client.query_one("INSERT INTO public.store(user_id,title,warehouse_id,warehouse_root_id) VALUES($1,'Scoped box',$2,$2) RETURNING id",&[&recipient,&scoped]).await.unwrap().get::<_,i64>(0);
+        let item_id=client.query_one("INSERT INTO public.item(user_id,title,store_id,quantity) VALUES($1,'Scoped item',$2,4) RETURNING id",&[&recipient,&box_id]).await.unwrap().get::<_,i64>(0);
+        let scoped_preview=format!("/api/user/{recipient}/object-transfer-preview");
+        let body=json!({"kind":"warehouse","entity_id":scoped,"target_id":1});
+        assert_eq!(req(&app,"POST",&scoped_preview,Some(recipient_token),body.clone()).await.0,403);
+        let(status,plan)=req(&app,"POST",&scoped_preview,Some(token),body).await;
+        assert_eq!(status,200,"{plan}");assert_eq!(plan["allowed"],true,"{plan}");
+        let(status,moved)=req(&app,"POST",&format!("/api/user/{recipient}/object-transfer"),Some(token),json!({"kind":"warehouse","entity_id":scoped,"target_id":1,"expected":plan,"password":"test-password","reason":"scoped transfer","confirm_revoke":true})).await;
+        assert_eq!(status,200,"{moved}");
+        assert_eq!(client.query_one("SELECT user_id FROM public.item WHERE id=$1",&[&item_id]).await.unwrap().get::<_,i64>(0),1);
+        assert_eq!(client.query_one("SELECT user_id FROM public.warehouse WHERE id=$1",&[&existing]).await.unwrap().get::<_,i64>(0),recipient);
         let payload=json!({"snapshot":{"password":"secret","title":"fixture"},"changes":{"token":["a","b"]}}).to_string();
         client.execute("INSERT INTO public.audit_log(owner_id,actor_id,item_id,action,payload,created_at) VALUES(1,1,41,'item.fixture',$1::text::jsonb,'2026-01-01 10:00:00')",&[&payload]).await.unwrap();
         let(status,log)=req(&app,"GET","/api/audit-log?entity_type=item&entity_id=41&action=item.fixture",Some(token),Value::Null).await;
