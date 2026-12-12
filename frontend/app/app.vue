@@ -32,7 +32,7 @@ const { $api, $notify } = useNuxtApp()
 const { items, remove: removeNotify } = $notify
 const router = useRouter()
 const { options, load: loadOptions } = useOptions()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 /**
  * Оформление — атрибуты на <html>, а не классы на теле: значения выбираются
@@ -44,6 +44,7 @@ const { resolved: theme, accent, watchSystem: watchSystemTheme } = useTheme()
 
 useHead({
   htmlAttrs: {
+    lang: locale,
     'data-theme': theme,
     'data-accent': accent,
   },
