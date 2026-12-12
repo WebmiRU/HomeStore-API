@@ -118,6 +118,7 @@ class StoreModule extends FetchFactory<any> {
     parent_id?: number | null
     warehouse_id?: number | null
     code?: string | null
+    label_list_ids?: number[]
     /** Фото, загруженные до создания склада: привязываются вместе с ним. */
     images?: { id: number; alt?: string | null }[]
   }): Promise<StoreResponse> {
@@ -132,6 +133,7 @@ class StoreModule extends FetchFactory<any> {
     count: number
     label_preset_id?: number | null
     label_list_title?: string | null
+    label_list_ids?: number[]
     parent_id?: number | null
     warehouse_id?: number | null
     images?: { id: number; alt?: string | null }[]
