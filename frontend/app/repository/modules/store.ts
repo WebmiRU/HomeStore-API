@@ -20,6 +20,7 @@ export type StoreResponse = {
   is_owner?: boolean
   can_create?: boolean
   can_edit?: boolean
+  can_move?: boolean
   can_catalog?: boolean
   can_delete?: boolean
   title: string

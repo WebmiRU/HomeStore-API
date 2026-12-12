@@ -392,7 +392,7 @@ const columns = computed(() => [
 ])
 
 const rightsOf = (item: ItemResponse): AccessRight[] => item.rights ?? []
-const canEdit = (item: ItemResponse): boolean => rightsOf(item).includes('modify')
+const canEdit = (item: ItemResponse): boolean => (rightsOf(item).includes('modify') || rightsOf(item).includes('move'))
 const canDelete = (item: ItemResponse): boolean => rightsOf(item).includes('delete')
 
 function toggleAll() {

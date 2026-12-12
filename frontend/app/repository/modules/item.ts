@@ -109,6 +109,7 @@ export type ItemResponse = {
   rights?: AccessRight[]
   is_owner?: boolean
   can_edit?: boolean
+  can_move?: boolean
   can_stock?: boolean
   can_replenish?: boolean
   can_writeoff?: boolean

@@ -12,6 +12,7 @@ export type WarehouseResponse = {
   rights: AccessRight[]
   is_owner: boolean
   can_create: boolean
+  can_move?: boolean
   user?: UserProfileResponse | null
   /** Фотографии склада: снимок с парковки, по которому склад узнают. */
   images?: ImageResponse[]

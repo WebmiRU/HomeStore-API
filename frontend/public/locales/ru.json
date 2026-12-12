@@ -1361,5 +1361,6 @@
   "access_rights.preset_editor": "Редактор",
   "access_rights.preset_manager": "Управляющий",
   "access_rights.preset_hint": "Шаблон заполняет галочки. Любое право можно изменить отдельно. Управление доступом остаётся у владельца.",
-  "access_rights.operation_denied": "Нет разрешения на выбранную складскую операцию."
+  "access_rights.operation_denied": "Нет разрешения на выбранную складскую операцию.",
+  "access_rights.move": "Перемещение товаров и хранилищ"
 }

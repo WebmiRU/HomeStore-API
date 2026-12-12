@@ -53,6 +53,7 @@ export type ItemPartialProperty = {
 export type ItemPayload = {
   id: number
   is_owner?: boolean
+  can_move?: boolean
   can_stock?: boolean
   can_replenish?: boolean
   can_writeoff?: boolean
@@ -183,6 +184,7 @@ export type FulltextSearchResult = {
     rights?: AccessRight[]
     is_owner?: boolean
     can_edit?: boolean
+    can_move?: boolean
     can_delete?: boolean
     can_stock?: boolean
     can_replenish?: boolean

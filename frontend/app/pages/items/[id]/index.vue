@@ -67,7 +67,7 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.store') }}</span>
-            <select v-model.number="form.store_id" class="field-select" :disabled="!canEdit">
+            <select v-model.number="form.store_id" class="field-select" :disabled="!canMove">
               <option v-if="fullEdit" :value="null">{{ t('placeholders.none') }}</option>
               <option v-if="deletedStore" :value="deletedStore.id" disabled>
                 {{ deletedStore.label }}
@@ -221,7 +221,7 @@
         </section>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{
+          <button type="submit" class="btn-save" :disabled="saving || (!canEdit && !canMove)">{{
             t('form.save')
           }}</button>
           <NuxtLink
@@ -288,6 +288,7 @@ const images = ref<ImageResponse[]>([])
 const itemEntity = ref<ItemResponse | null>(null)
 
 const canEdit = computed(() => itemEntity.value?.rights?.includes('modify') ?? false)
+const canMove = computed(() => itemEntity.value?.rights?.includes('move') ?? false)
 const fullEdit = computed(() => canEdit.value && itemEntity.value?.is_owner !== false)
 const canCorrect = computed(() => itemEntity.value?.can_correct ?? (itemEntity.value?.is_owner !== false && fullEdit.value))
 const canEditRefs = computed(() => fullEdit.value || (canEdit.value && itemEntity.value?.can_catalog === true))
@@ -320,7 +321,7 @@ const allProperties = ref<PropertyResponse[]>([])
 
 const storeGroups = computed<StoreSelectGroup[]>(() =>
   useStoreSelectOptions(
-    fullEdit.value || !itemEntity.value ? stores.value : stores.value.filter(s => s.user_id === itemEntity.value?.payload?.user_id).map(s => ({ ...s, can_create: s.can_edit ?? false })),
+    fullEdit.value || !itemEntity.value ? stores.value : stores.value.filter(s => s.user_id === itemEntity.value?.payload?.user_id).map(s => ({ ...s, can_create: s.can_move ?? false })),
     itemEntity.value?.payload?.store_id ?? null,
   ),
 )
@@ -629,7 +630,24 @@ async function save(
   $normDecisions: Record<number, 'recalculate' | 'keep' | 'custom'> = {},
   $normActual?: { quantity: number; properties: Record<number, number> },
 ) {
-  if (!canEdit.value) return
+  if (!canEdit.value && !canMove.value) return
+  const original = itemEntity.value
+  if (!original) return
+  if (form.store_id !== original.payload.store_id && !canMove.value) {
+    $notify.add(t('access_rights.operation_denied'), {type:'warning', timer:10})
+    return
+  }
+  if (!canEdit.value) {
+    if (form.store_id === original.payload.store_id) return
+    saving.value = true
+    try {
+      itemEntity.value = await $api.item.update(Number(id), {store_id:form.store_id})
+      $notify.add(t('form.saved', {title:t('items.one')}), {type:'success'})
+    } catch (err:any) {
+      $notify.add(formatApiError(err,t('form.save_failed')), {type:'error',timer:10})
+    } finally { saving.value=false; void refreshAccess() }
+    return
+  }
   saving.value = true
   try {
     const payload: Partial<ItemPayload> & {
@@ -665,7 +683,7 @@ async function save(
     const sharedPayload: typeof payload = {
       title: form.title,
       title_print: form.title_print || null,
-      store_id: form.store_id,
+      ...(form.store_id !== original.payload.store_id ? {store_id:form.store_id} : {}),
       ...(canEditCodes.value && codesChanged.value ? { codes: filledCodes() } : {}),
     }
     if (canEditRefs.value && previous) {

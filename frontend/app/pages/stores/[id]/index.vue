@@ -35,7 +35,7 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.warehouse') }}</span>
-            <select v-model.number="form.warehouse_id" class="field-select" :disabled="!canEdit">
+            <select v-model.number="form.warehouse_id" class="field-select" :disabled="!canMove">
               <option :value="null">{{ t('placeholders.none') }}</option>
               <option v-if="deletedWarehouse" :value="deletedWarehouse.id" disabled>
                 {{ deletedWarehouse.label }}
@@ -48,7 +48,7 @@
 
           <label class="field">
             <span class="field-label">{{ t('form.parent') }}</span>
-            <select v-model.number="form.parent_id" class="field-select" :disabled="!canEdit">
+            <select v-model.number="form.parent_id" class="field-select" :disabled="!canMove">
               <option :value="null">{{ t('placeholders.none') }}</option>
               <option v-for="opt in parentOptions" :key="opt.id" :value="opt.id"
                 >{{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : ''
@@ -88,7 +88,7 @@
         </section>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save" :disabled="saving || !canEdit">{{
+          <button type="submit" class="btn-save" :disabled="saving || (!canEdit && !canMove)">{{
             t('form.save')
           }}</button>
           <NuxtLink
@@ -134,6 +134,7 @@ const images = ref<ImageResponse[]>([])
 const storeEntity = ref<StoreResponse | null>(null)
 
 const canEdit = computed(() => storeEntity.value?.rights?.includes('modify') ?? false)
+const canMove = computed(() => storeEntity.value?.rights?.includes('move') ?? false)
 
 /**
  * Позиция «текущее значение удалено» в селекте склада.
@@ -229,7 +230,7 @@ async function load() {
     form.parent_id = store.parent_id
     form.code = store.code ?? ''
     images.value = store.images ?? []
-    warehouseOptions.value = store.is_owner !== false ? warehouses : warehouses.filter(w => w.user_id === store.user_id && w.rights.includes('modify'))
+    warehouseOptions.value = store.is_owner !== false ? warehouses : warehouses.filter(w => w.user_id === store.user_id && (w.rights.includes('move') || w.id === store.warehouse_id))
 
     // Строим дерево для селекта, исключая текущее хранилище
     const excluded = new Set<number>([store.id])
@@ -238,7 +239,7 @@ async function load() {
       previous = excluded.size
       for (const s of stores) if (s.parent_id != null && excluded.has(s.parent_id)) excluded.add(s.id)
     }
-    const filtered = stores.filter(s => !excluded.has(s.id) && (store.is_owner !== false || (s.user_id === store.user_id && s.can_edit)))
+    const filtered = stores.filter(s => !excluded.has(s.id) && (store.is_owner !== false || (s.user_id === store.user_id && (s.can_move || s.id === store.parent_id))))
     const tree = buildTree(filtered)
     parentOptions.value = flattenTree(tree)
   } catch (err: any) {
@@ -249,16 +250,23 @@ async function load() {
 }
 
 async function save() {
-  if (!canEdit.value) return
+  if (!canEdit.value && !canMove.value) return
+  const original=storeEntity.value
+  if(!original)return
+  const moved=form.warehouse_id!==(original.warehouse_id??null)||form.parent_id!==original.parent_id
+  if(moved&&!canMove.value){
+    $notify.add(t('access_rights.operation_denied'),{type:'warning',timer:10})
+    return
+  }
+  if(!canEdit.value&&!moved)return
   saving.value = true
   try {
-    await $api.store.update(Number(id), {
-      title: form.title,
-      title_print: form.title_print || null,
-      warehouse_id: form.warehouse_id,
-      parent_id: form.parent_id,
-      code: form.code.trim() || null,
-    })
+    const data={
+      ...(canEdit.value ? {title:form.title,title_print:form.title_print||null,code:form.code.trim()||null} : {}),
+      ...(moved ? {warehouse_id:form.warehouse_id,parent_id:form.parent_id} : {}),
+    }
+    const saved=await $api.store.update(Number(id),data)
+    storeEntity.value=saved
     $notify.add(t('form.saved', { title: t('stores.one') }), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })

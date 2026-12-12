@@ -1361,5 +1361,6 @@
   "access_rights.preset_editor": "Editor",
   "access_rights.preset_manager": "Manager",
   "access_rights.preset_hint": "A preset fills the checkboxes. Every permission can be changed individually. Access management stays with the owner.",
-  "access_rights.operation_denied": "You do not have permission for the selected stock operation."
+  "access_rights.operation_denied": "You do not have permission for the selected stock operation.",
+  "access_rights.move": "Move items and storage locations"
 }

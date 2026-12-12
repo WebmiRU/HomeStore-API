@@ -1362,3 +1362,4 @@ export type TranslationKey =
   | "access_rights.preset_manager"
   | "access_rights.preset_hint"
   | "access_rights.operation_denied"
+  | "access_rights.move"
