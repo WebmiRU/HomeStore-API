@@ -1072,6 +1072,7 @@ export type TranslationKey =
   | "setup.lan_no_login"
   | "setup.lan_warning"
   | "setup.language"
+  | "setup.listen_port"
   | "setup.local"
   | "setup.mode"
   | "setup.multi"
