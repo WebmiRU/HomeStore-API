@@ -89,6 +89,35 @@ async fn block(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,
     let admin=a.owner;let agent=auth::agent(&h);
     Ok(Json(writes::run(a,move|c,o|set_blocked(c,o,admin,id,p.blocked,&agent)).await?))
 }
+// Read-only inventory of direct ownership and dependencies, including trash.
+// Fixed table names only. Account credentials and historic actors are never returned.
+pub(crate) const OWNED_TABLES: &[&str]=&["warehouse","store","item","category","vendor","unit","property_group","property","dictionary","label_preset","label_list"];
+pub(crate) const DEPENDENCY_COUNTS: &[(&str,&str,&str)]=&[
+    ("codes","code","user_id"),("incoming_grants","access_grant","user_id"),
+    ("outgoing_grants","access_grant","owner_id"),("movement_rows","stock_operation_item","owner_id"),
+];
+fn ownership_preview(c:&Connection,actor:i64,admin:i64,id:i64)->ApiResult{
+    if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    let exists:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1)",[id],|r|r.get(0))?;
+    if !exists{return Err(ApiError::Missing)}
+    let mut counts=serde_json::Map::new();
+    let mut trash=0i64;
+    for &table in OWNED_TABLES{
+        let (active,deleted):(i64,i64)=c.query_row(&format!("SELECT count(*)-count(deleted_at),count(deleted_at) FROM {table} WHERE user_id=?1"),[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        counts.insert(table.into(),json!(active));trash+=deleted;
+    }
+    counts.insert("trash".into(),json!(trash));
+    for &(key,table,column) in DEPENDENCY_COUNTS{
+        let n:i64=c.query_row(&format!("SELECT count(*) FROM {table} WHERE {column}=?1"),[id],|r|r.get(0))?;
+        counts.insert(key.into(),json!(n));
+    }
+    Ok(json!({"data":counts}))
+}
+async fn preview_ownership(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    let admin=a.owner;
+    a.read(move|c,o|ownership_preview(c,o,admin,id)).await
+}
 fn recovery_rows(c:&Connection)->ApiResult{
     let mut q=c.prepare(r#"SELECT json_object('id',u.id,'name',u.name,'email',u.email,'deleted_at',CAST(u.deleted_at AS TEXT),'warehouses',(SELECT count(*) FROM warehouse WHERE user_id=u.id AND deleted_at IS NULL),'stores',(SELECT count(*) FROM store WHERE user_id=u.id AND deleted_at IS NULL),'items',(SELECT count(*) FROM item WHERE user_id=u.id AND deleted_at IS NULL)) FROM "user" u WHERE u.deleted_at IS NOT NULL ORDER BY u.id LIMIT 501"#)?;
     let rows=q.query_map([],|r|r.get::<_,String>(0))?.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
@@ -158,6 +187,7 @@ pub(crate) fn routes()->Router<App>{
     Router::new().route("/user",get(list).post(create)).route("/user/all",get(all))
         .route("/user/{id}",get(detail).put(update).delete(delete))
         .route("/user/recovery",get(recovery_list))
+        .route("/user/{id}/ownership-preview",get(preview_ownership))
         .route("/user/{id}/recover",post(recovery_apply))
         .route("/user/{id}/blocked",axum::routing::put(block))
         .route("/user/{id}/avatar",post(avatar).layer(DefaultBodyLimit::max(21*1024*1024)))

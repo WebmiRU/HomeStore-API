@@ -55,6 +55,7 @@
       <div v-for="u in deleted" :key="u.id" class="recovery-row">
         <strong>{{ u.name }} ({{ u.email }})</strong>
         <span>{{ t('team.owned_counts', {warehouses:u.warehouses,stores:u.stores,items:u.items}) }}</span>
+        <button type="button" :disabled="busy" @click="showOwnership(u.id)">{{ t('team.ownership_preview') }}</button>
         <button type="button" :disabled="busy" @click="restoreUser(u.id)">{{ t('team.restore_blocked') }}</button>
       </div>
     </section>
@@ -150,17 +151,22 @@ async function restoreUser(id:number) {
     await loadUsers(meta.value.current_page)
   })
 }
+async function ownershipSummary(id:number) {
+  return t('team.ownership_summary',await $api.userProfile.ownershipPreview(id))
+}
+async function showOwnership(id:number) {
+  await adminAction(async()=>{ alert(await ownershipSummary(id)) })
+}
 async function deleteUser(id: number) {
   if (!allowed.value || id === currentUserId.value) return
-  if (!confirm(t('team.delete_confirm'))) return
-  try {
+  await adminAction(async()=>{
+    const summary=await ownershipSummary(id)
+    if (!confirm(summary+'\n\n'+t('team.delete_confirm'))) return
     await $api.userProfile.delete(id)
     $notify.add(t('team.delete_done'), { type: 'success' })
     await loadUsers(meta.value.current_page)
     if (recoveryLoaded.value) await fetchRecovery()
-  } catch (err: any) {
-    $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
-  }
+  })
 }
 
 onMounted(() => {

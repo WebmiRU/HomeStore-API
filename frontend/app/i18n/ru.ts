@@ -1288,3 +1288,5 @@ export type TranslationKey =
   | "team.owned_counts"
   | "team.restore_blocked"
   | "team.restore_confirm"
+  | "team.ownership_preview"
+  | "team.ownership_summary"

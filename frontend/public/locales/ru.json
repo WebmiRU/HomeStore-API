@@ -1287,5 +1287,7 @@
   "team.recovery_truncated": "Показаны первые 500 удалённых аккаунтов.",
   "team.owned_counts": "Склады: {warehouses}; хранилища: {stores}; товары: {items}",
   "team.restore_blocked": "Восстановить без разрешения входа",
-  "team.restore_confirm": "Восстановить владельца и прежние общие доступы, оставив вход заблокированным?"
+  "team.restore_confirm": "Восстановить владельца и прежние общие доступы, оставив вход заблокированным?",
+  "team.ownership_preview": "Состав данных владельца",
+  "team.ownership_summary": "Активные объекты:\nСклады: {warehouse}; хранилища: {store}; товары: {item}\nКатегории: {category}; производители: {vendor}; единицы: {unit}\nГруппы свойств: {property_group}; свойства: {property}; словари: {dictionary}\nШаблоны этикеток: {label_preset}; наборы: {label_list}\nОбъекты в корзине: {trash}\nКоды: {codes}; входящие разрешения: {incoming_grants}; исходящие: {outgoing_grants}\nСтроки движений: {movement_rows}"
 }

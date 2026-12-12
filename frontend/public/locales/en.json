@@ -1287,5 +1287,7 @@
   "team.recovery_truncated": "Showing the first 500 deleted accounts.",
   "team.owned_counts": "Warehouses: {warehouses}; stores: {stores}; items: {items}",
   "team.restore_blocked": "Restore without enabling login",
-  "team.restore_confirm": "Restore the owner and previous shares while keeping login blocked?"
+  "team.restore_confirm": "Restore the owner and previous shares while keeping login blocked?",
+  "team.ownership_preview": "Owner data inventory",
+  "team.ownership_summary": "Active objects:\nWarehouses: {warehouse}; stores: {store}; items: {item}\nCategories: {category}; vendors: {vendor}; units: {unit}\nProperty groups: {property_group}; properties: {property}; dictionaries: {dictionary}\nLabel presets: {label_preset}; label sets: {label_list}\nObjects in trash: {trash}\nCodes: {codes}; incoming grants: {incoming_grants}; outgoing grants: {outgoing_grants}\nMovement rows: {movement_rows}"
 }

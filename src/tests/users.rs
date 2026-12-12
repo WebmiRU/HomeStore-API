@@ -46,3 +46,20 @@ fn deleted_account_recovery_preserves_owner_and_blocks_login(){
     assert_eq!(c.query_row("SELECT user_id FROM warehouse WHERE id=88",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert!(recover(&c,1,1,2,"test").is_err());
 }
+
+
+#[test]
+fn ownership_preview_is_root_only_and_includes_trash(){
+    let c=crate::tests::fixture();
+    c.execute("INSERT INTO warehouse(id,user_id,title) VALUES(90,2,'Owned')",[]).unwrap();
+    c.execute("INSERT INTO warehouse(id,user_id,title,deleted_at) VALUES(91,2,'Trash',CURRENT_TIMESTAMP)",[]).unwrap();
+    assert!(matches!(ownership_preview(&c,2,1,2),Err(ApiError::Forbidden)));
+    assert!(matches!(ownership_preview(&c,1,1,1),Err(ApiError::Forbidden)));
+    assert!(matches!(ownership_preview(&c,1,1,999999),Err(ApiError::Missing)));
+    let v=ownership_preview(&c,1,1,2).unwrap();
+    assert!(v["data"]["warehouse"].as_i64().unwrap()>=1);
+    assert!(v["data"]["trash"].as_i64().unwrap()>=1);
+    assert!(v["data"].get("password").is_none());
+    remove(&c,1,2,1,"test").unwrap();
+    assert_eq!(ownership_preview(&c,1,1,2).unwrap()["data"]["warehouse"],v["data"]["warehouse"]);
+}

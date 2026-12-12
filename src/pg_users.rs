@@ -94,6 +94,22 @@ pub(super) async fn set_blocked(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,bl
     Ok(json!({"data":session::profile(c,id).await?}))
 }
 
+pub(super) async fn ownership_preview(c:&impl GenericClient,actor:i64,admin:i64,id:i64)->Result<Value>{
+    if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    if !c.query_one("SELECT EXISTS(SELECT 1 FROM public.\"user\" WHERE id=$1)",&[&id]).await.map_err(err)?.get::<_,bool>(0){return Err(ApiError::Missing)}
+    let mut counts=serde_json::Map::new();
+    let mut trash=0i64;
+    for &table in crate::users::OWNED_TABLES{
+        let row=c.query_one(&format!("SELECT count(*)-count(deleted_at),count(deleted_at) FROM public.{table} WHERE user_id=$1"),&[&id]).await.map_err(err)?;
+        counts.insert(table.into(),json!(row.get::<_,i64>(0)));trash+=row.get::<_,i64>(1);
+    }
+    counts.insert("trash".into(),json!(trash));
+    for &(key,table,column) in crate::users::DEPENDENCY_COUNTS{
+        let n=c.query_one(&format!("SELECT count(*) FROM public.{table} WHERE {column}=$1"),&[&id]).await.map_err(err)?.get::<_,i64>(0);
+        counts.insert(key.into(),json!(n));
+    }
+    Ok(json!({"data":counts}))
+}
 pub(super) async fn recovery_rows(c:&impl GenericClient)->Result<Value>{
     let rows=c.query(r#"SELECT jsonb_build_object('id',u.id,'name',u.name,'email',u.email,'deleted_at',u.deleted_at::text,'warehouses',(SELECT count(*) FROM public.warehouse WHERE user_id=u.id AND deleted_at IS NULL),'stores',(SELECT count(*) FROM public.store WHERE user_id=u.id AND deleted_at IS NULL),'items',(SELECT count(*) FROM public.item WHERE user_id=u.id AND deleted_at IS NULL))::text FROM public."user" u WHERE u.deleted_at IS NOT NULL ORDER BY u.id LIMIT 501"#,&[]).await.map_err(err)?;
     let truncated=rows.len()>500;

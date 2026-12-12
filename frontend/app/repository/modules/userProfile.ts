@@ -98,6 +98,11 @@ class UserProfileModule extends FetchFactory<any> {
     return (result as any)?.data ?? result
   }
 
+  async ownershipPreview(id:number):Promise<Record<string,number>> {
+    const result = await this.call('GET', `${this.baseUrl}/${id}/ownership-preview`)
+    return (result as any).data
+  }
+
   async recovery():Promise<{data:DeletedUser[];truncated:boolean}> {
     return await this.call('GET', `${this.baseUrl}/recovery`) as any
   }
