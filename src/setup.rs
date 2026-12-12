@@ -96,9 +96,16 @@ async fn configure(s:&Setup,input:Input)->Result<()>{
     // Never use a missing config as permission to overwrite an existing DB.
     if !absent(&db_path(&s.config))?{return Err(bad("database","Найдена существующая SQLite. Восстановите config.json; база не изменена."))}
     let lan=crate::system::lan_address(input.lan_ip.as_deref())?;
-    if let Some(ip)=lan.filter(|ip|!ip.is_unspecified()){
-        let probe=tokio::net::TcpListener::bind((ip,s.port)).await.map_err(|_|bad("lan_ip","Адрес недоступен или порт занят"))?;
-        drop(probe);
+    if let Some(ip)=lan{
+        // The setup listener already occupies loopback; check the remaining
+        // assigned IPv4 addresses before committing an all-interface setup.
+        let addresses=if ip.is_unspecified(){
+            tokio::task::spawn_blocking(crate::system::network_addresses).await.map_err(|_|ApiError::Internal)?
+        }else{vec![ip]};
+        for address in addresses{
+            let probe=tokio::net::TcpListener::bind((address,s.port)).await.map_err(|_|bad("lan_ip","Адрес недоступен или порт занят"))?;
+            drop(probe);
+        }
     }
     let mut c=Config{single_user_mode:input.single_user_mode,admin_user_id:1,lan_ip:lan.map(|ip|ip.to_string()),..Config::default()};
     c.database.driver=input.database;
