@@ -96,7 +96,7 @@ async fn configure(s:&Setup,input:Input)->Result<()>{
     // Never use a missing config as permission to overwrite an existing DB.
     if !absent(&db_path(&s.config))?{return Err(bad("database","Найдена существующая SQLite. Восстановите config.json; база не изменена."))}
     let lan=crate::system::lan_address(input.lan_ip.as_deref())?;
-    if let Some(ip)=lan{
+    if let Some(ip)=lan.filter(|ip|!ip.is_unspecified()){
         let probe=tokio::net::TcpListener::bind((ip,s.port)).await.map_err(|_|bad("lan_ip","Адрес недоступен или порт занят"))?;
         drop(probe);
     }
@@ -173,6 +173,7 @@ async fn complete(State(s):State<Setup>,Json(input):Json<Input>)->Result<Json<Va
     Ok(Json(json!({"ok":true})))
 }
 async fn status()->Json<Value>{Json(json!({"required":true}))}
+async fn addresses()->Json<Value>{Json(tokio::task::spawn_blocking(crate::system::network_options).await.unwrap_or_else(|_|json!(["0.0.0.0"])))}
 async fn not_ready()->Response{(StatusCode::SERVICE_UNAVAILABLE,Json(json!({"status":"setup","required":true}))).into_response()}
 async fn ui(State(s):State<Setup>,req:Request)->Response{
     let path=req.uri().path();
@@ -196,7 +197,17 @@ impl Listener {
 }
 impl Listener{
     pub(crate) async fn enable_lan(&mut self,ip:std::net::Ipv4Addr,port:u16)->io::Result<()>{
-        self.1=Some(Arc::new(tokio::net::TcpListener::bind((ip,port)).await?));Ok(())
+        if ip.is_unspecified(){
+            // The wizard held a loopback socket. After its graceful shutdown
+            // release that socket before binding the wildcard on the same port.
+            let placeholder=Arc::new(tokio::net::TcpListener::bind(("127.0.0.1",0)).await?);
+            drop(std::mem::replace(&mut self.0,placeholder));
+            self.1=None;
+            self.0=Arc::new(tokio::net::TcpListener::bind((ip,port)).await?);
+        }else{
+            self.1=Some(Arc::new(tokio::net::TcpListener::bind((ip,port)).await?));
+        }
+        Ok(())
     }
 }
 impl axum::serve::Listener for Listener {
@@ -226,7 +237,7 @@ pub(crate) async fn serve(listener:Listener,config:PathBuf,frontend:Option<PathB
     }
     let (done,mut rx)=watch::channel(false);
     let s=Setup{config,frontend,port,done,gate:Arc::new(Mutex::new(()))};
-    let router=Router::new().route("/api/setup",get(status).post(complete))
+    let router=Router::new().route("/api/setup",get(status).post(complete)).route("/api/setup/addresses",get(addresses))
         .route("/api/health",get(not_ready)).route("/health",get(not_ready))
         .fallback(ui).layer(axum::extract::DefaultBodyLimit::max(64*1024))
         .layer(middleware::from_fn_with_state(s.clone(),guard)).with_state(s);
