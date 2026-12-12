@@ -50,7 +50,7 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["config"]["console_colors"],false);
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["console_colors"],false);
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":"false"}"#)).await.0,422);
-    for address in ["0.0.0.0","8.8.8.8"]{
+    for address in ["8.8.8.8","127.0.0.1"]{
         assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"lan_ip":address}).to_string())).await.0,422);
     }
     assert!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["lan_ip"].is_null());
@@ -138,10 +138,11 @@ fn s3_profile_edits_do_not_reuse_keys_for_another_destination(){
 }
 
 #[test]
-fn lan_addresses_are_explicit_and_private(){
+fn lan_addresses_allow_wildcard_and_assigned_interfaces(){
     assert_eq!(lan_address(None).unwrap(),None);
-    for ip in ["192.168.1.10","10.0.0.5","172.16.0.2"]{assert!(lan_address(Some(ip)).unwrap().is_some());}
-    for ip in ["0.0.0.0","127.0.0.1","8.8.8.8","169.254.1.1","::1","localhost","172.32.0.1"]{assert!(lan_address(Some(ip)).is_err(),"{ip}");}
+    for ip in ["0.0.0.0","192.168.1.10","10.0.0.5","172.16.0.2"]{assert!(lan_address(Some(ip)).unwrap().is_some());}
+    assert_eq!(network_options().as_array().unwrap().last().unwrap(),"0.0.0.0");
+    for ip in ["127.0.0.1","8.8.8.8","::1","localhost","224.0.0.1"]{assert!(lan_address(Some(ip)).is_err(),"{ip}");}
 }
 
 #[test]
