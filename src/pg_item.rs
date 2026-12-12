@@ -143,6 +143,12 @@ pub(super) async fn save(c:&Transaction<'_>,actor:i64,id:Option<i64>,body:Value,
     };
     let map=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
     let before=if let Some(id)=id{catalog_pg::payload(c,o,"item",id).await?}else{Value::Null};
+    if let Some(expected)=map.get("expected_stock"){
+        if actor!=o{return Err(ApiError::Forbidden)}
+        let id=id.ok_or(ApiError::Bad("Stock expectation requires an existing item"))?;
+        let codes=c.query("SELECT code FROM public.code WHERE item_id=$1 ORDER BY sort,id",&[&id]).await.map_err(err)?.into_iter().map(|r|r.get::<_,String>(0)).collect::<Vec<_>>();
+        crate::item_write::check_expected_stock(expected,&before,&codes)?;
+    }
     let old=if let Some(id)=id{native::settings(c,o,id).await?}else{Vec::new()};
     if before["partial_writeoff"]==true&&old.is_empty(){return Err(bad("partial_properties","Некорректные старые настройки"))}
     let old_coded=before["release_code_on_writeoff"]==true;
