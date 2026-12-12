@@ -83,6 +83,8 @@ export function useOptions() {
       writeRevision++
       const saved = await $api.option.update(patch)
       if (session === identity() && revision === version) {
+        // Invalidate GETs that started while the PUT was still in flight.
+        writeRevision++
         state.value = saved
         loadedIdentity = session
       }
