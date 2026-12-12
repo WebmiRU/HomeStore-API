@@ -666,7 +666,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     }else{0};
 
     if let Some((db,_))=&sqlite{
-    let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)", [owner], |r| r.get(0))?;
+    let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL)", [owner], |r| r.get(0))?;
     if owner>0 && !exists { return Err(bad_input("Owner does not exist in this database").into()); }
     // Fail early on an incompatible schema rather than silently creating tables.
     db.prepare(&format!("{ITEM} LIMIT 0"))?;

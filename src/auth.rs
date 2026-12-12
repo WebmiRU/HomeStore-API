@@ -18,7 +18,7 @@ impl LoginLimit{
     }
 }
 pub(crate) fn active(c:&Connection,id:i64)->Result<(),ApiError>{
-    let yes:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL)",[id],|r|r.get(0))?;
+    let yes:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL)",[id],|r|r.get(0))?;
     if !yes{return Err(ApiError::Unauthorized)}Ok(())
 }
 pub(crate) fn token(headers:&HeaderMap,media:bool)->Option<String>{
@@ -28,7 +28,7 @@ pub(crate) fn token(headers:&HeaderMap,media:bool)->Option<String>{
     Some(raw.to_ascii_lowercase())
 }
 pub(crate) fn authenticated(c:&Connection,t:&str)->Result<i64,ApiError>{
-    c.query_row("SELECT t.user_id FROM user_token t JOIN \"user\" u ON u.id=t.user_id AND u.deleted_at IS NULL WHERE t.token=?1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>CURRENT_TIMESTAMP)",[t],|r|r.get(0)).optional()?.ok_or(ApiError::Unauthorized)
+    c.query_row("SELECT t.user_id FROM user_token t JOIN \"user\" u ON u.id=t.user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL WHERE t.token=?1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>CURRENT_TIMESTAMP)",[t],|r|r.get(0)).optional()?.ok_or(ApiError::Unauthorized)
 }
 pub(crate) fn check_actor(c:&Connection,id:i64,token:Option<&str>)->Result<(),ApiError>{
     active(c,id)?;
@@ -79,14 +79,14 @@ pub(crate) fn random_token()->Result<String,ApiError>{
     Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
 }
 fn issue(c:&mut Connection,creds:Credentials,agent:&str)->Result<Value,ApiError>{
-    let row=c.query_row("SELECT id,password FROM \"user\" WHERE email=?1 AND deleted_at IS NULL",[creds.email.trim()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
+    let row=c.query_row("SELECT id,password FROM \"user\" WHERE email=?1 AND deleted_at IS NULL AND blocked_at IS NULL",[creds.email.trim()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
     let encoded=row.as_ref().and_then(|(_,p)|p.as_deref()).unwrap_or(DUMMY_HASH);
     let verified=verify_password(&creds.password,encoded);
     let Some((id,Some(hash)))=row else{return Err(invalid())};
     if !verified{return Err(invalid())}
     let t=random_token()?;
     let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let count=tx.execute("INSERT INTO user_token(user_id,name,token,expires_at,created_at,updated_at) SELECT id,'rust-web',?1,datetime('now','+7 days'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM \"user\" WHERE id=?2 AND password=?3 AND deleted_at IS NULL",params![t,id,hash])?;
+    let count=tx.execute("INSERT INTO user_token(user_id,name,token,expires_at,created_at,updated_at) SELECT id,'rust-web',?1,datetime('now','+7 days'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM \"user\" WHERE id=?2 AND password=?3 AND deleted_at IS NULL AND blocked_at IS NULL",params![t,id,hash])?;
     if count!=1{return Err(invalid())}
     audit(&tx,id,"auth.login",agent)?;
     let user=catalog::user(&tx,id)?;

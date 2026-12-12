@@ -5,7 +5,7 @@ use axum::{Extension,Json,Router,extract::{Path,Query,Multipart,DefaultBodyLimit
 use rusqlite::{Connection,OptionalExtension,params};
 use serde::Deserialize;
 use serde_json::{json,Value};
-const SELECT:&str=r#"SELECT json_object('id',u.id,'name',u.name,'email',u.email,'avatar_url','/files/'||i.path,'avatar_sha',i.sha256,'avatar_width',i.width,'avatar_height',i.height,'avatar_thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0 THEN json_object('cover',min(i.width,i.height),'contain',max(i.width,i.height)) ELSE NULL END,'created_at',CAST(u.created_at AS TEXT),'updated_at',CAST(u.updated_at AS TEXT)) FROM "user" u LEFT JOIN image i ON i.id=u.avatar_id WHERE u.deleted_at IS NULL"#;
+const SELECT:&str=r#"SELECT json_object('id',u.id,'name',u.name,'email',u.email,'blocked_at',CAST(u.blocked_at AS TEXT),'avatar_url','/files/'||i.path,'avatar_sha',i.sha256,'avatar_width',i.width,'avatar_height',i.height,'avatar_thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0 THEN json_object('cover',min(i.width,i.height),'contain',max(i.width,i.height)) ELSE NULL END,'created_at',CAST(u.created_at AS TEXT),'updated_at',CAST(u.updated_at AS TEXT)) FROM "user" u LEFT JOIN image i ON i.id=u.avatar_id WHERE u.deleted_at IS NULL"#;
 fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 pub(crate) fn profile(c:&Connection,id:i64)->ApiResult{
     c.query_row(&format!("{SELECT} AND u.id=?1"),[id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
@@ -71,6 +71,24 @@ fn remove(c:&Connection,actor:i64,id:i64,admin_id:i64,agent:&str)->ApiResult{
     c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1 AND revoked_at IS NULL",[id])?;
     audit(c,actor,id,"deleted",json!({"snapshot":before}),agent)?;Ok(Value::Null)
 }
+fn set_blocked(c:&Connection,actor:i64,admin:i64,id:i64,blocked:bool,agent:&str)->ApiResult{
+    if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    let before=profile(c,id)?;
+    if before["blocked_at"].is_null()==blocked{
+        c.execute("UPDATE \"user\" SET blocked_at=CASE WHEN ?1 THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND deleted_at IS NULL",params![blocked,id])?;
+        c.execute("UPDATE user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1 AND revoked_at IS NULL",[id])?;
+        audit(c,actor,id,if blocked{"blocked"}else{"unblocked"},json!({"blocked":blocked}),agent)?;
+    }
+    Ok(json!({"data":profile(c,id)?}))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BlockPatch{pub(crate) blocked:bool}
+async fn block(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap,Json(p):Json<BlockPatch>)->Result<Json<Value>,ApiError>{
+    if !is_admin(&a,&r){return Err(ApiError::Forbidden)}
+    let admin=a.owner;let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|set_blocked(c,o,admin,id,p.blocked,&agent)).await?))
+}
 fn is_admin(a:&App,r:&Option<Extension<Runtime>>)->bool{r.as_ref().is_some_and(|r|r.0.is_admin(a.owner))}
 #[derive(Deserialize)]struct Page{page:Option<u32>}
 async fn list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,_|listing(c,Some(p.page.unwrap_or(1)))).await}
@@ -116,6 +134,7 @@ async fn avatar(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/user",get(list).post(create)).route("/user/all",get(all))
         .route("/user/{id}",get(detail).put(update).delete(delete))
+        .route("/user/{id}/blocked",axum::routing::put(block))
         .route("/user/{id}/avatar",post(avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
 }
 #[cfg(test)]

@@ -15,3 +15,19 @@ fn administrator_and_self_service_are_isolated(){
     remove(&c,1,id,1,"test").unwrap();assert!(profile(&c,id).is_err());
     assert_eq!(c.query_row("SELECT count(*) FROM user_token WHERE user_id=?1 AND revoked_at IS NULL",[id],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
+
+#[test]
+fn blocking_preserves_ownership_and_revokes_sessions(){
+    let c=crate::tests::fixture();
+    c.execute("INSERT INTO warehouse(id,user_id,title) VALUES(77,2,'Shared')",[]).unwrap();
+    c.execute("INSERT INTO user_token(user_id,token) VALUES(2,'old')",[]).unwrap();
+    assert!(matches!(set_blocked(&c,2,1,1,true,"test"),Err(ApiError::Forbidden)));
+    assert!(matches!(set_blocked(&c,1,1,1,true,"test"),Err(ApiError::Forbidden)));
+    assert!(!set_blocked(&c,1,1,2,true,"test").unwrap()["data"]["blocked_at"].is_null());
+    assert!(auth::active(&c,2).is_err());
+    assert_eq!(c.query_row("SELECT user_id FROM warehouse WHERE id=77",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(c.query_row("SELECT count(*) FROM user_token WHERE user_id=2 AND revoked_at IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert!(set_blocked(&c,1,1,2,false,"test").unwrap()["data"]["blocked_at"].is_null());
+    assert!(auth::active(&c,2).is_ok());
+    assert_eq!(c.query_row("SELECT count(*) FROM user_token WHERE user_id=2 AND revoked_at IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+}

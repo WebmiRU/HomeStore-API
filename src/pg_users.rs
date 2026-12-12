@@ -80,3 +80,16 @@ pub(super) async fn avatar(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,storage
     audit(c,actor,id,"updated",json!({"changes":writes::changes(&before,&after),"avatar_changed":true}),agent).await?;
     Ok(json!({"data":after}))
 }
+
+pub(super) async fn set_blocked(c:&Transaction<'_>,actor:i64,admin:i64,id:i64,blocked:bool,agent:&str)->Result<Value>{
+    if actor!=admin||id==admin{return Err(ApiError::Forbidden)}
+    // User row lock serializes with login, token validation and protected writes.
+    if c.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",&[&id]).await.map_err(err)?.is_none(){return Err(ApiError::Missing)}
+    let before=session::profile(c,id).await?;
+    if before["blocked_at"].is_null()==blocked{
+        c.execute("UPDATE public.\"user\" SET blocked_at=CASE WHEN $1 THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE id=$2",&[&blocked,&id]).await.map_err(err)?;
+        c.execute("UPDATE public.user_token SET revoked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND revoked_at IS NULL",&[&id]).await.map_err(err)?;
+        audit(c,actor,id,if blocked{"blocked"}else{"unblocked"},json!({"blocked":blocked}),agent).await?;
+    }
+    Ok(json!({"data":session::profile(c,id).await?}))
+}

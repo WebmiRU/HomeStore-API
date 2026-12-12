@@ -111,7 +111,7 @@ pub(crate) fn selected_s3(profiles:&Value,id:&str)->Result<Value>{
     Ok(merge_s3_profiles(&json!([p]),&json!([]))?[0].clone())
 }
 fn password_ready(c:&rusqlite::Connection,id:i64)->Result<bool>{
-    let h=c.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL",[id],|r|r.get::<_,Option<String>>(0)).optional()?;
+    let h=c.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL",[id],|r|r.get::<_,Option<String>>(0)).optional()?;
     Ok(h.flatten().is_some_and(|s|auth::valid_password_hash(&s)))
 }
 impl Runtime{

@@ -365,6 +365,12 @@ pub(crate) fn archived_config<R:Read+Seek>(input:R)->Result<Option<Value>>{
 // Validate all ZIP entries, schema, account and hashes before restoring any
 // original. Objects are immutable; if a later DB commit fails, only unused
 // objects may remain. Database rows are replaced in a separate PG transaction.
+// v1 archives predate the nullable login-block marker. Only that specific
+// missing column is accepted, with NULL supplied by the destination default.
+pub(crate) fn compatible_columns(name:&str,source:BTreeSet<&str>,mut dest:BTreeSet<&str>)->bool{
+    if source==dest{return true}
+    name=="user" && !source.contains("blocked_at") && dest.remove("blocked_at") && source==dest
+}
 pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::ImageStore>,expected:&Value,admin:i64,require_password:bool)->Result<Vec<TransferTable>>{
     let mut z=zip(ZipArchive::new(input))?;
     let archive=validate(&mut z,false)?;
@@ -372,7 +378,7 @@ pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::Imag
     if archive.tables.keys().ne(schema.keys()){return Err(bad("Набор таблиц отличается от схемы PostgreSQL"))}
     for(t,table)in &archive.tables{
         let columns=schema[t].as_array().ok_or(ApiError::Internal)?.iter().filter_map(Value::as_str).collect::<BTreeSet<_>>();
-        if table.columns.iter().map(String::as_str).collect::<BTreeSet<_>>()!=columns{return Err(bad("Столбцы архива отличаются от схемы PostgreSQL"))}
+        if !compatible_columns(t,table.columns.iter().map(String::as_str).collect(),columns){return Err(bad("Столбцы архива отличаются от схемы PostgreSQL"))}
     }
     let users=&archive.tables["user"];
     let col=|key:&str|users.columns.iter().position(|c|c==key).ok_or_else(||bad("Неполная таблица пользователей"));
@@ -380,7 +386,7 @@ pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::Imag
     let mut found=false;
     scan_table(&mut z,"data/user.json",|row|{
         if row.len()!=users.columns.len(){return Err(bad("Некорректная строка пользователя"))}
-        if row[id].as_deref().and_then(|s|s.parse::<i64>().ok())==Some(admin)&&row[deleted].is_none(){
+        if row[id].as_deref().and_then(|s|s.parse::<i64>().ok())==Some(admin)&&row[deleted].is_none()&&users.columns.iter().position(|c|c=="blocked_at").is_none_or(|i|row[i].is_none()){
             if require_password&&!row[pw].as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
             found=true;
         }
@@ -431,7 +437,7 @@ pub(crate) fn restore_with_storage<R:Read+Seek>(c:&mut Connection,storage:Option
     // Check column compatibility before starting any replacement.
     for t in &dest{
         let cols=columns(c,t)?;
-        if cols.iter().map(|(n,_)|n).collect::<BTreeSet<_>>()!=archive.tables[t].columns.iter().collect::<BTreeSet<_>>(){return Err(bad("Столбцы архива отличаются от текущей базы"))}
+        if !compatible_columns(t,archive.tables[t].columns.iter().map(String::as_str).collect(),cols.iter().map(|(n,_)|n.as_str()).collect()){return Err(bad("Столбцы архива отличаются от текущей базы"))}
     }
     let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch("PRAGMA defer_foreign_keys=ON; DELETE FROM rust_image_upload;")?;
@@ -467,7 +473,7 @@ pub(crate) fn restore_with_storage<R:Read+Seek>(c:&mut Connection,storage:Option
     }
     if tx.query_row("PRAGMA foreign_key_check",[],|_|Ok(false)).optional()?.is_some(){return Err(bad("Архив содержит нарушенные связи"))}
     if admin>0{
-        let hash=tx.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL",[admin],|r|r.get::<_,Option<String>>(0)).optional()?.ok_or_else(||bad("В архиве отсутствует действующий администратор"))?;
+        let hash=tx.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL",[admin],|r|r.get::<_,Option<String>>(0)).optional()?.ok_or_else(||bad("В архиве отсутствует действующий администратор"))?;
         if require_password&&!hash.as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
     }
     // Images are immutable content-addressed objects. A failed restore can

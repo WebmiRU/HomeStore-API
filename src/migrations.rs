@@ -2,7 +2,7 @@
 //! to unversioned imported databases.
 use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
 use std::io;
-const VERSION:i64=17;
+const VERSION:i64=18;
 const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/001.sql"),
     include_str!("../migrations/sqlite/002.sql"),
@@ -21,6 +21,7 @@ const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/015.sql"),
     include_str!("../migrations/sqlite/016.sql"),
     include_str!("../migrations/sqlite/017.sql"),
+    include_str!("../migrations/sqlite/018.sql"),
 ];
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 fn invalid(s:impl Into<String>)->Box<dyn std::error::Error>{io::Error::new(io::ErrorKind::InvalidData,s.into()).into()}
@@ -52,7 +53,10 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
                 "SELECT id,font_id,barcode_size FROM label_preset LIMIT 0",
                 "SELECT id,name,key FROM font LIMIT 0"
             ]{tx.prepare(sql).map_err(|e|invalid(format!("Unversioned SQLite schema is incompatible: {e}; use the import utility")))?;}
-            eprintln!("Using compatible unversioned SQLite import without rewriting its schema");
+            // The one additive account-status field is safe on compatible imports.
+            let has_blocked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('user') WHERE name='blocked_at')",[],|r|r.get(0))?;
+            if !has_blocked{tx.execute_batch(SQL[17])?;}
+            eprintln!("Using compatible unversioned SQLite import");
             tx.commit()?;return Ok(())
         }
         tx.execute_batch("CREATE TABLE homestore_go_migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")?;
@@ -95,11 +99,19 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
         tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(17)",[])?;
         tx.commit()?;
     }
+    if v<18{
+        let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)?==17{
+            tx.execute_batch(SQL[17])?;
+            tx.execute("INSERT INTO homestore_go_migrations(version) VALUES(18)",[])?;
+        }
+        tx.commit()?;
+    }
     Ok(())
 }
 pub(crate) fn seed_local(c:&mut Connection)->Result<i64>{
     let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let existing=tx.query_row("SELECT id FROM \"user\" WHERE deleted_at IS NULL ORDER BY id LIMIT 1",[],|r|r.get::<_,i64>(0)).optional()?;
+    let existing=tx.query_row("SELECT id FROM \"user\" WHERE deleted_at IS NULL AND blocked_at IS NULL ORDER BY id LIMIT 1",[],|r|r.get::<_,i64>(0)).optional()?;
     if let Some(id)=existing{tx.commit()?;return Ok(id)}
     let count:i64=tx.query_row("SELECT count(*) FROM \"user\"",[],|r|r.get(0))?;
     if count>0{return Err(invalid("Database contains only deleted users; restore an account"))}

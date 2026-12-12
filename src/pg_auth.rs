@@ -10,7 +10,7 @@ fn db_error(e:tokio_postgres::Error)->ApiError{
     ApiError::Internal
 }
 pub(super) const PROFILE:&str=r#"SELECT jsonb_build_object(
-    'id',u.id,'name',u.name,'email',u.email,
+    'id',u.id,'name',u.name,'email',u.email,'blocked_at',u.blocked_at::text,
     'avatar_url','/files/'||i.path,'avatar_sha',i.sha256,'avatar_width',i.width,'avatar_height',i.height,
     'avatar_thumbs',CASE WHEN i.mime IN('image/png','image/jpeg','image/webp','image/gif') AND i.width>0 AND i.height>0
         THEN jsonb_build_object('cover',least(i.width,i.height),'contain',greatest(i.width,i.height)) ELSE NULL END,
@@ -24,13 +24,13 @@ fn valid_token(t:&str)->bool{t.len()==128&&t.bytes().all(|b|b.is_ascii_hexdigit(
 pub(super) async fn authenticated(c:&impl GenericClient,t:&str)->Result<i64>{
     if !valid_token(t){return Err(ApiError::Unauthorized)}
     let t=t.to_ascii_lowercase();
-    Ok(c.query_opt("SELECT t.user_id FROM public.user_token t JOIN public.\"user\" u ON u.id=t.user_id AND u.deleted_at IS NULL
+    Ok(c.query_opt("SELECT t.user_id FROM public.user_token t JOIN public.\"user\" u ON u.id=t.user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL
         WHERE t.token=$1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>CURRENT_TIMESTAMP)",&[&t]).await.map_err(db_error)?.ok_or(ApiError::Unauthorized)?.get(0))
 }
 // Must be used inside the transaction that performs the protected mutation.
 // Consistent user -> token lock order also used by logout and account edits.
 pub(super) async fn check_actor(tx:&Transaction<'_>,id:i64,token:Option<&str>)->Result<()>{
-    if tx.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL FOR SHARE",&[&id]).await.map_err(db_error)?.is_none(){return Err(ApiError::Unauthorized)}
+    if tx.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL AND blocked_at IS NULL FOR SHARE",&[&id]).await.map_err(db_error)?.is_none(){return Err(ApiError::Unauthorized)}
     if let Some(t)=token{
         if !valid_token(t){return Err(ApiError::Unauthorized)}
         let t=t.to_ascii_lowercase();
@@ -49,7 +49,7 @@ async fn audit(tx:&Transaction<'_>,id:i64,action:&str,agent:&str)->Result<()>{
 pub(super) async fn issue(c:&mut Client,email:&str,password:&str,agent:&str)->Result<Value>{
     require_version(c).await?;
     if email.trim().is_empty()||email.len()>255||!email.contains('@')||password.is_empty()||password.len()>72{return Err(auth::invalid())}
-    let row=c.query_opt("SELECT id,password FROM public.\"user\" WHERE email=$1 AND deleted_at IS NULL",&[&email.trim()]).await.map_err(db_error)?;
+    let row=c.query_opt("SELECT id,password FROM public.\"user\" WHERE email=$1 AND deleted_at IS NULL AND blocked_at IS NULL",&[&email.trim()]).await.map_err(db_error)?;
     let candidate=row.map(|r|(r.get::<_,i64>(0),r.get::<_,Option<String>>(1)));
     let encoded=candidate.as_ref().and_then(|(_,p)|p.as_deref()).unwrap_or(auth::DUMMY_HASH).to_owned();
     let pw=password.to_owned();
@@ -59,7 +59,7 @@ pub(super) async fn issue(c:&mut Client,email:&str,password:&str,agent:&str)->Re
     let t=auth::random_token()?;
     let tx=c.transaction().await.map_err(db_error)?;
     // Recheck the exact hash under a lock, after expensive bcrypt verification.
-    if tx.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND password=$2 AND deleted_at IS NULL FOR SHARE",&[&id,&hash]).await.map_err(db_error)?.is_none(){return Err(auth::invalid())}
+    if tx.query_opt("SELECT id FROM public.\"user\" WHERE id=$1 AND password=$2 AND deleted_at IS NULL AND blocked_at IS NULL FOR SHARE",&[&id,&hash]).await.map_err(db_error)?.is_none(){return Err(auth::invalid())}
     tx.execute("INSERT INTO public.user_token(user_id,name,token,expires_at,created_at,updated_at)
         VALUES($1,'rust-web',$2,CURRENT_TIMESTAMP+interval '7 days',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",&[&id,&t]).await.map_err(db_error)?;
     audit(&tx,id,"auth.login",agent).await?;

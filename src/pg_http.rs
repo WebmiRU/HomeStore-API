@@ -520,6 +520,11 @@ async fn delete_user(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Re
     super::users_pg::remove(&tx,o,s.admin,id,&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(StatusCode::NO_CONTENT)
 }
+async fn block_user(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(p):Json<crate::users::BlockPatch>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::users_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::users_pg::set_blocked(&tx,o,s.admin,id,p.blocked,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 async fn user_avatar(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,m:Multipart)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;
     super::users_pg::allowed(o,s.admin,Some(id))?;
@@ -622,6 +627,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/label/generate",post(generate_labels)).route("/label-list/{id}/generate",get(generate_set)).route("/code/orphans/preview",get(orphan_preview))
         .route("/trash/counts",get(trash_counts)).route("/trash/{section}",get(trash_list)).route("/trash/{section}/restore",post(trash_restore)).route("/trash/{section}/purge",post(trash_purge))
         .route("/user",get(users).post(create_user)).route("/user/all",get(all_users)).route("/user/{id}",get(user_detail).put(update_user).delete(delete_user))
+        .route("/user/{id}/blocked",axum::routing::put(block_user))
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/data-packs/categories",get(pack_export))
