@@ -69,12 +69,12 @@ async fn bind_store(c:&Transaction<'_>,o:i64,id:i64,code:&str)->Result<()>{
     let(a,b,d)=crate::candidates(code);
     let collision:bool=c.query_one("SELECT EXISTS(SELECT 1 FROM public.code x LEFT JOIN public.item i ON i.id=x.item_id LEFT JOIN public.store s ON s.id=x.store_id WHERE x.code IN($2,$3,$4) AND ((i.user_id=$1 AND i.deleted_at IS NULL) OR (s.user_id=$1 AND s.id<>$5 AND s.deleted_at IS NULL) OR (x.user_id=$1 AND x.item_id IS NOT NULL)))",&[&o,&a,&b,&d,&id]).await.map_err(err)?.get(0);
     if collision{return Err(bad("code","Код уже используется"))}
-    let existing=c.query_opt("SELECT id FROM public.code WHERE store_id=$1 AND code=$2 ORDER BY id LIMIT 1 FOR UPDATE",&[&id,&code]).await.map_err(err)?;
-    let keep:i64=if let Some(row)=existing{row.get(0)}else if let Some(row)=c.query_opt("SELECT id FROM public.code WHERE user_id=$1 AND code=$2 AND item_id IS NULL AND store_id IS NULL ORDER BY id DESC LIMIT 1 FOR UPDATE",&[&o,&code]).await.map_err(err)?{
+    let existing=c.query_opt("SELECT id FROM public.code WHERE store_id=$1 AND code IN($2,$3,$4) ORDER BY CASE WHEN code=$2 THEN 0 ELSE 1 END,id LIMIT 1 FOR UPDATE",&[&id,&a,&b,&d]).await.map_err(err)?;
+    let keep:i64=if let Some(row)=existing{row.get(0)}else if let Some(row)=c.query_opt("SELECT id FROM public.code WHERE user_id=$1 AND code IN($2,$3,$4) AND item_id IS NULL AND store_id IS NULL ORDER BY CASE WHEN code=$2 THEN 0 ELSE 1 END,id DESC LIMIT 1 FOR UPDATE",&[&o,&a,&b,&d]).await.map_err(err)?{
         let cid:i64=row.get(0);
         c.execute("UPDATE public.code SET store_id=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2",&[&id,&cid]).await.map_err(err)?;cid
     }else{
-        c.query_one("INSERT INTO public.code(code,user_id,store_id,sort,created_at,updated_at) VALUES($1,$2,$3,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&code,&o,&id]).await.map_err(err)?.get(0)
+        c.query_one("INSERT INTO public.code(code,user_id,store_id,sort,created_at,updated_at) VALUES($1,$2,$3,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&d,&o,&id]).await.map_err(err)?.get(0)
     };
     c.execute("UPDATE public.code SET store_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE store_id=$1 AND id<>$2 AND label_list_id IS NOT NULL",&[&id,&keep]).await.map_err(err)?;
     c.execute("DELETE FROM public.code WHERE store_id=$1 AND id<>$2",&[&id,&keep]).await.map_err(err)?;
