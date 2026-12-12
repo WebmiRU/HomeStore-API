@@ -65,7 +65,7 @@ pub(crate) fn codes(c:&Connection,o:i64,id:i64,input:&Value,release:bool)->Resul
         }else if let Some(n)=c.query_row("SELECT id FROM code WHERE user_id=?1 AND code IN(?2,?3,?4) AND item_id IS NULL AND store_id IS NULL ORDER BY CASE WHEN code=?2 THEN 0 ELSE 1 END,id DESC LIMIT 1",params![o,a,b,d],|r|r.get::<_,i64>(0)).optional()?{
             c.execute("UPDATE code SET item_id=?1,sort=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3",params![id,sort as i64,n])?;
         }else{
-            c.execute("INSERT INTO code(code,item_id,user_id,sort,created_at,updated_at) VALUES(?1,?2,?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![code,id,o,sort as i64])?;
+            c.execute("INSERT INTO code(code,item_id,user_id,sort,created_at,updated_at) VALUES(?1,?2,?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![d,id,o,sort as i64])?;
         }
     }
     for (n,_) in old{if !used.contains(&n){
