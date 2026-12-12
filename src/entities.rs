@@ -130,6 +130,7 @@ pub(crate) fn series_plan(body:&Value)->Result<(Vec<Value>,Option<i64>,Option<St
     for offset in 0..count{
         let mut row=json!({"title":expand(&title,marker,offset),"title_print":print.as_ref().map(|s|print_marker.map_or_else(||s.clone(),|m|expand(s,m,offset))),"parent_id":body["parent_id"],"warehouse_id":body["warehouse_id"]});
         if let Some(images)=map.get("images"){row["images"]=images.clone();}
+        if let Some(lists)=map.get("label_list_ids"){row["label_list_ids"]=lists.clone();}
         rows.push(row);
     }
     let label_title=if preset.is_some(){Some(label_title.unwrap_or_else(||format!("{} — {}",rows[0]["title"].as_str().unwrap_or(""),rows.last().and_then(|v|v["title"].as_str()).unwrap_or(""))))}else{None};
