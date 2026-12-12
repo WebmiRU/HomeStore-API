@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import threading
+import time
 import struct
 import zlib
 import urllib.error
@@ -177,6 +178,30 @@ def exercise_s3(request, js, item_id, restart, install):
         else:
             raise AssertionError("Rejected S3 upload reported success")
         assert len(objects) == 1
+
+        # Background jobs must report the same S3 failure, leave no visible
+        # partial archive, and permit an explicit retry after storage recovers.
+        def wait_job(job_id, expected):
+            deadline = time.monotonic() + 40
+            while time.monotonic() < deadline:
+                job = next(j for j in js("/api/system/backups/jobs") if j["id"] == job_id)
+                if job["status"] == expected:
+                    return job
+                assert job["status"] in ("queued", "running"), job
+                time.sleep(0.1)
+            raise AssertionError(f"Backup job {job_id} did not reach {expected}")
+
+        failed_id = js("/api/system/backups/jobs", opts)["id"]
+        failed = wait_job(failed_id, "failed")
+        assert failed["error"] and not failed["name"], failed
+        assert set(objects) == {key}
+        assert [x["name"] for x in js("/api/system/backups")] == [archive["name"]]
+        fail_put = False
+        retried_id = js(f"/api/system/backups/jobs/{failed_id}/retry", {}, "POST")["id"]
+        retried = wait_job(retried_id, "completed")
+        assert retried["retry_of"] == failed_id and retried["name"], retried
+        assert "backups/" + retried["name"] in objects
+        assert js(f"/api/item/{item_id}")["data"]["payload"]["quantity"] == before
         js(f"/api/item/{item_id}", {"quantity": before + 1}, "PUT")
         assert js("/api/system/backups/restore?confirm=replace&restore_config=true", data, "POST")["data_restored"]
         assert js(f"/api/item/{item_id}")["data"]["payload"]["quantity"] == before
