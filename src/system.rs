@@ -46,11 +46,38 @@ pub(crate) fn configured_port(path:&Path,listen:Option<&str>)->io::Result<u16>{
     }
     Ok(8082)
 }
+// Enumerate the host's actual IPv4 addresses, never addresses guessed from
+// the browser. No shell interpolation, external network requests or probing.
+pub(crate) fn network_addresses()->Vec<std::net::Ipv4Addr>{
+    use std::{net::Ipv4Addr,process::Command,sync::{OnceLock,Mutex},time::{Instant,Duration}};
+    static CACHE:OnceLock<Mutex<Option<(Instant,Vec<Ipv4Addr>)>>>=OnceLock::new();
+    let cache=CACHE.get_or_init(||Mutex::new(None));
+    let Ok(mut cache)=cache.lock()else{return Vec::new()};
+    if let Some((at,ips))=&*cache{if at.elapsed()<Duration::from_secs(5){return ips.clone()}}
+    #[cfg(windows)]
+    let output={
+        use std::os::windows::process::CommandExt;
+        Command::new("powershell.exe").creation_flags(0x08000000).args(["-NoProfile","-NonInteractive","-Command","Get-NetIPAddress -AddressFamily IPv4 | Select-Object -ExpandProperty IPAddress"]).output().ok()
+    };
+    #[cfg(not(windows))]
+    let output=Command::new("hostname").arg("-I").output().ok().filter(|o|o.status.success())
+        .or_else(||Command::new("ip").args(["-o","-4","addr","show"]).output().ok());
+    let mut ips=output.filter(|o|o.status.success()).map(|o|{
+        String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|s|s.split('/').next()?.parse::<Ipv4Addr>().ok())
+            .filter(|ip|!ip.is_unspecified()&&!ip.is_loopback()&&!ip.is_multicast()&&!ip.is_broadcast()).collect::<Vec<_>>()
+    }).unwrap_or_default();
+    ips.sort();ips.dedup();
+    *cache=Some((Instant::now(),ips.clone()));ips
+}
 pub(crate) fn lan_address(value:Option<&str>)->Result<Option<std::net::Ipv4Addr>>{
     let Some(s)=value.filter(|s|!s.trim().is_empty())else{return Ok(None)};
-    let ip=s.trim().parse::<std::net::Ipv4Addr>().map_err(|_|invalid("lan_ip","Укажите частный IPv4-адрес этого компьютера"))?;
-    if !ip.is_private(){return Err(invalid("lan_ip","Допускается только частный IPv4-адрес (10.x, 172.16–31.x, 192.168.x)"))}
+    let ip=s.trim().parse::<std::net::Ipv4Addr>().map_err(|_|invalid("lan_ip","Укажите IPv4-адрес этого компьютера или 0.0.0.0"))?;
+    if !ip.is_unspecified()&&!ip.is_private()&&!network_addresses().contains(&ip){return Err(invalid("lan_ip","Адрес не назначен этому компьютеру"))}
     Ok(Some(ip))
+}
+pub(crate) fn network_options()->Value{
+    let mut ips=network_addresses().into_iter().map(|ip|ip.to_string()).collect::<Vec<_>>();
+    ips.push("0.0.0.0".into());json!(ips)
 }
 fn local_port(v:&Value)->Result<u16>{
     let s=v.as_str().ok_or_else(||invalid("listen","Некорректный адрес"))?;
@@ -174,8 +201,11 @@ impl Runtime{
         let lan=lan_address(c["lan_ip"].as_str());
         let pending=port!=self.0.port||pending||lan.as_ref().map_or(true,|ip|*ip!=self.0.lan);
         let mut urls=vec![format!("http://127.0.0.1:{}/",self.0.port)];
-        if let Some(ip)=self.0.lan{urls.push(format!("http://{ip}:{}/",self.0.port));}
-        json!({"config":c,"restart_required":pending,"active_urls":urls,"active_driver":if self.0.postgres.is_some(){"postgres"}else{"sqlite"},"active_single_user_mode":self.0.owner>0})
+        if let Some(ip)=self.0.lan{
+            if ip.is_unspecified(){for addr in network_addresses(){urls.push(format!("http://{addr}:{}/",self.0.port));}}
+            else{urls.push(format!("http://{ip}:{}/",self.0.port));}
+        }
+        json!({"config":c,"restart_required":pending,"active_urls":urls,"network_addresses":network_options(),"active_driver":if self.0.postgres.is_some(){"postgres"}else{"sqlite"},"active_single_user_mode":self.0.owner>0})
     }
     fn save(&self,c:&Value)->Result<()>{
         let data=serde_json::to_vec_pretty(c).map_err(|_|ApiError::Internal)?;
@@ -313,7 +343,11 @@ fn save_settings_common(r:&Runtime,a:Option<&App>,body:Value)->Result<Value>{
             if let Some(ip)=ip{
                 let port=local_port(&old["listen"])?;
                 if Some(ip)!=r.0.lan||port!=r.0.port{
-                    std::net::TcpListener::bind((ip,port)).map_err(|_|invalid("lan_ip","Адрес недоступен или порт занят"))?;
+                    // The running local/wildcard socket occupies this port.
+                    // A transition on the same port is checked during restart.
+                    if port!=r.0.port||(!ip.is_unspecified()&&!r.0.lan.is_some_and(|p|p.is_unspecified())){
+                        std::net::TcpListener::bind((ip,port)).map_err(|_|invalid("lan_ip","Адрес недоступен или порт занят"))?;
+                    }
                 }
             }
             old["lan_ip"]=json!(ip.map(|ip|ip.to_string()));
