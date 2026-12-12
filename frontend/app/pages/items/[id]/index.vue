@@ -396,14 +396,21 @@ const normChangeRows = ref<
 async function onCorrected(): Promise<void> {
   try {
     const item = await $api.item.get(Number(id))
-    itemEntity.value = item
+    const previous = itemEntity.value
+    if (!previous) return
+    // A correction refreshes the balance, not the baseline of unsaved
+    // metadata edits. Keep the original code snapshot if the user edited it.
+    const retainCodes = codesChanged.value
+    if (!retainCodes && (item.payload.release_code_on_writeoff ?? false) === originalReleaseCodeOnWriteoff.value) {
+      codes.value = (item.codes ?? []).length ? [...item.codes!] : ['']
+      originalCodes.value = [...codes.value]
+    }
+    itemEntity.value = {
+      ...previous,
+      payload: { ...previous.payload, quantity: item.payload.quantity },
+      codes: retainCodes ? previous.codes : (item.payload.release_code_on_writeoff ?? false) === originalReleaseCodeOnWriteoff.value ? item.codes : previous.codes,
+    }
     quantityInput.value = item.payload.quantity != null ? String(item.payload.quantity) : ''
-    partialProperties.value = (item.partial ?? []).map((row) => ({
-      property_id: row.property_id,
-      step: row.step,
-      is_full_reason: row.is_full_reason,
-      sort: row.sort,
-    }))
   } catch (err: any) {
     $notify.add(formatApiError(err, t('form.load_failed')), { type: 'error', timer: 10 })
   }
@@ -485,6 +492,7 @@ const partialEnabled = computed(() => partialProperties.value.length > 0)
  * поэтому ему показывается объяснение.
  */
 const propertiesLoading = ref(false)
+let propertiesGeneration = 0
 const propertiesKey = ref('')
 
 /**
@@ -535,18 +543,23 @@ function toPropertyInputs(rows: ItemResponse['properties']): ItemPropertyInput[]
 }
 
 async function loadProperties(categoryId: number | null) {
+  const generation = ++propertiesGeneration
   propertiesLoading.value = true
+  categoryProperties.value = []
   try {
-    categoryProperties.value = categoryId === null || itemEntity.value?.is_owner === false ? [] : await $api.category.properties(categoryId)
+    const result = categoryId === null || itemEntity.value?.is_owner === false ? [] : await $api.category.properties(categoryId)
+    if (generation !== propertiesGeneration) return
+    categoryProperties.value = result
     propertiesKey.value = String(categoryId)
   } catch (err: any) {
+    if (generation !== propertiesGeneration) return
     categoryProperties.value = []
     $notify.add(formatApiError(err, t('categories.properties_load_failed')), {
       type: 'error',
       timer: 10,
     })
   } finally {
-    propertiesLoading.value = false
+    if (generation === propertiesGeneration) propertiesLoading.value = false
   }
 }
 
