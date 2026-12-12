@@ -22,6 +22,19 @@ const defaultOptions = (): OptionResponse => ({
   accent: 'blue',
 })
 
+// Serialize partial settings updates from all components in this browser.
+let writeTail: Promise<unknown> = Promise.resolve()
+let revision = 0
+let writeRevision = 0
+let loadedIdentity: string | null = null
+let loading: Promise<void> | null = null
+let loadingIdentity: string | null = null
+
+function identity(): string {
+  if (!import.meta.client) return ''
+  return localStorage.getItem('home-store-token') ?? ('local:' + (localStorage.getItem('home-store-user-id') ?? ''))
+}
+
 export function useOptions() {
   const { $api } = useNuxtApp()
   const state = useState<OptionResponse | null>('user-options', () => null)
@@ -36,33 +49,56 @@ export function useOptions() {
 
   async function load(): Promise<void> {
     if (import.meta.server) return
-    if (state.value) return
-
-    try {
-      state.value = await $api.option.get()
-    } catch {
-      // Молча остаёмся на умолчаниях: настройки не должны мешать работать.
-      state.value = defaultOptions()
+    const session = identity()
+    if (loadedIdentity === session && state.value) return
+    if (loading && loadingIdentity === session) return loading
+    if (loadedIdentity !== session) state.value = null
+    const version = revision
+    const writeVersion = writeRevision
+    loadingIdentity = session
+    const task = (async () => {
+      try {
+        const result = await $api.option.get()
+        if (session === identity() && version === revision && writeVersion === writeRevision) {
+          state.value = result
+          loadedIdentity = session
+        }
+      } catch {
+        // Keep defaults for display, but retry on the next load.
+      }
+    })()
+    loading = task
+    try { await task } finally {
+      if (loading === task) { loading = null; loadingIdentity = null }
     }
   }
 
-  /**
-   * Сохраняет изменения и подставляет то, что сохранилось на самом деле.
-   *
-   * Ответ сервера важнее присланного: он приводит списки ключей к виду, в
-   * котором их дальше читают (убирает повторы и пустые), и подставляет
-   * умолчания для полей, которых в запросе не было.
-   */
   async function save(patch: OptionData): Promise<OptionResponse> {
-    const saved = await $api.option.update({ ...options.value, ...patch })
-    state.value = saved
-
-    return saved
+    const session = identity()
+    const version = revision
+    // Send only changed fields. Both engines apply patches transactionally.
+    // Sending an old full settings object could overwrite another device.
+    const task = writeTail.catch(() => {}).then(async () => {
+      if (session !== identity() || revision !== version) throw new Error('Session changed')
+      writeRevision++
+      const saved = await $api.option.update(patch)
+      if (session === identity() && revision === version) {
+        state.value = saved
+        loadedIdentity = session
+      }
+      return saved
+    })
+    writeTail = task
+    return task
   }
 
-  /** Сбрасывает к умолчаниям без обращения к серверу: при выходе из учётной записи. */
+  /** Discard data from the old authenticated session. */
   function reset(): void {
-    state.value = defaultOptions()
+    revision++
+    loadedIdentity = null
+    loadingIdentity = null
+    loading = null
+    state.value = null
   }
 
   const isHidden = (key: string): boolean => hidden.value.has(key)
