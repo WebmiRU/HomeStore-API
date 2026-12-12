@@ -312,8 +312,8 @@ fn save_settings_common(r:&Runtime,a:Option<&App>,body:Value)->Result<Value>{
             let ip=lan_address(v.as_str())?;
             if ip.is_some()&&old["single_user_mode"]!=false{return Err(invalid("lan_ip","Сначала включите многопользовательский режим"))}
             if let Some(ip)=ip{
-                if Some(ip)!=r.0.lan{
-                    let port=local_port(&old["listen"])?;
+                let port=local_port(&old["listen"])?;
+                if Some(ip)!=r.0.lan||port!=r.0.port{
                     std::net::TcpListener::bind((ip,port)).map_err(|_|invalid("lan_ip","Адрес недоступен или порт занят"))?;
                 }
             }

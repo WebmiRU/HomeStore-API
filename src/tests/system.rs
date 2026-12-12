@@ -50,6 +50,14 @@ async fn http_local_backup_roundtrip_and_confirmation(){
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["config"]["console_colors"],false);
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["console_colors"],false);
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":"false"}"#)).await.0,422);
+    for address in ["192.168.1.10","0.0.0.0","8.8.8.8"]{
+        assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(json!({"lan_ip":address}).to_string())).await.0,422);
+    }
+    assert!(serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap()["lan_ip"].is_null());
+    let saved=serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap();
+    let (restored,_)=restored_preferences(&runtime,&saved,json!({"version":1,"lan_ip":"192.168.1.10","listen":"0.0.0.0:9000"})).unwrap();
+    assert!(restored["lan_ip"].is_null());
+    assert_eq!(restored["listen"],"127.0.0.1:9000");
     assert_eq!(req(&app,"PUT","/api/system/settings",Body::from(r#"{"console_colors":true}"#)).await.0,200);
     let profile=json!({"id":"a","name":"Archive","endpoint":"https://storage.example.test","region":"us-east-1","bucket":"homestore-backups","path_style":true,"access_key":"EXAMPLEKEY","secret_key":"example-secret"});
     let(status,b)=req(&app,"PUT","/api/system/settings",Body::from(json!({"s3":[profile]}).to_string())).await;

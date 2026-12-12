@@ -234,3 +234,23 @@ pub(crate) async fn serve(listener:Listener,config:PathBuf,frontend:Option<PathB
     println!("HomeStore initial setup: http://127.0.0.1:{port}/");
     axum::serve(listener,router).with_graceful_shutdown(async move{let _=rx.wait_for(|done|*done).await;}).await
 }
+
+#[cfg(test)]
+mod listener_tests{
+    use super::*;
+    #[tokio::test]
+    async fn both_sockets_accept_connections(){
+        // Use two ephemeral loopback sockets to test the accept/handover
+        // mechanism without requiring a specific LAN interface on CI.
+        let mut listener=Listener::bind(0).await.unwrap();
+        listener.enable_lan(std::net::Ipv4Addr::LOCALHOST,0).await.unwrap();
+        let local=listener.0.local_addr().unwrap();
+        let second=listener.1.as_ref().unwrap().local_addr().unwrap();
+        for addr in [local,second,local]{
+            let client=tokio::net::TcpStream::connect(addr).await.unwrap();
+            let (stream,_)=tokio::time::timeout(std::time::Duration::from_secs(3),axum::serve::Listener::accept(&mut listener)).await.unwrap();
+            assert_eq!(stream.local_addr().unwrap(),addr);
+            drop(client);
+        }
+    }
+}

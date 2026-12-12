@@ -244,18 +244,6 @@ const storedLan=ref<string|null>(null)
 function changeNetwork(e:Event){
   if(config.value)config.value.lan_ip=(e.target as HTMLSelectElement).value==='lan'?'':null
 }
-const listenIP = computed({
-  get: () => {
-    const address = config.value?.listen || '127.0.0.1:8081'
-    return address.slice(0, address.lastIndexOf(':')).replace(/^\[|\]$/g, '')
-  },
-  set: (value: string) => {
-    if (!config.value) return
-    const host = value.trim().replace(/^\[|\]$/g, '')
-    const currentPort = config.value.listen.slice(config.value.listen.lastIndexOf(':') + 1)
-    config.value.listen = (host.includes(':') ? '[' + host + ']' : host) + ':' + currentPort
-  },
-})
 const port = computed({
   get: () => Number(config.value?.listen.split(':').at(-1) || 8081),
   set: (value: number) => {
