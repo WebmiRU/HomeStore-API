@@ -212,6 +212,10 @@
           <ItemMovementsList :item-id="Number(id)" />
         </section>
 
+        <section v-if="activeTab === 'labels'" class="tab-section">
+          <LabelMembership kind="item" :target="Number(id)" :readonly="itemEntity?.is_owner === false" :disabled="saving" />
+        </section>
+
         <section v-if="activeTab === 'stats'" class="tab-section">
           <EntityAuditStats
             entity-type="item"
@@ -221,7 +225,7 @@
         </section>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save" :disabled="saving || (!canEdit && !canMove)">{{
+          <button v-if="activeTab !== 'labels'" type="submit" class="btn-save" :disabled="saving || (!canEdit && !canMove)">{{
             t('form.save')
           }}</button>
           <NuxtLink
@@ -229,6 +233,7 @@
             :to="{
               path: '/items/create',
               query: {
+                copy_from: Number(id),
                 copy_title: form.title,
                 copy_title_print: form.title_print,
                 copy_store_id: form.store_id,
@@ -300,6 +305,7 @@ const tabs = computed(() => [
   { key: 'main', label: t('items.main_tab') },
   { key: 'properties', label: t('form.properties_tab') },
   { key: 'images', label: t('items.images_tab') },
+  { key: 'labels', label: t('label_lists.membership_tab') },
   { key: 'balance', label: t('form.balance_tab') },
   { key: 'movements', label: t('form.movements_tab') },
   { key: 'stats', label: t('items.stats_tab') },
