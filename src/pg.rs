@@ -178,7 +178,7 @@ async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::bac
     tx.batch_execute("SET LOCAL search_path=public").await.map_err(|_|bad("Не удалось выбрать схему public"))?;
     tx.batch_execute(SCHEMA).await.map_err(|e|{eprintln!("PostgreSQL schema initialization failed: {}",e.code().map(|c|c.code()).unwrap_or("unknown"));bad("Не удалось создать схему PostgreSQL")})?;
     let mut result=load_tables(&tx,tables,false,None).await?;
-    tx.execute("INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(1),(2),(3)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
+    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
     tx.commit().await.map_err(|_|bad("Не удалось подтвердить перенос PostgreSQL"))?;
     result["active_driver"]=json!("sqlite");
     Ok(result)
@@ -190,7 +190,7 @@ async fn load_tables(tx:&tokio_postgres::Transaction<'_>,tables:Vec<crate::backu
     for row in tx.query("SELECT c.table_name::text,c.column_name::text,c.data_type::text FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name WHERE c.table_schema='public' AND t.table_type='BASE TABLE'",&[]).await.map_err(|_|bad("Не удалось проверить созданную схему PostgreSQL"))?{
         types.entry(row.get(0)).or_default().insert(row.get(1),row.get(2));
     }
-    types.remove("rust_image_upload");types.remove("homestore_rust_pg_migrations");
+    types.remove("image_upload");types.remove("migrations");
     let source=tables.iter().map(|t|t.name.as_str()).collect::<BTreeSet<_>>();
     let dest=types.keys().map(String::as_str).collect::<BTreeSet<_>>();
     if source!=dest{return Err(bad("Набор таблиц отличается от схемы PostgreSQL; перенос отменён"))}
@@ -201,7 +201,7 @@ async fn load_tables(tx:&tokio_postgres::Transaction<'_>,tables:Vec<crate::backu
     }
 
     if replace_existing{
-        let names=types.keys().map(|t|format!("public.{}",qi(t))).chain(std::iter::once("public.rust_image_upload".into())).collect::<Vec<_>>().join(",");
+        let names=types.keys().map(|t|format!("public.{}",qi(t))).chain(std::iter::once("public.image_upload".into())).collect::<Vec<_>>().join(",");
         tx.batch_execute(&format!("TRUNCATE {names} RESTART IDENTITY")).await.map_err(|_|bad("Не удалось заблокировать таблицы для восстановления PostgreSQL"))?;
     }
     let mut counts=serde_json::Map::new();let mut total=0usize;
@@ -293,7 +293,7 @@ async fn export_inner<F:FnMut(crate::backup::PgEvent)->Result<()>>(client:&mut t
     for row in tx.query("SELECT c.table_name::text,c.column_name::text FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name WHERE c.table_schema='public' AND t.table_type='BASE TABLE' AND c.is_generated='NEVER'",&[]).await.map_err(|_|bad("Не удалось прочитать схему PostgreSQL"))?{
         actual.entry(row.get(0)).or_default().insert(row.get(1));
     }
-    actual.remove("rust_image_upload");actual.remove("homestore_rust_pg_migrations");
+    actual.remove("image_upload");actual.remove("migrations");
     let schema=expected.as_object().ok_or_else(||bad("Некорректная ожидаемая схема"))?;
     if compare(&expected,&actual)["columns_match"]!=true||actual.keys().ne(schema.keys()){
         return Err(bad("Схема PostgreSQL отличается от SQLite; экспорт остановлен"))
@@ -375,8 +375,8 @@ pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::Tra
     let tx=c.transaction().await.map_err(|_|ApiError::Internal)?;
     tx.query_one("SELECT pg_catalog.pg_advisory_xact_lock(70461217::bigint)",&[]).await.map_err(|_|ApiError::Internal)?;
     session::check_actor(&tx,actor,token).await?;
-    let marker=tx.query_opt("SELECT version FROM public.homestore_rust_pg_migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|ApiError::Internal)?;
-    if marker.is_none_or(|r|r.get::<_,i64>(0)!=3){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    let marker=tx.query_opt("SELECT version FROM public.migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|ApiError::Internal)?;
+    if marker.is_none_or(|r|r.get::<_,i64>(0)!=4){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
     load_tables(&tx,tables,true,Some(archive)).await?;
     let row=tx.query_opt("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL AND blocked_at IS NULL",&[&admin]).await.map_err(|_|ApiError::Internal)?.ok_or_else(||bad("В архиве отсутствует администратор"))?;
     if owner==0&&!row.get::<_,Option<String>>(0).as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
@@ -415,6 +415,25 @@ pub(crate) async fn setup_state(profile:Value,marker:Option<&str>)->Result<bool>
     if !row.get::<_,bool>(0){return Err(bad("Схема не принадлежит прерванной настройке HomeStore"))}
     Ok(true)
 }
+async fn table_exists(c:&impl tokio_postgres::GenericClient,name:&str)->Result<bool>{
+    let qualified=format!("public.{name}");
+    Ok(c.query_one("SELECT to_regclass($1::text) IS NOT NULL",&[&qualified]).await.map_err(|_|ApiError::Internal)?.get(0))
+}
+async fn migration_tables(c:&impl tokio_postgres::GenericClient)->Result<(&'static str,bool)>{
+    let new=table_exists(c,"migrations").await?;
+    let old=table_exists(c,"homestore_rust_pg_migrations").await?;
+    if new&&old{return Err(bad("Найдены две таблицы миграций PostgreSQL; данные не изменены"))}
+    let ledger=if new{"migrations"}else if old{"homestore_rust_pg_migrations"}else{return Err(bad("Схема PostgreSQL не принадлежит HomeStore; данные не изменены"))};
+    Ok((ledger,table_exists(c,"homestore_go_migrations").await?))
+}
+async fn migration_version(c:&impl tokio_postgres::GenericClient,ledger:&str)->Result<i64>{
+    let sql=format!("SELECT version::bigint FROM public.{ledger} ORDER BY version");
+    let rows=c.query(&sql,&[]).await.map_err(|_|bad("Некорректная таблица миграций PostgreSQL"))?;
+    let versions=rows.iter().map(|r|r.get::<_,i64>(0)).collect::<Vec<_>>();
+    let version=versions.len() as i64;
+    if !(1..=4).contains(&version)||versions!=(1..=version).collect::<Vec<_>>(){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    Ok(version)
+}
 // Only a dedicated empty public schema may be initialized. A transient
 // SQLite schema supplies the same default rows, never user data or API fallback.
 pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->Result<()>{
@@ -438,13 +457,14 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
         }
         return Ok(())
     }
-    let marker=c.query_opt("SELECT version FROM public.homestore_rust_pg_migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|bad("Схема PostgreSQL не принадлежит HomeStore; данные не изменены"))?;
-    let mut schema_version=marker.map(|r|r.get::<_,i64>(0)).ok_or_else(||bad("Неподдерживаемая версия схемы PostgreSQL"))?;
-    if !matches!(schema_version,1|2|3){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    let (ledger,legacy_go)=migration_tables(&c).await?;
+    let mut schema_version=migration_version(&c,ledger).await?;
     let mut expected=tokio::task::spawn_blocking(expected_schema).await.map_err(|_|ApiError::Internal)??;
     if schema_version<3{
         if schema_version==1{expected["user"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="blocked_at");}
         expected["access_grant"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="parent_grant_id");
+    }
+    if schema_version<4||ledger!="migrations"||legacy_go{
         if probe(profile.clone(),expected.clone()).await?["columns_match"]!=true{return Err(bad("Старая схема PostgreSQL не соответствует HomeStore"))}
         if initialize{
             let mut cfg=config(&profile)?;
@@ -454,15 +474,38 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
             let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
             let tx=writer.transaction().await.map_err(|_|ApiError::Internal)?;
             tx.query_one("SELECT pg_advisory_xact_lock(72019,-2)",&[]).await.map_err(|_|ApiError::Internal)?;
-            let version:i64=tx.query_one("SELECT max(version) FROM public.homestore_rust_pg_migrations",&[]).await.map_err(|_|ApiError::Internal)?.get(0);
+            let (ledger,legacy_go)=migration_tables(&tx).await?;
+            let version=migration_version(&tx,ledger).await?;
+            if ledger!="migrations"{
+                tx.batch_execute("ALTER TABLE public.homestore_rust_pg_migrations RENAME TO migrations; ALTER TABLE public.migrations RENAME CONSTRAINT homestore_rust_pg_migrations_pkey TO migrations_pkey").await.map_err(|_|bad("Не удалось переименовать таблицу миграций PostgreSQL"))?;
+            }
             if version==1{
-                tx.batch_execute("ALTER TABLE public.\"user\" ADD COLUMN blocked_at TIMESTAMP; INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(2)").await.map_err(|_|bad("Не удалось обновить схему аккаунтов PostgreSQL"))?;
-            }else if !matches!(version,2|3){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+                tx.batch_execute("ALTER TABLE public.\"user\" ADD COLUMN blocked_at TIMESTAMP; INSERT INTO public.migrations(version) VALUES(2)").await.map_err(|_|bad("Не удалось обновить схему аккаунтов PostgreSQL"))?;
+            }
             if version<3{
-                tx.batch_execute("ALTER TABLE public.access_grant ADD COLUMN parent_grant_id BIGINT REFERENCES public.access_grant(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED; CREATE INDEX access_grant_parent_idx ON public.access_grant(parent_grant_id); INSERT INTO public.homestore_rust_pg_migrations(version) VALUES(3)").await.map_err(|_|bad("Не удалось обновить схему разрешений PostgreSQL"))?;
+                tx.batch_execute("ALTER TABLE public.access_grant ADD COLUMN parent_grant_id BIGINT REFERENCES public.access_grant(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED; CREATE INDEX access_grant_parent_idx ON public.access_grant(parent_grant_id); INSERT INTO public.migrations(version) VALUES(3)").await.map_err(|_|bad("Не удалось обновить схему разрешений PostgreSQL"))?;
+            }
+            if version<4{
+                let old=table_exists(&tx,"rust_image_upload").await?;
+                let new=table_exists(&tx,"image_upload").await?;
+                if old&&new{return Err(bad("Найдены две таблицы разрешений изображений; данные не изменены"))}
+                if old{
+                    tx.batch_execute("ALTER TABLE public.rust_image_upload RENAME TO image_upload; ALTER TABLE public.image_upload RENAME CONSTRAINT rust_image_upload_pkey TO image_upload_pkey; ALTER TABLE public.image_upload RENAME CONSTRAINT rust_image_upload_user_id_fkey TO image_upload_user_id_fkey; ALTER TABLE public.image_upload RENAME CONSTRAINT rust_image_upload_image_id_fkey TO image_upload_image_id_fkey").await.map_err(|_|bad("Не удалось переименовать таблицу разрешений изображений"))?;
+                }else if !new{return Err(bad("Отсутствует таблица разрешений изображений"))}
+                tx.execute("INSERT INTO public.migrations(version) VALUES(4)",&[]).await.map_err(|_|ApiError::Internal)?;
+            }
+            if legacy_go{
+                // A separate SQLite/Go ledger is not the PostgreSQL ledger.
+                // Remove only recognized redundant metadata, never CASCADE.
+                let cols=tx.query("SELECT column_name::text FROM information_schema.columns WHERE table_schema='public' AND table_name='homestore_go_migrations'",&[]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|r.get::<_,String>(0)).collect::<BTreeSet<_>>();
+                if cols!=BTreeSet::from(["version".to_owned(),"applied_at".to_owned()]){return Err(bad("Неизвестная структура старой таблицы миграций; данные не изменены"))}
+                let row=tx.query_one("SELECT count(*)::bigint, count(DISTINCT version)::bigint, COALESCE(min(version),0)::bigint, COALESCE(max(version),0)::bigint FROM public.homestore_go_migrations",&[]).await.map_err(|_|ApiError::Internal)?;
+                let n:i64=row.get(0);let distinct:i64=row.get(1);let min:i64=row.get(2);let max:i64=row.get(3);
+                if n!=distinct||!(0..=19).contains(&n)||(n>0&&(min!=1||max!=n)){return Err(bad("Неизвестная история старых миграций; данные не изменены"))}
+                tx.batch_execute("DROP TABLE public.homestore_go_migrations").await.map_err(|_|bad("Не удалось удалить избыточную таблицу старых миграций"))?;
             }
             tx.commit().await.map_err(|_|ApiError::Internal)?;
-            schema_version=3;
+            schema_version=4;
             expected=tokio::task::spawn_blocking(expected_schema).await.map_err(|_|ApiError::Internal)??;
         }
     }
@@ -562,6 +605,17 @@ mod tests{
         let mut cfg=config(&p).unwrap();cfg.options("-c default_transaction_read_only=off -c timezone=UTC");
         let(client,connection)=cfg.connect(tokio_postgres::NoTls).await.unwrap();
         let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
+        // Recreate the prior schema names and redundant old SQLite ledger.
+        client.batch_execute("INSERT INTO public.image(id,path,sha256) VALUES(501,'fixture','migration-image'); INSERT INTO public.image_upload VALUES(1,501); DELETE FROM public.migrations WHERE version=4; UPDATE public.migrations SET applied_at='2026-01-01' WHERE version=3; ALTER TABLE public.migrations RENAME CONSTRAINT migrations_pkey TO homestore_rust_pg_migrations_pkey; ALTER TABLE public.migrations RENAME TO homestore_rust_pg_migrations; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_pkey TO rust_image_upload_pkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_user_id_fkey TO rust_image_upload_user_id_fkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_image_id_fkey TO rust_image_upload_image_id_fkey; ALTER TABLE public.image_upload RENAME TO rust_image_upload; CREATE TABLE public.homestore_go_migrations(version bigint PRIMARY KEY, applied_at timestamp DEFAULT CURRENT_TIMESTAMP); INSERT INTO public.homestore_go_migrations(version) SELECT generate_series(1,19)").await.unwrap();
+        prepare(p.clone(),1,1,false).await.unwrap();
+        assert!(table_exists(&client,"homestore_rust_pg_migrations").await.unwrap());
+        prepare(p.clone(),1,1,true).await.unwrap();
+        prepare(p.clone(),1,1,true).await.unwrap();
+        assert_eq!(migration_version(&client,"migrations").await.unwrap(),4);
+        assert_eq!(client.query_one("SELECT applied_at::text FROM public.migrations WHERE version=3",&[]).await.unwrap().get::<_,String>(0),"2026-01-01 00:00:00");
+        assert_eq!(client.query_one("SELECT image_id FROM public.image_upload WHERE user_id=1",&[]).await.unwrap().get::<_,i64>(0),501);
+        for name in ["homestore_go_migrations","homestore_rust_pg_migrations","rust_image_upload"]{assert!(!table_exists(&client,name).await.unwrap());}
+        client.execute("DELETE FROM public.image WHERE id=501",&[]).await.unwrap();
         let row=client.query_one("SELECT title,quantity,partial_writeoff FROM public.item WHERE id=41",&[]).await.unwrap();
         assert_eq!(row.get::<_,String>(0),"Болт М6");assert_eq!(row.get::<_,i64>(1),12);assert!(row.get::<_,bool>(2));
         let row=client.query_one("SELECT code FROM public.code WHERE id=51",&[]).await.unwrap();
