@@ -60,4 +60,74 @@ def exercise_stock_contention(js):
     assert balance() == 5, "Concurrent reversal returned stock more than once"
     assert journal_count() == before + 11, "Reversal journal mismatch"
     print("Concurrent stock smoke passed: 8 replenishments, 2/8 writeoffs, 1/8 reversals.")
+    exercise_scan_identity(js)
     return item_id
+
+
+def exercise_scan_identity(js):
+    """Distinguish a physical UUID label from a shared product barcode."""
+    label = "12345678-1234-7123-8123-123456789abc"
+    alias = label.replace("-", "").upper()
+    second = "12345678-1234-7123-8123-123456789abd"
+
+    def card(item_id):
+        return js(f"item/{item_id}")["data"]
+
+    def scan(code):
+        return js("code/search?q=" + code)
+
+    def rejected(call):
+        try:
+            call()
+        except HTTPError as exc:
+            body = exc.read()
+            assert exc.code == 422, (exc.code, body)
+        else:
+            raise AssertionError("Invalid scan accepted")
+
+    # The first spelling is deliberately uppercase and undashed.
+    coded = js("item", {"title": "Physical label fixture",
+                         "release_code_on_writeoff": True,
+                         "codes": [alias, label, second]})["data"]
+    iid = coded["payload"]["id"]
+    assert coded["payload"]["quantity"] == 2, coded
+    assert len(coded["codes"]) == 2, coded
+    assert scan(label)["data"]["payload"]["id"] == iid
+    assert scan(alias)["data"]["payload"]["id"] == iid
+
+    # Editing with another spelling must not create a new physical unit.
+    js(f"item/{iid}", {"codes": [label, second]}, "PUT")
+    assert card(iid)["payload"]["quantity"] == 2
+
+    def writeoff(code, chosen=None):
+        row = {"code": code, "quantity": 1}
+        if chosen is not None:
+            row["item_id"] = chosen
+        return js("operation", {"type": "operation.writeoff", "payload": [row]})["operation"]
+
+    before = js(f"item/{iid}/movements")["meta"]["total"]
+    op = writeoff(alias, iid)
+    assert card(iid)["payload"]["quantity"] == 1
+    assert scan(label)["blank"] is True
+    rejected(lambda: writeoff(label, iid))
+    assert card(iid)["payload"]["quantity"] == 1
+    assert js(f"item/{iid}/movements")["meta"]["total"] == before + 1
+    js(f"stock-operation/{op['id']}/reverse",
+       {"rows": [{"row_id": op["rows"][0]["id"], "quantity": 1}]})
+    assert card(iid)["payload"]["quantity"] == 2
+    assert scan(alias)["data"]["payload"]["id"] == iid
+
+    # An ordinary retail barcode may legitimately match multiple cards.
+    shared = "0001234567890"
+    ids = [js("item", {"title": title, "quantity": 3, "codes": [shared]})
+           ["data"]["payload"]["id"] for title in ("Barcode A", "Barcode B")]
+    result = scan(shared)
+    assert result["ambiguous"] is True, result
+    assert {m["payload"]["id"] for m in result["matches"]} == set(ids)
+    rejected(lambda: writeoff(shared))
+    rejected(lambda: writeoff(shared, iid))
+    assert all(card(i)["payload"]["quantity"] == 3 for i in ids)
+    writeoff(shared, ids[1])
+    assert card(ids[0])["payload"]["quantity"] == 3
+    assert card(ids[1])["payload"]["quantity"] == 2
+    print("Scan identity smoke passed: UUID aliases, physical label release/return, ambiguous barcode and explicit selection.")
