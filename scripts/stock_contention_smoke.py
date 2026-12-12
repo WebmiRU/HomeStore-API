@@ -66,6 +66,7 @@ def exercise_stock_contention(js, restart=None):
     exercise_fractional_contention(js)
     exercise_request_replay(js, restart)
     exercise_trash_integrity(js)
+    exercise_stale_card_and_label_batch(js)
     return item_id
 
 
@@ -335,3 +336,65 @@ def exercise_trash_integrity(js):
     erase("warehouse", warehouse)
     assert purge("warehouse", warehouse)["purged"] == 1
     print("Trash integrity smoke passed: code collisions, original storage links and preserved movement history.")
+
+
+def exercise_stale_card_and_label_batch(js):
+    """Metadata edits must not rewind stock; bulk label links are atomic."""
+    code = "stale-card-smoke"
+    card = js("item", {"title": "Original card", "quantity": 5, "codes": [code]})["data"]
+    iid = card["payload"]["id"]
+
+    def current():
+        return js(f"item/{iid}")["data"]
+
+    def snapshot(row):
+        return {"quantity": row["payload"]["quantity"], "codes": row["codes"],
+                "release_code_on_writeoff": row["payload"].get("release_code_on_writeoff", False)}
+
+    expected = snapshot(card)
+    js("operation", {"type": "operation.writeoff", "payload": [
+        {"code": code, "item_id": iid, "quantity": 2}]})
+    js(f"item/{iid}", {"title": "Metadata only"}, "PUT")
+    assert current()["payload"]["quantity"] == 3
+    assert current()["payload"]["title"] == "Metadata only"
+    before = js(f"item/{iid}/movements")["meta"]["total"]
+    try:
+        js(f"item/{iid}", {"quantity": 7, "expected_stock": expected}, "PUT")
+    except HTTPError as exc:
+        assert exc.code == 422, (exc.code, exc.read())
+    else:
+        raise AssertionError("Stale stock edit accepted")
+    assert current()["payload"]["quantity"] == 3
+    assert js(f"item/{iid}/movements")["meta"]["total"] == before
+    js(f"item/{iid}", {"quantity": 7, "expected_stock": snapshot(current())}, "PUT")
+    assert current()["payload"]["quantity"] == 7
+
+    # Same stock count does not mean the labels are still identical.
+    expected = snapshot(current())
+    js(f"item/{iid}", {"codes": ["stale-card-replaced"]}, "PUT")
+    try:
+        js(f"item/{iid}", {"codes": [code], "expected_stock": expected}, "PUT")
+    except HTTPError as exc:
+        assert exc.code == 422, (exc.code, exc.read())
+    else:
+        raise AssertionError("Stale codes accepted")
+    assert current()["codes"] == ["stale-card-replaced"]
+
+    shelf = js("store", {"title": "Atomic labels shelf"})["data"]["id"]
+    preset = js("label-preset")["data"][0]["id"]
+    lid = js("label-list", {"title": "Atomic bulk labels", "label_preset_id": preset})["data"]["id"]
+    path = f"label-list/{lid}/attach-batch"
+    try:
+        js(path, {"item_ids": [iid], "store_ids": [999999999]})
+    except HTTPError as exc:
+        assert exc.code == 404, (exc.code, exc.read())
+    else:
+        raise AssertionError("Invalid bulk label attachment accepted")
+    result = js(f"label-list/{lid}")["data"]
+    assert not result.get("items") and not result.get("stores"), result
+    for _ in range(2):
+        js(path, {"item_ids": [iid, iid], "store_ids": [shelf]})
+        result = js(f"label-list/{lid}")["data"]
+        assert [row["payload"]["id"] for row in result["items"]] == [iid]
+        assert [row["id"] for row in result["stores"]] == [shelf]
+    print("Stale-card and atomic label batch smoke passed.")
