@@ -33,7 +33,10 @@
             </select>
           </label>
           <label v-if="config.lan_ip!==null" class="field"><span>{{t('system.lan_ip')}}</span>
-            <input v-model.trim="config.lan_ip" placeholder="192.168.1.10" required />
+            <select v-model="config.lan_ip" required>
+              <option v-if="config.lan_ip && !networkAddresses.includes(config.lan_ip)" :value="config.lan_ip">{{ config.lan_ip }}</option>
+              <option v-for="ip in networkAddresses" :key="ip" :value="ip">{{ ip === '0.0.0.0' ? ip + ' — ' + t('system.lan_all') : ip }}</option>
+            </select>
           </label>
           <p v-if="config.lan_ip!==null" class="hint">{{t('system.lan_warning')}}</p>
           <div class="field"><span>{{t('system.active_urls')}}</span><a v-for="url in activeUrls" :key="url" :href="url">{{url}}</a></div>
@@ -240,10 +243,11 @@ const pgProfileReady = computed(() => {
 })
 const sslModes = ['disable', 'prefer', 'require', 'verify-full']
 const activeUrls=ref<string[]>([])
+const networkAddresses=ref<string[]>(['0.0.0.0'])
 const storedLan=ref<string|null>(null)
 const storedSingle=ref(true)
 function changeNetwork(e:Event){
-  if(config.value)config.value.lan_ip=(e.target as HTMLSelectElement).value==='lan'?'':null
+  if(config.value)config.value.lan_ip=(e.target as HTMLSelectElement).value==='lan'?(networkAddresses.value[0] ?? '0.0.0.0'):null
 }
 const port = computed({
   get: () => Number(config.value?.listen.split(':').at(-1) || 8081),
@@ -256,6 +260,7 @@ const port = computed({
 function apply(response: SettingsResponse) {
   config.value = response.config
   activeUrls.value=response.active_urls??[]
+  networkAddresses.value=[...new Set((response.network_addresses??[]).filter(ip=>ip!=='0.0.0.0')), '0.0.0.0']
   storedLan.value=response.config.lan_ip??null
   storedSingle.value=response.config.single_user_mode
   storedPostgres.value = JSON.stringify(response.config.database.postgres)
