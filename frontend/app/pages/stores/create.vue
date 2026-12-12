@@ -30,7 +30,7 @@
         </label>
         <label v-if="series.preset" class="field">
           <span class="field-label">{{ t('stores.series_list_title') }}</span>
-          <input v-model="series.labelTitle" :placeholder="defaultListTitle" class="field-input" maxlength="500" />
+          <input v-model="series.labelTitle" type="text" :placeholder="defaultListTitle" class="field-input" maxlength="500" />
         </label>
         <p v-if="seriesPreview" class="field-hint">{{ seriesPreview.first }} — {{ seriesPreview.last }}</p>
         <p v-if="series.preset && seriesValid" class="field-hint">{{ t('stores.series_sheets', { count: Number(series.count) / seriesStep }) }}</p>
@@ -104,13 +104,14 @@
     </template>
 
     <div v-else class="create-form" :inert="saving">
-      <LabelMembership v-if="activeTab === 'labels'" kind="store" v-model="labelListIds" :disabled="saving" />
+      <LabelMembership v-if="activeTab === 'labels'" kind="store" v-model="labelListIds" :readonly="sharedTarget" :disabled="saving" />
       <ImagesTable v-else v-model="images" entity="store" />
 
       <div class="form-actions">
         <button type="button" @click="save" class="btn-save" :disabled="saving || (seriesMode && !seriesValid)">{{
           t(seriesMode ? 'stores.series_create' : 'form.save')
         }}</button>
+        <button v-if="!seriesMode" type="button" class="btn-save-copy" :disabled="saving" @click="saveAndCopy">{{ t('form.save_and_clone') }}</button>
         <NuxtLink to="/stores" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
       </div>
     </div>
@@ -118,7 +119,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
 import type { StoreResponse } from '~/repository/modules/store'
 import type { LabelPresetResponse } from '~/repository/modules/labelPreset'
 import type { WarehouseResponse } from '~/repository/modules/warehouse'
@@ -196,6 +197,8 @@ const seriesValid = computed(() => !!seriesPreview.value && Number(series.count)
   Number(series.count) <= seriesMax.value && Number(series.count) % seriesStep.value === 0)
 const defaultListTitle = computed(() => seriesPreview.value ? (seriesPreview.value.first + ' — ' + seriesPreview.value.last).slice(0, 500) : '')
 const warehouseOptions = ref<WarehouseResponse[]>([])
+const availableStores = ref<StoreResponse[]>([])
+const sharedTarget = computed(() => form.parent_id !== null ? availableStores.value.find(s => s.id === form.parent_id)?.is_owner === false : warehouseOptions.value.find(w => w.id === form.warehouse_id)?.is_owner === false)
 watch(() => form.warehouse_id, id => { if (id !== null) form.parent_id = null })
 watch(() => form.parent_id, id => { if (id !== null) form.warehouse_id = null })
 
@@ -264,6 +267,7 @@ async function load() {
     }
     const [stores, warehouses] = await Promise.all([$api.store.list(), $api.warehouse.all()])
     warehouseOptions.value = warehouses
+    availableStores.value = stores
     if (seriesMode.value) {
       const first = await $api.labelPreset.list(1)
       const pages = [first.data]
@@ -298,7 +302,7 @@ async function save() {
         label_preset_id: series.preset,
         label_list_title: series.preset ? series.labelTitle.trim() || defaultListTitle.value : null,
         images: imagesPayload(),
-        ...(labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
+      ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
       })
       $notify.add(t('stores.series_created', { count: result.store_ids.length }), { type: 'success' })
       await router.push(result.label_list_id ? `/label-lists/${result.label_list_id}` : '/stores')
@@ -311,7 +315,7 @@ async function save() {
       parent_id: form.parent_id,
       code: form.code.trim() || null,
       images: imagesPayload(),
-        ...(labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
+      ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
     })
     $notify.add(t('form.created', { title: t('stores.one') }), { type: 'success' })
     router.push(`/stores/${created.id}`)
@@ -333,7 +337,7 @@ async function saveAndCopy() {
       parent_id: form.parent_id,
       code: form.code.trim() || null,
       images: imagesPayload(),
-        ...(labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
+      ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
     })
     $notify.add(t('form.created', { title: t('stores.one') }), { type: 'success' })
     form.code = ''
