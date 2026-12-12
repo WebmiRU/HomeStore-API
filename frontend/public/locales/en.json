@@ -519,6 +519,7 @@
   "label_lists.delete_confirm": "Delete the label set “{title}”?",
   "label_lists.delete_confirm_codes": "Delete the label set “{title}”?\n\nNothing happens to the {count} unnamed codes of the set — the labels stay working. You can remove them later in the code cleanup section.",
   "label_lists.delete_done": "Label set deleted",
+  "label_lists.save_before_print": "Save changes to the label list before printing.",
   "label_lists.download": "Download",
   "label_lists.download_failed": "Could not download the file",
   "label_lists.download_started": "The document has been sent for download",
