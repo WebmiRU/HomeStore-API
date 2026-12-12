@@ -12,20 +12,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable test
+      - run: cargo +stable test --locked
       - if: always() && runner.os == 'Linux'
         name: Report resolved Cargo lockfile changes
         run: git diff -- Cargo.lock
       - if: runner.os == 'Windows'
-        run: cargo +stable build --release --features desktop
+        run: cargo +stable build --locked --release --features desktop
       - if: runner.os == 'Linux'
-        run: cargo +stable build --release
+        run: cargo +stable build --locked --release
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: python scripts/test-build-portable.py
+      - run: python scripts/test-build-installer.py
+      - run: python scripts/test-package-release.py
       - run: python scripts/build-portable.py --skip-build --output build/portable
       - if: runner.os == 'Windows'
         timeout-minutes: 8
@@ -42,7 +44,7 @@ jobs:
         run: |
           $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
           if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-          python scripts/build-installer.py --skip-frontend --output build/portable
+          python scripts/build-installer.py --skip-build --skip-frontend --output build/portable
       - if: runner.os == 'Windows'
         name: Test Windows installer lifecycle
         shell: pwsh
@@ -64,12 +66,18 @@ jobs:
             build/portable/HomeStore-Setup.exe
             build/portable/HomeStore-Setup.exe.sha256
           if-no-files-found: error
+      - if: runner.os == 'Windows'
+        name: Create clean Windows distribution
+        run: python scripts/package-release.py --binary build/portable/HomeStore.exe
+      - if: runner.os == 'Linux'
+        name: Create clean Linux distribution
+        run: python scripts/package-release.py --binary build/portable/homestore
       - uses: actions/upload-artifact@v4
         with:
           name: HomeStore-Portable-${{ runner.os }}
           path: |
-            build/portable/
-            !build/portable/HomeStore-Setup.exe*
+            build/releases/*.zip
+            build/releases/*.zip.sha256
           if-no-files-found: error
   frontend:
     runs-on: ubuntu-latest
@@ -109,9 +117,9 @@ jobs:
       - name: Test PostgreSQL 19 connection, native JSON export and round trip
         env:
           HOMESTORE_TEST_POSTGRES: '1'
-        run: cargo +stable test pg::tests -- --nocapture
+        run: cargo +stable test --locked pg::tests -- --nocapture
       - name: Build production binary for PostgreSQL runtime smoke
-        run: cargo +stable build
+        run: cargo +stable build --locked
       - name: Exercise engine switching, initialization and full PostgreSQL backup/restore
         env:
           HOMESTORE_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
