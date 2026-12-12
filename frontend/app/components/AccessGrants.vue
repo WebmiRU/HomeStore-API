@@ -96,6 +96,11 @@
 
         <div class="field">
           <span class="field-label">{{ t('form.rights_tab') }}</span>
+          <select class="field-select" :value="presets.find(p => presetMatches(p.key))?.key ?? ''" @change="selectPreset" :disabled="sending">
+            <option value="">{{t('access_rights.preset_custom')}}</option>
+            <option v-for="p in presets" :key="p.key" :value="p.key">{{p.label}}</option>
+          </select>
+          <p>{{t('access_rights.preset_hint')}}</p>
           <div class="grant-rights">
             <label class="grant-check grant-check--readonly">
               <input
@@ -136,7 +141,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
 import { useCurrentUser } from '~/composables/useCurrentUser'
-import type { AccessGrantResponse, AccessRight } from '~/repository/modules/access'
+import { expandAccessRights, ACCESS_PRESETS, type AccessGrantResponse, type AccessRight } from '~/repository/modules/access'
 import type { UserProfileResponse } from '~/repository/modules/userProfile'
 import type { WarehouseResponse } from '~/repository/modules/warehouse'
 
@@ -151,7 +156,10 @@ const { currentUserId } = useCurrentUser()
 const rightOptions = computed<{ key: AccessRight; label: string }[]>(() => [
   { key: 'view', label: t('access_rights.view') },
   { key: 'create', label: t('access_rights.create') },
-  { key: 'edit', label: t('access_rights.stock') },
+  { key: 'replenish', label: t('access_rights.replenish') },
+  { key: 'writeoff', label: t('access_rights.writeoff') },
+  { key: 'correct', label: t('access_rights.correct') },
+  { key: 'return', label: t('access_rights.return') },
   { key: 'modify', label: t('access_rights.edit') },
   { key: 'catalog', label: t('access_rights.catalog') },
   { key: 'delete', label: t('access_rights.delete') },
@@ -200,7 +208,23 @@ function toggleFormRight(right: AccessRight) {
 }
 
 function normalizeRights(rights: AccessRight[]): AccessRight[] {
-  return Array.from(new Set(rights))
+  return expandAccessRights(rights)
+}
+const presets = computed(() => [
+  { key: 'observer' as const, label: t('access_rights.preset_observer') },
+  { key: 'keeper' as const, label: t('access_rights.preset_keeper') },
+  { key: 'editor' as const, label: t('access_rights.preset_editor') },
+  { key: 'manager' as const, label: t('access_rights.preset_manager') },
+])
+function selectPreset(event: Event) {
+  const key = (event.target as HTMLSelectElement).value as keyof typeof ACCESS_PRESETS
+  if (Object.prototype.hasOwnProperty.call(ACCESS_PRESETS, key)) {
+    form.rights = ACCESS_PRESETS[key].filter(r => r !== 'view')
+  }
+}
+function presetMatches(key: keyof typeof ACCESS_PRESETS) {
+  const current = new Set(['view', ...form.rights])
+  return current.size === ACCESS_PRESETS[key].length && ACCESS_PRESETS[key].every(r => current.has(r))
 }
 
 async function load() {
@@ -248,9 +272,10 @@ async function addGrant() {
 }
 
 async function toggleRight(grant: AccessGrantResponse, right: AccessRight) {
-  const updatedRights = grant.rights.includes(right)
-    ? grant.rights.filter((r) => r !== right)
-    : [...grant.rights, right]
+  const effective = normalizeRights(grant.rights)
+  const updatedRights = effective.includes(right)
+    ? effective.filter((r) => r !== right)
+    : [...effective, right]
 
   const rights = normalizeRights(updatedRights)
   if (!rights.length) {

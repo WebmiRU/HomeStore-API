@@ -479,11 +479,11 @@ function signOf(dir: StockDirectionValue): string {
 
 /** Do not add quantities and property amounts expressed in different units. */
 function canReverse(op: StockOperation): boolean {
-  return !op.is_reversal && op.rows.some(row => row.remaining > 0)
+  return !op.is_reversal && op.rows.some(row => row.remaining > 0 && row.item_id !== null && row.can_return !== false)
 }
 
 const reversibleRows = computed(() =>
-  reversing.value ? reversing.value.rows.filter((row) => row.remaining > 0) : [],
+  reversing.value ? reversing.value.rows.filter((row) => row.remaining > 0 && row.item_id !== null && row.can_return !== false) : [],
 )
 
 // ── Форма отката ───────────────────────────────────────────────────────────
@@ -527,7 +527,7 @@ function openReverse(op: StockOperation) {
   // так, а лишние галочки снимаются за секунду — обратное (пустая форма)
   // заставляет кликать по каждой строке.
   for (const row of op.rows) {
-    selection[row.id] = { on: row.remaining > 0, quantity: row.remaining }
+    selection[row.id] = { on: row.remaining > 0 && row.item_id !== null && row.can_return !== false, quantity: row.remaining }
   }
 }
 

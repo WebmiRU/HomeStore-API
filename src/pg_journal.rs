@@ -58,6 +58,11 @@ pub(super) async fn visible_detail(c:&impl GenericClient,actor:i64,id:i64)->Resu
         if header.is_none(){header=Some(v);}
     }
     let mut v=header.ok_or(ApiError::Missing)?;
+    for row in &mut result{
+        let allowed=if let Some(id)=row["item_id"].as_i64(){match super::access_pg::authorize(c,actor,"item",id,"return").await{Ok(_)=>true,Err(ApiError::Forbidden|ApiError::Missing)=>false,Err(e)=>return Err(e)}}else{false};
+        row["can_return"]=json!(allowed);
+    }
+    v["comment"]=Value::Null;
     result.sort_by_key(|r|r["id"].as_i64().unwrap_or_default());v["rows"]=json!(result);Ok(v)
 }
 // Every filter is bound with an explicit type, including optional values.
@@ -143,8 +148,17 @@ async fn partial_summary(c:&impl GenericClient,owner:i64,id:i64)->Result<Value>{
     Ok(json!(totals.into_iter().map(|(pid,p)|json!({"property_id":pid,"property_title":p.title,"unit_short":p.short,"unit_full":p.long,"writeoff":p.writeoff.value(),"replenish":p.replenish.value()})).collect::<Vec<_>>()))
 }
 pub(super) async fn item_history(c:&impl GenericClient,owner:i64,id:i64,mut f:Filters)->Result<Value>{
-    let owner=super::access_pg::owner(c,owner,"item",id).await?;
-    f.item_id=Some(id);let mut v=listing(c,owner,&f).await?;
+    let actor=owner;
+    let owner=super::access_pg::owner(c,actor,"item",id).await?;
+    f.item_id=Some(id);if actor!=owner{f.comment=None;}
+    let mut v=listing(c,owner,&f).await?;
+    if actor!=owner{
+        let can_return=match super::access_pg::authorize(c,actor,"item",id,"return").await{Ok(_)=>true,Err(ApiError::Forbidden|ApiError::Missing)=>false,Err(e)=>return Err(e)};
+        if let Some(rows)=v["data"].as_array_mut(){for op in rows{
+            op["comment"]=Value::Null;
+            if let Some(items)=op["rows"].as_array_mut(){for row in items{row["can_return"]=json!(can_return);}}
+        }}
+    }
     v["summary"]=summarize(c,owner,&Filters{item_id:Some(id),..Default::default()}).await?;
     v["partial_summary"]=partial_summary(c,owner,id).await?;Ok(v)
 }

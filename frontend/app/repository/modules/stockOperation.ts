@@ -6,6 +6,7 @@ export type StockDirectionValue = 'writeoff' | 'replenish'
 export type StockOperationRow = {
   id: number
   item_id: number | null
+  can_return?: boolean
   item_title: string
   /** Строка исходной операции, если эта строка — возврат. */
   source_row_id: number | null

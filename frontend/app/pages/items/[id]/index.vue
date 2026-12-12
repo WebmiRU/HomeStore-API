@@ -289,7 +289,7 @@ const itemEntity = ref<ItemResponse | null>(null)
 
 const canEdit = computed(() => itemEntity.value?.rights?.includes('edit') ?? false)
 const fullEdit = computed(() => canEdit.value && itemEntity.value?.is_owner !== false)
-const canCorrect = computed(() => itemEntity.value?.can_stock ?? fullEdit.value)
+const canCorrect = computed(() => itemEntity.value?.can_correct ?? (itemEntity.value?.is_owner !== false && fullEdit.value))
 const canEditRefs = computed(() => fullEdit.value || (canEdit.value && itemEntity.value?.can_catalog === true))
 const canEditProps = computed(() => canEditRefs.value && (fullEdit.value || !itemEntity.value?.payload?.partial_writeoff || canCorrect.value))
 const canEditNorms = computed(() => fullEdit.value || (canEditRefs.value && canCorrect.value))
@@ -799,6 +799,7 @@ const refreshAccess = useAccessRefresh(itemEntity, loading, saving,
   () => $api.item.get(Number(id)),
   () => { images.value = []; stores.value = []; categories.value = []; vendors.value = []; dictionaries.value = []; allProperties.value = []; loadError.value = t('access_rights.access_lost') },
   (next) => {
+    if(next.can_correct===false)correctionOpen.value=false
     if(next.can_catalog!==true && next.is_owner===false){categories.value=[];vendors.value=[];dictionaries.value=[];allProperties.value=[]}
     $notify.add(t('access_rights.access_changed'), {type:'warning', timer:10})
   })

@@ -1350,5 +1350,16 @@
   "team.object_error_warehouse_conflict": "У получателя уже есть склад с таким названием.",
   "team.object_error_code_conflict": "У получателя уже есть совпадающий код.",
   "team.object_error_scope_too_large": "Слишком много объектов в одной операции (лимит 10 000 на тип).",
-  "team.transfer_kind_access_grant": "Отзываемые разрешения"
+  "team.transfer_kind_access_grant": "Отзываемые разрешения",
+  "access_rights.replenish": "Приход",
+  "access_rights.writeoff": "Списание",
+  "access_rights.correct": "Корректировка остатков",
+  "access_rights.return": "Возврат / отмена движения",
+  "access_rights.preset_custom": "Индивидуальные права",
+  "access_rights.preset_observer": "Наблюдатель",
+  "access_rights.preset_keeper": "Кладовщик",
+  "access_rights.preset_editor": "Редактор",
+  "access_rights.preset_manager": "Управляющий",
+  "access_rights.preset_hint": "Шаблон заполняет галочки. Любое право можно изменить отдельно. Управление доступом остаётся у владельца.",
+  "access_rights.operation_denied": "Нет разрешения на выбранную складскую операцию."
 }

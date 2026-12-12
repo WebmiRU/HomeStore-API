@@ -571,6 +571,10 @@ function partAmount(entry: ScanEntry, propertyId: number): number {
 // Причина, по которой строку нельзя отправить в операции (или null — можно).
 function entryProblem(entry: ScanEntry): string | null {
   if (entry.done) return null
+  const allowed = activeMode.value === 'replenish' ? entry.payload.can_replenish : entry.payload.can_writeoff
+  if (allowed === false || (allowed === undefined && entry.payload.is_owner === false && entry.payload.can_stock !== true)) {
+    return t('access_rights.operation_denied')
+  }
 
   // Расходуемый предмет проверяется по свойствам, а не по количеству штук:
   // количество у него меняет сервер, когда опустела штука, и сравнивать с ним

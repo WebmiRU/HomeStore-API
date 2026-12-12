@@ -114,7 +114,11 @@ fn visible_detail(c:&Connection,actor:i64,id:i64)->ApiResult{
         if let Some(base)=out.as_mut(){base["rows"].as_array_mut().ok_or(ApiError::Internal)?.extend(v["rows"].as_array().ok_or(ApiError::Internal)?.iter().cloned())}
         else{v["comment"]=Value::Null;out=Some(v)}
     }
-    out.ok_or(ApiError::Missing)
+    let mut v=out.ok_or(ApiError::Missing)?;
+    if let Some(rows)=v["rows"].as_array_mut(){for row in rows{
+        row["can_return"]=json!(row["item_id"].as_i64().is_some_and(|id|crate::access::authorize(c,actor,"item",id,"return").is_ok()));
+    }}
+    Ok(v)
 }
 async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":visible_detail(c,o,id)?}))).await}
 async fn summary(Scoped(a):Scoped,Query(f):Query<Filters>)->Result<Json<Value>,ApiError>{a.read(move|c,o|summarize(c,o,f)).await}
@@ -124,7 +128,13 @@ fn item_history(c:&Connection,o:i64,id:i64,mut f:Filters)->ApiResult{
     // Shared history must not allow probing hidden comments through filters.
     if actual!=o{f.comment=None;}
     let mut v=listing(c,actual,f)?;
-    if actual!=o{if let Some(rows)=v["data"].as_array_mut(){for op in rows{op["comment"]=Value::Null}}}
+    if actual!=o{
+        let can_return=crate::access::authorize(c,o,"item",id,"return").is_ok();
+        if let Some(rows)=v["data"].as_array_mut(){for op in rows{
+            op["comment"]=Value::Null;
+            if let Some(items)=op["rows"].as_array_mut(){for row in items{row["can_return"]=json!(can_return);}}
+        }}
+    }
     // Totals describe the entire item history, not the current page.
     v["summary"]=summarize(c,actual,Filters{item_id:Some(id),..Default::default()})?;
     v["partial_summary"]=crate::audit::item_partial_summary(c,actual,id)?;

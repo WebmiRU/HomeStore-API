@@ -1,6 +1,6 @@
 import type { Ref } from 'vue'
-type AccessEntity = { rights?: string[]; is_owner?: boolean; can_create?: boolean; can_edit?: boolean; can_delete?: boolean; can_catalog?: boolean; can_stock?: boolean }
-const flags = ['rights','is_owner','can_create','can_edit','can_delete','can_catalog','can_stock'] as const
+type AccessEntity = { rights?: string[]; is_owner?: boolean; can_create?: boolean; can_edit?: boolean; can_delete?: boolean; can_catalog?: boolean; can_stock?: boolean; can_replenish?:boolean; can_writeoff?:boolean; can_correct?:boolean; can_return?:boolean }
+const flags = ['rights','is_owner','can_create','can_edit','can_delete','can_catalog','can_stock','can_replenish','can_writeoff','can_correct','can_return'] as const
 function signature(e:AccessEntity) {
   return JSON.stringify(flags.map(k=>k==='rights' ? [...(e.rights??[])].sort() : e[k]))
 }

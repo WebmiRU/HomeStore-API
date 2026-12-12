@@ -1350,5 +1350,16 @@
   "team.object_error_warehouse_conflict": "Recipient already has a warehouse with this name.",
   "team.object_error_code_conflict": "Recipient already has a matching code.",
   "team.object_error_scope_too_large": "Too many objects in one operation (10,000 per type).",
-  "team.transfer_kind_access_grant": "Grants to revoke"
+  "team.transfer_kind_access_grant": "Grants to revoke",
+  "access_rights.replenish": "Stock receipt",
+  "access_rights.writeoff": "Stock write-off",
+  "access_rights.correct": "Stock correction",
+  "access_rights.return": "Reverse stock movement",
+  "access_rights.preset_custom": "Custom permissions",
+  "access_rights.preset_observer": "Observer",
+  "access_rights.preset_keeper": "Stock clerk",
+  "access_rights.preset_editor": "Editor",
+  "access_rights.preset_manager": "Manager",
+  "access_rights.preset_hint": "A preset fills the checkboxes. Every permission can be changed individually. Access management stays with the owner.",
+  "access_rights.operation_denied": "You do not have permission for the selected stock operation."
 }
