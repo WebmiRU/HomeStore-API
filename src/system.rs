@@ -12,6 +12,7 @@ type Result<T>=std::result::Result<T,ApiError>;
 #[path="backup_jobs.rs"] mod jobs;
 #[path="update_check.rs"] mod update_check;
 #[path="update_download.rs"] mod update_download;
+#[path="update_install.rs"] mod update_install;
 pub(crate) fn update_download_start(v:Value)->Result<Json<Value>>{
     Ok(Json(update_download::start(v["version"].as_str().ok_or(ApiError::Bad("version required"))?.to_owned())?))
 }

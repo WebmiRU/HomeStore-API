@@ -74,7 +74,7 @@ fn allowed(name:&str,exe:&str)->bool{
     safe_name(name)&&(name==exe||name.starts_with("data/frontend/")||name.starts_with("data/fonts/")||
         matches!(name,"data/locales/ru.json"|"data/locales/en.json"|"manifest.json"|"START.txt"))
 }
-fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progress:impl FnMut()->Result<()>)->Result<()>{
+pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progress:impl FnMut()->Result<()>)->Result<()>{
     let mut z=zip(zip::ZipArchive::new(io(File::open(path))?))?;
     if z.len()>MAX_FILES{return Err(bad("Слишком много файлов обновления"))}
     let mut names=BTreeSet::new();let mut folded=BTreeSet::new();let mut total=0u64;
