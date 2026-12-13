@@ -98,6 +98,14 @@ jobs:
             build/releases/*.zip
             build/releases/*.zip.sha256
           if-no-files-found: error
+      - if: github.ref == 'refs/heads/rust-backend' && runner.os == 'Windows'
+        name: Test full offline update with two real versions on Windows
+        timeout-minutes: 15
+        run: python -u scripts/smoke-update.py build/portable/HomeStore.exe
+      - if: github.ref == 'refs/heads/rust-backend' && runner.os == 'Linux'
+        name: Test full offline update with two real versions on Linux
+        timeout-minutes: 15
+        run: python -u scripts/smoke-update.py build/portable/homestore
   frontend:
     runs-on: ubuntu-latest
     steps:
