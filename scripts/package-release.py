@@ -10,7 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from release_version import resolve_version
+from release_version import resolve_version, require_binary_identity
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +132,7 @@ def main():
     if not args.binary:
         parser.error("--binary is required unless --verify is used")
     version, commit = resolve_version()
+    require_binary_identity(args.binary, version, commit)
     path = archive(args.binary, args.frontend, args.fonts, args.output, version, commit)
     print(f"Clean distribution: {path}\nSHA-256: {digest(path)}")
     if args.smoke:

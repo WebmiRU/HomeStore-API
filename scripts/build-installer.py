@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from release_version import resolve_version
+from release_version import resolve_version, require_binary_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -111,6 +111,8 @@ def existing_release(binary=None, icon=None):
 def build_installer(makensis, output, binary, public, fonts, icon):
     # Same NSIS file as final Go version. Stage only clean distribution files,
     # never copy config.json, database, image originals or backup archives.
+    version, commit = resolve_version()
+    require_binary_identity(binary, version, commit)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="homestore-setup-") as tmp:
         stage = Path(tmp)
@@ -122,7 +124,7 @@ def build_installer(makensis, output, binary, public, fonts, icon):
         installer = stage / "HomeStore-Setup.exe"
         subprocess.run([
             makensis, "/INPUTCHARSET", "UTF8",
-            "/DAPPVERSION=" + resolve_version()[0],
+            "/DAPPVERSION=" + version,
             "/DPAYLOAD_EXE=" + str(payload / "HomeStore.exe"),
             "/DPAYLOAD_FRONTEND=" + str(payload / "data/frontend/*"),
             "/DPAYLOAD_FONTS=" + str(payload / "data/fonts/*"),

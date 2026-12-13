@@ -45,12 +45,12 @@ pub(super) fn guard_running()->Result<Option<File>>{
     if exists(&pending)?{return Err(bad("Незавершённое обновление HomeStore. Не запускайте программу до восстановления предыдущих файлов."))}
     Ok(Some(lock))
 }
-fn journal(stage:&Path,version:&str,os:&str,exe:&str,expected:&str,backup:serde_json::Value)->Result<()>{
+fn journal(stage:&Path,version:&str,os:&str,exe:&str,expected:&str,commit:&str,backup:serde_json::Value)->Result<()>{
     let mut f=io(fs::OpenOptions::new().write(true).create_new(true).open(stage.join("journal.json")))?;
-    let v=serde_json::json!({"format":1,"version":version,"platform":os,"executable":exe,"sha256":expected,"backup":backup});
+    let v=serde_json::json!({"format":1,"version":version,"platform":os,"executable":exe,"sha256":expected,"commit":commit,"backup":backup});
     io(f.write_all(v.to_string().as_bytes()))?;io(f.sync_all())?;sync_dir(stage)
 }
-fn read_journal(stage:&Path)->Result<(String,String)>{
+fn read_journal(stage:&Path)->Result<(String,String,String)>{
     directory(stage)?;let path=stage.join("journal.json");regular(&path,false)?;
     let mut bytes=Vec::new();io(io(File::open(path))?.take(4097).read_to_end(&mut bytes))?;
     if bytes.len()>4096{return Err(bad("Повреждён журнал обновления"))}
@@ -59,7 +59,9 @@ fn read_journal(stage:&Path)->Result<(String,String)>{
     if v["format"]!=1||!matches!((os,exe),("windows","HomeStore.exe")|("linux","homestore")){
         return Err(bad("Неподдерживаемый журнал обновления"))
     }
-    Ok((os.into(),exe.into()))
+    let commit=v["commit"].as_str().filter(|s|s.len()==40&&s.bytes().all(|b|b.is_ascii_hexdigit()))
+        .ok_or_else(||bad("Повреждён идентификатор сборки в журнале"))?;
+    Ok((os.into(),exe.into(),commit.into()))
 }
 fn recover_program(root:&Path,stage:&Path,exe:&str)->Result<()>{
     directory(root)?;directory(&root.join("data"))?;directory(stage)?;
@@ -88,7 +90,7 @@ fn recover_program(root:&Path,stage:&Path,exe:&str)->Result<()>{
 }
 fn recover_locked(root:&Path)->Result<PathBuf>{
     let stage=root.join(PENDING);
-    let(_,exe)=read_journal(&stage)?;
+    let(_,exe,_)=read_journal(&stage)?;
     recover_program(root,&stage,&exe)?;
     // Preserve the entire journal and both versions for diagnosis. Moving
     // the marker last also makes interrupted recovery safe to repeat.
@@ -223,13 +225,13 @@ fn prepare_after_backup(root:&Path,archive:&Path,expected_sha256:&str,version:&s
     let mut stage=workspace(root)?;
     let copy=stage.path.join("package.zip");
     copy_verified(archive,&copy,expected_sha256)?;
-    update_download::verify_archive(&copy,version,os,exe,||Ok(()))?;
+    let commit=update_download::verify_archive(&copy,version,os,exe,||Ok(()))?;
     let new=stage.path.join("new");io(fs::create_dir(&new))?;
     extract(&copy,&new,exe)?;
     // A verified, recoverable backup must exist before publishing the pending
     // journal or moving any live path. The local controller holds the lock.
     let receipt=backup()?;
-    journal(&stage.path,version,os,exe,expected_sha256,receipt)?;
+    journal(&stage.path,version,os,exe,expected_sha256,&commit,receipt)?;
     let pending=root.join(PENDING);
     // The marker is present before any live program path changes.
     io(fs::rename(&stage.path,&pending))?;
@@ -240,9 +242,13 @@ fn prepare_after_backup(root:&Path,archive:&Path,expected_sha256:&str,version:&s
 }
 fn check_probe(root:&Path,exe:&str,version:&str)->Result<()>{
     use std::process::{Command,Stdio};
-    // This only executes --version, never opens a database or runs migrations.
-    let mut child=io(Command::new(root.join(exe)).arg("--version").current_dir(root)
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn())?;
+    // This only reads compile-time identity, never opens a database or runs migrations.
+    // A file avoids console-stdout differences in Windows GUI subsystem builds.
+    let pending=root.join(PENDING);
+    let(_,_,commit)=read_journal(&pending)?;
+    let probe=pending.join("probe.json");
+    let mut child=io(Command::new(root.join(exe)).arg("--build-info").arg(&probe).current_dir(root)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn())?;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
     loop{
         if io(child.try_wait())?.is_some(){break}
@@ -252,9 +258,11 @@ fn check_probe(root:&Path,exe:&str,version:&str)->Result<()>{
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let output=io(child.wait_with_output())?;
-    let text=String::from_utf8_lossy(&output.stdout);
-    if !output.status.success()||text.split_whitespace().last()!=Some(version){
+    let status=io(child.wait())?;
+    let mut bytes=Vec::new();
+    if status.success(){io(io(File::open(&probe))?.take(4097).read_to_end(&mut bytes))?;}
+    let v:serde_json::Value=serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    if !status.success()||bytes.len()>4096||v["version"].as_str()!=Some(version)||v["commit"].as_str()!=Some(commit.as_str()){
         return Err(bad("Новый исполняемый файл не подтвердил версию"))
     }
     Ok(())

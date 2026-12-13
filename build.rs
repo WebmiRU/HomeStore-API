@@ -11,7 +11,7 @@ fn stable_tag(tag:&str)->bool{
 fn version(){
     for name in ["HEAD","refs/heads","refs/tags","packed-refs"]{
         if let Some(path)=git(&["rev-parse","--git-path",name]){
-            if std::path::Path::new(&path).exists(){println!("cargo:rerun-if-changed={path}");}
+            println!("cargo:rerun-if-changed={path}");
         }
     }
     let commit=git(&["rev-parse","HEAD"]).unwrap_or_else(||"unknown".into());

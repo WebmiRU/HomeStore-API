@@ -136,6 +136,9 @@ struct Args {
     /// Gracefully stop this installation.
     #[arg(long, conflicts_with_all = ["background","console"])]
     quit: bool,
+    /// Write compiled release identity to a new file without starting the server.
+    #[arg(long, conflicts_with_all=["apply_update","recover_update","update_archive","update_version","update_sha256","config","db","owner","port","frontend","background","console","quit","write"])]
+    build_info: Option<PathBuf>,
     /// Apply a verified release ZIP to a stopped installation from a separate controller copy.
     #[arg(long, requires_all=["update_archive","update_version","update_sha256"], conflicts_with_all=["recover_update","config","db","owner","port","frontend","background","console","quit","write"])]
     apply_update: Option<PathBuf>,
@@ -596,11 +599,13 @@ async fn main() {
         else{arg}
     }));
     #[cfg(all(windows,feature="desktop"))]
-    if args.console||args.quit||args.apply_update.is_some()||args.recover_update.is_some(){desktop::attach_console();}
+    let maintenance=args.apply_update.is_some()||args.recover_update.is_some()||args.build_info.is_some();
     #[cfg(all(windows,feature="desktop"))]
-    if !args.console&&!args.quit{consolelog::enable();}
+    if args.console||args.quit||maintenance{desktop::attach_console();}
     #[cfg(all(windows,feature="desktop"))]
-    let dialog=!args.console&&!args.quit;
+    if !args.console&&!args.quit&&!maintenance{consolelog::enable();}
+    #[cfg(all(windows,feature="desktop"))]
+    let dialog=!args.console&&!args.quit&&!maintenance;
     if let Err(e)=run(args).await{
         eprintln!("HomeStore: {e}");
         #[cfg(all(windows,feature="desktop"))]
@@ -609,6 +614,13 @@ async fn main() {
     }
 }
 async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(path)=args.build_info{
+        use std::io::Write;
+        let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+        let bytes=serde_json::to_vec(&json!({"version":env!("HOMESTORE_VERSION"),"commit":env!("HOMESTORE_COMMIT")}))?;
+        file.write_all(&bytes)?;file.sync_all()?;
+        return Ok(())
+    }
     if let Some(root)=args.recover_update{
         let recovered=system::local_update_recover(root).await?;
         println!("Update recovered; previous program restored. Recovery files: {}",web::display_path(&recovered));

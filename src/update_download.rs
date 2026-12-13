@@ -74,7 +74,7 @@ fn allowed(name:&str,exe:&str)->bool{
     safe_name(name)&&(name==exe||name.starts_with("data/frontend/")||name.starts_with("data/fonts/")||
         matches!(name,"data/locales/ru.json"|"data/locales/en.json"|"manifest.json"|"START.txt"))
 }
-pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progress:impl FnMut()->Result<()>)->Result<()>{
+pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progress:impl FnMut()->Result<()>)->Result<String>{
     let mut z=zip(zip::ZipArchive::new(io(File::open(path))?))?;
     if z.len()>MAX_FILES{return Err(bad("Слишком много файлов обновления"))}
     let mut names=BTreeSet::new();let mut folded=BTreeSet::new();let mut total=0u64;
@@ -122,7 +122,7 @@ pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progre
             return Err(bad("Контрольная сумма файла не совпадает"))
         }
     }
-    Ok(())
+    Ok(v["commit"].as_str().ok_or(ApiError::Internal)?.to_owned())
 }
 struct Stage(PathBuf,bool);
 impl Drop for Stage{fn drop(&mut self){if !self.1{let _=fs::remove_dir_all(&self.0);}}}
