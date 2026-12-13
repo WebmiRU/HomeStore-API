@@ -1476,7 +1476,7 @@
   "packs.demo_food": "Food",
   "packs.demo_workshop": "Demo workshop",
   "updates.title": "Updates",
-  "updates.hint": "The check contacts GitHub. Back up your data before updating. Download and install on the computer running HomeStore.",
+  "updates.hint": "The check contacts GitHub. Downloaded archives are verified and stored on the server. Back up your data and stop HomeStore before manual installation.",
   "updates.current": "Installed version",
   "updates.latest": "Latest version",
   "updates.check": "Check for updates",
@@ -1485,5 +1485,15 @@
   "updates.available": "A new version is available.",
   "updates.current_latest": "No newer stable version is available.",
   "updates.no_release": "No stable release has been published yet.",
-  "updates.download": "Open release page"
+  "updates.download": "Open release page",
+  "updates.prepare": "Download and verify update",
+  "updates.preparing": "Preparing download",
+  "updates.downloading": "Downloading",
+  "updates.verifying": "Verifying archive contents",
+  "updates.ready": "Archive verified, ready for manual installation",
+  "updates.failed": "Update download or verification failed",
+  "updates.cancelled": "Download cancelled",
+  "updates.cancelling": "Cancelling download…",
+  "updates.cancel": "Cancel",
+  "updates.staged_path": "Archive path on the server"
 }

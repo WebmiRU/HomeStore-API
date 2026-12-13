@@ -3,7 +3,7 @@ use crate::{ApiError,system::Result};
 use serde_json::{json,Value};
 use std::io::Read;
 
-fn stable(s:&str)->Option<(u32,u32,u32)>{
+pub(super) fn stable(s:&str)->Option<(u32,u32,u32)>{
     let mut parts=s.split('.');
     fn part(s:&str)->Option<u32>{
         if s.is_empty() || (s.len()>1 && s.starts_with('0')) || !s.bytes().all(|c|c.is_ascii_digit()){return None}
@@ -12,7 +12,7 @@ fn stable(s:&str)->Option<(u32,u32,u32)>{
     let v=(part(parts.next()?)?,part(parts.next()?)?,part(parts.next()?)?);
     if parts.next().is_some(){None}else{Some(v)}
 }
-fn result(current:&str,release:Option<&Value>)->Result<Value>{
+pub(super) fn result(current:&str,release:Option<&Value>)->Result<Value>{
     let Some(release)=release else{return Ok(json!({"current":current,"latest":null,"available":false,"url":null}))};
     let tag=release["tag_name"].as_str().and_then(|s|s.strip_prefix('v')).ok_or(ApiError::Internal)?;
     let v=stable(tag).ok_or(ApiError::Internal)?;

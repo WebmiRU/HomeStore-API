@@ -33,8 +33,18 @@
       <div v-if="updateResult" role="status">
         <p v-if="updateResult.latest">{{ t('updates.latest') }}: {{ updateResult.latest }}</p>
         <p>{{ t(updateResult.available ? 'updates.available' : updateResult.latest ? 'updates.current_latest' : 'updates.no_release') }}</p>
+        <button v-if="updateResult.available" type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
         <a v-if="updateResult.available && updateResult.url" :href="updateResult.url" target="_blank" rel="noopener noreferrer">{{ t('updates.download') }}</a>
       </div>
+      <div v-if="downloadJob" role="status" aria-live="polite">
+        <p>{{ downloadJob.version }} — {{ t(downloadLabels[downloadJob.status] || 'updates.error') }}</p>
+        <progress v-if="downloadActive && downloadJob.total && downloadJob.status==='downloading'" :value="downloadJob.received" :max="downloadJob.total" />
+        <progress v-else-if="downloadActive" />
+        <p v-if="downloadJob.total && downloadJob.status==='downloading'">{{ Math.floor(downloadJob.received*100/downloadJob.total) }}%</p>
+        <button v-if="downloadActive && downloadJob.status!=='cancelling'" type="button" :disabled="downloadBusy" @click="cancelDownload">{{ t('updates.cancel') }}</button>
+        <p v-if="downloadJob.path">{{ t('updates.staged_path') }}: <code>{{ downloadJob.path }}</code></p>
+      </div>
+      <p v-if="downloadError" role="alert">{{ t('updates.error') }}</p>
     </section>
     <SystemSettings v-else-if="systemTab" :section="activeTab" />
     <section v-else-if="activeTab === 'menu'" class="options-card">
@@ -237,7 +247,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onMounted } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { isNavGroup, navTree, sortNavKeys, type NavGroup, type NavItem } from '~/utils/navigation'
 import type { Accent, LinkClick, Locale, OperationMode, Theme } from '~/repository/modules/option'
 import type { TranslationKey } from '~/i18n/ru'
@@ -278,6 +288,46 @@ const activeTab = computed(() => {
 
 const systemTab = computed(() => systemSections.includes(activeTab.value))
 
+type DownloadJob={version:string;status:string;received:number;total:number;path:string|null;error:string|null}
+const downloadJob=ref<DownloadJob|null>(null)
+const downloadBusy=ref(false)
+const downloadError=ref(false)
+const downloadLabels:Record<string,TranslationKey>={preparing:'updates.preparing',downloading:'updates.downloading',verifying:'updates.verifying',ready:'updates.ready',failed:'updates.failed',cancelled:'updates.cancelled',cancelling:'updates.cancelling'}
+const downloadActive=computed(()=>!!downloadJob.value && ['preparing','downloading','verifying','cancelling'].includes(downloadJob.value.status))
+let downloadTimer:ReturnType<typeof setTimeout>|null=null
+let disposed=false
+async function downloadRequest(method='GET',version?:string){
+  const token=localStorage.getItem('home-store-token')
+  const headers=new Headers()
+  if(token)headers.set('Authorization','Bearer '+token)
+  if(version)headers.set('Content-Type','application/json')
+  const r=await fetch('/api/system/update/download',{method,headers,cache:'no-store',body:version?JSON.stringify({version}):undefined})
+  if(!r.ok)throw new Error('HTTP '+r.status)
+  downloadJob.value=await r.json()
+}
+function scheduleDownloadPoll(){
+  if(downloadTimer)clearTimeout(downloadTimer)
+  if(!disposed && downloadActive.value)downloadTimer=setTimeout(()=>void pollDownload(),700)
+}
+async function pollDownload(){
+  try{await downloadRequest();downloadError.value=false}
+  catch{downloadError.value=true}
+  finally{scheduleDownloadPoll()}
+}
+async function startDownload(){
+  const version=updateResult.value?.latest
+  if(!version||downloadBusy.value)return
+  downloadBusy.value=true;downloadError.value=false
+  try{await downloadRequest('POST',version)}catch{downloadError.value=true}
+  finally{downloadBusy.value=false;scheduleDownloadPoll()}
+}
+async function cancelDownload(){
+  downloadBusy.value=true
+  try{await downloadRequest('DELETE')}catch{downloadError.value=true}
+  finally{downloadBusy.value=false;scheduleDownloadPoll()}
+}
+watch([systemAllowed,activeTab],([allowed,tab])=>{if(allowed&&tab==='updates')void pollDownload()},{immediate:true})
+onBeforeUnmount(()=>{disposed=true;if(downloadTimer)clearTimeout(downloadTimer)})
 const installedVersion = ref('')
 const checkingUpdate = ref(false)
 const updateError = ref(false)

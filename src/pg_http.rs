@@ -892,6 +892,15 @@ async fn backup_restore(State(s):State<PgState>,h:HeaderMap,Query(q):Query<crate
 async fn export_pg(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Response>{
     let(r,o,t)=admin_session(&s,&h).await?;crate::system::pg_export(r,o,t,v).await
 }
+async fn update_start(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{
+    admin_runtime(&s,&h).await?;crate::system::update_download_start(v)
+}
+async fn update_job(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    admin_runtime(&s,&h).await?;crate::system::update_download_status()
+}
+async fn update_cancel(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    admin_runtime(&s,&h).await?;crate::system::update_download_cancel()
+}
 async fn update_status(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
     admin_runtime(&s,&h).await?;crate::system::check_update().await
 }
@@ -906,7 +915,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
     let lan=runtime.as_ref().and_then(|r|r.active_lan());
     let state=PgState{profile:Arc::new(profile),owner,admin,limit:Default::default(),connections:Arc::new(Semaphore::new(8)),storage,runtime};
     let api=Router::new().route("/health",get(health)).route("/login",post(login)).route("/logout",post(logout))
-        .route("/system/access",get(system_access)).route("/system/settings",get(settings).put(save_settings)).route("/system/update",get(update_status)).route("/system/postgres/check",post(check_profile)).route("/system/postgres/profile",post(save_profile)).route("/system/backups",get(backup_list).post(backup_create)).route("/system/backups/progress",post(backup_progress)).route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",post(jobs_retry)).route("/system/backups/restore",post(backup_restore)).route("/system/backups/{name}",get(backup_download)).route("/system/postgres/export",post(export_pg)).route("/system/s3/{id}/check",post(check_s3))
+        .route("/system/access",get(system_access)).route("/system/settings",get(settings).put(save_settings)).route("/system/update",get(update_status)).route("/system/update/download",get(update_job).post(update_start).delete(update_cancel)).route("/system/postgres/check",post(check_profile)).route("/system/postgres/profile",post(save_profile)).route("/system/backups",get(backup_list).post(backup_create)).route("/system/backups/progress",post(backup_progress)).route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",post(jobs_retry)).route("/system/backups/restore",post(backup_restore)).route("/system/backups/{name}",get(backup_download)).route("/system/postgres/export",post(export_pg)).route("/system/s3/{id}/check",post(check_s3))
         .route("/system/session",get(session_info)).route("/item",get(items).post(create_item)).route("/item/{id}",get(item).put(update_item).delete(delete_item)).route("/search",get(search))
         .route("/operation",post(apply)).route("/operation/correction",post(correct)).route("/stock-operation/{id}/reverse",post(reverse))
         .route("/stock-operation",get(stock_list)).route("/stock-operation/summary",get(stock_summary)).route("/stock-operation/{id}",get(stock_detail))
