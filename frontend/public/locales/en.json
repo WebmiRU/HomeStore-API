@@ -1474,5 +1474,16 @@
   "packs.demo_electronics": "Electronics",
   "packs.demo_fastener": "Fasteners",
   "packs.demo_food": "Food",
-  "packs.demo_workshop": "Demo workshop"
+  "packs.demo_workshop": "Demo workshop",
+  "updates.title": "Updates",
+  "updates.hint": "The check contacts GitHub. Back up your data before updating. Download and install on the computer running HomeStore.",
+  "updates.current": "Installed version",
+  "updates.latest": "Latest version",
+  "updates.check": "Check for updates",
+  "updates.checking": "Checking for updates…",
+  "updates.error": "Unable to check for updates. Check your internet connection and try again.",
+  "updates.available": "A new version is available.",
+  "updates.current_latest": "No newer stable version is available.",
+  "updates.no_release": "No stable release has been published yet.",
+  "updates.download": "Open release page"
 }

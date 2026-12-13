@@ -10,6 +10,11 @@ use futures_util::TryStreamExt;
 use tokio::io::AsyncReadExt;
 type Result<T>=std::result::Result<T,ApiError>;
 #[path="backup_jobs.rs"] mod jobs;
+#[path="update_check.rs"] mod update_check;
+pub(crate) async fn check_update()->Result<Json<Value>>{update_check::check().await}
+async fn update_status(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;check_update().await
+}
 #[derive(Clone)]
 pub(crate) struct Runtime(Arc<Inner>);
 struct Inner{config:PathBuf,db:PathBuf,postgres:Option<Value>,admin:i64,owner:i64,port:u16,lan:Option<std::net::Ipv4Addr>,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>,jobs:jobs::Store}
@@ -867,7 +872,7 @@ pub(crate) async fn check_s3_profile(r:Runtime,id:String)->Result<Json<Value>>{
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
-        .route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
+        .route("/system/update",get(update_status)).route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
         .route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",axum::routing::post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",axum::routing::post(jobs_retry)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))

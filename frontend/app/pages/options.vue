@@ -23,7 +23,20 @@
       и в одной куче список меню отодвигал всё остальное за пределы экрана.
       Ключ вкладки живёт в адресе — на вкладку можно вернуться кнопкой «назад».
     -->
-    <SystemSettings v-if="systemTab" :section="activeTab" />
+    <section v-if="activeTab === 'updates'" class="options-card">
+      <h4 class="options-card__title">{{ t('updates.title') }}</h4>
+      <p>{{ t('updates.hint') }}</p>
+      <p v-if="installedVersion">{{ t('updates.current') }}: {{ installedVersion }}</p>
+      <button type="button" class="btn-confirm" :disabled="checkingUpdate" @click="checkUpdate">{{ t('updates.check') }}</button>
+      <p v-if="checkingUpdate" role="status">{{ t('updates.checking') }}</p>
+      <p v-if="updateError" role="alert">{{ t('updates.error') }}</p>
+      <div v-if="updateResult" role="status">
+        <p v-if="updateResult.latest">{{ t('updates.latest') }}: {{ updateResult.latest }}</p>
+        <p>{{ t(updateResult.available ? 'updates.available' : updateResult.latest ? 'updates.current_latest' : 'updates.no_release') }}</p>
+        <a v-if="updateResult.available && updateResult.url" :href="updateResult.url" target="_blank" rel="noopener noreferrer">{{ t('updates.download') }}</a>
+      </div>
+    </section>
+    <SystemSettings v-else-if="systemTab" :section="activeTab" />
     <section v-else-if="activeTab === 'menu'" class="options-card">
       <h4 class="options-card__title">{{ t('options_page.menu_title') }}</h4>
       <p class="options-card__hint">
@@ -224,7 +237,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted } from 'vue'
 import { isNavGroup, navTree, sortNavKeys, type NavGroup, type NavItem } from '~/utils/navigation'
 import type { Accent, LinkClick, Locale, OperationMode, Theme } from '~/repository/modules/option'
 import type { TranslationKey } from '~/i18n/ru'
@@ -236,7 +249,7 @@ const { options, load, save } = useOptions()
 const { t, locale, setLocale, languages: availableLanguages } = useI18n()
 const { allowed: systemAllowed, refresh: refreshSystemAccess } = useSystemAccess()
 const singleUserMode = useState<boolean>('single-user-mode', () => false)
-const systemSections = ['user-mode', 'server', 'database', 's3', 'images', 'backup']
+const systemSections = ['user-mode', 'server', 'database', 's3', 'images', 'backup', 'updates']
 
 // computed, а не обычный массив: язык приезжает из настроек после монтирования,
 // и собранный при setup список вкладок остался бы на старом языке.
@@ -253,6 +266,7 @@ const tabs = computed(() => [
         { key: 's3', label: t('system.s3') },
         { key: 'images', label: t('system.images') },
         { key: 'backup', label: t('nav.backups') },
+        { key: 'updates', label: t('updates.title') },
       ]
     : []),
 ])
@@ -263,6 +277,28 @@ const activeTab = computed(() => {
 })
 
 const systemTab = computed(() => systemSections.includes(activeTab.value))
+
+const installedVersion = ref('')
+const checkingUpdate = ref(false)
+const updateError = ref(false)
+const updateResult = ref<{current:string;latest:string|null;available:boolean;url:string|null}|null>(null)
+onMounted(async()=>{
+  try {
+    const response=await fetch('/api/health',{cache:'no-store'})
+    if(response.ok)installedVersion.value=(await response.json()).version
+  } catch {}
+})
+async function checkUpdate(){
+  checkingUpdate.value=true;updateError.value=false;updateResult.value=null
+  try{
+    const token=localStorage.getItem('home-store-token')
+    const response=await fetch('/api/system/update',{cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{}})
+    if(!response.ok)throw new Error('HTTP '+response.status)
+    updateResult.value=await response.json()
+    if(updateResult.value)installedVersion.value=updateResult.value.current
+  }catch{updateError.value=true}
+  finally{checkingUpdate.value=false}
+}
 
 const languages = computed(() => availableLanguages.value)
 
