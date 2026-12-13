@@ -604,6 +604,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.quit||args.background{return Err(bad_input("Desktop feature is not enabled").into())}
     #[cfg(all(windows,feature="desktop"))]
     let _instance=match desktop::acquire(&config_path,args.background)?{Some(i)=>i,None=>return Ok(())};
+    let _installation_lock=system::guard_running_installation()?;
     println!("Loading configuration: {}",web::display_path(&config_path));
     let mut setup_listener=None;
     #[cfg(all(windows,feature="desktop"))]

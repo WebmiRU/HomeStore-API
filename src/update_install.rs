@@ -6,6 +6,97 @@ use super::{Result,update_download};
 use crate::ApiError;
 use sha2::{Digest,Sha256};
 use std::{fs::{self,File},io::{Read,Write},path::{Path,PathBuf}};
+const PENDING:&str=".homestore-update-pending";
+const INSTALL_LOCK:&str=".homestore-install.lock";
+fn exists(p:&Path)->Result<bool>{
+    match fs::symlink_metadata(p){
+        Ok(_)=>Ok(true),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),Err(e)=>io(Err(e))
+    }
+}
+fn sync_dir(p:&Path)->Result<()>{
+    #[cfg(unix)]{io(io(File::open(p))?.sync_all())?;}
+    #[cfg(not(unix))]{let _=p;}
+    Ok(())
+}
+fn move_path(from:&Path,to:&Path)->Result<()>{
+    io(fs::rename(from,to))?;
+    sync_dir(from.parent().ok_or(ApiError::Internal)?)?;
+    sync_dir(to.parent().ok_or(ApiError::Internal)?)?;
+    Ok(())
+}
+fn install_lock(root:&Path)->Result<File>{
+    directory(root)?;
+    let path=root.join(INSTALL_LOCK);
+    if exists(&path)?{regular(&path,false)?;}
+    let file=io(fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path))?;
+    file.try_lock().map_err(|_|bad("Установка HomeStore уже используется другим процессом"))?;
+    Ok(file)
+}
+pub(super) fn guard_running()->Result<Option<File>>{
+    let exe=io(std::env::current_exe())?;
+    let Some(root)=exe.parent() else{return Ok(None)};
+    let name=exe.file_name().and_then(|n|n.to_str()).unwrap_or("");
+    if !matches!(name,"HomeStore.exe"|"homestore"){return Ok(None)}
+    // A package must not fall through to a fresh setup if an interrupted
+    // update has temporarily moved its frontend or executable.
+    let pending=root.join(PENDING);
+    if !exists(&pending)?&&!root.join("data/frontend/index.html").is_file(){return Ok(None)}
+    let lock=install_lock(root)?;
+    if exists(&pending)?{return Err(bad("Незавершённое обновление HomeStore. Не запускайте программу до восстановления предыдущих файлов."))}
+    Ok(Some(lock))
+}
+fn journal(stage:&Path,version:&str,os:&str,exe:&str,expected:&str)->Result<()>{
+    let mut f=io(fs::OpenOptions::new().write(true).create_new(true).open(stage.join("journal.json")))?;
+    let v=serde_json::json!({"format":1,"version":version,"platform":os,"executable":exe,"sha256":expected});
+    io(f.write_all(v.to_string().as_bytes()))?;io(f.sync_all())?;sync_dir(stage)
+}
+fn read_journal(stage:&Path)->Result<(String,String)>{
+    directory(stage)?;let path=stage.join("journal.json");regular(&path,false)?;
+    let mut bytes=Vec::new();io(io(File::open(path))?.take(4097).read_to_end(&mut bytes))?;
+    if bytes.len()>4096{return Err(bad("Повреждён журнал обновления"))}
+    let v:serde_json::Value=serde_json::from_slice(&bytes).map_err(|_|bad("Повреждён журнал обновления"))?;
+    let os=v["platform"].as_str().unwrap_or("");let exe=v["executable"].as_str().unwrap_or("");
+    if v["format"]!=1||!matches!((os,exe),("windows","HomeStore.exe")|("linux","homestore")){
+        return Err(bad("Неподдерживаемый журнал обновления"))
+    }
+    Ok((os.into(),exe.into()))
+}
+fn recover_program(root:&Path,stage:&Path,exe:&str)->Result<()>{
+    directory(root)?;directory(&root.join("data"))?;directory(stage)?;
+    let new=stage.join("new");let old=stage.join("old");
+    directory(&new)?;directory(&new.join("data"))?;
+    if exists(&old)?{directory(&old)?;if exists(&old.join("data"))?{directory(&old.join("data"))?;}}
+    let entries=[(exe,false),("data/frontend",true),("data/fonts",true)];
+    // Preflight every path; a crash between the two renames is recognizable
+    // from the three locations, without guessing which version is installed.
+    for(name,is_dir)in entries{
+        let r=root.join(name);let o=old.join(name);let n=new.join(name);
+        let state=(exists(&r)?,exists(&o)?,exists(&n)?);
+        if !matches!(state,(true,false,true)|(false,true,true)|(true,true,false)){
+            return Err(bad("Неоднозначное состояние обновления; требуется ручное восстановление"))
+        }
+        for(p,present)in [(&r,state.0),(&o,state.1),(&n,state.2)]{if present{regular(p,is_dir)?;}}
+    }
+    for(name,_)in entries.into_iter().rev(){
+        let r=root.join(name);let o=old.join(name);let n=new.join(name);
+        if exists(&o)?{
+            if exists(&r)?{move_path(&r,&n)?;}
+            move_path(&o,&r)?;
+        }
+    }
+    Ok(())
+}
+pub(super) fn recover_pending(root:&Path)->Result<PathBuf>{
+    let _lock=install_lock(root)?;
+    let stage=root.join(PENDING);
+    let(_,exe)=read_journal(&stage)?;
+    recover_program(root,&stage,&exe)?;
+    // Preserve the entire journal and both versions for diagnosis. Moving
+    // the marker last also makes interrupted recovery safe to repeat.
+    let recovered=root.join(format!(".homestore-update-recovered-{}",crate::item_write::fresh_code()?));
+    move_path(&stage,&recovered)?;
+    Ok(recovered)
+}
 
 fn bad(message:&str)->ApiError{ApiError::Validation("update".into(),message.into())}
 fn io<T>(r:std::io::Result<T>)->Result<T>{r.map_err(|e|{eprintln!("update install: {e}");bad("Не удалось заменить программные файлы")})}
@@ -86,9 +177,13 @@ fn replace_program(root:&Path,stage:&mut Workspace,exe:&str,mut before_move:impl
             before_move(i*2)?;
             io(fs::rename(root.join(name),old.join(name)))?;
             moved.push((name,Phase::OldMoved));
+            sync_dir(root.join(name).parent().ok_or(ApiError::Internal)?)?;
+            sync_dir(old.join(name).parent().ok_or(ApiError::Internal)?)?;
             before_move(i*2+1)?;
             io(fs::rename(new.join(name),root.join(name)))?;
             moved.last_mut().ok_or(ApiError::Internal)?.1=Phase::NewMoved;
+            sync_dir(new.join(name).parent().ok_or(ApiError::Internal)?)?;
+            sync_dir(root.join(name).parent().ok_or(ApiError::Internal)?)?;
         }Ok(())
     })();
     if let Err(error)=result{
@@ -118,12 +213,19 @@ pub(super) fn prepare_and_replace(root:&Path,archive:&Path,expected_sha256:&str,
     // Hard-code the only executable names managed by this release format.
     if !matches!((os,exe),("windows","HomeStore.exe")|("linux","homestore")){return Err(bad("Недопустимая платформа"))}
     directory(root)?;directory(&root.join("data"))?;
+    if exists(&root.join(PENDING))?{return Err(bad("Сначала восстановите незавершённое обновление"))}
     let mut stage=workspace(root)?;
     let copy=stage.path.join("package.zip");
     copy_verified(archive,&copy,expected_sha256)?;
     update_download::verify_archive(&copy,version,os,exe,||Ok(()))?;
     let new=stage.path.join("new");io(fs::create_dir(&new))?;
     extract(&copy,&new,exe)?;
+    journal(&stage.path,version,os,exe,expected_sha256)?;
+    let pending=root.join(PENDING);
+    // The marker is present before any live program path changes.
+    io(fs::rename(&stage.path,&pending))?;
+    stage.path=pending;stage.keep=true;
+    sync_dir(root)?;
     replace_program(root,&mut stage,exe,|_|Ok(()))?;
     Ok(stage.path.clone())
 }
@@ -195,6 +297,41 @@ mod tests{
         assert!(prepare_and_replace(&root,&package,&sum,"1.0.0","linux","homestore").is_err());
         check(&root,b"old");
         assert!(!fs::read_dir(&root).unwrap().any(|e|e.unwrap().file_name().to_string_lossy().starts_with(".homestore-update-")));
+    }
+    #[test]fn interrupted_rename_recovery_is_repeatable(){
+        for stop in 0..=6{
+            let(stage,root)=fixture();
+            let old=stage.path.join("old");let new=stage.path.join("new");
+            fs::create_dir_all(old.join("data")).unwrap();
+            let mut steps=0;
+            for name in ["homestore","data/frontend","data/fonts"]{
+                if steps<stop{fs::rename(root.join(name),old.join(name)).unwrap();steps+=1;}
+                if steps<stop{fs::rename(new.join(name),root.join(name)).unwrap();steps+=1;}
+            }
+            recover_program(&root,&stage.path,"homestore").unwrap();
+            check(&root,b"old");
+            recover_program(&root,&stage.path,"homestore").unwrap();
+            check(&root,b"old");
+        }
+    }
+    #[test]fn pending_journal_recovers_and_preserves_backup(){
+        let(stage,root)=fixture();
+        let package=stage.path.join("release.zip");
+        let sum=archive(&package,"1.0.0",false);
+        let pending=prepare_and_replace(&root,&package,&sum,"1.0.0","linux","homestore").unwrap();
+        assert_eq!(pending,root.join(PENDING));
+        check(&root,b"new");
+        let recovered=recover_pending(&root).unwrap();
+        check(&root,b"old");
+        assert!(!pending.exists());assert!(recovered.join("journal.json").is_file());
+    }
+    #[test]fn installation_lock_excludes_second_process(){
+        let(stage,root)=fixture();
+        let lock=install_lock(&root).unwrap();
+        assert!(install_lock(&root).is_err());
+        drop(lock);
+        assert!(install_lock(&root).is_ok());
+        drop(stage);
     }
     #[test]fn rollback_at_each_rename(){
         for step in 0..6{
