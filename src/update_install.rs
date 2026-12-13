@@ -24,7 +24,7 @@ fn move_path(from:&Path,to:&Path)->Result<()>{
     sync_dir(to.parent().ok_or(ApiError::Internal)?)?;
     Ok(())
 }
-fn install_lock(root:&Path)->Result<File>{
+pub(super) fn install_lock(root:&Path)->Result<File>{
     directory(root)?;
     let path=root.join(INSTALL_LOCK);
     if exists(&path)?{regular(&path,false)?;}
@@ -45,9 +45,9 @@ pub(super) fn guard_running()->Result<Option<File>>{
     if exists(&pending)?{return Err(bad("Незавершённое обновление HomeStore. Не запускайте программу до восстановления предыдущих файлов."))}
     Ok(Some(lock))
 }
-fn journal(stage:&Path,version:&str,os:&str,exe:&str,expected:&str)->Result<()>{
+fn journal(stage:&Path,version:&str,os:&str,exe:&str,expected:&str,backup:serde_json::Value)->Result<()>{
     let mut f=io(fs::OpenOptions::new().write(true).create_new(true).open(stage.join("journal.json")))?;
-    let v=serde_json::json!({"format":1,"version":version,"platform":os,"executable":exe,"sha256":expected});
+    let v=serde_json::json!({"format":1,"version":version,"platform":os,"executable":exe,"sha256":expected,"backup":backup});
     io(f.write_all(v.to_string().as_bytes()))?;io(f.sync_all())?;sync_dir(stage)
 }
 fn read_journal(stage:&Path)->Result<(String,String)>{
@@ -86,8 +86,7 @@ fn recover_program(root:&Path,stage:&Path,exe:&str)->Result<()>{
     }
     Ok(())
 }
-pub(super) fn recover_pending(root:&Path)->Result<PathBuf>{
-    let _lock=install_lock(root)?;
+fn recover_locked(root:&Path)->Result<PathBuf>{
     let stage=root.join(PENDING);
     let(_,exe)=read_journal(&stage)?;
     recover_program(root,&stage,&exe)?;
@@ -96,6 +95,10 @@ pub(super) fn recover_pending(root:&Path)->Result<PathBuf>{
     let recovered=root.join(format!(".homestore-update-recovered-{}",crate::item_write::fresh_code()?));
     move_path(&stage,&recovered)?;
     Ok(recovered)
+}
+pub(super) fn recover_pending(root:&Path)->Result<PathBuf>{
+    let _lock=install_lock(root)?;
+    recover_locked(root)
 }
 
 fn bad(message:&str)->ApiError{ApiError::Validation("update".into(),message.into())}
@@ -210,6 +213,9 @@ fn replace_program(root:&Path,stage:&mut Workspace,exe:&str,mut before_move:impl
     stage.keep=true;Ok(())
 }
 pub(super) fn prepare_and_replace(root:&Path,archive:&Path,expected_sha256:&str,version:&str,os:&str,exe:&str)->Result<PathBuf>{
+    prepare_after_backup(root,archive,expected_sha256,version,os,exe,||Ok(serde_json::Value::Null))
+}
+fn prepare_after_backup(root:&Path,archive:&Path,expected_sha256:&str,version:&str,os:&str,exe:&str,backup:impl FnOnce()->Result<serde_json::Value>)->Result<PathBuf>{
     // Hard-code the only executable names managed by this release format.
     if !matches!((os,exe),("windows","HomeStore.exe")|("linux","homestore")){return Err(bad("Недопустимая платформа"))}
     directory(root)?;directory(&root.join("data"))?;
@@ -220,7 +226,10 @@ pub(super) fn prepare_and_replace(root:&Path,archive:&Path,expected_sha256:&str,
     update_download::verify_archive(&copy,version,os,exe,||Ok(()))?;
     let new=stage.path.join("new");io(fs::create_dir(&new))?;
     extract(&copy,&new,exe)?;
-    journal(&stage.path,version,os,exe,expected_sha256)?;
+    // A verified, recoverable backup must exist before publishing the pending
+    // journal or moving any live path. The local controller holds the lock.
+    let receipt=backup()?;
+    journal(&stage.path,version,os,exe,expected_sha256,receipt)?;
     let pending=root.join(PENDING);
     // The marker is present before any live program path changes.
     io(fs::rename(&stage.path,&pending))?;
@@ -228,6 +237,53 @@ pub(super) fn prepare_and_replace(root:&Path,archive:&Path,expected_sha256:&str,
     sync_dir(root)?;
     replace_program(root,&mut stage,exe,|_|Ok(()))?;
     Ok(stage.path.clone())
+}
+fn check_probe(root:&Path,exe:&str,version:&str)->Result<()>{
+    use std::process::{Command,Stdio};
+    // This only executes --version, never opens a database or runs migrations.
+    let mut child=io(Command::new(root.join(exe)).arg("--version").current_dir(root)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn())?;
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    loop{
+        if io(child.try_wait())?.is_some(){break}
+        if std::time::Instant::now()>=deadline{
+            let _=child.kill();let _=child.wait();
+            return Err(bad("Новая версия не ответила на проверку запуска"))
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let output=io(child.wait_with_output())?;
+    let text=String::from_utf8_lossy(&output.stdout);
+    if !output.status.success()||text.split_whitespace().last()!=Some(version){
+        return Err(bad("Новый исполняемый файл не подтвердил версию"))
+    }
+    Ok(())
+}
+pub(super) fn local_install(root:&Path,archive:&Path,sha:&str,version:&str,backup:impl FnOnce()->Result<serde_json::Value>)->Result<PathBuf>{
+    let(os,exe)=if cfg!(windows){("windows","HomeStore.exe")}else if cfg!(target_os="linux"){("linux","homestore")}else{return Err(bad("Платформа обновления не поддерживается"))};
+    if super::update_check::stable(version).is_none(){return Err(bad("Некорректная версия обновления"))}
+    if super::update_check::stable(env!("HOMESTORE_VERSION")).is_some_and(|current|super::update_check::stable(version).is_some_and(|next|next<=current)){
+        return Err(bad("Обновление должно иметь более новую версию"))
+    }
+    let _lock=install_lock(root)?;
+    if exists(&root.join(PENDING))?{return Err(bad("Сначала восстановите незавершённое обновление"))}
+    if let Err(e)=prepare_after_backup(root,archive,sha,version,os,exe,backup){
+        // No new executable has been started. A rollback of program files
+        // is safe; on ambiguity retain the pending marker and all files.
+        if exists(&root.join(PENDING))?{
+            if let Err(recovery)=recover_locked(root){eprintln!("Update recovery required: {recovery:?}");}
+        }
+        return Err(e)
+    }
+    if let Err(e)=check_probe(root,exe,version){
+        recover_locked(root)?;
+        return Err(e)
+    }
+    // The smoke probe succeeded without opening the real DB. Retain the old
+    // binary and the backup receipt before allowing a normal startup.
+    let retained=root.join(format!(".homestore-update-installed-{}",crate::item_write::fresh_code()?));
+    move_path(&root.join(PENDING),&retained)?;
+    Ok(retained)
 }
 
 #[cfg(test)]
@@ -332,6 +388,14 @@ mod tests{
         drop(lock);
         assert!(install_lock(&root).is_ok());
         drop(stage);
+    }
+    #[test]fn backup_failure_never_changes_installation(){
+        let(stage,root)=fixture();
+        let package=stage.path.join("release.zip");
+        let sum=archive(&package,"1.0.0",false);
+        assert!(prepare_after_backup(&root,&package,&sum,"1.0.0","linux","homestore",||Err(ApiError::Internal)).is_err());
+        check(&root,b"old");
+        assert!(!root.join(PENDING).exists());
     }
     #[test]fn rollback_at_each_rename(){
         for step in 0..6{

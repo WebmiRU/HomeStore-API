@@ -136,6 +136,18 @@ struct Args {
     /// Gracefully stop this installation.
     #[arg(long, conflicts_with_all = ["background","console"])]
     quit: bool,
+    /// Apply a verified release ZIP to a stopped installation from a separate controller copy.
+    #[arg(long, requires_all=["update_archive","update_version","update_sha256"], conflicts_with_all=["recover_update","config","db","owner","port","frontend","background","console","quit","write"])]
+    apply_update: Option<PathBuf>,
+    /// Restore program files after an interrupted update, from a separate controller copy.
+    #[arg(long, conflicts_with_all=["apply_update","update_archive","update_version","update_sha256","config","db","owner","port","frontend","background","console","quit","write"])]
+    recover_update: Option<PathBuf>,
+    #[arg(long, requires="apply_update")]
+    update_archive: Option<PathBuf>,
+    #[arg(long, requires="apply_update")]
+    update_version: Option<String>,
+    #[arg(long, requires="apply_update")]
+    update_sha256: Option<String>,
     /// Legacy compatibility flag; writes are always enabled.
     #[arg(long, hide = true)]
     write: bool,
@@ -584,7 +596,7 @@ async fn main() {
         else{arg}
     }));
     #[cfg(all(windows,feature="desktop"))]
-    if args.console||args.quit{desktop::attach_console();}
+    if args.console||args.quit||args.apply_update.is_some()||args.recover_update.is_some(){desktop::attach_console();}
     #[cfg(all(windows,feature="desktop"))]
     if !args.console&&!args.quit{consolelog::enable();}
     #[cfg(all(windows,feature="desktop"))]
@@ -597,6 +609,17 @@ async fn main() {
     }
 }
 async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(root)=args.recover_update{
+        let recovered=system::local_update_recover(root).await?;
+        println!("Update recovered; previous program restored. Recovery files: {}",web::display_path(&recovered));
+        return Ok(())
+    }
+    if let Some(root)=args.apply_update{
+        let retained=system::local_update_apply(root,args.update_archive.expect("clap requires archive"),
+            args.update_sha256.expect("clap requires checksum"),args.update_version.expect("clap requires version")).await?;
+        println!("Update installed; start HomeStore normally. Previous version and backup receipt: {}",web::display_path(&retained));
+        return Ok(())
+    }
     let config_path=args.config.clone().unwrap_or_else(web::default_config_path);
     #[cfg(all(windows,feature="desktop"))]
     if args.quit{return desktop::quit(&config_path).map_err(Into::into)}

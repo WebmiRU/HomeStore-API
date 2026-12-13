@@ -13,8 +13,103 @@ type Result<T>=std::result::Result<T,ApiError>;
 #[path="update_check.rs"] mod update_check;
 #[path="update_download.rs"] mod update_download;
 #[path="update_install.rs"] mod update_install;
+fn update_error(e:ApiError)->std::io::Error{
+    std::io::Error::other(match e{ApiError::Validation(_,s)=>s,_=>format!("HomeStore update failed: {e:?}")})
+}
 pub(crate) fn guard_running_installation()->std::io::Result<Option<fs::File>>{
-    update_install::guard_running().map_err(|e|std::io::Error::other(match e{ApiError::Validation(_,s)=>s,_=>"Cannot lock HomeStore installation".into()}))
+    update_install::guard_running().map_err(update_error)
+}
+fn local_update_root(root:&Path)->Result<PathBuf>{
+    let root=root.canonicalize().map_err(io_error)?;
+    let current=std::env::current_exe().and_then(|p|p.canonicalize()).map_err(io_error)?;
+    if path_contains(&root,&current){return Err(invalid("update","Запустите контроллер из отдельного временного каталога, не из обновляемой установки"))}
+    Ok(root)
+}
+fn path_contains(parent:&Path,child:&Path)->bool{
+    #[cfg(windows)]{PathBuf::from(child.to_string_lossy().to_lowercase()).starts_with(PathBuf::from(parent.to_string_lossy().to_lowercase()))}
+    #[cfg(not(windows))]{child.starts_with(parent)}
+}
+fn resolved_destination(path:&Path)->Result<PathBuf>{
+    if path.exists(){return path.canonicalize().map_err(io_error)}
+    if fs::symlink_metadata(path).is_ok(){return Err(invalid("update","Недопустимый путь пользовательских данных"))}
+    let name=path.file_name().ok_or_else(||invalid("update","Некорректный путь пользовательских данных"))?;
+    let parent=path.parent().ok_or_else(||invalid("update","Некорректный путь пользовательских данных"))?;
+    Ok(resolved_destination(parent)?.join(name))
+}
+fn protect_user_path(root:&Path,path:&Path)->Result<PathBuf>{
+    let path=resolved_destination(path)?;
+    for managed in ["HomeStore.exe","homestore","data/frontend","data/fonts",".homestore-update-pending",".homestore-install.lock"]{
+        let managed=root.join(managed);
+        if path_contains(&managed,&path)||path_contains(&path,&managed){
+            return Err(invalid("update","Путь пользовательских данных пересекается с обновляемыми файлами"))
+        }
+    }
+    Ok(path)
+}
+pub(crate) async fn local_update_recover(root:PathBuf)->std::io::Result<PathBuf>{
+    tokio::task::spawn_blocking(move||{
+        let root=local_update_root(&root)?;
+        update_install::recover_pending(&root)
+    }).await.map_err(std::io::Error::other)?.map_err(update_error)
+}
+pub(crate) async fn local_update_apply(root:PathBuf,archive:PathBuf,sha:String,version:String)->std::io::Result<PathBuf>{
+    tokio::task::spawn_blocking(move||{
+        let root=local_update_root(&root)?;
+        update_install::local_install(&root,&archive,&sha,&version,||offline_update_backup(&root))
+    }).await.map_err(std::io::Error::other)?.map_err(update_error)
+}
+// Called only with the packaged installation locked and its web server stopped.
+// No migrations, setup, token changes, or database writes are performed.
+fn offline_update_backup(root:&Path)->Result<Value>{
+    let config_path=root.join("config.json");
+    protect_user_path(root,&config_path)?;
+    let meta=fs::metadata(&config_path).map_err(io_error)?;
+    if !meta.is_file()||meta.len()>1024*1024{return Err(invalid("update","Некорректная конфигурация установки"))}
+    let raw:Value=serde_json::from_slice(&fs::read(&config_path).map_err(io_error)?).map_err(|_|invalid("update","Некорректная конфигурация установки"))?;
+    if !raw.is_object(){return Err(invalid("update","Некорректная конфигурация установки"))}
+    let port=configured_port(&config_path,raw["listen"].as_str()).map_err(io_error)?;
+    let mut cfg=defaults(port);overlay(&mut cfg,raw);
+    let admin=cfg["admin_user_id"].as_i64().filter(|id|*id>0).ok_or_else(||invalid("update","Не указан администратор"))?;
+    let owner=if cfg["single_user_mode"].as_bool().ok_or_else(||invalid("update","Некорректный пользовательский режим"))?{admin}else{0};
+    if cfg["backup"]["type"]=="local"{
+        let p=cfg["backup"]["path"].as_str().filter(|s|!s.trim().is_empty()).ok_or_else(||invalid("update","Не указан каталог бэкапов"))?;
+        protect_user_path(root,&root.join(p))?;
+    }
+    let (images,remote)=match cfg["images"]["type"].as_str(){
+        Some("local")=>{
+            let p=cfg["images"]["path"].as_str().filter(|s|!s.trim().is_empty()).ok_or_else(||invalid("update","Не указан каталог изображений"))?;
+            let path=protect_user_path(root,&root.join(p))?.canonicalize().map_err(io_error)?;
+            if !path.is_dir(){return Err(invalid("update","Каталог изображений не найден"))}
+            (Some(path),None)
+        },
+        Some("s3")=>{
+            let profile=selected_s3(&cfg["s3"],cfg["images"]["s3_id"].as_str().unwrap_or(""))?;
+            let cache=protect_user_path(root,&root.join("data/s3-image-cache"))?;
+            (None,Some((profile,cache)))
+        },
+        _=>return Err(invalid("update","Неизвестное хранилище изображений"))
+    };
+    let (mut runtime,source)=match cfg["database"]["driver"].as_str(){
+        Some("sqlite")=>{
+            let path=cfg["database"]["sqlite_path"].as_str().ok_or_else(||invalid("update","Не указан путь SQLite"))?;
+            let path=protect_user_path(root,&root.join(path))?.canonicalize().map_err(io_error)?;
+            let db=rusqlite::Connection::open_with_flags(&path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            db.busy_timeout(std::time::Duration::from_secs(10))?;
+            let app=App{db:Arc::new(Mutex::new(db)),owner:admin,port,frontend:None,image_root:images.clone(),request_token:None,login_limit:Default::default()};
+            (Runtime::new(&config_path,&path,admin,owner,port,images).map_err(io_error)?,BackupSource::Sqlite(app))
+        },
+        Some("postgres")=>{
+            let profile=crate::pg::merge_profile(&cfg["database"]["postgres"],&json!({}))?;
+            (Runtime::new_postgres(&config_path,profile,admin,owner,port,images).map_err(io_error)?,BackupSource::Postgres{actor:admin,token:None})
+        },
+        _=>return Err(invalid("update","Неизвестный движок БД"))
+    };
+    if let Some((profile,cache))=remote{runtime.set_remote_images(profile,cache);}
+    let opt=backup::Options{include_images:true,include_config:true,include_db_credentials:false,include_s3_credentials:false};
+    let backup=create_backup(source,runtime,opt,&mut |stage,done,total|{
+        println!("Update backup: {stage} {done}/{total}");Ok(())
+    })?;
+    Ok(json!({"name":backup["name"],"target":cfg["backup"]["type"],"profile":cfg["backup"]["s3_id"]}))
 }
 pub(crate) fn update_download_start(v:Value)->Result<Json<Value>>{
     Ok(Json(update_download::start(v["version"].as_str().ok_or(ApiError::Bad("version required"))?.to_owned())?))
