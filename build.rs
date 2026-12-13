@@ -1,4 +1,29 @@
+fn git(args: &[&str]) -> Option<String> {
+    let output=std::process::Command::new("git").args(args).output().ok()?;
+    if !output.status.success(){return None}
+    String::from_utf8(output.stdout).ok().map(|s|s.trim().to_owned())
+}
+fn stable_tag(tag:&str)->bool{
+    let Some(version)=tag.strip_prefix('v') else{return false};
+    let parts:Vec<_>=version.split('.').collect();
+    parts.len()==3 && parts.iter().all(|p|!p.is_empty() && p.bytes().all(|c|c.is_ascii_digit()) && (*p=="0" || !p.starts_with('0')) && p.parse::<u32>().is_ok())
+}
+fn version(){
+    for name in ["HEAD","refs/heads","refs/tags","packed-refs"]{
+        if let Some(path)=git(&["rev-parse","--git-path",name]){
+            if std::path::Path::new(&path).exists(){println!("cargo:rerun-if-changed={path}");}
+        }
+    }
+    let commit=git(&["rev-parse","HEAD"]).unwrap_or_else(||"unknown".into());
+    let tags=git(&["tag","--points-at","HEAD"]).unwrap_or_default();
+    let tags:Vec<_>=tags.lines().filter(|t|stable_tag(t)).collect();
+    assert!(tags.len()<=1,"Multiple release tags on HEAD");
+    let version=tags.first().map(|t|t[1..].to_owned()).unwrap_or_else(||format!("0.0.0-dev+{}", &commit[..commit.len().min(12)]));
+    println!("cargo:rustc-env=HOMESTORE_VERSION={version}");
+    println!("cargo:rustc-env=HOMESTORE_COMMIT={commit}");
+}
 fn main(){
+    version();
     println!("cargo:rerun-if-changed=legacy/go/installer/windows/HomeStore-small.png");
     println!("cargo:rerun-if-changed=legacy/go/installer/windows/HomeStore-large.png");
     #[cfg(windows)]

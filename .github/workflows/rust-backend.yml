@@ -2,6 +2,7 @@ name: Rust backend
 on:
   push:
     branches: [rust-backend]
+    tags: ['v*']
   workflow_dispatch:
 jobs:
   test:
@@ -12,6 +13,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
       - if: always() && runner.os == 'Linux'
@@ -99,6 +102,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -130,6 +135,8 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: rustup toolchain install stable --profile minimal
       - name: Test PostgreSQL 19 connection, native JSON export and round trip
         env:
@@ -148,3 +155,41 @@ jobs:
         run: |
           docker exec ${{ job.services.postgres.id }} createdb -U homestore homestore_setup
           python scripts/smoke-setup.py target/debug/homestore-rust
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test, frontend, postgres-probe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate release tag and source branch
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python -c 'import sys; sys.path.insert(0,"scripts"); from release_version import resolve_version; import os; assert "v"+resolve_version()[0] == os.environ["TAG"] and "-dev" not in resolve_version()[0]'
+          git merge-base --is-ancestor HEAD origin/rust-backend
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: HomeStore-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify and publish tested assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          test -f HomeStore-Setup.exe
+          test -f HomeStore-Setup.exe.sha256
+          shopt -s nullglob
+          archives=(HomeStore-*.zip)
+          test "${#archives[@]}" -eq 2
+          for file in HomeStore-Setup.exe "${archives[@]}"; do
+            sha256sum -c "$file.sha256"
+          done
+          gh release create "$TAG" --verify-tag --draft --title "HomeStore ${TAG#v}" --generate-notes HomeStore-Setup.exe HomeStore-Setup.exe.sha256 "${archives[@]}" HomeStore-*.zip.sha256
+          gh release edit "$TAG" --draft=false --latest

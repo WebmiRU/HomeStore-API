@@ -10,7 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
+from release_version import resolve_version
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,8 +131,7 @@ def main():
         return
     if not args.binary:
         parser.error("--binary is required unless --verify is used")
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-    commit = os.environ.get("GITHUB_SHA", "unknown")
+    version, commit = resolve_version()
     path = archive(args.binary, args.frontend, args.fonts, args.output, version, commit)
     print(f"Clean distribution: {path}\nSHA-256: {digest(path)}")
     if args.smoke:
