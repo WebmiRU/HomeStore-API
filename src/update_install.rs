@@ -153,6 +153,49 @@ mod tests{
             assert_eq!(fs::read(root.join(file)).unwrap(),bytes);
         }
     }
+    fn archive(path:&Path,version:&str,corrupt:bool)->String{
+        let mut z=zip::ZipWriter::new(File::create(path).unwrap());
+        let mut manifest=serde_json::Map::new();
+        for name in ["homestore","data/frontend/index.html","data/frontend/scanner.html",
+            "data/frontend/_nuxt/app.js","data/fonts/robotocondensedb.z","data/fonts/test",
+            "data/locales/ru.json","data/locales/en.json"]{
+            let bytes=b"new";
+            z.start_file(name,zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+            let hash=if corrupt&&name=="homestore"{"0".repeat(64)}else{format!("{:x}",Sha256::digest(bytes))};
+            manifest.insert(name.into(),serde_json::json!({"size":bytes.len(),"sha256":hash}));
+        }
+        let v=serde_json::json!({"version":version,"commit":"0123456789012345678901234567890123456789",
+            "platform":"linux","files":manifest});
+        z.start_file("manifest.json",zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(v.to_string().as_bytes()).unwrap();
+        z.start_file("START.txt",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(b"test").unwrap();
+        z.finish().unwrap();
+        format!("{:x}",Sha256::digest(fs::read(path).unwrap()))
+    }
+    #[test]fn full_verified_archive_replacement(){
+        let(stage,root)=fixture();
+        let package=stage.path.join("release.zip");
+        let sum=archive(&package,"1.0.0",false);
+        let recovery=prepare_and_replace(&root,&package,&sum,"1.0.0","linux","homestore").unwrap();
+        check(&root,b"new");
+        assert_eq!(fs::read(recovery.join("old/homestore")).unwrap(),b"old");
+        #[cfg(unix)]{
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(root.join("homestore")).unwrap().permissions().mode()&0o777,0o755);
+        }
+    }
+    #[test]fn corrupt_or_wrong_version_never_changes_installation(){
+        let(stage,root)=fixture();
+        let package=stage.path.join("release.zip");
+        let sum=archive(&package,"1.0.0",false);
+        assert!(prepare_and_replace(&root,&package,&"0".repeat(64),"1.0.0","linux","homestore").is_err());
+        assert!(prepare_and_replace(&root,&package,&sum,"1.0.1","linux","homestore").is_err());
+        let sum=archive(&package,"1.0.0",true);
+        assert!(prepare_and_replace(&root,&package,&sum,"1.0.0","linux","homestore").is_err());
+        check(&root,b"old");
+        assert!(!fs::read_dir(&root).unwrap().any(|e|e.unwrap().file_name().to_string_lossy().starts_with(".homestore-update-")));
+    }
     #[test]fn rollback_at_each_rename(){
         for step in 0..6{
             let(mut stage,root)=fixture();

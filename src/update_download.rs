@@ -87,6 +87,13 @@ pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progre
         }
         total=total.checked_add(f.size()).filter(|n|*n<=MAX_UNPACKED).ok_or_else(||bad("Обновление слишком велико"))?;
     }
+    for name in &folded{
+        let mut prefix=name.as_str();
+        while let Some((parent,_))=prefix.rsplit_once('/'){
+            if folded.contains(parent){return Err(bad("Конфликт файлов и каталогов"))}
+            prefix=parent;
+        }
+    }
     let mut manifest=Vec::new();
     {let f=zip(z.by_name("manifest.json"))?;io(f.take(8*1024*1024+1).read_to_end(&mut manifest))?;}
     if manifest.len()>8*1024*1024{return Err(bad("Манифест слишком велик"))}
@@ -106,8 +113,11 @@ pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progre
     for (name,meta) in files{
         let mut f=zip(z.by_name(name))?;
         if meta["size"].as_u64()!=Some(f.size()){return Err(bad("Размер файла не совпадает"))}
-        let mut hash=Sha256::new();
-        loop{progress()?;let n=io(f.read(&mut buf))?;if n==0{break}hash.update(&buf[..n]);}
+        let mut hash=Sha256::new();let mut read=0u64;
+        loop{progress()?;let n=io(f.read(&mut buf))?;if n==0{break}
+            read=read.checked_add(n as u64).filter(|n|*n<=f.size()).ok_or_else(||bad("Некорректный размер файла"))?;
+            hash.update(&buf[..n]);}
+        if read!=f.size(){return Err(bad("Размер файла не совпадает"))}
         if meta["sha256"].as_str()!=Some(format!("{:x}",hash.finalize()).as_str()){
             return Err(bad("Контрольная сумма файла не совпадает"))
         }
