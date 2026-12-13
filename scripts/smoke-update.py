@@ -79,6 +79,8 @@ def run(binary):
         origin = f"http://127.0.0.1:{port}"
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         proc = None
+        handoff_proc = None
+        restarted_pid = None
         log = root / "server.log"
 
         def request(path, data=None):
@@ -161,9 +163,34 @@ def run(binary):
             assert not (install / ".homestore-update-pending").exists()
             assert list(install.glob(".homestore-update-recovered-*"))
             assert list((install / "data/backups").glob("*.zip"))
-            apply(good, True)
+            # Start the old server once more; a separate controller must wait
+            # for its installation lock before making a full backup and restart.
+            start(old_version)
+            status = install / ".homestore-update-status.json"
+            request_file = root / "handoff.json"
+            request_file.write_text(json.dumps({
+                "root": str(install), "archive": str(good), "sha256": digest(good),
+                "version": version, "config_sha256": digest(install / "config.json"),
+                "port": port, "mode": "console", "log": ".homestore-update-smoke.log",
+            }), encoding="utf-8")
+            with (root / "controller.log").open("wb") as out:
+                handoff_proc = subprocess.Popen([str(controller), "--update-handoff", str(request_file)],
+                                               cwd=root, stdout=out, stderr=subprocess.STDOUT)
+            time.sleep(.5)
+            assert handoff_proc.poll() is None
+            assert digest(executable) == old_hash
+            stop()
+            handoff_proc.wait(timeout=240)
+            if handoff_proc.returncode != 0:
+                raise RuntimeError((root / "controller.log").read_text(encoding="utf-8", errors="replace"))
+            info = json.loads(status.read_text(encoding="utf-8"))
+            assert info["status"] == "complete", info
+            restarted_pid = info["server_pid"]
+            assert request("/api/health")["version"] == version
             assert digest(executable) != old_hash
-            assert {p: digest(p) for p in protected} == before
+            # The real startup may run SQLite housekeeping, but user config,
+            # locale and image bytes remain unchanged and inventory is checked.
+            assert all(digest(p) == before[p] for p in protected if p.name != "database.sqlite")
             assert not (install / ".homestore-update-pending").exists()
             retained = list(install.glob(".homestore-update-installed-*"))
             assert len(retained) == 1
@@ -176,14 +203,32 @@ def run(binary):
                 assert z.testzip() is None
                 manifest = json.loads(z.read("manifest.json"))
                 assert manifest["format"] == "homestore-backup-v1"
-            start(version)
             payload = request("/api/code/search?q=0123456789012")["data"]["payload"]
             assert payload["id"] == item_id
             assert request("/api/item/" + str(item_id))["data"]
             assert locale.read_text(encoding="utf-8") == '{"setup.title":"Custom user locale"}'
-            stop()
-            print("Real update smoke passed: live lock, invalid SHA, backup, rollback, version identity, restart and preserved inventory.", flush=True)
+            print("Real update smoke passed: live lock, invalid SHA, backup, rollback, external handoff, automatic restart and preserved inventory.", flush=True)
         finally:
+            if handoff_proc is not None and handoff_proc.poll() is None:
+                handoff_proc.kill()
+                handoff_proc.wait()
+            if restarted_pid is not None:
+                if os.name == "nt":
+                    subprocess.run([str(executable), "--quit", "--config", str(install / "config.json")],
+                                   cwd=install, check=True, timeout=40)
+                else:
+                    try:
+                        if Path("/proc", str(restarted_pid), "exe").resolve() == executable.resolve():
+                            os.kill(restarted_pid, signal.SIGINT)
+                    except ProcessLookupError:
+                        pass
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        try:
+                            request("/api/health")
+                        except OSError:
+                            break
+                        time.sleep(.25)
             if proc is not None and proc.poll() is None:
                 proc.kill()
                 proc.wait()

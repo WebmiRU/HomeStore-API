@@ -27,12 +27,13 @@ fn write_new(path:&Path,bytes:&[u8])->Result<()>{
     #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
     let mut f=io(opts.open(path))?;io(f.write_all(bytes))?;io(f.sync_all())
 }
-fn set_status(h:&Handoff,phase:&str,message:Option<&str>)->Result<()>{
+fn set_status(h:&Handoff,phase:&str,message:Option<&str>)->Result<()>{set_status_pid(h,phase,message,None)}
+fn set_status_pid(h:&Handoff,phase:&str,message:Option<&str>,pid:Option<u32>)->Result<()>{
     let dest=h.root.join(STATUS);
     if let Ok(m)=fs::symlink_metadata(&dest){if !m.is_file()||m.file_type().is_symlink(){return Err(bad("Недопустимый файл статуса обновления"))}}
     let tmp=h.root.join(format!(".homestore-update-status-{}.tmp",crate::item_write::fresh_code()?));
     let bytes=serde_json::to_vec(&json!({"version":h.version,"status":phase,"message":message,"log":h.log,
-        "updated_at":chrono::Utc::now().to_rfc3339()})).map_err(|_|ApiError::Internal)?;
+        "updated_at":chrono::Utc::now().to_rfc3339(),"server_pid":pid})).map_err(|_|ApiError::Internal)?;
     write_new(&tmp,&bytes)?;
     let result=io(fs::rename(&tmp,&dest));if result.is_err(){let _=fs::remove_file(tmp);}result
 }
@@ -105,7 +106,7 @@ fn check_config(h:&Handoff)->Result<()>{
     if io(configured_port(&path,cfg["listen"].as_str()))?!=h.port{return Err(bad("Порт установки изменён"))}
     Ok(())
 }
-fn restart(h:&Handoff,version:&str,commit:&str)->Result<()>{
+fn restart(h:&Handoff,version:&str,commit:&str)->Result<u32>{
     let exe=h.root.join(update_install::executable_name()?);
     let mut command=Command::new(exe);
     command.current_dir(&h.root).stdin(Stdio::null());
@@ -122,7 +123,7 @@ fn restart(h:&Handoff,version:&str,commit:&str)->Result<()>{
                 let mut bytes=Vec::new();
                 if response.take(16385).read_to_end(&mut bytes).is_ok()&&bytes.len()<=16384{
                     if let Ok(v)=serde_json::from_slice::<Value>(&bytes){
-                        if v["status"]=="ok"&&v["version"]==version&&v["commit"]==commit{return Ok(())}
+                        if v["status"]=="ok"&&v["version"]==version&&v["commit"]==commit{return Ok(child.id())}
                     }
                 }
             }
@@ -164,12 +165,15 @@ pub(super) fn run(request:PathBuf)->Result<()>{
     let journal:Value=serde_json::from_slice(&local_file(&retained.join("journal.json"),4096)?).map_err(|_|ApiError::Internal)?;
     let commit=journal["commit"].as_str().ok_or(ApiError::Internal)?;
     set_status(&h,"starting",None)?;
-    if let Err(e)=restart(&h,&h.version,commit){
-        // The new process may have migrated the database. Never downgrade
-        // just the executable at this point; keep the backup and old files.
-        let _=set_status(&h,"failed_start",Some("new_restart_failed"));
-        return Err(e)
-    }
-    set_status(&h,"complete",None)?;
+    let pid=match restart(&h,&h.version,commit){
+        Ok(pid)=>pid,
+        Err(e)=>{
+            // The new process may have migrated the database. Never downgrade
+            // just the executable at this point; keep the backup and old files.
+            let _=set_status(&h,"failed_start",Some("new_restart_failed"));
+            return Err(e)
+        }
+    };
+    set_status_pid(&h,"complete",None,Some(pid))?;
     Ok(())
 }

@@ -27,13 +27,13 @@
       <h4 class="options-card__title">{{ t('updates.title') }}</h4>
       <p>{{ t('updates.hint') }}</p>
       <p v-if="installedVersion">{{ t('updates.current') }}: {{ installedVersion }}</p>
-      <button type="button" class="btn-confirm" :disabled="checkingUpdate" @click="checkUpdate">{{ t('updates.check') }}</button>
+      <button type="button" class="btn-confirm" :disabled="checkingUpdate || installing" @click="checkUpdate">{{ t('updates.check') }}</button>
       <p v-if="checkingUpdate" role="status">{{ t('updates.checking') }}</p>
       <p v-if="updateError" role="alert">{{ t('updates.error') }}</p>
       <div v-if="updateResult" role="status">
         <p v-if="updateResult.latest">{{ t('updates.latest') }}: {{ updateResult.latest }}</p>
         <p>{{ t(updateResult.available ? 'updates.available' : updateResult.latest ? 'updates.current_latest' : 'updates.no_release') }}</p>
-        <button v-if="updateResult.available" type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
+        <button v-if="updateResult.available" type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || installing || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
         <a v-if="updateResult.available && updateResult.url" :href="updateResult.url" target="_blank" rel="noopener noreferrer">{{ t('updates.download') }}</a>
       </div>
       <div v-if="downloadJob" role="status" aria-live="polite">
@@ -43,8 +43,27 @@
         <p v-if="downloadJob.total && downloadJob.status==='downloading'">{{ Math.floor(downloadJob.received*100/downloadJob.total) }}%</p>
         <button v-if="downloadActive && downloadJob.status!=='cancelling'" type="button" :disabled="downloadBusy" @click="cancelDownload">{{ t('updates.cancel') }}</button>
         <p v-if="downloadJob.path">{{ t('updates.staged_path') }}: <code>{{ downloadJob.path }}</code></p>
+        <div v-if="downloadJob.status==='ready' && !installing">
+          <template v-if="installInfo?.available">
+            <p>{{ t('updates.install_warning') }}</p>
+            <label><input v-model="installConfirmed" type="checkbox" /> {{ t('updates.install_confirm') }}</label>
+            <button type="button" class="btn-confirm" :disabled="!installConfirmed || downloadBusy || checkingUpdate" @click="installUpdate">{{ t('updates.install') }}</button>
+          </template>
+          <p v-else>{{ t('updates.manual_only') }}</p>
+        </div>
       </div>
-      <p v-if="downloadError" role="alert">{{ t('updates.error') }}</p>
+      <div v-if="installing" role="status" aria-live="polite">
+        <p>{{ t('updates.restarting') }}</p>
+        <progress />
+        <p>{{ t('updates.restarting_hint') }}</p>
+      </div>
+      <div v-if="installInfo?.last" role="status">
+        <p>{{ t('updates.last_install') }}: {{ installInfo.last.version }} — {{ t(installLabels[installInfo.last.status] || 'updates.error') }}</p>
+        <p v-if="installInfo.last.status==='failed_start'">{{ t('updates.start_failed_hint') }}</p>
+        <p v-if="installInfo.last.log">{{ t('updates.log') }}: <code>{{ installInfo.last.log }}</code></p>
+      </div>
+      <p v-if="installError" role="alert">{{ t('updates.install_error') }}</p>
+      <p v-if="downloadError && !installing" role="alert">{{ t('updates.error') }}</p>
     </section>
     <SystemSettings v-else-if="systemTab" :section="activeTab" />
     <section v-else-if="activeTab === 'menu'" class="options-card">
@@ -292,7 +311,7 @@ type DownloadJob={version:string;status:string;received:number;total:number;path
 const downloadJob=ref<DownloadJob|null>(null)
 const downloadBusy=ref(false)
 const downloadError=ref(false)
-const downloadLabels:Record<string,TranslationKey>={preparing:'updates.preparing',downloading:'updates.downloading',verifying:'updates.verifying',ready:'updates.ready',failed:'updates.failed',cancelled:'updates.cancelled',cancelling:'updates.cancelling'}
+const downloadLabels:Record<string,TranslationKey>={preparing:'updates.preparing',downloading:'updates.downloading',verifying:'updates.verifying',ready:'updates.ready',failed:'updates.failed',cancelled:'updates.cancelled',cancelling:'updates.cancelling',installing:'updates.installing'}
 const downloadActive=computed(()=>!!downloadJob.value && ['preparing','downloading','verifying','cancelling'].includes(downloadJob.value.status))
 let downloadTimer:ReturnType<typeof setTimeout>|null=null
 let disposed=false
@@ -326,8 +345,75 @@ async function cancelDownload(){
   try{await downloadRequest('DELETE')}catch{downloadError.value=true}
   finally{downloadBusy.value=false;scheduleDownloadPoll()}
 }
-watch([systemAllowed,activeTab],([allowed,tab])=>{if(allowed&&tab==='updates')void pollDownload()},{immediate:true})
-onBeforeUnmount(()=>{disposed=true;if(downloadTimer)clearTimeout(downloadTimer)})
+type InstallInfo={available:boolean;last:null|{version:string;status:string;log:string;message:string|null}}
+const installInfo=ref<InstallInfo|null>(null)
+const installConfirmed=ref(false)
+const installing=ref(false)
+const installError=ref(false)
+const installLabels:Record<string,TranslationKey>={waiting:'updates.waiting',backup:'updates.backup',installing:'updates.installing',starting:'updates.starting',complete:'updates.complete',failed:'updates.install_failed',failed_start:'updates.start_failed'}
+let restartTimer:ReturnType<typeof setTimeout>|null=null
+let expectedVersion=''
+function installHeaders(json=false){
+  const token=localStorage.getItem('home-store-token')
+  const headers=new Headers()
+  if(token)headers.set('Authorization','Bearer '+token)
+  if(json)headers.set('Content-Type','application/json')
+  return headers
+}
+async function refreshInstallInfo(){
+  const response=await fetch('/api/system/update/install',{cache:'no-store',headers:installHeaders(),signal:AbortSignal.timeout(6000)})
+  if(!response.ok)throw new Error('HTTP '+response.status)
+  installInfo.value=await response.json()
+}
+function scheduleRestartPoll(){
+  if(restartTimer)clearTimeout(restartTimer)
+  if(!disposed&&installing.value)restartTimer=setTimeout(()=>void pollRestart(),2500)
+}
+async function pollRestart(){
+  try{
+    const response=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(6000)})
+    if(response.ok){
+      const health=await response.json()
+      if(health.status==='ok'&&health.version===expectedVersion){
+        installing.value=false
+        window.location.reload()
+        return
+      }
+      await refreshInstallInfo()
+      const last=installInfo.value?.last
+      if(last?.version===expectedVersion&&['failed','failed_start'].includes(last.status)){
+        installing.value=false;installError.value=true
+        await pollDownload()
+      }
+    }
+  }catch{/* The old listener is intentionally unavailable during backup and replacement. */}
+  finally{scheduleRestartPoll()}
+}
+async function installUpdate(){
+  const job=downloadJob.value
+  if(!job||job.status!=='ready'||!installInfo.value?.available||!installConfirmed.value||installing.value)return
+  expectedVersion=job.version;installConfirmed.value=false;installing.value=true;installError.value=false
+  try{
+    const response=await fetch('/api/system/update/install',{method:'POST',headers:installHeaders(true),cache:'no-store',
+      body:JSON.stringify({version:job.version,confirm:'install'}),signal:AbortSignal.timeout(30000)})
+    if(!response.ok){
+      installing.value=false;installError.value=true
+      await refreshInstallInfo().catch(()=>{})
+      return
+    }
+  }catch{
+    // The shutdown may have accepted the request before the response reached
+    // this browser. Never submit the installation a second time automatically.
+  }finally{scheduleRestartPoll()}
+}
+watch([systemAllowed,activeTab],([allowed,tab])=>{
+  if(allowed&&tab==='updates'){
+    void pollDownload()
+    void refreshInstallInfo().catch(()=>{})
+  }
+},{immediate:true})
+watch(()=>downloadJob.value?.version,()=>{installConfirmed.value=false})
+onBeforeUnmount(()=>{disposed=true;if(downloadTimer)clearTimeout(downloadTimer);if(restartTimer)clearTimeout(restartTimer)})
 const installedVersion = ref('')
 const checkingUpdate = ref(false)
 const updateError = ref(false)
