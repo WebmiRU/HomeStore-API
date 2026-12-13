@@ -240,14 +240,11 @@ fn prepare_after_backup(root:&Path,archive:&Path,expected_sha256:&str,version:&s
     replace_program(root,&mut stage,exe,|_|Ok(()))?;
     Ok(stage.path.clone())
 }
-fn check_probe(root:&Path,exe:&str,version:&str)->Result<()>{
+fn probe_identity(executable:&Path,probe:&Path)->Result<serde_json::Value>{
     use std::process::{Command,Stdio};
     // This only reads compile-time identity, never opens a database or runs migrations.
     // A file avoids console-stdout differences in Windows GUI subsystem builds.
-    let pending=root.join(PENDING);
-    let(_,_,commit)=read_journal(&pending)?;
-    let probe=pending.join("probe.json");
-    let mut child=io(Command::new(root.join(exe)).arg("--build-info").arg(&probe).current_dir(root)
+    let mut child=io(Command::new(executable).arg("--build-info").arg(probe)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn())?;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
     loop{
@@ -262,19 +259,47 @@ fn check_probe(root:&Path,exe:&str,version:&str)->Result<()>{
     let mut bytes=Vec::new();
     if status.success(){io(io(File::open(&probe))?.take(4097).read_to_end(&mut bytes))?;}
     let v:serde_json::Value=serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
-    if !status.success()||bytes.len()>4096||v["version"].as_str()!=Some(version)||v["commit"].as_str()!=Some(commit.as_str()){
+    if !status.success()||bytes.len()>4096||!v.is_object(){return Err(bad("Не удалось проверить исполняемый файл"))}
+    Ok(v)
+}
+fn check_probe(root:&Path,exe:&str,version:&str)->Result<()>{
+    let pending=root.join(PENDING);
+    let(_,_,commit)=read_journal(&pending)?;
+    let v=probe_identity(&root.join(exe),&pending.join("probe.json"))?;
+    if v["version"].as_str()!=Some(version)||v["commit"].as_str()!=Some(commit.as_str()){
         return Err(bad("Новый исполняемый файл не подтвердил версию"))
     }
     Ok(())
 }
-pub(super) fn local_install(root:&Path,archive:&Path,sha:&str,version:&str,backup:impl FnOnce()->Result<serde_json::Value>)->Result<PathBuf>{
-    let(os,exe)=if cfg!(windows){("windows","HomeStore.exe")}else if cfg!(target_os="linux"){("linux","homestore")}else{return Err(bad("Платформа обновления не поддерживается"))};
+pub(super) fn executable_name()->Result<&'static str>{
+    if cfg!(windows){Ok("HomeStore.exe")}else if cfg!(target_os="linux"){Ok("homestore")}else{Err(bad("Платформа обновления не поддерживается"))}
+}
+pub(super) fn verify_current_locked(root:&Path)->Result<()>{
+    if exists(&root.join(PENDING))?{return Err(bad("Сначала восстановите незавершённое обновление"))}
+    let exe=executable_name()?;
+    regular(&root.join(exe),false)?;
+    let stage=workspace(root)?;
+    let v=probe_identity(&root.join(exe),&stage.path.join("current.json"))?;
+    if v["version"]!=env!("HOMESTORE_VERSION")||v["commit"]!=env!("HOMESTORE_COMMIT"){
+        return Err(bad("Контроллер не соответствует установленной версии HomeStore"))
+    }
+    Ok(())
+}
+pub(super) fn local_install(root:&Path,archive:&Path,sha:&str,version:&str,wait:bool,backup:impl FnOnce()->Result<serde_json::Value>)->Result<PathBuf>{
+    let exe=executable_name()?;let os=std::env::consts::OS;
     if super::update_check::stable(version).is_none(){return Err(bad("Некорректная версия обновления"))}
     if super::update_check::stable(env!("HOMESTORE_VERSION")).is_some_and(|current|super::update_check::stable(version).is_some_and(|next|next<=current)){
         return Err(bad("Обновление должно иметь более новую версию"))
     }
-    let _lock=install_lock(root)?;
-    if exists(&root.join(PENDING))?{return Err(bad("Сначала восстановите незавершённое обновление"))}
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(180);
+    let _lock=loop{
+        match install_lock(root){
+            Ok(lock)=>break lock,
+            Err(e) if !wait||std::time::Instant::now()>=deadline=>return Err(e),
+            Err(_)=>std::thread::sleep(std::time::Duration::from_millis(250)),
+        }
+    };
+    verify_current_locked(root)?;
     if let Err(e)=prepare_after_backup(root,archive,sha,version,os,exe,backup){
         // No new executable has been started. A rollback of program files
         // is safe; on ambiguity retain the pending marker and all files.

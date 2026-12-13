@@ -1,0 +1,175 @@
+//! Hand off a verified update to a separate local process after graceful HTTP shutdown.
+use super::{Result,update_download,update_install,offline_update_backup,local_update_root,configured_port,path_contains};
+use crate::ApiError;
+use serde::{Deserialize,Serialize};
+use serde_json::{json,Value};
+use sha2::{Digest,Sha256};
+use std::{fs::{self,File},io::{Read,Write},path::{Path,PathBuf},process::{Command,Stdio},sync::OnceLock,time::{Duration,Instant}};
+
+const STATUS:&str=".homestore-update-status.json";
+static CONTEXT:OnceLock<Context>=OnceLock::new();
+static SHUTDOWN:tokio::sync::Notify=tokio::sync::Notify::const_new();
+struct Context{root:PathBuf,config:PathBuf,port:u16,mode:String}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handoff{root:PathBuf,archive:PathBuf,sha256:String,version:String,config_sha256:String,port:u16,mode:String,log:String}
+fn bad(s:&str)->ApiError{ApiError::Validation("update".into(),s.into())}
+fn io<T>(r:std::io::Result<T>)->Result<T>{r.map_err(|e|{eprintln!("update controller: {e}");bad("Не удалось запустить контроллер обновления")})}
+fn local_file(path:&Path,max:u64)->Result<Vec<u8>>{
+    let meta=io(fs::symlink_metadata(path))?;
+    if !meta.is_file()||meta.file_type().is_symlink()||meta.len()>max{return Err(bad("Недопустимый файл контроллера"))}
+    let mut bytes=Vec::new();io(io(File::open(path))?.take(max+1).read_to_end(&mut bytes))?;
+    if bytes.len() as u64>max{return Err(bad("Недопустимый файл контроллера"))}Ok(bytes)
+}
+fn config_hash(path:&Path)->Result<String>{Ok(format!("{:x}",Sha256::digest(local_file(path,1024*1024)?)))}
+fn write_new(path:&Path,bytes:&[u8])->Result<()>{
+    let mut opts=fs::OpenOptions::new();opts.write(true).create_new(true);
+    #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
+    let mut f=io(opts.open(path))?;io(f.write_all(bytes))?;io(f.sync_all())
+}
+fn set_status(h:&Handoff,phase:&str,message:Option<&str>)->Result<()>{
+    let dest=h.root.join(STATUS);
+    if let Ok(m)=fs::symlink_metadata(&dest){if !m.is_file()||m.file_type().is_symlink(){return Err(bad("Недопустимый файл статуса обновления"))}}
+    let tmp=h.root.join(format!(".homestore-update-status-{}.tmp",crate::item_write::fresh_code()?));
+    let bytes=serde_json::to_vec(&json!({"version":h.version,"status":phase,"message":message,"log":h.log,
+        "updated_at":chrono::Utc::now().to_rfc3339()})).map_err(|_|ApiError::Internal)?;
+    write_new(&tmp,&bytes)?;
+    let result=io(fs::rename(&tmp,&dest));if result.is_err(){let _=fs::remove_file(tmp);}result
+}
+pub(super) fn enable(config:&Path,port:u16,console:bool){
+    // System services should be restarted by their own supervisor, not by an
+    // updater launched as a child of the supervised application.
+    if cfg!(target_os="linux")&&["INVOCATION_ID","NOTIFY_SOCKET","JOURNAL_STREAM"].iter().any(|k|std::env::var_os(k).is_some()){return}
+    let Ok(exe)=std::env::current_exe().and_then(|p|p.canonicalize()) else{return};
+    let Some(root)=exe.parent() else{return};
+    let Ok(config)=config.canonicalize() else{return};
+    if root.join("config.json").canonicalize().ok().as_ref()!=Some(&config){return}
+    let mode=if cfg!(windows)&&cfg!(feature="desktop")&&!console{"background"}else{"console"};
+    let _=CONTEXT.set(Context{root:root.to_owned(),config,port,mode:mode.into()});
+}
+pub(super) async fn shutdown(){SHUTDOWN.notified().await}
+pub(super) fn status()->Result<Value>{
+    let Some(c)=CONTEXT.get()else{return Ok(json!({"available":false,"last":null}))};
+    let path=c.root.join(STATUS);
+    let last=if path.exists(){serde_json::from_slice::<Value>(&local_file(&path,16*1024)?).map_err(|_|bad("Некорректный статус обновления"))?}else{Value::Null};
+    Ok(json!({"available":true,"last":last}))
+}
+pub(super) fn launch(config:&Path,port:u16,version:&str)->Result<Value>{
+    let c=CONTEXT.get().ok_or_else(||bad("Для этого режима запуска требуется локальная установка обновления"))?;
+    if io(config.canonicalize())?!=c.config||port!=c.port{return Err(bad("Конфигурация установки изменилась"))}
+    let artifact=update_download::reserve(version)?;
+    let result=launch_reserved(c,artifact);
+    if result.is_err(){update_download::release_reservation();}
+    result
+}
+fn launch_reserved(c:&Context,a:update_download::Artifact)->Result<Value>{
+    let dir=io(std::env::temp_dir().canonicalize())?.join(format!("homestore-controller-{}",crate::item_write::fresh_code()?));
+    if path_contains(&c.root,&dir){return Err(bad("Временный каталог расположен внутри установки"))}
+    let mut builder=fs::DirBuilder::new();
+    #[cfg(unix)]{use std::os::unix::fs::DirBuilderExt;builder.mode(0o700);}
+    io(builder.create(&dir))?;
+    let mut launched=false;
+    let result=(||->Result<Value>{
+        let helper=dir.join(if cfg!(windows){"controller.exe"}else{"controller"});
+        io(fs::copy(io(std::env::current_exe())?,&helper))?;
+        io(io(fs::OpenOptions::new().write(true).open(&helper))?.sync_all())?;
+        let log=format!(".homestore-update-{}.log",crate::item_write::fresh_code()?);
+        let h=Handoff{root:c.root.clone(),archive:a.archive,sha256:a.sha256,version:a.version,
+            config_sha256:config_hash(&c.config)?,port:c.port,mode:c.mode.clone(),log};
+        let request=dir.join("request.json");
+        write_new(&request,&serde_json::to_vec(&h).map_err(|_|ApiError::Internal)?)?;
+        let mut opts=fs::OpenOptions::new();opts.write(true).create_new(true);
+        #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
+        let log_file=io(opts.open(c.root.join(&h.log)))?;
+        set_status(&h,"waiting",None)?;
+        let child=Command::new(&helper).arg("--update-handoff").arg(&request).current_dir(&dir)
+            .stdin(Stdio::null()).stdout(Stdio::from(io(log_file.try_clone())?)).stderr(Stdio::from(log_file)).spawn();
+        if let Err(e)=child{let _=set_status(&h,"failed",Some("controller_launch"));return io(Err(e))}
+        launched=true;
+        // A stored permit prevents races with the shutdown future's first poll.
+        // Axum drains requests before the old process and its lock disappear.
+        SHUTDOWN.notify_one();
+        Ok(json!({"accepted":true,"version":h.version}))
+    })();
+    if !launched{let _=fs::remove_dir_all(&dir);}
+    result
+}
+fn valid_log(name:&str)->bool{
+    name.starts_with(".homestore-update-")&&name.ends_with(".log")&&name.len()<=100&&
+        name.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'))
+}
+fn check_config(h:&Handoff)->Result<()>{
+    let path=h.root.join("config.json");
+    if config_hash(&path)?!=h.config_sha256{return Err(bad("Конфигурация изменена после подтверждения обновления"))}
+    let cfg:Value=serde_json::from_slice(&local_file(&path,1024*1024)?).map_err(|_|bad("Некорректная конфигурация"))?;
+    if io(configured_port(&path,cfg["listen"].as_str()))?!=h.port{return Err(bad("Порт установки изменён"))}
+    Ok(())
+}
+fn restart(h:&Handoff,version:&str,commit:&str)->Result<()>{
+    let exe=h.root.join(update_install::executable_name()?);
+    let mut command=Command::new(exe);
+    command.current_dir(&h.root).stdin(Stdio::null());
+    if h.mode=="background"{command.arg("--background");}else{command.arg("--console");}
+    let mut child=io(command.spawn())?;
+    let client=reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(2)).build().map_err(|_|ApiError::Internal)?;
+    let url=format!("http://127.0.0.1:{}/api/health",h.port);
+    let deadline=Instant::now()+Duration::from_secs(120);
+    loop{
+        if io(child.try_wait())?.is_some(){return Err(bad("Программа завершилась при запуске"))}
+        if let Ok(response)=client.get(&url).send(){
+            if response.status().is_success(){
+                let mut bytes=Vec::new();
+                if response.take(16385).read_to_end(&mut bytes).is_ok()&&bytes.len()<=16384{
+                    if let Ok(v)=serde_json::from_slice::<Value>(&bytes){
+                        if v["status"]=="ok"&&v["version"]==version&&v["commit"]==commit{return Ok(())}
+                    }
+                }
+            }
+        }
+        if Instant::now()>=deadline{return Err(bad("Не удалось подтвердить запуск программы"))}
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+pub(super) fn run(request:PathBuf)->Result<()>{
+    let mut h:Handoff=serde_json::from_slice(&local_file(&request,32768)?).map_err(|_|bad("Некорректный запрос контроллера"))?;
+    h.root=local_update_root(&h.root)?;
+    if h.port==0||!matches!(h.mode.as_str(),"console"|"background")||!valid_log(&h.log){return Err(bad("Некорректный запрос контроллера"))}
+    let result=update_install::local_install(&h.root,&h.archive,&h.sha256,&h.version,true,||{
+        check_config(&h)?;
+        set_status(&h,"backup",None)?;
+        let receipt=offline_update_backup(&h.root)?;
+        set_status(&h,"installing",None)?;
+        Ok(receipt)
+    });
+    let retained=match result{
+        Ok(path)=>path,
+        Err(e)=>{
+            eprintln!("Update failed before new database startup: {e:?}");
+            let _=set_status(&h,"failed",Some("install_failed"));
+            // Restart the old server only if the previous executable is
+            // confirmed, no recovery journal remains, and settings are unchanged.
+            if let Ok(lock)=update_install::install_lock(&h.root){
+                let safe=update_install::verify_current_locked(&h.root).is_ok()&&check_config(&h).is_ok();
+                drop(lock);
+                if safe{
+                    if restart(&h,env!("HOMESTORE_VERSION"),env!("HOMESTORE_COMMIT")).is_err(){
+                        let _=set_status(&h,"failed_start",Some("old_restart_failed"));
+                    }
+                }
+            }
+            return Err(e)
+        }
+    };
+    let journal:Value=serde_json::from_slice(&local_file(&retained.join("journal.json"),4096)?).map_err(|_|ApiError::Internal)?;
+    let commit=journal["commit"].as_str().ok_or(ApiError::Internal)?;
+    set_status(&h,"starting",None)?;
+    if let Err(e)=restart(&h,&h.version,commit){
+        // The new process may have migrated the database. Never downgrade
+        // just the executable at this point; keep the backup and old files.
+        let _=set_status(&h,"failed_start",Some("new_restart_failed"));
+        return Err(e)
+    }
+    set_status(&h,"complete",None)?;
+    Ok(())
+}

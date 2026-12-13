@@ -15,7 +15,9 @@ fn network<T>(r:std::result::Result<T,reqwest::Error>)->Result<T>{r.map_err(|_|b
 fn zip<T>(r:zip::result::ZipResult<T>)->Result<T>{r.map_err(|_|bad("Некорректный архив обновления"))}
 
 #[derive(Clone,Serialize)]
-struct Job{version:String,status:&'static str,received:u64,total:u64,path:Option<String>,error:Option<String>}
+struct Job{version:String,status:&'static str,received:u64,total:u64,path:Option<String>,error:Option<String>,
+    #[serde(skip)] archive:Option<PathBuf>,#[serde(skip)] sha256:Option<String>}
+pub(super) struct Artifact{pub version:String,pub archive:PathBuf,pub sha256:String}
 static JOB:OnceLock<Mutex<Option<Job>>>=OnceLock::new();
 fn state()->&'static Mutex<Option<Job>>{JOB.get_or_init(||Mutex::new(None))}
 fn snapshot()->Result<Option<Job>>{Ok(state().lock().map_err(|_|ApiError::Internal)?.clone())}
@@ -170,7 +172,7 @@ fn download(version:&str)->Result<PathBuf>{
     let j=lock.as_mut().ok_or(ApiError::Internal)?;
     if j.status=="cancelling"{return Err(bad("Загрузка отменена"))}
     // Publish only after successful full verification, atomically with the status.
-    stage.1=true;j.path=Some(path.to_string_lossy().into_owned());j.status="ready";
+    stage.1=true;j.path=Some(path.to_string_lossy().into_owned());j.archive=Some(path.clone());j.sha256=Some(expected);j.status="ready";
     Ok(path)
 }
 pub(super) fn start(version:String)->Result<Value>{
@@ -178,12 +180,12 @@ pub(super) fn start(version:String)->Result<Value>{
     {
         let mut lock=state().lock().map_err(|_|ApiError::Internal)?;
         if let Some(j)=lock.as_ref(){
-            if active(j.status){return Err(bad("Обновление уже загружается"))}
+            if active(j.status)||j.status=="installing"{return Err(bad("Обновление уже выполняется"))}
             if j.status=="ready"&&j.version==version&&j.path.as_ref().is_some_and(|p|Path::new(p).is_file()){
                 return serde_json::to_value(j).map_err(|_|ApiError::Internal)
             }
         }
-        *lock=Some(Job{version:version.clone(),status:"preparing",received:0,total:0,path:None,error:None});
+        *lock=Some(Job{version:version.clone(),status:"preparing",received:0,total:0,path:None,error:None,archive:None,sha256:None});
     }
     tokio::task::spawn_blocking(move||{
         let outcome=std::panic::catch_unwind(||download(&version)).unwrap_or(Err(ApiError::Internal));
@@ -198,6 +200,18 @@ pub(super) fn start(version:String)->Result<Value>{
     status()
 }
 pub(super) fn status()->Result<Value>{serde_json::to_value(snapshot()?).map_err(|_|ApiError::Internal)}
+pub(super) fn reserve(version:&str)->Result<Artifact>{
+    let mut lock=state().lock().map_err(|_|ApiError::Internal)?;
+    let j=lock.as_mut().ok_or_else(||bad("Сначала скачайте обновление"))?;
+    if j.status!="ready"||j.version!=version{return Err(bad("Проверенный архив этой версии не готов"))}
+    let archive=j.archive.clone().filter(|p|p.is_file()).ok_or_else(||bad("Скачанный архив не найден"))?;
+    let sha256=j.sha256.clone().ok_or(ApiError::Internal)?;
+    j.status="installing";
+    Ok(Artifact{version:version.into(),archive,sha256})
+}
+pub(super) fn release_reservation(){
+    if let Ok(mut lock)=state().lock(){if let Some(j)=lock.as_mut(){if j.status=="installing"{j.status="ready";}}}
+}
 pub(super) fn cancel()->Result<Value>{
     let mut lock=state().lock().map_err(|_|ApiError::Internal)?;
     let j=lock.as_mut().ok_or(ApiError::Missing)?;

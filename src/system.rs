@@ -13,11 +13,50 @@ type Result<T>=std::result::Result<T,ApiError>;
 #[path="update_check.rs"] mod update_check;
 #[path="update_download.rs"] mod update_download;
 #[path="update_install.rs"] mod update_install;
+#[path="update_controller.rs"] mod update_controller;
+static SERVER_INSTALLATION_LOCK:std::sync::OnceLock<fs::File>=std::sync::OnceLock::new();
+pub(crate) fn enable_update_controller(config:&Path,port:u16,console:bool,allowed:bool){
+    if allowed&&SERVER_INSTALLATION_LOCK.get().is_some(){update_controller::enable(config,port,console);}
+}
+pub(crate) async fn update_shutdown(){update_controller::shutdown().await}
+pub(crate) async fn run_update_handoff(path:PathBuf)->std::io::Result<()>{
+    tokio::task::spawn_blocking(move||update_controller::run(path)).await.map_err(std::io::Error::other)?.map_err(update_error)
+}
+pub(crate) fn update_install_status()->Result<Json<Value>>{Ok(Json(update_controller::status()?))}
+pub(crate) async fn update_install_start(r:Runtime,v:Value)->Result<Json<Value>>{
+    let version=v["version"].as_str().ok_or(ApiError::Bad("version required"))?.to_owned();
+    if v["confirm"]!="install"{return Err(ApiError::Bad("explicit update confirmation required"))}
+    let value=tokio::task::spawn_blocking(move||{
+        let _gate=r.0.gate.try_lock().map_err(|_|invalid("update","Дождитесь завершения активных задач"))?;
+        let cfg=r.load()?;r.validate_active(&cfg)?;
+        if configured_port(&r.0.config,cfg["listen"].as_str()).map_err(io_error)?!=r.0.port||
+            lan_address(cfg["lan_ip"].as_str())?!=r.0.lan{
+            return Err(invalid("update","Сначала перезапустите программу с сохранёнными настройками"))
+        }
+        let jobs=serde_json::to_value(r.0.jobs.list()?).map_err(|_|ApiError::Internal)?;
+        if jobs.as_array().is_some_and(|a|a.iter().any(|j|matches!(j["status"].as_str(),Some("queued"|"running"|"cancelling")))){
+            return Err(invalid("update","Дождитесь завершения резервного копирования"))
+        }
+        update_controller::launch(&r.0.config,r.0.port,&version)
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok(Json(value))
+}
+async fn install_update(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;update_install_start(r,v).await
+}
+async fn install_update_status(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;update_install_status()
+}
 fn update_error(e:ApiError)->std::io::Error{
     std::io::Error::other(match e{ApiError::Validation(_,s)=>s,_=>format!("HomeStore update failed: {e:?}")})
 }
-pub(crate) fn guard_running_installation()->std::io::Result<Option<fs::File>>{
-    update_install::guard_running().map_err(update_error)
+pub(crate) fn guard_running_installation()->std::io::Result<()>{
+    if let Some(lock)=update_install::guard_running().map_err(update_error)?{
+        // Keep this lock until OS process exit, including Tokio's background
+        // workers after the HTTP listener has completed graceful shutdown.
+        SERVER_INSTALLATION_LOCK.set(lock).map_err(|_|std::io::Error::other("Installation lock already registered"))?;
+    }
+    Ok(())
 }
 fn local_update_root(root:&Path)->Result<PathBuf>{
     let root=root.canonicalize().map_err(io_error)?;
@@ -55,7 +94,7 @@ pub(crate) async fn local_update_recover(root:PathBuf)->std::io::Result<PathBuf>
 pub(crate) async fn local_update_apply(root:PathBuf,archive:PathBuf,sha:String,version:String)->std::io::Result<PathBuf>{
     tokio::task::spawn_blocking(move||{
         let root=local_update_root(&root)?;
-        update_install::local_install(&root,&archive,&sha,&version,||offline_update_backup(&root))
+        update_install::local_install(&root,&archive,&sha,&version,false,||offline_update_backup(&root))
     }).await.map_err(std::io::Error::other)?.map_err(update_error)
 }
 // Called only with the packaged installation locked and its web server stopped.
@@ -986,7 +1025,7 @@ pub(crate) async fn check_s3_profile(r:Runtime,id:String)->Result<Json<Value>>{
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
-        .route("/system/update",get(update_status)).route("/system/update/download",get(update_job).post(update_start).delete(update_cancel)).route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
+        .route("/system/update",get(update_status)).route("/system/update/download",get(update_job).post(update_start).delete(update_cancel)).route("/system/update/install",get(install_update_status).post(install_update)).route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
         .route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",axum::routing::post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",axum::routing::post(jobs_retry)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))

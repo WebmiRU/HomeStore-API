@@ -136,6 +136,9 @@ struct Args {
     /// Gracefully stop this installation.
     #[arg(long, conflicts_with_all = ["background","console"])]
     quit: bool,
+    /// Internal controller handoff from the installed application.
+    #[arg(long,hide=true,conflicts_with_all=["apply_update","recover_update","build_info","update_archive","update_version","update_sha256","config","db","owner","port","frontend","background","console","quit","write"])]
+    update_handoff: Option<PathBuf>,
     /// Write compiled release identity to a new file without starting the server.
     #[arg(long, conflicts_with_all=["apply_update","recover_update","update_archive","update_version","update_sha256","config","db","owner","port","frontend","background","console","quit","write"])]
     build_info: Option<PathBuf>,
@@ -599,7 +602,7 @@ async fn main() {
         else{arg}
     }));
     #[cfg(all(windows,feature="desktop"))]
-    let maintenance=args.apply_update.is_some()||args.recover_update.is_some()||args.build_info.is_some();
+    let maintenance=args.apply_update.is_some()||args.recover_update.is_some()||args.build_info.is_some()||args.update_handoff.is_some();
     #[cfg(all(windows,feature="desktop"))]
     if args.console||args.quit||maintenance{desktop::attach_console();}
     #[cfg(all(windows,feature="desktop"))]
@@ -614,6 +617,9 @@ async fn main() {
     }
 }
 async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(path)=args.update_handoff{
+        system::run_update_handoff(path).await?;return Ok(())
+    }
     if let Some(path)=args.build_info{
         use std::io::Write;
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path)?;
@@ -632,6 +638,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         println!("Update installed; start HomeStore normally. Previous version and backup receipt: {}",web::display_path(&retained));
         return Ok(())
     }
+    let auto_update_allowed=args.config.is_none()&&args.db.is_none()&&args.owner.is_none()&&args.port.is_none()&&args.frontend.is_none();
     let config_path=args.config.clone().unwrap_or_else(web::default_config_path);
     #[cfg(all(windows,feature="desktop"))]
     if args.quit{return desktop::quit(&config_path).map_err(Into::into)}
@@ -639,7 +646,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.quit||args.background{return Err(bad_input("Desktop feature is not enabled").into())}
     #[cfg(all(windows,feature="desktop"))]
     let _instance=match desktop::acquire(&config_path,args.background)?{Some(i)=>i,None=>return Ok(())};
-    let _installation_lock=system::guard_running_installation()?;
+    system::guard_running_installation()?;
     println!("Loading configuration: {}",web::display_path(&config_path));
     let mut setup_listener=None;
     #[cfg(all(windows,feature="desktop"))]
@@ -786,6 +793,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         runtime.set_lan(lan);
         pg::http::production(config.database.postgres,owner,config.admin_user_id,runtime,frontend,port)
     };
+    system::enable_update_controller(&config_path,port,args.console,auto_update_allowed);
     #[cfg(all(windows,feature="desktop"))]
     {
         // Console mode has only the hidden control window. It does not create
@@ -793,13 +801,13 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         let (_control,stop)=match desktop_control{Some(c)=>{c.0.set_port(port);c},None=>desktop::start(&config_path,port,args.background,args.console)?};
         let console=args.console;
         axum::serve(listener,router).with_graceful_shutdown(async move{
-            if console{tokio::select!{_ = stop => {}, _ = tokio::signal::ctrl_c() => {}}}
-            else{let _=stop.await;}
+            if console{tokio::select!{_ = stop => {}, _ = tokio::signal::ctrl_c() => {}, _ = system::update_shutdown() => {}}}
+            else{tokio::select!{_ = stop => {}, _ = system::update_shutdown() => {}}}
         }).await?;
         println!("HomeStore stopped");
     }
     #[cfg(not(all(windows,feature="desktop")))]
-    axum::serve(listener,router).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    axum::serve(listener,router).with_graceful_shutdown(async { tokio::select!{_ = tokio::signal::ctrl_c()=>{},_ = system::update_shutdown()=>{}} }).await?;
     Ok(())
 }
 
