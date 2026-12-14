@@ -138,6 +138,10 @@ def run(binary):
 
         try:
             start(old_version, setup=True)
+            # Keep config byte-for-byte stable during this offline-update smoke.
+            # Daily-check persistence and sidecar migration have their own tests.
+            prefs=request("/api/system/update/preferences", {"enabled": False, "interval_days": 1}, method="PUT")
+            assert prefs["enabled"] is False
             item = request("/api/item", {"title": "Update fixture", "quantity": 3,
                                          "codes": ["0123456789012"]})
             item_id = item["data"]["payload"]["id"]

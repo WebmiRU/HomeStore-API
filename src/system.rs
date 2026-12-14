@@ -9,6 +9,7 @@ use tokio_util::io::{ReaderStream,StreamReader};
 use futures_util::TryStreamExt;
 use tokio::io::AsyncReadExt;
 type Result<T>=std::result::Result<T,ApiError>;
+#[path="config_file.rs"] mod config_file;
 #[path="backup_jobs.rs"] mod jobs;
 #[path="update_check.rs"] mod update_check;
 #[path="update_schedule.rs"] mod update_schedule;
@@ -197,6 +198,9 @@ async fn update_cancel(State(a):State<App>,Extension(r):Extension<Runtime>,h:Hea
 }
 pub(crate) async fn check_update(r:Runtime)->Result<Json<Value>>{update_schedule::manual(&r.0.config).await}
 pub(crate) fn start_update_schedule(config:&Path){update_schedule::start(config.to_owned())}
+pub(crate) fn migrate_update_config(config:&Path){
+    if let Err(e)=update_schedule::migrate(config){eprintln!("Update configuration migration: {e:?}");}
+}
 pub(crate) async fn update_preferences(r:Runtime)->Result<Json<Value>>{Ok(Json(update_schedule::preferences(&r.0.config).await?))}
 pub(crate) async fn update_preferences_save(r:Runtime,v:Value)->Result<Json<Value>>{Ok(Json(update_schedule::configure(&r.0.config,v).await?))}
 pub(crate) async fn update_notice(r:Runtime)->Result<Json<Value>>{Ok(Json(update_schedule::tick(&r.0.config,true).await?))}
@@ -269,7 +273,7 @@ fn defaults(port:u16)->Value{json!({
     "version":1,"single_user_mode":true,"console_colors":true,"listen":format!("127.0.0.1:{port}"),"admin_user_id":1,"lan_ip":null,
     "database":{"driver":"sqlite","sqlite_path":"data/database.sqlite","postgres":{"host":"","port":5432,"database":"","user":"","password":"","ssl_mode":"require"}},
     "images":{"type":"local","path":"data/files","s3_id":""},
-    "backup":{"type":"local","path":"data/backups","s3_id":"","include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false},"s3":[]
+    "backup":{"type":"local","path":"data/backups","s3_id":"","include_images":true,"include_config":true,"include_db_credentials":false,"include_s3_credentials":false},"updates":update_schedule::defaults(),"s3":[]
 })}
 fn overlay(base:&mut Value,patch:Value){
     if let Value::Object(map)=patch{
@@ -419,11 +423,8 @@ impl Runtime{
     }
     pub(crate) fn is_admin(&self,id:i64)->bool{id>0&&id==self.0.admin}
     fn load(&self)->Result<Value>{
-        let raw=fs::read(&self.0.config).map_err(io_error)?;
-        if raw.len()>1024*1024{return Err(invalid("config","Слишком большая конфигурация"))}
         let mut v=defaults(self.0.port);
-        let patch:Value=serde_json::from_slice(&raw).map_err(|_|invalid("config","Некорректная конфигурация"))?;
-        if !patch.is_object(){return Err(invalid("config","Некорректная конфигурация"))}
+        let patch=config_file::read(&self.0.config)?;
         overlay(&mut v,patch);Ok(v)
     }
     fn base(&self)->&Path{self.0.config.parent().unwrap_or(Path::new("."))}
@@ -458,16 +459,7 @@ impl Runtime{
         json!({"config":c,"restart_required":pending,"active_urls":urls,"network_addresses":network_options(),"active_driver":if self.0.postgres.is_some(){"postgres"}else{"sqlite"},"active_single_user_mode":self.0.owner>0})
     }
     fn save(&self,c:&Value)->Result<()>{
-        let data=serde_json::to_vec_pretty(c).map_err(|_|ApiError::Internal)?;
-        if data.len()>1024*1024{return Err(invalid("config","Слишком большая конфигурация"))}
-        let name=format!(".config-{}.tmp",item_write::fresh_code()?);
-        let p=self.base().join(name);
-        let result=(||->io::Result<()>{
-            let mut opts=fs::OpenOptions::new();opts.write(true).create_new(true);
-            #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
-            let mut f=opts.open(&p)?;f.write_all(&data)?;f.sync_all()?;drop(f);
-            fs::rename(&p,&self.0.config)
-        })();let _=fs::remove_file(p);result.map_err(io_error)
+        config_file::save_settings(&self.0.config,c)
     }
     fn validate_active(&self,c:&Value)->Result<()>{
         if let Some(profile)=&self.0.postgres{
