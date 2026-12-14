@@ -1575,5 +1575,8 @@
   "inventory.target": "Destination location ID",
   "inventory.resolution_confirm": "Apply the action to selected items?",
   "inventory.correct_selected": "Correct quantity",
-  "inventory.remove_codes": "Remove codes"
+  "inventory.remove_codes": "Remove codes",
+  "inventory.delete_check": "Delete inventory check",
+  "inventory.delete_check_confirm": "Move this inventory check to trash? Stock operations and item changes will not be undone.",
+  "inventory.delete_check_done": "Inventory check moved to trash"
 }

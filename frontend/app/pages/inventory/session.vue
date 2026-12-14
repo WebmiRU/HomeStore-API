@@ -34,6 +34,7 @@
         <button v-if="saveError&&queue.length" :disabled="busy" @click="drain">{{t('inventory.retry')}}</button>
         <button v-if="rejected&&queue.length" :disabled="busy" @click="discard">{{t('inventory.discard')}}</button>
         <button v-if="!data.finished_at" :disabled="!data.id||busy||queue.length>0" @click="finish">{{t('inventory.finish')}}</button>
+        <button v-if="data.id" class="inventory-delete" :disabled="busy||resolving||deleting||queue.length>0" @click="removeCheck"><img src="/img/icon/delete.svg" alt="" /> {{t('inventory.delete_check')}}</button>
       </footer>
     </template>
   </main>
@@ -92,9 +93,18 @@ const groups=computed(()=>{
 function eligible(e:Entry){return e.kind!=='unknown'&&!data.value?.resolved?.includes(e.entry_key)}
 function toggle(k:string){const s=new Set(selected.value);if(s.has(k))s.delete(k);else s.add(k);selected.value=s}
 function select(f:string){selected.value=new Set(data.value?.entries.filter(e=>eligible(e)&&(f==='all'||entryStatus(e)===f)).map(e=>e.entry_key)??[])}
-const resolving=ref(false),resolutionError=ref('')
+const resolving=ref(false),resolutionError=ref(''),deleting=ref(false)
+const {$notify}=useNuxtApp()
+async function removeCheck(){
+  const d=data.value
+  if(!d?.id||busy.value||resolving.value||deleting.value||queue.value.length||scanActor()!==actor||!window.confirm(t('inventory.delete_check_confirm')))return
+  deleting.value=true
+  try{await inventoryApi('/'+d.id,undefined,'DELETE');$notify.add(t('inventory.delete_check_done'),{type:'success'});await router.push('/inventory')}
+  catch(e){$notify.add(e instanceof Error?e.message:t('inventory.error'),{type:'error',timer:10})}
+  finally{deleting.value=false}
+}
 async function resolve(action:string){
-  const d=data.value;if(!d?.id||!d.finished_at||resolving.value||!selected.value.size||scanActor()!==actor)return
+  const d=data.value;if(!d?.id||!d.finished_at||resolving.value||deleting.value||!selected.value.size||scanActor()!==actor)return
   let destination:number|undefined,code:string|undefined
   if(action==='move'){const raw=window.prompt(t('inventory.target'));if(raw===null)return;destination=Number(raw);if(!Number.isSafeInteger(destination)||destination<=0)return}
   if(action==='remove_code'){const e=d.entries.find(x=>selected.value.has(x.entry_key));if(!e)return;const raw=window.prompt(t('inventory.remove_codes')+': '+e.codes.join(', '));if(raw===null)return;code=raw.trim();if(!e.codes.includes(code))return}
@@ -103,7 +113,7 @@ async function resolve(action:string){
   try{data.value=await inventoryApi<Snapshot>('/'+d.id+'/resolve',{request_key:inventoryKey(),action,entry_keys:[...selected.value],destination,code});selected.value.clear()}catch(e){resolutionError.value=e instanceof Error?e.message:t('inventory.error');try{data.value=await inventoryApi<Snapshot>('/'+d.id)}catch{}}finally{resolving.value=false}
 }
 function enqueue(action:Action['action'],fields:Partial<Action>={}){
-  const d=data.value;if(!d||d.finished_at||loading.value||scanActor()!==actor||queue.value.some(a=>a.action==='finish'))return false
+  const d=data.value;if(!d||d.finished_at||loading.value||deleting.value||scanActor()!==actor||queue.value.some(a=>a.action==='finish'))return false
   if(queue.value.length>=1000){saveError.value=t('inventory.pending')+' ≥ 1000';return false}
   queue.value.push({session_key:key,request_key:inventoryKey(),root_kind:d.root_kind,root_id:d.root_id,action,mode:mode.value,...fields})
   persist();if(!saveError.value)void drain();return true
@@ -134,4 +144,4 @@ onBeforeRouteLeave(()=>!queue.value.length||window.confirm(t('inventory.leave'))
 </script>
 <style scoped>
 .inventory-page{padding:1rem;max-width:1200px;margin:auto}.summary,.controls,.scan,footer{display:flex;flex-wrap:wrap;gap:.7rem;align-items:center;margin:.75rem 0}.summary span{border:1px solid #8885;border-radius:6px;padding:.5rem}.group{border-inline-start:2px solid #8884;padding-inline-start:.6rem;margin-block:.6rem}.entry{display:flex;gap:.65rem;align-items:center;padding:.5rem;border-bottom:1px solid #8883}.item{flex:1;min-width:0;overflow-wrap:anywhere}.item small{display:block;opacity:.8}.quantity{font-variant-numeric:tabular-nums;white-space:nowrap}.struck .item{text-decoration:line-through;opacity:.6}fieldset{display:flex;gap:1rem;flex-wrap:wrap}button,input:not([type=checkbox]):not([type=radio]){padding:.5rem;border:1px solid #8886;border-radius:5px;background:transparent;color:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}footer{position:sticky;bottom:0;background:var(--background-color,Canvas);padding:.5rem;border-top:1px solid #8885}footer p{margin:0}p[role=alert]{color:#e25959}@media(max-width:600px){.entry{flex-wrap:wrap}.item{flex-basis:60%}}
-</style>
+footer .inventory-delete{margin-inline-start:auto;display:inline-flex;align-items:center;gap:6px;border-color:var(--danger);color:var(--danger)}.inventory-delete img{width:16px;height:16px}</style>

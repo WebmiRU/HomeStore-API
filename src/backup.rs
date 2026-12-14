@@ -382,7 +382,7 @@ pub(crate) fn archived_config<R:Read+Seek>(input:R)->Result<Option<Value>>{
 // missing column is accepted, with NULL supplied by the destination default.
 pub(crate) fn compatible_columns(name:&str,source:BTreeSet<&str>,mut dest:BTreeSet<&str>)->bool{
     if source==dest{return true}
-    let nullable=match name{"user"=>"blocked_at","access_grant"=>"parent_grant_id",_=>return false};
+    let nullable=match name{"user"=>"blocked_at","access_grant"=>"parent_grant_id","inventory"=>"deleted_at",_=>return false};
     !source.contains(nullable)&&dest.remove(nullable)&&source==dest
 }
 pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::ImageStore>,expected:&Value,admin:i64,require_password:bool)->Result<Vec<TransferTable>>{

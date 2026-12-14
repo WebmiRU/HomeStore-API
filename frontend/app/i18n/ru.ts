@@ -1,5 +1,8 @@
 // Generated translation keys; actual strings are external UTF-8 JSON files.
 export type TranslationKey =
+  | "inventory.delete_check"
+  | "inventory.delete_check_confirm"
+  | "inventory.delete_check_done"
   | "nav.inventory"
   | "inventory.start"
   | "inventory.title"

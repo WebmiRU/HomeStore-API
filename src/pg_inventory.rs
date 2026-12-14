@@ -34,7 +34,7 @@ async fn initial_entries(c:&Transaction<'_>,id:i64,entries:&[Entry])->Result<()>
     Ok(())
 }
 async fn header(c:&Transaction<'_>,o:i64,id:i64)->ApiResult{
-    let r=c.query_opt("SELECT session_key,root_kind,root_id,title,locations,mode,created_at::text,updated_at::text,finished_at::text FROM public.inventory WHERE id=$1 AND user_id=$2",&[&id,&o]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+    let r=c.query_opt("SELECT session_key,root_kind,root_id,title,locations,mode,created_at::text,updated_at::text,finished_at::text FROM public.inventory WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",&[&id,&o]).await.map_err(err)?.ok_or(ApiError::Missing)?;
     let locations:Value=inv::decode(r.get(4))?;
     Ok(json!({"id":id,"session_key":r.get::<_,String>(0),"root_kind":r.get::<_,String>(1),"root_id":r.get::<_,i64>(2),"title":r.get::<_,String>(3),"locations":locations,"mode":r.get::<_,String>(5),"created_at":r.get::<_,String>(6),"updated_at":r.get::<_,String>(7),"finished_at":r.get::<_,Option<String>>(8)}))
 }
@@ -45,7 +45,7 @@ pub(super) async fn resolve(c:&Transaction<'_>,o:i64,id:i64,r:inv::Resolution,ag
     inv::validate_resolution(&r)?;
     // Exclusive catalog lock keeps competing stock and catalog writes out.
     super::super::write_pg::catalog_lock(c,o,true).await?;
-    let row=c.query_opt("SELECT finished_at IS NOT NULL FROM public.inventory WHERE user_id=$1 AND id=$2 FOR UPDATE",&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+    let row=c.query_opt("SELECT finished_at IS NOT NULL FROM public.inventory WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE",&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
     if !row.get::<_,bool>(0){return Err(inv::bad("Сначала завершите инвентаризацию"))}
     let request_key=format!("resolve-{}",r.request_key);
     if let Some(row)=c.query_opt("SELECT payload FROM public.inventory_event WHERE inventory_id=$1 AND request_key=$2",&[&id,&request_key]).await.map_err(err)?{
@@ -76,7 +76,7 @@ pub(super) async fn session_detail(c:&Transaction<'_>,o:i64,key:&str)->ApiResult
     let id=c.query_opt("SELECT id FROM public.inventory WHERE user_id=$1 AND session_key=$2",&[&o,&key]).await.map_err(err)?.ok_or(ApiError::Missing)?.get::<_,i64>(0);detail(c,o,id).await
 }
 pub(super) async fn history(c:&Transaction<'_>,o:i64)->ApiResult{
-    let rows=c.query("SELECT i.id,i.title,i.root_kind,i.root_id,i.mode,i.created_at::text,i.updated_at::text,i.finished_at::text,COALESCE(sum(CASE WHEN e.kind='expected' AND (e.method='unchecked' OR e.actual<COALESCE(e.expected,1)) THEN 1 ELSE 0 END),0)::bigint,COALESCE(sum(CASE WHEN e.kind<>'expected' OR e.actual>COALESCE(e.expected,1) THEN 1 ELSE 0 END),0)::bigint FROM public.inventory i LEFT JOIN public.inventory_entry e ON e.inventory_id=i.id WHERE i.user_id=$1 GROUP BY i.id ORDER BY i.id DESC LIMIT 500",&[&o]).await.map_err(err)?;
+    let rows=c.query("SELECT i.id,i.title,i.root_kind,i.root_id,i.mode,i.created_at::text,i.updated_at::text,i.finished_at::text,COALESCE(sum(CASE WHEN e.kind='expected' AND (e.method='unchecked' OR e.actual<COALESCE(e.expected,1)) THEN 1 ELSE 0 END),0)::bigint,COALESCE(sum(CASE WHEN e.kind<>'expected' OR e.actual>COALESCE(e.expected,1) THEN 1 ELSE 0 END),0)::bigint FROM public.inventory i LEFT JOIN public.inventory_entry e ON e.inventory_id=i.id WHERE i.user_id=$1 AND i.deleted_at IS NULL GROUP BY i.id ORDER BY i.id DESC LIMIT 500",&[&o]).await.map_err(err)?;
     let data=rows.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"root_kind":r.get::<_,String>(2),"root_id":r.get::<_,i64>(3),"mode":r.get::<_,String>(4),"created_at":r.get::<_,String>(5),"updated_at":r.get::<_,String>(6),"finished_at":r.get::<_,Option<String>>(7),"missing":r.get::<_,i64>(8),"extra":r.get::<_,i64>(9)})).collect::<Vec<_>>();
     Ok(json!({"data":data}))
 }
@@ -98,12 +98,21 @@ async fn match_code(c:&Transaction<'_>,o:i64,id:i64,code:&str)->Result<(Option<E
     }
     let e=inv::unknown(code);let prior=by_key(c,id,&e.entry_key).await?;Ok((prior.clone(),prior.unwrap_or(e),None))
 }
+pub(super) async fn remove(c:&Transaction<'_>,o:i64,id:i64,agent:&str)->ApiResult{
+    let row=c.query_opt("SELECT title FROM public.inventory WHERE id=$1 AND user_id=$2 FOR UPDATE",&[&id,&o]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+    let title:String=row.get(0);
+    if c.execute("UPDATE public.inventory SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",&[&id,&o]).await.map_err(err)?!=0{
+        super::super::trash_pg::audit(c,o,o,"inventory",id,&title,"deleted",agent).await?;
+    }
+    Ok(json!({"deleted":true}))
+}
 pub(super) async fn apply(c:&Transaction<'_>,o:i64,a:Action)->ApiResult{
     inv::validate(&a)?;
     // Serialize all events for a session, including concurrent first scans.
     c.query_one("SELECT pg_advisory_xact_lock(hashtextextended($1, 872019))",&[&a.session_key]).await.map_err(err)?;
-    let existing=c.query_opt("SELECT id,root_kind,root_id,mode,finished_at IS NOT NULL FROM public.inventory WHERE user_id=$1 AND session_key=$2 FOR UPDATE",&[&o,&a.session_key]).await.map_err(err)?;
+    let existing=c.query_opt("SELECT id,root_kind,root_id,mode,finished_at IS NOT NULL,deleted_at IS NOT NULL FROM public.inventory WHERE user_id=$1 AND session_key=$2 FOR UPDATE",&[&o,&a.session_key]).await.map_err(err)?;
     let (id,prior_mode,finished)=if let Some(r)=existing{
+        if r.get::<_,bool>(5){return Err(inv::bad("Инвентаризация находится в корзине"))}
         let k:String=r.get(1);let root:i64=r.get(2);
         if k!=a.root_kind||root!=a.root_id{return Err(inv::bad("Сессия относится к другому хранилищу"))}
         (r.get::<_,i64>(0),r.get::<_,String>(3),r.get::<_,bool>(4))

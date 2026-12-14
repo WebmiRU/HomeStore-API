@@ -6,7 +6,7 @@ use rusqlite::{Connection,OptionalExtension,params};
 use serde::Deserialize;
 use serde_json::{json,Value,Map};
 use std::collections::BTreeSet;
-pub(crate) const SECTIONS:&[(&str,&str)]=&[("warehouse","warehouse"),("store","store"),("item","item"),("category","category"),("vendor","vendor"),("unit","unit"),("property","property"),("property-group","property_group"),("dictionary","dictionary"),("dictionary-value","dictionary_value"),("label-preset","label_preset"),("label-list","label_list"),("user","\"user\"")];
+pub(crate) const SECTIONS:&[(&str,&str)]=&[("warehouse","warehouse"),("store","store"),("item","item"),("inventory","inventory"),("category","category"),("vendor","vendor"),("unit","unit"),("property","property"),("property-group","property_group"),("dictionary","dictionary"),("dictionary-value","dictionary_value"),("label-preset","label_preset"),("label-list","label_list"),("user","\"user\"")];
 fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 pub(crate) fn table(k:&str)->Result<&'static str,ApiError>{SECTIONS.iter().find(|(s,_)|*s==k).map(|(_,t)|*t).ok_or(ApiError::Missing)}
 fn condition(k:&str,admin:bool)->&'static str{
@@ -73,7 +73,7 @@ fn listing(c:&Connection,o:i64,admin:bool,k:&str,page:u32)->ApiResult{
     let sql=format!("SELECT x.id,{},CAST(x.deleted_at AS TEXT),strftime('%d.%m.%Y %H:%M',x.deleted_at) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT 50 OFFSET ?2",title(k));
     let mut s=c.prepare(&sql)?;
     let rows=s.query_map(params![o,i64::from(page-1)*50],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"deleted_date":r.get::<_,Option<String>>(3)?})))?;
-    let mut v=catalog::pagination(rows.collect::<rusqlite::Result<Vec<_>>>()?,page,50,total);v["can_purge"]=json!(k!="user");Ok(v)
+    let mut v=catalog::pagination(rows.collect::<rusqlite::Result<Vec<_>>>()?,page,50,total);v["can_purge"]=json!(!matches!(k,"user"|"inventory"));Ok(v)
 }
 pub(crate) fn ids(v:&Value)->Result<Vec<i64>,ApiError>{
     let a=v["ids"].as_array().filter(|a|(1..=200).contains(&a.len())).ok_or_else(||bad("ids","Выберите от 1 до 200 записей"))?;
@@ -111,7 +111,7 @@ fn restore_guard(c:&Connection,o:i64,k:&str,id:i64)->Result<Option<&'static str>
     };
     Ok(if exists(c,q,o,id)?{Some("Сначала восстановите родительскую запись")}else{None})
 }
-fn audit(c:&Connection,actor:i64,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->Result<(),ApiError>{
+pub(crate) fn audit(c:&Connection,actor:i64,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->Result<(),ApiError>{
     let kind=k.replace('-',"_");
     c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,'127.0.0.1',?5,CURRENT_TIMESTAMP)",params![actor,o,format!("{kind}.{action}"),json!({"entity_type":kind,"entity_id":id,"snapshot":{"id":id,"title":title}}).to_string(),agent])?;Ok(())
 }
@@ -193,7 +193,7 @@ fn purge_guard(c:&Connection,o:i64,k:&str,id:i64)->Result<(),ApiError>{
 }
 fn purge(c:&Connection,o:i64,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
     if shared_kind(k).is_some(){return Err(ApiError::Forbidden)}
-    let t=table(k)?;if k=="user"{return Err(ApiError::Forbidden)}
+    let t=table(k)?;if matches!(k,"user"|"inventory"){return Err(ApiError::Forbidden)}
     // Never rely on cascades when an imported schema has disabled FK checks.
     if !c.query_row("PRAGMA foreign_keys",[],|r|r.get::<_,bool>(0))?{return Err(bad("ids","Окончательное удаление требует проверки внешних ключей"))}
     let mut titles=Vec::new();

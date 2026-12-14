@@ -117,6 +117,7 @@ const sections = [
   { key: 'warehouse', label: t('access_sections.warehouses') },
   { key: 'store', label: t('access_sections.stores') },
   { key: 'item', label: t('access_sections.items') },
+  { key: 'inventory', label: t('nav.inventory') },
   { key: 'shared-store', label: t('trash.shared_store') },
   { key: 'shared-item', label: t('trash.shared_item') },
   { key: 'category', label: t('nav.categories') },

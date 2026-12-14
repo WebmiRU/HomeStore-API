@@ -66,7 +66,7 @@ pub(super) async fn listing(c:&impl GenericClient,o:i64,admin:bool,k:&str,page:u
     let total=c.query_one(&format!("SELECT count(*) {from}"),&[&o]).await.map_err(err)?.get::<_,i64>(0);
     let sql=format!("SELECT x.id,{},x.deleted_at::text,to_char(x.deleted_at,'DD.MM.YYYY HH24:MI') {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT 50 OFFSET $2",title(k));
     let rows=c.query(&sql,&[&o,&(i64::from(page-1)*50)]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"deleted_at":r.get::<_,String>(2),"deleted_date":r.get::<_,Option<String>>(3)})).collect();
-    let mut v=catalog::pagination(rows,page,50,total);v["can_purge"]=json!(k!="user");Ok(v)
+    let mut v=catalog::pagination(rows,page,50,total);v["can_purge"]=json!(!matches!(k,"user"|"inventory"));Ok(v)
 }
 async fn entry(c:&impl GenericClient,o:i64,admin:bool,k:&str,id:i64)->Result<Option<String>>{
     Ok(c.query_opt(&format!("SELECT {} {} AND x.id=$2",title(k),selection(k,admin)?),&[&o,&id]).await.map_err(err)?.map(|r|r.get(0)))
@@ -100,7 +100,7 @@ async fn restore_guard(c:&impl GenericClient,o:i64,k:&str,id:i64)->Result<Option
     Ok(if exists(c,q,o,id).await?{Some("Сначала восстановите родительскую запись")}else{None})
 }
 
-async fn audit(c:&impl GenericClient,actor:i64,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->Result<()>{
+pub(super) async fn audit(c:&impl GenericClient,actor:i64,o:i64,k:&str,id:i64,title:&str,action:&str,agent:&str)->Result<()>{
     let kind=k.replace('-',"_");
     let payload=json!({"entity_type":kind,"entity_id":id,"snapshot":{"id":id,"title":title}}).to_string();
     c.execute("INSERT INTO public.audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$2,$3,$4::text::jsonb,'127.0.0.1',$5,CURRENT_TIMESTAMP)",&[&actor,&o,&format!("{kind}.{action}"),&payload,&agent]).await.map_err(err)?;Ok(())
@@ -183,7 +183,7 @@ async fn purge_guard(c:&impl GenericClient,o:i64,k:&str,id:i64)->Result<()>{
 
 pub(super) async fn purge(c:&Transaction<'_>,o:i64,k:&str,ids:Vec<i64>,agent:&str)->Result<Value>{
     if crate::trash::shared_kind(k).is_some(){return Err(ApiError::Forbidden)}
-    let t=table(k)?;if k=="user"{return Err(ApiError::Forbidden)}
+    let t=table(k)?;if matches!(k,"user"|"inventory"){return Err(ApiError::Forbidden)}
     // Protect the cross-owner reference checks against concurrent inserts
     // and updates. Ordinary writes take ROW EXCLUSIVE on these same tables.
     // The short lock_timeout makes contention a safe transactional failure.

@@ -130,7 +130,7 @@ fn save_entry(c:&Connection,id:i64,e:&Entry)->Result<()>{
     Ok(())
 }
 fn header(c:&Connection,o:i64,id:i64)->ApiResult{
-    c.query_row("SELECT session_key,root_kind,root_id,title,locations,mode,CAST(created_at AS TEXT),CAST(updated_at AS TEXT),CAST(finished_at AS TEXT) FROM inventory WHERE id=?1 AND user_id=?2",params![id,o],|r|{
+    c.query_row("SELECT session_key,root_kind,root_id,title,locations,mode,CAST(created_at AS TEXT),CAST(updated_at AS TEXT),CAST(finished_at AS TEXT) FROM inventory WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o],|r|{
         Ok(json!({"id":id,"session_key":r.get::<_,String>(0)?,"root_kind":r.get::<_,String>(1)?,"root_id":r.get::<_,i64>(2)?,"title":r.get::<_,String>(3)?,"locations":r.get::<_,String>(4)?,"mode":r.get::<_,String>(5)?,"created_at":r.get::<_,String>(6)?,"updated_at":r.get::<_,String>(7)?,"finished_at":r.get::<_,Option<String>>(8)?}))
     }).optional()?.ok_or(ApiError::Missing).and_then(|mut v|{v["locations"]=decode(v["locations"].as_str().ok_or(ApiError::Internal)?.to_owned())?;Ok(v)})
 }
@@ -199,7 +199,7 @@ fn detail(c:&Connection,o:i64,id:i64)->ApiResult{
     v["summary"]=summary(&rows);v["entries"]=json!(rows);v["resolved"]=json!(resolutions(c,id)?.into_iter().flat_map(|r|r.entry_keys).collect::<Vec<_>>());Ok(v)
 }
 fn history(c:&Connection,o:i64)->ApiResult{
-    let mut q=c.prepare("SELECT i.id,i.title,i.root_kind,i.root_id,i.mode,CAST(i.created_at AS TEXT),CAST(i.updated_at AS TEXT),CAST(i.finished_at AS TEXT),COALESCE(sum(CASE WHEN e.kind='expected' AND (e.method='unchecked' OR e.actual<COALESCE(e.expected,1)) THEN 1 ELSE 0 END),0),COALESCE(sum(CASE WHEN e.kind<>'expected' OR e.actual>COALESCE(e.expected,1) THEN 1 ELSE 0 END),0) FROM inventory i LEFT JOIN inventory_entry e ON e.inventory_id=i.id WHERE i.user_id=?1 GROUP BY i.id ORDER BY i.id DESC LIMIT 500")?;
+    let mut q=c.prepare("SELECT i.id,i.title,i.root_kind,i.root_id,i.mode,CAST(i.created_at AS TEXT),CAST(i.updated_at AS TEXT),CAST(i.finished_at AS TEXT),COALESCE(sum(CASE WHEN e.kind='expected' AND (e.method='unchecked' OR e.actual<COALESCE(e.expected,1)) THEN 1 ELSE 0 END),0),COALESCE(sum(CASE WHEN e.kind<>'expected' OR e.actual>COALESCE(e.expected,1) THEN 1 ELSE 0 END),0) FROM inventory i LEFT JOIN inventory_entry e ON e.inventory_id=i.id WHERE i.user_id=?1 AND i.deleted_at IS NULL GROUP BY i.id ORDER BY i.id DESC LIMIT 500")?;
     let v=q.query_map([o],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"root_kind":r.get::<_,String>(2)?,"root_id":r.get::<_,i64>(3)?,"mode":r.get::<_,String>(4)?,"created_at":r.get::<_,String>(5)?,"updated_at":r.get::<_,String>(6)?,"finished_at":r.get::<_,Option<String>>(7)?,"missing":r.get::<_,i64>(8)?,"extra":r.get::<_,i64>(9)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"data":v}))
 }
@@ -226,8 +226,9 @@ fn match_code(c:&Connection,o:i64,id:i64,code:&str)->Result<(Option<Entry>,Entry
 }
 fn apply(c:&Connection,o:i64,a:Action)->ApiResult{
     validate(&a)?;
-    let existing=c.query_row("SELECT id,root_kind,root_id,mode,finished_at IS NOT NULL FROM inventory WHERE user_id=?1 AND session_key=?2",params![o,a.session_key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,bool>(4)?))).optional()?;
-    let (id,prior_mode,finished)=if let Some((id,k,root,mode,finished))=existing{
+    let existing=c.query_row("SELECT id,root_kind,root_id,mode,finished_at IS NOT NULL,deleted_at IS NOT NULL FROM inventory WHERE user_id=?1 AND session_key=?2",params![o,a.session_key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,bool>(4)?,r.get::<_,bool>(5)?))).optional()?;
+    let (id,prior_mode,finished)=if let Some((id,k,root,mode,finished,deleted))=existing{
+        if deleted{return Err(bad("Инвентаризация находится в корзине"))}
         if k!=a.root_kind||root!=a.root_id{return Err(bad("Сессия относится к другому хранилищу"))}(id,mode,finished)
     }else{
         if !matches!(a.action.as_str(),"scan"|"manual"){return Err(ApiError::Missing)}
@@ -269,8 +270,18 @@ async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>>{a.rea
 async fn get_session(Scoped(a):Scoped,Path(key):Path<String>)->Result<Json<Value>>{a.read(move|c,o|{let id=c.query_row("SELECT id FROM inventory WHERE user_id=?1 AND session_key=?2",params![o,key],|r|r.get::<_,i64>(0)).optional()?.ok_or(ApiError::Missing)?;detail(c,o,id)}).await}
 async fn action(Scoped(a):Scoped,Json(v):Json<Action>)->Result<Json<Value>>{Ok(Json(crate::writes::run(a,move|c,o|apply(c,o,v)).await?))}
 async fn resolve_action(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(r):Json<Resolution>)->Result<Json<Value>>{let agent=crate::auth::agent(&h);Ok(Json(crate::writes::run(a,move|c,o|resolve(c,o,id,r,&agent)).await?))}
+fn remove(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
+    let title=c.query_row("SELECT title FROM inventory WHERE id=?1 AND user_id=?2",params![id,o],|r|r.get::<_,String>(0)).optional()?.ok_or(ApiError::Missing)?;
+    if c.execute("UPDATE inventory SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o])?!=0{
+        crate::trash::audit(c,o,o,"inventory",id,&title,"deleted",agent)?;
+    }
+    Ok(json!({"deleted":true}))
+}
+async fn remove_action(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<Json<Value>>{
+    let agent=crate::auth::agent(&h);Ok(Json(crate::writes::run(a,move|c,o|remove(c,o,id,&agent)).await?))
+}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/inventory",get(list).post(action)).route("/inventory/preview/{kind}/{id}",get(preview)).route("/inventory/session/{key}",get(get_session)).route("/inventory/{id}/resolve",post(resolve_action)).route("/inventory/{id}",get(get_one))
+    Router::new().route("/inventory",get(list).post(action)).route("/inventory/preview/{kind}/{id}",get(preview)).route("/inventory/session/{key}",get(get_session)).route("/inventory/{id}/resolve",post(resolve_action)).route("/inventory/{id}",get(get_one).delete(remove_action))
 }
 
 #[cfg(test)]
@@ -301,5 +312,15 @@ mod tests{
         let result=resolve(&c,1,id,r.clone(),"test").unwrap();assert_eq!(result["resolved"],json!(["item:21"]));
         assert_eq!(resolve(&c,1,id,r,"test").unwrap()["resolved"],json!(["item:21"]));
         assert!(c.query_row("SELECT deleted_at IS NOT NULL FROM item WHERE id=21",[],|row|row.get::<_,bool>(0)).unwrap());
+        assert!(remove(&c,2,id,"test").is_err());
+        let before=detail(&c,1,id).unwrap()["entries"].clone();
+        remove(&c,1,id,"test").unwrap();
+        remove(&c,1,id,"test").unwrap();
+        assert!(detail(&c,1,id).is_err());
+        assert_eq!(history(&c,1).unwrap()["data"].as_array().unwrap().len(),0);
+        assert!(apply(&c,1,action_for("8","scan","presence",Some("1234567890123"))).is_err());
+        assert!(c.query_row("SELECT deleted_at IS NOT NULL FROM item WHERE id=21",[],|row|row.get::<_,bool>(0)).unwrap());
+        c.execute("UPDATE inventory SET deleted_at=NULL WHERE id=?1",[id]).unwrap();
+        assert_eq!(detail(&c,1,id).unwrap()["entries"],before);
     }
 }
