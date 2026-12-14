@@ -1,6 +1,6 @@
 //! Physical inventory snapshots and idempotent scan events. No stock mutations.
 use crate::{App,ApiError,ApiResult,auth::Scoped};
-use axum::{Json,Router,extract::Path,routing::get};
+use axum::{Json,Router,extract::Path,http::HeaderMap,routing::{get,post}};
 use rusqlite::{Connection,OptionalExtension,params};
 use serde::{Deserialize,Serialize};
 use serde_json::{json,Value};
@@ -37,7 +37,7 @@ pub(crate) fn valid_root(kind:&str,id:i64)->Result<()>{
 fn valid_key(key:&str)->bool{(16..=80).contains(&key.len())&&key.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'-'|b'_'))}
 pub(crate) fn validate(a:&Action)->Result<()>{
     valid_root(&a.root_kind,a.root_id)?;
-    if !valid_key(&a.session_key)||!valid_key(&a.request_key)||!matches!(a.mode.as_str(),"presence"|"quantity"){
+    if !valid_key(&a.session_key)||!valid_key(&a.request_key)||a.request_key.starts_with("resolve-")||!matches!(a.mode.as_str(),"presence"|"quantity"){
         return Err(bad("Некорректный запрос инвентаризации"))
     }
     match a.action.as_str(){
@@ -138,9 +138,64 @@ fn entries(c:&Connection,id:i64)->Result<Vec<Entry>>{
     let rows=q.query_map([id],from_row)?;
     rows.map(|r|entry_pair(r?)).collect()
 }
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Resolution{pub request_key:String,pub action:String,pub entry_keys:Vec<String>,pub destination:Option<i64>,pub code:Option<String>}
+pub(crate) fn validate_resolution(r:&Resolution)->Result<()>{
+    if !valid_key(&r.request_key)||r.entry_keys.is_empty()||r.entry_keys.len()>500||r.entry_keys.iter().any(|k|k.len()>300)||r.entry_keys.iter().collect::<BTreeSet<_>>().len()!=r.entry_keys.len(){return Err(bad("Некорректный выбор товаров"))}
+    match r.action.as_str(){
+        "move" if r.destination.is_some_and(|x|x>0)&&r.code.is_none()=>Ok(()),
+        "delete"|"detach"|"correct" if r.destination.is_none()&&r.code.is_none()=>Ok(()),
+        "remove_code" if r.destination.is_none()&&r.entry_keys.len()==1&&r.code.as_ref().is_some_and(|x|!x.is_empty()&&x.len()<=256)=>Ok(()),
+        _=>Err(bad("Некорректное действие с результатами"))
+    }
+}
+pub(crate) fn resolution_payload(e:&Entry,r:&Resolution,store:Option<i64>,title:&str,qty:Option<i64>,codes:&[String],release:bool,partial:bool)->Result<Value>{
+    if e.kind!="expected"||e.store_id!=store||e.title!=title||e.expected!=qty||e.codes.iter().collect::<BTreeSet<_>>()!=codes.iter().collect::<BTreeSet<_>>(){return Err(bad("Товар изменился после начала инвентаризации; проверьте его карточку"))}
+    match r.action.as_str(){
+        "delete"=>Ok(Value::Null),
+        "move"=>Ok(json!({"store_id":r.destination})),
+        "detach"=>Ok(json!({"store_id":null})),
+        "correct" if e.method=="quantity"&&e.expected.is_some()&&!release&&!partial=>Ok(json!({"quantity":e.actual})),
+        "remove_code" if !release=>{
+            let code=r.code.as_ref().ok_or_else(||bad("Укажите код"))?;
+            if !codes.contains(code)||codes.len()<2{return Err(bad("Нельзя удалить единственный код товара"))}
+            Ok(json!({"codes":codes.iter().filter(|x|*x!=code).collect::<Vec<_>>()}))
+        },
+        _=>Err(bad("Это действие требует ручной проверки товара"))
+    }
+}
+fn resolutions(c:&Connection,id:i64)->Result<Vec<Resolution>>{
+    let mut q=c.prepare("SELECT payload FROM inventory_event WHERE inventory_id=?1 AND request_key LIKE 'resolve-%' ORDER BY id")?;
+    let rows=q.query_map([id],|r|r.get::<_,String>(0))?;
+    rows.map(|r|decode(r?)).collect()
+}
+fn resolve(c:&Connection,o:i64,id:i64,r:Resolution,agent:&str)->ApiResult{
+    validate_resolution(&r)?;
+    let h=header(c,o,id)?;
+    if h["finished_at"].is_null(){return Err(bad("Сначала завершите инвентаризацию"))}
+    let request_key=format!("resolve-{}",r.request_key);
+    if let Some(raw)=c.query_row("SELECT payload FROM inventory_event WHERE inventory_id=?1 AND request_key=?2",params![id,request_key],|row|row.get::<_,String>(0)).optional()?{
+        if decode::<Resolution>(raw)?!=r{return Err(bad("Идентификатор действия уже использован"))}
+        return detail(c,o,id)
+    }
+    let processed=resolutions(c,id)?.into_iter().flat_map(|x|x.entry_keys).collect::<BTreeSet<_>>();
+    for key in &r.entry_keys{
+        if processed.contains(key){return Err(bad("Позиция уже обработана"))}
+        let e=by_key(c,id,key)?.ok_or(ApiError::Missing)?;
+        let item=e.item_id.ok_or_else(||bad("Неизвестный товар"))?;
+        let (store,title,qty,release,partial)=c.query_row("SELECT store_id,title,quantity,release_code_on_writeoff,partial_writeoff FROM item WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![item,o],|x|Ok((x.get::<_,Option<i64>>(0)?,x.get::<_,String>(1)?,x.get::<_,Option<i64>>(2)?,x.get::<_,bool>(3)?,x.get::<_,bool>(4)?))).optional()?.ok_or(ApiError::Missing)?;
+        let mut q=c.prepare("SELECT code FROM code WHERE item_id=?1 AND user_id=?2 ORDER BY sort,id")?;
+        let codes=q.query_map(params![item,o],|x|x.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let body=resolution_payload(&e,&r,store,&title,qty,&codes,release,partial)?;
+        if r.action=="delete"{crate::item_write::delete(c,o,item,agent)?;}else{crate::item_write::save(c,o,Some(item),body,agent)?;}
+    }
+    c.execute("INSERT INTO inventory_event(inventory_id,request_key,payload) VALUES(?1,?2,?3)",params![id,request_key,encode(&r)?])?;
+    detail(c,o,id)
+}
 fn detail(c:&Connection,o:i64,id:i64)->ApiResult{
     let mut v=header(c,o,id)?;let rows=entries(c,id)?;
-    v["summary"]=summary(&rows);v["entries"]=json!(rows);Ok(v)
+    v["summary"]=summary(&rows);v["entries"]=json!(rows);v["resolved"]=json!(resolutions(c,id)?.into_iter().flat_map(|r|r.entry_keys).collect::<Vec<_>>());Ok(v)
 }
 fn history(c:&Connection,o:i64)->ApiResult{
     let mut q=c.prepare("SELECT i.id,i.title,i.root_kind,i.root_id,i.mode,CAST(i.created_at AS TEXT),CAST(i.updated_at AS TEXT),CAST(i.finished_at AS TEXT),COALESCE(sum(CASE WHEN e.kind='expected' AND (e.method='unchecked' OR e.actual<COALESCE(e.expected,1)) THEN 1 ELSE 0 END),0),COALESCE(sum(CASE WHEN e.kind<>'expected' OR e.actual>COALESCE(e.expected,1) THEN 1 ELSE 0 END),0) FROM inventory i LEFT JOIN inventory_entry e ON e.inventory_id=i.id WHERE i.user_id=?1 GROUP BY i.id ORDER BY i.id DESC LIMIT 500")?;
@@ -210,8 +265,9 @@ async fn list(Scoped(a):Scoped)->Result<Json<Value>>{a.read(history).await}
 async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>>{a.read(move|c,o|detail(c,o,id)).await}
 async fn get_session(Scoped(a):Scoped,Path(key):Path<String>)->Result<Json<Value>>{a.read(move|c,o|{let id=c.query_row("SELECT id FROM inventory WHERE user_id=?1 AND session_key=?2",params![o,key],|r|r.get::<_,i64>(0)).optional()?.ok_or(ApiError::Missing)?;detail(c,o,id)}).await}
 async fn action(Scoped(a):Scoped,Json(v):Json<Action>)->Result<Json<Value>>{Ok(Json(crate::writes::run(a,move|c,o|apply(c,o,v)).await?))}
+async fn resolve_action(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(r):Json<Resolution>)->Result<Json<Value>>{let agent=crate::auth::agent(&h);Ok(Json(crate::writes::run(a,move|c,o|resolve(c,o,id,r,&agent)).await?))}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/inventory",get(list).post(action)).route("/inventory/preview/{kind}/{id}",get(preview)).route("/inventory/session/{key}",get(get_session)).route("/inventory/{id}",get(get_one))
+    Router::new().route("/inventory",get(list).post(action)).route("/inventory/preview/{kind}/{id}",get(preview)).route("/inventory/session/{key}",get(get_session)).route("/inventory/{id}/resolve",post(resolve_action)).route("/inventory/{id}",get(get_one))
 }
 
 #[cfg(test)]
@@ -237,5 +293,10 @@ mod tests{
         assert!(apply(&c,1,action_for("7","scan","quantity",Some("1234567890123"))).is_err());
         assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=20",[],|r|r.get::<_,i64>(0)).unwrap(),20);
         assert!(detail(&c,2,v["id"].as_i64().unwrap()).is_err());
+        let id=v["id"].as_i64().unwrap();
+        let r=Resolution{request_key:"resolution-test-0001".into(),action:"delete".into(),entry_keys:vec!["item:21".into()],destination:None,code:None};
+        let result=resolve(&c,1,id,r.clone(),"test").unwrap();assert_eq!(result["resolved"],json!(["item:21"]));
+        assert_eq!(resolve(&c,1,id,r,"test").unwrap()["resolved"],json!(["item:21"]));
+        assert!(c.query_row("SELECT deleted_at IS NOT NULL FROM item WHERE id=21",[],|row|row.get::<_,bool>(0)).unwrap());
     }
 }

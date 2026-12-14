@@ -38,10 +38,39 @@ async fn header(c:&Transaction<'_>,o:i64,id:i64)->ApiResult{
     let locations:Value=inv::decode(r.get(4))?;
     Ok(json!({"id":id,"session_key":r.get::<_,String>(0),"root_kind":r.get::<_,String>(1),"root_id":r.get::<_,i64>(2),"title":r.get::<_,String>(3),"locations":locations,"mode":r.get::<_,String>(5),"created_at":r.get::<_,String>(6),"updated_at":r.get::<_,String>(7),"finished_at":r.get::<_,Option<String>>(8)}))
 }
+async fn resolutions(c:&Transaction<'_>,id:i64)->Result<Vec<inv::Resolution>>{
+    c.query("SELECT payload FROM public.inventory_event WHERE inventory_id=$1 AND request_key LIKE 'resolve-%' ORDER BY id",&[&id]).await.map_err(err)?.into_iter().map(|r|inv::decode(r.get::<_,String>(0))).collect()
+}
+pub(super) async fn resolve(c:&Transaction<'_>,o:i64,id:i64,r:inv::Resolution,agent:&str)->ApiResult{
+    inv::validate_resolution(&r)?;
+    // Exclusive catalog lock keeps competing stock and catalog writes out.
+    super::super::write_pg::catalog_lock(c,o,true).await?;
+    let row=c.query_opt("SELECT finished_at IS NOT NULL FROM public.inventory WHERE user_id=$1 AND id=$2 FOR UPDATE",&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+    if !row.get::<_,bool>(0){return Err(inv::bad("Сначала завершите инвентаризацию"))}
+    let request_key=format!("resolve-{}",r.request_key);
+    if let Some(row)=c.query_opt("SELECT payload FROM public.inventory_event WHERE inventory_id=$1 AND request_key=$2",&[&id,&request_key]).await.map_err(err)?{
+        if inv::decode::<inv::Resolution>(row.get(0))?!=r{return Err(inv::bad("Идентификатор действия уже использован"))}
+        return detail(c,o,id).await
+    }
+    let processed=resolutions(c,id).await?.into_iter().flat_map(|x|x.entry_keys).collect::<std::collections::BTreeSet<_>>();
+    for key in &r.entry_keys{
+        if processed.contains(key){return Err(inv::bad("Позиция уже обработана"))}
+        let e=by_key(c,id,key).await?.ok_or(ApiError::Missing)?;
+        let item=e.item_id.ok_or_else(||inv::bad("Неизвестный товар"))?;
+        let row=c.query_opt("SELECT store_id,title,quantity,release_code_on_writeoff,partial_writeoff FROM public.item WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE",&[&item,&o]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+        let codes=c.query("SELECT code FROM public.code WHERE item_id=$1 AND user_id=$2 ORDER BY sort,id",&[&item,&o]).await.map_err(err)?.into_iter().map(|x|x.get::<_,String>(0)).collect::<Vec<_>>();
+        let title:String=row.get(1);
+        let body=inv::resolution_payload(&e,&r,row.get(0),&title,row.get(2),&codes,row.get(3),row.get(4))?;
+        if r.action=="delete"{super::super::item_pg::delete(c,o,item,agent).await?;}else{super::super::item_pg::save(c,o,Some(item),body,agent).await?;}
+    }
+    let payload=inv::encode(&r)?;
+    c.execute("INSERT INTO public.inventory_event(inventory_id,request_key,payload) VALUES($1,$2,$3)",&[&id,&request_key,&payload]).await.map_err(err)?;
+    detail(c,o,id).await
+}
 pub(super) async fn detail(c:&Transaction<'_>,o:i64,id:i64)->ApiResult{
     let mut v=header(c,o,id).await?;
     let rows=c.query(&format!("SELECT {ENTRY_COLS} FROM public.inventory_entry WHERE inventory_id=$1 ORDER BY id"),&[&id]).await.map_err(err)?.into_iter().map(entry).collect::<Result<Vec<_>>>()?;
-    v["summary"]=inv::summary(&rows);v["entries"]=json!(rows);Ok(v)
+    v["summary"]=inv::summary(&rows);v["entries"]=json!(rows);v["resolved"]=json!(resolutions(c,id).await?.into_iter().flat_map(|r|r.entry_keys).collect::<Vec<_>>());Ok(v)
 }
 pub(super) async fn session_detail(c:&Transaction<'_>,o:i64,key:&str)->ApiResult{
     let id=c.query_opt("SELECT id FROM public.inventory WHERE user_id=$1 AND session_key=$2",&[&o,&key]).await.map_err(err)?.ok_or(ApiError::Missing)?.get::<_,i64>(0);detail(c,o,id).await

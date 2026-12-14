@@ -98,7 +98,7 @@ pub(crate) fn check_expected_stock(expected:&Value,before:&Value,codes:&[String]
     }
     Ok(())
 }
-fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
+pub(crate) fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let o=if let Some(id)=id{
         if crate::access::owner(c,actor,"item",id)?!=actor{
             if !crate::access::catalog_update(&body){return crate::access::rename(c,actor,"item",id,&body,agent)}
@@ -178,7 +178,7 @@ fn save(c:&Connection,actor:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult
     }else{crate::access::capabilities(c,actor,"item",item_id,&mut r["data"]);}
     Ok(r)
 }
-fn delete(c:&Connection,actor:i64,id:i64,agent:&str)->ApiResult{
+pub(crate) fn delete(c:&Connection,actor:i64,id:i64,agent:&str)->ApiResult{
     let o=crate::access::authorize(c,actor,"item",id,"delete")?;
     let before=payload(c,o,"item",id)?;
     if c.execute("UPDATE item SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o])?!=1{return Err(ApiError::Missing)}

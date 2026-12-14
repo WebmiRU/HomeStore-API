@@ -921,6 +921,12 @@ async fn inventory_session(State(s):State<PgState>,h:HeaderMap,Path(key):Path<St
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=inventory_pg::session_detail(&tx,o,&key).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
+async fn inventory_resolve(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(r):Json<crate::inventory::Resolution>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;
+    session::check_actor(&tx,o,t.as_deref()).await?;
+    let v=inventory_pg::resolve(&tx,o,id,r,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 async fn inventory_action(State(s):State<PgState>,h:HeaderMap,Json(v):Json<crate::inventory::Action>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;
     // READ COMMITTED is intentional: the advisory lock must see the
@@ -961,7 +967,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/category/{id}/properties",get(category_properties)).route("/dictionary/{id}/values",get(dictionary_values).post(create_value))
         .route("/dictionary/{dict}/values/{id}",axum::routing::put(update_value).delete(delete_value))
         .route("/store/series",post(create_store_series))
-        .route("/inventory",get(inventory_history).post(inventory_action)).route("/inventory/preview/{kind}/{id}",get(inventory_preview)).route("/inventory/session/{key}",get(inventory_session)).route("/inventory/{id}",get(inventory_detail))
+        .route("/inventory",get(inventory_history).post(inventory_action)).route("/inventory/preview/{kind}/{id}",get(inventory_preview)).route("/inventory/session/{key}",get(inventory_session)).route("/inventory/{id}/resolve",post(inventory_resolve)).route("/inventory/{id}",get(inventory_detail))
         .route("/store/{id}/contents",get(store_contents)).route("/store/{id}/contents/items",get(store_items)).route("/warehouse/{id}/contents",get(warehouse_contents))
         .route("/image",post(upload).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/image/{kind}/{id}",post(upload_link).get(crate::thumbnails::legacy_redirect).layer(DefaultBodyLimit::max(21*1024*1024)))
