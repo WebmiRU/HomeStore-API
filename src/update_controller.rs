@@ -13,7 +13,7 @@ struct Context{root:PathBuf,config:PathBuf,port:u16,mode:String}
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Handoff{root:PathBuf,archive:PathBuf,sha256:String,version:String,config_sha256:String,port:u16,mode:String,log:String,
-    #[serde(default)] selection:Option<update_backup::Selection>,#[serde(default)] skip_backup:bool}
+    #[serde(default)] selection:Option<update_backup::Selection>,#[serde(default)] skip_backup:bool,#[serde(default)] requires_images:bool}
 fn bad(s:&str)->ApiError{ApiError::Validation("update".into(),s.into())}
 fn io<T>(r:std::io::Result<T>)->Result<T>{r.map_err(|e|{eprintln!("update controller: {e}");bad("Не удалось запустить контроллер обновления")})}
 fn local_file(path:&Path,max:u64)->Result<Vec<u8>>{
@@ -78,7 +78,8 @@ fn launch_reserved(c:&Context,a:update_download::Artifact,selection:Option<updat
         io(io(fs::OpenOptions::new().write(true).open(&helper))?.sync_all())?;
         let log=format!(".homestore-update-{}.log",crate::item_write::fresh_code()?);
         let h=Handoff{root:c.root.clone(),archive:a.archive,sha256:a.sha256,version:a.version,
-            config_sha256:config_hash(&c.config)?,port:c.port,mode:c.mode.clone(),log,selection,skip_backup};
+            config_sha256:config_hash(&c.config)?,port:c.port,mode:c.mode.clone(),log,selection,skip_backup,
+            requires_images:update_download::images_required(a.metadata.as_ref(),env!("HOMESTORE_VERSION"))};
         let request=dir.join("request.json");
         write_new(&request,&serde_json::to_vec(&h).map_err(|_|ApiError::Internal)?)?;
         let mut opts=fs::OpenOptions::new();opts.write(true).create_new(true);
@@ -145,7 +146,7 @@ pub(super) fn run(request:PathBuf)->Result<()>{
         let receipt=match reused{
             Some(receipt)=>{println!("Using verified pre-update archive");receipt},
             None=>{
-                let include_images=h.selection.as_ref().map_or(!h.skip_backup,|s|s.include_images);
+                let include_images=h.requires_images||h.selection.as_ref().map_or(!h.skip_backup,|s|s.include_images);
                 offline_update_backup_at(&h.root,h.selection.as_ref().map(|s|&s.context),include_images)?
             }
         };

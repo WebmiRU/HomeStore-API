@@ -33,7 +33,7 @@ def asset_files(root, prefix):
             raise ValueError(f"Unsupported asset: {path}")
 
 
-METADATA_KEYS = ("target_schema_sqlite", "target_schema_postgres", "requires_backup", "release_notes")
+METADATA_KEYS = ("target_schema_sqlite", "target_schema_postgres", "requires_backup", "release_notes", "sensitive_changes")
 
 
 def validate_metadata(manifest, *, required=False):
@@ -46,6 +46,25 @@ def validate_metadata(manifest, *, required=False):
         raise ValueError("Updates require a backup")
     if not isinstance(manifest.get("release_notes"), str) or len(manifest["release_notes"].encode("utf-8")) > 65536:
         raise ValueError("Invalid release notes")
+    if "sensitive_changes" in manifest:
+        policy = manifest["sensitive_changes"]
+        if not isinstance(policy, dict) or set(policy) != {"since", "config", "storage", "user_data"}:
+            raise ValueError("Invalid sensitive-change policy")
+        if policy["since"] is not None and (not isinstance(policy["since"], str) or not TAG.fullmatch("v" + policy["since"])):
+            raise ValueError("Invalid policy base version")
+        if any(value is not None and type(value) is not bool for key, value in policy.items() if key != "since"):
+            raise ValueError("Invalid sensitive-change flag")
+
+
+def sensitive_policy(version):
+    # A release-specific declaration is only meaningful for that exact release.
+    # Skipped versions and undeclared releases must be treated conservatively.
+    default = {"since": None, "config": None, "storage": None, "user_data": None}
+    path = ROOT / "release-metadata.json"
+    if not path.is_file():
+        return default
+    value = json.loads(path.read_text(encoding="utf-8"))
+    return value["sensitive_changes"] if value.get("version") == version else default
 
 
 def default_release_notes():
@@ -79,7 +98,8 @@ def archive(binary, frontend, fonts, output, version, commit="unknown", target=N
     name = f"HomeStore-{version}-{target}-{platform.machine().lower()}.zip"
     dest = output / name
     checksum = dest.with_suffix(".zip.sha256")
-    if dest.is_symlink() or checksum.is_symlink():
+    metadata = dest.with_suffix(".zip.manifest.json")
+    if dest.is_symlink() or checksum.is_symlink() or metadata.is_symlink():
         raise ValueError("Refusing symlink output")
     with tempfile.TemporaryDirectory(prefix=".release-stage-", dir=output) as temp:
         stage = Path(temp)
@@ -87,7 +107,8 @@ def archive(binary, frontend, fonts, output, version, commit="unknown", target=N
         manifest = {"version": version, "commit": commit, "platform": target,
                     "target_schema_sqlite": schema["target_schema_sqlite"],
                     "target_schema_postgres": schema["target_schema_postgres"],
-                    "requires_backup": True, "release_notes": release_notes, "files": {}}
+                    "requires_backup": True, "release_notes": release_notes,
+                    "sensitive_changes": sensitive_policy(version), "files": {}}
         validate_metadata(manifest, required=True)
         with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for path, member in files:
@@ -107,9 +128,14 @@ def archive(binary, frontend, fonts, output, version, commit="unknown", target=N
                        "Do not overwrite a running installation. Back up your data before upgrading.\n"
                        "The distribution contains no database, backups or user configuration.\n")
         verify(staged)
-        (stage / checksum.name).write_text(f"{digest(staged)}  {name}\n", encoding="ascii")
+        archive_sha = digest(staged)
+        (stage / checksum.name).write_text(f"{archive_sha}  {name}\n", encoding="ascii")
+        summary = {k: v for k, v in manifest.items() if k != "files"}
+        summary["archive_sha256"] = archive_sha
+        (stage / metadata.name).write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(staged, dest)
         os.replace(stage / checksum.name, checksum)
+        os.replace(stage / metadata.name, metadata)
     return dest
 
 

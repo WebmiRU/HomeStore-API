@@ -11,10 +11,10 @@ static LOCK:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
 #[serde(default,deny_unknown_fields)]
 struct State{
     enabled:bool,interval_days:u32,last_attempt:Option<String>,
-    last_notice:Option<String>,latest:Option<String>,
+    last_notice:Option<String>,latest:Option<String>,metadata:Option<Value>,release_notes:Option<String>,
 }
 impl Default for State{
-    fn default()->Self{Self{enabled:true,interval_days:1,last_attempt:None,last_notice:None,latest:None}}
+    fn default()->Self{Self{enabled:true,interval_days:1,last_attempt:None,last_notice:None,latest:None,metadata:None,release_notes:None}}
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,7 +24,7 @@ fn path(config:&Path)->PathBuf{config.with_extension("update-check.json")}
 fn load(config:&Path)->Result<State>{
     let p=path(config);
     let bytes=match fs::symlink_metadata(&p){
-        Ok(m)if m.is_file()&&!m.file_type().is_symlink()&&m.len()<=16384=>fs::read(p).map_err(io_error)?,
+        Ok(m)if m.is_file()&&!m.file_type().is_symlink()&&m.len()<=256*1024=>fs::read(p).map_err(io_error)?,
         Ok(_)=>return Err(invalid("updates","Некорректный файл настроек обновлений")),
         Err(e)if e.kind()==io::ErrorKind::NotFound=>return Ok(State::default()),
         Err(e)=>return Err(io_error(e)),
@@ -61,7 +61,8 @@ fn response(s:&State,notify:bool)->Value{
     let current=env!("HOMESTORE_VERSION");
     let url=s.latest.as_ref().map(|v|format!("https://github.com/WebmiRU/HomeStore-API/releases/tag/v{v}"));
     json!({"enabled":s.enabled,"interval_days":s.interval_days,"last_attempt":s.last_attempt,
-        "notify":notify,"current":current,"latest":s.latest,"available":available(s,current),"url":url})
+        "notify":notify,"current":current,"latest":s.latest,"available":available(s,current),"url":url,
+        "metadata":s.metadata,"release_notes":s.release_notes})
 }
 pub(super) async fn preferences(config:&Path)->Result<Value>{
     let _guard=LOCK.lock().await;Ok(response(&load(config)?,false))
@@ -72,12 +73,17 @@ pub(super) async fn configure(config:&Path,v:Value)->Result<Value>{
     let _guard=LOCK.lock().await;let mut s=load(config)?;
     s.enabled=p.enabled;s.interval_days=p.interval_days;save(config,&s)?;Ok(response(&s,false))
 }
+fn cache(s:&mut State,result:&Value){
+    s.latest=result["latest"].as_str().map(str::to_owned);
+    s.metadata=result.get("metadata").filter(|v|!v.is_null()).cloned();
+    s.release_notes=result["release_notes"].as_str().map(str::to_owned);
+}
 pub(super) async fn manual(config:&Path)->Result<axum::Json<Value>>{
     let result=update_check::check().await?;
     // Manual checks remain usable even when the schedule is disabled.
     let _guard=LOCK.lock().await;
     if let Ok(mut s)=load(config){
-        s.latest=result.0["latest"].as_str().map(str::to_owned);
+        cache(&mut s,&result.0);
         if let Err(e)=save(config,&s){eprintln!("Update cache: {e:?}");}
     }
     Ok(result)
@@ -90,7 +96,7 @@ pub(super) async fn tick(config:&Path,claim:bool)->Result<Value>{
         // Restarting the process cannot cause repeated automatic requests.
         s.last_attempt=Some(today.to_string());save(config,&s)?;
         if let Ok(result)=update_check::check().await{
-            s.latest=result.0["latest"].as_str().map(str::to_owned);save(config,&s)?;
+            cache(&mut s,&result.0);save(config,&s)?;
         }
     }
     let today=Local::now().date_naive();

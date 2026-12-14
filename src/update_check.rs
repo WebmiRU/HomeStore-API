@@ -35,7 +35,18 @@ pub(super) async fn check()->Result<axum::Json<Value>>{
         response.take(1024*1024+1).read_to_end(&mut bytes).map_err(|_|ApiError::Internal)?;
         if bytes.len()>1024*1024{return Err(ApiError::Internal)}
         let value:Value=serde_json::from_slice(&bytes).map_err(|_|ApiError::Internal)?;
-        result(env!("HOMESTORE_VERSION"),Some(&value))
+        let mut out=result(env!("HOMESTORE_VERSION"),Some(&value))?;
+        if out["available"]==true{
+            if let Some(version)=out["latest"].as_str(){
+                if let Some(metadata)=super::update_download::release_metadata(&value,version){out["metadata"]=metadata;}
+            }
+            if out["metadata"].is_null(){
+                if let Some(body)=value["body"].as_str(){
+                    out["release_notes"]=json!(body.chars().take(8192).collect::<String>());
+                }
+            }
+        }
+        Ok(out)
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(axum::Json(value))
 }

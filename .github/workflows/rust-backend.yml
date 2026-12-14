@@ -97,6 +97,7 @@ jobs:
           path: |
             build/releases/*.zip
             build/releases/*.zip.sha256
+            build/releases/*.zip.manifest.json
           if-no-files-found: error
       - if: github.ref == 'refs/heads/rust-backend' && runner.os == 'Windows'
         name: Test full offline update with two real versions on Windows
@@ -199,5 +200,5 @@ jobs:
           for file in HomeStore-Setup.exe "${archives[@]}"; do
             sha256sum -c "$file.sha256"
           done
-          gh release create "$TAG" --verify-tag --draft --title "HomeStore ${TAG#v}" --generate-notes HomeStore-Setup.exe HomeStore-Setup.exe.sha256 "${archives[@]}" HomeStore-*.zip.sha256
+          gh release create "$TAG" --verify-tag --draft --title "HomeStore ${TAG#v}" --generate-notes HomeStore-Setup.exe HomeStore-Setup.exe.sha256 "${archives[@]}" HomeStore-*.zip.sha256 HomeStore-*.zip.manifest.json
           gh release edit "$TAG" --draft=false --latest

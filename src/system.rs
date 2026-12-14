@@ -773,8 +773,9 @@ fn create_backup_at(source:BackupSource,r:Runtime,opt:backup::Options,context:Op
                     BackupTarget::S3(profile)=>{
                         let (_stage,mut f)=temporary("recovery")?;
                         f.write_all(text.as_bytes()).map_err(io_error)?;
+                        use std::io::{Seek,SeekFrom};f.seek(SeekFrom::Start(0)).map_err(io_error)?;
                         let key=format!("backups/{sidecar}");
-                        crate::s3::S3::new(profile)?.put(&key,f,text.len() as u64)?;
+                        crate::s3::S3::new(profile)?.put_text(&key,f,text.len() as u64)?;
                         Ok(key)
                     }
                 }

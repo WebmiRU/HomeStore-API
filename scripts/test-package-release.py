@@ -72,6 +72,11 @@ class ReleaseTest(unittest.TestCase):
                 self.assertNotIn("data/database.sqlite", z.namelist())
                 self.assertFalse(any(name.startswith("data/files/") or name.startswith("data/backups/") for name in z.namelist()))
             self.assertEqual(path.with_suffix(".zip.sha256").read_text().split()[0], release.digest(path))
+            summary=json.loads(path.with_suffix(".zip.manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["archive_sha256"],release.digest(path))
+            self.assertNotIn("files",summary)
+            self.assertEqual(summary["target_schema_sqlite"],manifest["target_schema_sqlite"])
+            self.assertIsNone(summary["sensitive_changes"]["storage"])
             self.assertEqual((data / "locales/ru.json").read_text(), '{"name":"PRIVATE"}')
             # A modified member must not verify, even with a valid ZIP CRC.
             corrupt = root / "modified.zip"

@@ -1,0 +1,9 @@
+{
+  "version": "0.9.2",
+  "sensitive_changes": {
+    "since": "0.9.1",
+    "config": false,
+    "storage": false,
+    "user_data": false
+  }
+}

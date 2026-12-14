@@ -270,6 +270,11 @@ fn check_probe(root:&Path,exe:&str,version:&str)->Result<()>{
     if v["version"].as_str()!=Some(version)||v["commit"].as_str()!=Some(commit.as_str()){
         return Err(bad("Новый исполняемый файл не подтвердил версию"))
     }
+    if let Some(metadata)=update_download::archive_metadata(&pending.join("package.zip"))?{
+        for k in ["target_schema_sqlite","target_schema_postgres"]{
+            if v[k]!=metadata[k]{return Err(bad("Версии схем в исполняемом файле не совпадают с манифестом"))}
+        }
+    }
     Ok(())
 }
 pub(super) fn executable_name()->Result<&'static str>{

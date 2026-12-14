@@ -6,11 +6,12 @@
       <label class="backup-check"><input v-model="enabled" type="checkbox" /> <strong>{{ t('updates.backup_recommended') }}</strong></label>
       <template v-if="enabled && !ready">
         <p>{{ t('updates.backup_database_always') }}</p>
+        <p v-if="requiresImages && !options.include_images" class="backup-warning">{{ t('updates.backup_skip_full') }}</p>
         <BackupOptionsFields :options="options" />
         <StorageLocationFields :location="location" :profiles="settings.config.s3" />
         <button type="button" class="btn-confirm" @click="create">{{ t('system.create') }}</button>
       </template>
-      <p v-else-if="!enabled" class="backup-warning">{{ t('updates.backup_skip_hint') }}</p>
+      <p v-else-if="!enabled" class="backup-warning">{{ t(requiresImages?'updates.backup_skip_full':'updates.backup_skip_hint') }}</p>
     </fieldset>
     <div v-if="job && enabled" role="status" aria-live="polite">
       <div v-if="!ready" class="backup-progress">
@@ -36,7 +37,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { TranslationKey } from '~/i18n/ru'
 import { systemJSON,jsonBody,type BackupJob,type BackupOptions,type SettingsResponse,type StorageLocation } from '~/utils/systemApi'
-const props=defineProps<{version:string;disabled?:boolean}>()
+const props=defineProps<{version:string;disabled?:boolean;requiresImages?:boolean;metadata?:{target_schema_sqlite:number;target_schema_postgres:number}|null}>()
 const emit=defineEmits<{(event:'ready',value:boolean,id:string|null):void}>()
 const {t}=useI18n()
 const settings=ref<SettingsResponse|null>(null),job=ref<BackupJob|null>(null)

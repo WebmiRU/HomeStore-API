@@ -16,8 +16,8 @@ fn zip<T>(r:zip::result::ZipResult<T>)->Result<T>{r.map_err(|_|bad("Некорр
 
 #[derive(Clone,Serialize)]
 struct Job{version:String,status:&'static str,received:u64,total:u64,path:Option<String>,error:Option<String>,
-    #[serde(skip)] archive:Option<PathBuf>,#[serde(skip)] sha256:Option<String>}
-pub(super) struct Artifact{pub version:String,pub archive:PathBuf,pub sha256:String}
+    metadata:Option<Value>,#[serde(skip)] archive:Option<PathBuf>,#[serde(skip)] sha256:Option<String>}
+pub(super) struct Artifact{pub version:String,pub archive:PathBuf,pub sha256:String,pub metadata:Option<Value>}
 static JOB:OnceLock<Mutex<Option<Job>>>=OnceLock::new();
 fn state()->&'static Mutex<Option<Job>>{JOB.get_or_init(||Mutex::new(None))}
 fn snapshot()->Result<Option<Job>>{Ok(state().lock().map_err(|_|ApiError::Internal)?.clone())}
@@ -37,10 +37,11 @@ fn platform()->Result<(&'static str,&'static str,&'static str)>{
         _=>Err(bad("Для этой платформы обновления недоступны")),
     }
 }
-fn client()->Result<reqwest::blocking::Client>{
+fn client()->Result<reqwest::blocking::Client>{client_with_timeout(600)}
+fn client_with_timeout(seconds:u64)->Result<reqwest::blocking::Client>{
     network(reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(600))
+        .timeout(std::time::Duration::from_secs(seconds))
         .user_agent("HomeStore release updater")
         .redirect(reqwest::redirect::Policy::custom(|attempt|{
             let u=attempt.url();
@@ -86,7 +87,44 @@ fn validate_metadata(v:&Value)->Result<()>{
         !v["release_notes"].as_str().is_some_and(|s|s.len()<=65536){
         return Err(bad("Некорректные метаданные обновления"))
     }
+    if let Some(policy)=v.get("sensitive_changes"){
+        let p=policy.as_object().ok_or_else(||bad("Некорректное описание изменений"))?;
+        if p.len()!=4||!p.get("since").is_some_and(|s|s.is_null()||s.as_str().and_then(update_check::stable).is_some())||
+            !["config","storage","user_data"].iter().all(|k|p.get(*k).is_some_and(|x|x.is_null()||x.is_boolean())){
+            return Err(bad("Некорректное описание чувствительных изменений"))
+        }
+    }
     Ok(())
+}
+fn metadata(v:&Value)->Option<Value>{
+    if v.get("target_schema_sqlite").is_none(){return None}
+    Some(serde_json::json!({"target_schema_sqlite":v["target_schema_sqlite"],"target_schema_postgres":v["target_schema_postgres"],
+        "requires_backup":v["requires_backup"],"release_notes":v["release_notes"],"sensitive_changes":v["sensitive_changes"]}))
+}
+pub(super) fn archive_metadata(path:&Path)->Result<Option<Value>>{
+    let mut z=zip(zip::ZipArchive::new(io(File::open(path))?))?;
+    let mut bytes=Vec::new();io(zip(z.by_name("manifest.json"))?.take(8*1024*1024+1).read_to_end(&mut bytes))?;
+    if bytes.len()>8*1024*1024{return Err(bad("Манифест слишком велик"))}
+    let v:Value=serde_json::from_slice(&bytes).map_err(|_|bad("Некорректный манифест"))?;
+    validate_metadata(&v)?;Ok(metadata(&v))
+}
+pub(super) fn release_metadata(release:&Value,version:&str)->Option<Value>{
+    let (os,arch,_)=platform().ok()?;
+    let name=format!("HomeStore-{version}-{os}-{arch}.zip.manifest.json");
+    let mut assets=release["assets"].as_array()?.iter().filter(|a|a["name"].as_str()==Some(&name));
+    let a=assets.next()?;if assets.next().is_some()||a["size"].as_u64().is_none_or(|n|n==0||n>128*1024){return None}
+    let url=format!("https://github.com/WebmiRU/HomeStore-API/releases/download/v{version}/{name}");
+    let v:Value=serde_json::from_slice(&fetch_small(&client_with_timeout(10).ok()?,&url,128*1024).ok()?).ok()?;
+    if v["version"].as_str()!=Some(version)||v["platform"].as_str()!=Some(os)||
+        !v["commit"].as_str().is_some_and(|s|s.len()==40&&s.bytes().all(|b|b.is_ascii_hexdigit()))||
+        !v["archive_sha256"].as_str().is_some_and(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit())){return None}
+    validate_metadata(&v).ok()?;metadata(&v)
+}
+// Only a declaration explicitly based on this installed version can say
+// that images are unaffected. A skipped or unknown release is conservative.
+pub(super) fn images_required(v:Option<&Value>,current:&str)->bool{
+    let Some(v)=v else{return true};let p=&v["sensitive_changes"];
+    p["since"].as_str()!=Some(current)||p["storage"].as_bool()!=Some(false)||p["user_data"].as_bool()!=Some(false)
 }
 pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progress:impl FnMut()->Result<()>)->Result<String>{
     let mut z=zip(zip::ZipArchive::new(io(File::open(path))?))?;
@@ -117,6 +155,7 @@ pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progre
         return Err(bad("Версия или платформа архива не совпадает"))
     }
     validate_metadata(&v)?;
+    if v["target_schema_sqlite"].as_i64().is_some_and(|n|n<crate::migrations::VERSION)||v["target_schema_postgres"].as_i64().is_some_and(|n|n<crate::pg::SCHEMA_VERSION){return Err(bad("Обновление содержит более старую схему базы данных"))}
     let files=v["files"].as_object().ok_or_else(||bad("Некорректный манифест"))?;
     if !names.remove("manifest.json")||!names.remove("START.txt")||
         names!=files.keys().cloned().collect::<BTreeSet<_>>(){return Err(bad("Состав архива не совпадает с манифестом"))}
@@ -182,11 +221,12 @@ fn download(version:&str)->Result<PathBuf>{
     io(file.sync_all())?;drop(file);
     report("verifying",received,total)?;
     verify_archive(&path,version,os,exe,||report("verifying",received,total))?;
+    let metadata=archive_metadata(&path)?;
     let mut lock=state().lock().map_err(|_|ApiError::Internal)?;
     let j=lock.as_mut().ok_or(ApiError::Internal)?;
     if j.status=="cancelling"{return Err(bad("Загрузка отменена"))}
     // Publish only after successful full verification, atomically with the status.
-    stage.1=true;j.path=Some(path.to_string_lossy().into_owned());j.archive=Some(path.clone());j.sha256=Some(expected);j.status="ready";
+    stage.1=true;j.path=Some(path.to_string_lossy().into_owned());j.archive=Some(path.clone());j.sha256=Some(expected);j.metadata=metadata;j.status="ready";
     Ok(path)
 }
 pub(super) fn start(version:String)->Result<Value>{
@@ -199,7 +239,7 @@ pub(super) fn start(version:String)->Result<Value>{
                 return serde_json::to_value(j).map_err(|_|ApiError::Internal)
             }
         }
-        *lock=Some(Job{version:version.clone(),status:"preparing",received:0,total:0,path:None,error:None,archive:None,sha256:None});
+        *lock=Some(Job{version:version.clone(),status:"preparing",received:0,total:0,path:None,error:None,metadata:None,archive:None,sha256:None});
     }
     tokio::task::spawn_blocking(move||{
         let outcome=std::panic::catch_unwind(||download(&version)).unwrap_or(Err(ApiError::Internal));
@@ -221,7 +261,7 @@ pub(super) fn reserve(version:&str)->Result<Artifact>{
     let archive=j.archive.clone().filter(|p|p.is_file()).ok_or_else(||bad("Скачанный архив не найден"))?;
     let sha256=j.sha256.clone().ok_or(ApiError::Internal)?;
     j.status="installing";
-    Ok(Artifact{version:version.into(),archive,sha256})
+    Ok(Artifact{version:version.into(),archive,sha256,metadata:j.metadata.clone()})
 }
 pub(super) fn release_reservation(){
     if let Ok(mut lock)=state().lock(){if let Some(j)=lock.as_mut(){if j.status=="installing"{j.status="ready";}}}
@@ -243,6 +283,11 @@ mod tests{
         v["requires_backup"]=json!(false);
         assert!(validate_metadata(&v).is_err());
         assert!(validate_metadata(&json!({"target_schema_sqlite":22})).is_err());
+    }
+    #[test]fn unknown_or_skipped_release_requires_images(){
+        let v=serde_json::json!({"sensitive_changes":{"since":"0.9.1","config":false,"storage":false,"user_data":false}});
+        assert!(!images_required(Some(&v),"0.9.1"));assert!(images_required(Some(&v),"0.9.0"));assert!(images_required(None,"0.9.1"));
+        let mut v=v;v["sensitive_changes"]["storage"]=serde_json::json!(true);assert!(images_required(Some(&v),"0.9.1"));
     }
     #[test]fn checksum_and_paths(){
         let h="a".repeat(64);

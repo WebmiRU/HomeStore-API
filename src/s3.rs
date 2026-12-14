@@ -148,7 +148,9 @@ impl S3{
             _=>Err(bad("Не удалось подтвердить удаление проверочного объекта S3")),
         }
     }
-    pub(crate) fn put(&self,key:&str,mut file:File,size:u64)->Result<()>{
+    pub(crate) fn put(&self,key:&str,file:File,size:u64)->Result<()>{self.put_file(key,file,size,"application/zip")}
+    pub(crate) fn put_text(&self,key:&str,file:File,size:u64)->Result<()>{self.put_file(key,file,size,"text/plain; charset=utf-8")}
+    fn put_file(&self,key:&str,mut file:File,size:u64,mime:&str)->Result<()>{
         if size==0||size>crate::backup::MAX_ARCHIVE as u64{return Err(bad("Некорректный размер архива"))}
         let mut h=Sha256::new();
         let actual=io::copy(&mut (&mut file).take(size+1),&mut HashWriter(&mut h)).map_err(|_|bad("Ошибка чтения архива"))?;
@@ -158,7 +160,7 @@ impl S3{
         retry(||{
             file.seek(SeekFrom::Start(0)).map_err(|_|bad("Ошибка чтения архива"))?;
             let body=file.try_clone().map_err(|_|bad("Ошибка чтения архива"))?;
-            self.request(reqwest::Method::PUT,Some(key),"",&digest,Some((Body::sized(body,size),"application/zip")))?;
+            self.request(reqwest::Method::PUT,Some(key),"",&digest,Some((Body::sized(body,size),mime)))?;
             Ok(())
         })
     }

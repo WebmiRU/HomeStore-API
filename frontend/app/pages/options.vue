@@ -43,6 +43,16 @@
       <div v-if="updateResult" role="status" class="update-block" :class="updateResult.available?'update-accent':''">
         <div v-if="updateResult.latest" class="update-version"><span>{{ t('updates.latest') }}</span><strong>v{{ updateResult.latest }}</strong></div>
         <p class="update-status">{{ updateResult.available ? '↑' : '✓' }} {{ t(updateResult.available ? 'updates.available' : updateResult.latest ? 'updates.current_latest' : 'updates.no_release') }}</p>
+        <div v-if="updateResult.available" class="update-details">
+          <div v-if="updateResult.metadata" class="update-schema">
+            <span>SQLite <strong>{{ updateResult.metadata.target_schema_sqlite }}</strong></span>
+            <span>PostgreSQL <strong>{{ updateResult.metadata.target_schema_postgres }}</strong></span>
+          </div>
+          <details v-if="updateResult.metadata?.release_notes || updateResult.release_notes">
+            <summary>{{ t('updates.release_notes') }}</summary>
+            <pre>{{ updateResult.metadata?.release_notes || updateResult.release_notes }}</pre>
+          </details>
+        </div>
         <div v-if="updateResult.available" class="update-actions">
           <button type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || installing || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
           <a v-if="updateResult.url" :href="updateResult.url" target="_blank" rel="noopener noreferrer">{{ t('updates.download') }}</a>
@@ -57,7 +67,12 @@
         <p v-if="downloadJob.path" class="update-path">{{ t('updates.staged_path') }}: <code>{{ downloadJob.path }}</code></p>
         <div v-if="downloadJob.status==='ready' && !installing">
           <template v-if="installInfo?.available">
-            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :disabled="installing" @ready="setBackupReady" />
+            <div v-if="downloadJob.metadata" class="update-schema">
+              <span>{{ t('updates.schema_targets') }}</span>
+              <strong>SQLite {{ downloadJob.metadata.target_schema_sqlite }} · PostgreSQL {{ downloadJob.metadata.target_schema_postgres }}</strong>
+            </div>
+            <p v-if="requiresImages" class="update-warning">⚠ {{ t('updates.sensitive_unknown') }}</p>
+            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :requires-images="requiresImages" :metadata="downloadJob.metadata" :disabled="installing" @ready="setBackupReady" />
             <p class="update-warning">⚠ {{ t('updates.install_warning') }}</p>
             <div class="update-actions">
               <label class="update-confirm"><input v-model="installConfirmed" type="checkbox" /> {{ t('updates.install_confirm') }}</label>
@@ -323,7 +338,9 @@ const activeTab = computed(() => {
 
 const systemTab = computed(() => systemSections.includes(activeTab.value))
 
-type DownloadJob={version:string;status:string;received:number;total:number;path:string|null;error:string|null}
+type UpdateMetadata={target_schema_sqlite:number;target_schema_postgres:number;requires_backup:boolean;release_notes:string;sensitive_changes:null|{since:string|null;config:boolean|null;storage:boolean|null;user_data:boolean|null}}
+type ReleaseResult={current:string;latest:string|null;available:boolean;url:string|null;metadata?:UpdateMetadata|null;release_notes?:string|null}
+type DownloadJob={version:string;status:string;received:number;total:number;path:string|null;error:string|null;metadata?:UpdateMetadata|null}
 const downloadJob=ref<DownloadJob|null>(null)
 const downloadBusy=ref(false)
 const downloadError=ref(false)
@@ -433,7 +450,7 @@ watch([systemAllowed,activeTab],([allowed,tab])=>{
 },{immediate:true})
 watch(()=>downloadJob.value?.version,()=>{installConfirmed.value=false;backupReady.value=false;preparedBackupId.value=null})
 onBeforeUnmount(()=>{disposed=true;if(downloadTimer)clearTimeout(downloadTimer);if(restartTimer)clearTimeout(restartTimer)})
-type UpdatePreferences = {enabled:boolean;interval_days:number;current:string;latest:string|null;available:boolean;url:string|null}
+type UpdatePreferences = ReleaseResult & {enabled:boolean;interval_days:number}
 const updatePreferences = ref<UpdatePreferences|null>(null)
 const savingUpdatePreferences = ref(false)
 const updatePreferencesError = ref(false)
@@ -458,7 +475,8 @@ async function saveUpdatePreferences(){
 const installedVersion = ref('')
 const checkingUpdate = ref(false)
 const updateError = ref(false)
-const updateResult = ref<{current:string;latest:string|null;available:boolean;url:string|null}|null>(null)
+const updateResult = ref<ReleaseResult|null>(null)
+const requiresImages=computed(()=>{const p=downloadJob.value?.metadata?.sensitive_changes;return !p||p.since!==installedVersion.value||p.storage!==false||p.user_data!==false})
 watch([systemAllowed,activeTab],([allowed,tab])=>{if(allowed&&tab==='updates')void loadUpdatePreferences()},{immediate:true})
 onMounted(async()=>{
   try {
@@ -783,6 +801,10 @@ watch(systemAllowed, fillFromOptions)
 .update-version{display:flex;align-items:center;gap:12px;margin:8px 0;color:var(--text-secondary)}
 .update-version strong{font-size:19px;color:var(--text);font-variant-numeric:tabular-nums}
 .update-accent .update-version strong{color:var(--link)}
+.update-schema{display:flex;flex-wrap:wrap;gap:12px;color:var(--text-secondary);margin:8px 0}
+.update-schema strong{color:var(--link)}
+.update-details details{margin:8px 0}.update-details summary{cursor:pointer;color:var(--link)}
+.update-details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:inherit;color:var(--text-secondary)}
 .update-path code{display:block;color:var(--text);background:var(--bg-sunken);border-radius:4px;padding:8px;margin-top:5px;overflow-wrap:anywhere;white-space:pre-wrap}
 .update-warning{padding:10px 12px;border-left:3px solid #d79542;background:color-mix(in srgb,#d79542 12%,transparent);color:var(--text)}
 .update-danger{border-left-color:#d65c68}
