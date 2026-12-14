@@ -50,8 +50,9 @@ pub(crate) fn validate(a:&Action)->Result<()>{
 pub(crate) fn expected(id:i64,store:Option<i64>,title:String,quantity:Option<i64>,codes:Vec<String>)->Entry{
     Entry{entry_key:format!("item:{id}"),item_id:Some(id),store_id:store,title,expected:quantity.map(|n|n.max(0)),actual:0,method:"unchecked".into(),kind:"expected".into(),codes}
 }
-pub(crate) fn extra(id:i64,store:Option<i64>,title:String,codes:Vec<String>)->Entry{
-    let mut e=expected(id,store,title,Some(0),codes);e.kind="misplaced".into();e
+pub(crate) fn extra(id:i64,store:Option<i64>,title:String,qty:Option<i64>,codes:Vec<String>)->Entry{
+    // Keep the source quantity for conflict checks; the expected quantity at the inspected location is zero.
+    let mut e=expected(id,store,title,qty,codes);e.kind="misplaced".into();e
 }
 pub(crate) fn unknown(code:&str)->Entry{
     let (_,bare,_)=crate::candidates(code);
@@ -60,7 +61,7 @@ pub(crate) fn unknown(code:&str)->Entry{
 pub(crate) fn scan(mut e:Entry,mode:&str,nominal:Option<i64>)->Result<Entry>{
     if mode=="presence"{
         if matches!(e.method.as_str(),"presence"|"mixed"){return Ok(e)}
-        let target=if e.kind=="expected"{e.expected.unwrap_or(1).max(0)}else{nominal.unwrap_or(1).max(1)};
+        let target=if e.kind=="expected"{e.expected.unwrap_or(1).max(0)}else{e.expected.or(nominal).unwrap_or(1).max(1)};
         if e.method=="quantity"{
             if e.actual>=target{return Ok(e)}
             e.method="mixed".into();
@@ -92,7 +93,7 @@ pub(crate) fn summary(entries:&[Entry])->Value{
     for e in entries{
         let nominal=e.expected.unwrap_or(1);
         let short=if e.kind=="expected"{(nominal-e.actual).max(0)}else{0};
-        let over=(e.actual-nominal).max(0);
+        let over=if e.kind=="expected"{(e.actual-nominal).max(0)}else{e.actual};
         if e.kind=="expected"&&(e.method=="unchecked"||short>0){missing+=1;missing_units=missing_units.saturating_add(short);}
         if e.kind=="expected"&&e.method!="unchecked"&&short==0{found+=1;}
         if over>0||e.kind!="expected"{extra+=1;extra_units=extra_units.saturating_add(over);}
@@ -151,12 +152,12 @@ pub(crate) fn validate_resolution(r:&Resolution)->Result<()>{
     }
 }
 pub(crate) fn resolution_payload(e:&Entry,r:&Resolution,store:Option<i64>,title:&str,qty:Option<i64>,codes:&[String],release:bool,partial:bool)->Result<Value>{
-    if e.kind!="expected"||e.store_id!=store||e.title!=title||e.expected!=qty||e.codes.iter().collect::<BTreeSet<_>>()!=codes.iter().collect::<BTreeSet<_>>(){return Err(bad("Товар изменился после начала инвентаризации; проверьте его карточку"))}
+    if e.kind=="unknown"||e.store_id!=store||e.title!=title||e.expected!=qty||e.codes.iter().collect::<BTreeSet<_>>()!=codes.iter().collect::<BTreeSet<_>>(){return Err(bad("Товар изменился после начала инвентаризации; проверьте его карточку"))}
     match r.action.as_str(){
         "delete"=>Ok(Value::Null),
         "move"=>Ok(json!({"store_id":r.destination})),
         "detach"=>Ok(json!({"store_id":null})),
-        "correct" if e.method=="quantity"&&e.expected.is_some()&&!release&&!partial=>Ok(json!({"quantity":e.actual})),
+        "correct" if e.kind=="expected"&&e.method=="quantity"&&e.expected.is_some()&&!release&&!partial=>Ok(json!({"quantity":e.actual})),
         "remove_code" if !release=>{
             let code=r.code.as_ref().ok_or_else(||bad("Укажите код"))?;
             if !codes.contains(code)||codes.len()<2{return Err(bad("Нельзя удалить единственный код товара"))}
@@ -217,7 +218,9 @@ fn match_code(c:&Connection,o:i64,id:i64,code:&str)->Result<(Option<Entry>,Entry
     if let Some((item,store,title,qty))=matches.into_iter().next(){
         let key=format!("item:{item}");
         if let Some(e)=by_key(c,id,&key)?{return Ok((Some(e.clone()),e,qty))}
-        let e=extra(item,store,title,vec![code.into()]);return Ok((None,e,qty))
+        let mut q=c.prepare("SELECT code FROM code WHERE item_id=?1 AND user_id=?2 ORDER BY sort,id")?;
+        let codes=q.query_map(params![item,o],|x|x.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let e=extra(item,store,title,qty,codes);return Ok((None,e,qty))
     }
     let e=unknown(code);let prior=by_key(c,id,&e.entry_key)?;Ok((prior.clone(),prior.unwrap_or(e),None))
 }

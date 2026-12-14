@@ -849,6 +849,17 @@ mod tests{
         let(status,tree)=req(&app,"GET","/api/warehouse/300/contents",Some(token),Value::Null).await;
         assert_eq!(status,200,"{tree}");assert_eq!(tree["data"]["items_total"],1);
         assert_eq!(req(&app,"GET","/api/store/301/contents/items",Some(token),Value::Null).await.1["data"][0]["id"],200);
+        let(status,preview)=req(&app,"GET","/api/inventory/preview/store/301",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{preview}");assert_eq!(preview["entries"][0]["expected"],8);
+        let first=json!({"session_key":"pg-inventory-check-0001","request_key":"pg-inventory-scan-0001","root_kind":"store","root_id":301,"action":"scan","mode":"presence","code":"ordinary000"});
+        let(status,inv)=req(&app,"POST","/api/inventory",Some(token),first.clone()).await;
+        assert_eq!(status,200,"{inv}");assert_eq!(inv["entries"][0]["actual"],8);
+        let id=inv["id"].as_i64().unwrap();
+        assert_eq!(req(&app,"POST","/api/inventory",Some(token),first).await.1["entries"][0]["actual"],8);
+        assert_eq!(req(&app,"GET","/api/inventory/session/pg-inventory-check-0001",Some(token),Value::Null).await.1["id"],id);
+        let(status,inv)=req(&app,"POST","/api/inventory",Some(token),json!({"session_key":"pg-inventory-check-0001","request_key":"pg-inventory-finish-0001","root_kind":"store","root_id":301,"action":"finish","mode":"presence"})).await;
+        assert_eq!(status,200,"{inv}");assert!(inv["finished_at"].is_string());
+        assert_eq!(req(&app,"GET","/api/item/200",Some(token),Value::Null).await.1["data"]["payload"]["quantity"],8);
         let(status,cat)=req(&app,"POST","/api/category",Some(token),json!({"title":"New branch"})).await;
         assert_eq!(status,201,"{cat}");let cat=cat["data"]["id"].as_i64().unwrap();
         let(status,child)=req(&app,"POST","/api/category",Some(token),json!({"title":"New child","parent_id":cat})).await;

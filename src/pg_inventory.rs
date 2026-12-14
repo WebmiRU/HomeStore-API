@@ -93,7 +93,8 @@ async fn match_code(c:&Transaction<'_>,o:i64,id:i64,code:&str)->Result<(Option<E
     if let Some(r)=matches.into_iter().next(){
         let item:i64=r.get(0);let qty:Option<i64>=r.get(3);
         if let Some(e)=by_key(c,id,&format!("item:{item}")).await?{return Ok((Some(e.clone()),e,qty))}
-        let e=inv::extra(item,r.get(1),r.get(2),vec![code.into()]);return Ok((None,e,qty))
+        let codes=c.query("SELECT code FROM public.code WHERE item_id=$1 AND user_id=$2 ORDER BY sort,id",&[&item,&o]).await.map_err(err)?.into_iter().map(|x|x.get::<_,String>(0)).collect::<Vec<_>>();
+        let e=inv::extra(item,r.get(1),r.get(2),qty,codes);return Ok((None,e,qty))
     }
     let e=inv::unknown(code);let prior=by_key(c,id,&e.entry_key).await?;Ok((prior.clone(),prior.unwrap_or(e),None))
 }

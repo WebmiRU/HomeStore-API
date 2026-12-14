@@ -20,7 +20,7 @@
           <input v-if="data.finished_at" type="checkbox" :disabled="!eligible(e)" :checked="selected.has(e.entry_key)" @change="toggle(e.entry_key)">
           <InventoryStatusIcon :status="entryStatus(e)"/>
           <div class="item"><NuxtLink v-if="e.item_id" :to="'/items/'+e.item_id">{{e.title}}</NuxtLink><span v-else>{{e.title}}</span><small>{{t('inventory.'+entryStatus(e) as TranslationKey)}} · {{t('inventory.'+e.method as TranslationKey)}}<span v-if="data.resolved?.includes(e.entry_key)"> · {{t('inventory.resolved')}}</span></small></div>
-          <div class="quantity">{{e.actual}} / {{e.expected??'—'}}</div>
+          <div class="quantity" :title="t('inventory.actual')+' / '+t('inventory.expected')">{{e.actual}} / {{e.kind==='expected'?(e.expected??'—'):0}}</div>
           <button v-if="!data.finished_at" :disabled="busy||queue.length>0" @click="manual(e)">{{t('inventory.manual')}}</button>
         </div>
       </section>
@@ -89,12 +89,12 @@ const groups=computed(()=>{
   if(additional.length)out.push({key:'extra',title:t('inventory.additional'),depth:0,entries:additional})
   return out
 })
-function eligible(e:Entry){return e.kind==='expected'&&!data.value?.resolved?.includes(e.entry_key)}
+function eligible(e:Entry){return e.kind!=='unknown'&&!data.value?.resolved?.includes(e.entry_key)}
 function toggle(k:string){const s=new Set(selected.value);if(s.has(k))s.delete(k);else s.add(k);selected.value=s}
 function select(f:string){selected.value=new Set(data.value?.entries.filter(e=>eligible(e)&&(f==='all'||entryStatus(e)===f)).map(e=>e.entry_key)??[])}
 const resolving=ref(false),resolutionError=ref('')
 async function resolve(action:string){
-  const d=data.value;if(!d?.id||!d.finished_at||resolving.value||!selected.value.size)return
+  const d=data.value;if(!d?.id||!d.finished_at||resolving.value||!selected.value.size||scanActor()!==actor)return
   let destination:number|undefined,code:string|undefined
   if(action==='move'){const raw=window.prompt(t('inventory.target'));if(raw===null)return;destination=Number(raw);if(!Number.isSafeInteger(destination)||destination<=0)return}
   if(action==='remove_code'){const e=d.entries.find(x=>selected.value.has(x.entry_key));if(!e)return;const raw=window.prompt(t('inventory.remove_codes')+': '+e.codes.join(', '));if(raw===null)return;code=raw.trim();if(!e.codes.includes(code))return}
@@ -103,7 +103,7 @@ async function resolve(action:string){
   try{data.value=await inventoryApi<Snapshot>('/'+d.id+'/resolve',{request_key:inventoryKey(),action,entry_keys:[...selected.value],destination,code});selected.value.clear()}catch(e){resolutionError.value=e instanceof Error?e.message:t('inventory.error');try{data.value=await inventoryApi<Snapshot>('/'+d.id)}catch{}}finally{resolving.value=false}
 }
 function enqueue(action:Action['action'],fields:Partial<Action>={}){
-  const d=data.value;if(!d||d.finished_at||loading.value||scanActor()!==actor)return false
+  const d=data.value;if(!d||d.finished_at||loading.value||scanActor()!==actor||queue.value.some(a=>a.action==='finish'))return false
   if(queue.value.length>=1000){saveError.value=t('inventory.pending')+' ≥ 1000';return false}
   queue.value.push({session_key:key,request_key:inventoryKey(),root_kind:d.root_kind,root_id:d.root_id,action,mode:mode.value,...fields})
   persist();if(!saveError.value)void drain();return true
