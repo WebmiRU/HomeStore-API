@@ -98,6 +98,10 @@
         t('item_card.no_warehouse')
       }}</span>
     </div>
+
+    <div v-if="$slots.actions" class="item-card__actions">
+      <slot name="actions" />
+    </div>
   </component>
 </template>
 

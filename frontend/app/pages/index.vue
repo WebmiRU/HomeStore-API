@@ -93,8 +93,11 @@
         :kind="found.type"
         :chain="foundChain"
         :title-to="foundLink"
-      />
-      <NuxtLink v-if="found.type === 'store' && !scanBusy" :to="{path: '/inventory/session', query: {kind: 'store', root: found.payload.id}}" class="btn-plain">{{ t('inventory.start') }}</NuxtLink>
+      >
+        <template v-if="found.type === 'store' && !scanBusy" #actions>
+          <InventoryStartButton kind="store" :root="found.payload.id" />
+        </template>
+      </ItemCard>
     </div>
 
     <!-- Несколько предметов с одним кодом: показываем все варианты -->
