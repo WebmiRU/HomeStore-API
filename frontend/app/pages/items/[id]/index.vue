@@ -2,9 +2,8 @@
   <div class="edit-page">
     <div class="item-page-header">
       <h3 class="page-title">
-        <span class="edit-prefix">[{{ t('items.edit_prefix') }}]</span>
-        <span v-if="itemEntity?.payload?.title"> {{ itemEntity.payload.title }}</span>
-        <span v-else> #{{ id }}</span>
+        <span class="edit-prefix">{{ t('items.edit_prefix') }}</span>
+        <span class="item-page-name">{{ form.title || itemEntity?.payload?.title || (loading ? t('form.loading') : '#' + id) }}</span>
       </h3>
       <NuxtLink v-if="false" :to="returnTo" replace class="btn-return" :aria-disabled="saving || deleting" @click="guardReturn">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg>
@@ -913,6 +912,10 @@ onMounted(load)
   margin: 24px 0 8px;
 }
 .page-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 0;
   flex: 1 1 240px;
   min-width: 0;
@@ -921,9 +924,18 @@ onMounted(load)
   color: var(--text-secondary);
 }
 .edit-prefix {
-  color: var(--text-muted);
-  font-weight: 400;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border-radius: 5px;
+  background: #facc15;
+  color: #422006;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 700;
 }
+.item-page-name { min-width: 0; overflow-wrap: anywhere; }
 .btn-return {
   margin-inline-start: auto;
   display: inline-flex;
