@@ -103,7 +103,7 @@ fn remove(c:&Connection,o:i64,d:i64)->ApiResult{
     Ok(json!({"deleted":n}))
 }
 async fn list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{
-    a.read(move|c,o|conflicts(c,o,p.page.unwrap_or(1).max(1),p.per_page.unwrap_or(25).clamp(1,100))).await
+    a.read(move|c,o|conflicts(c,o,p.page.unwrap_or(1).max(1),p.per_page.unwrap_or(10).clamp(1,100))).await
 }
 async fn orphans(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(summary).await}
 async fn delete_orphans(Scoped(a):Scoped,Query(p):Query<Age>)->Result<Json<Value>,ApiError>{let d=age(p.older_than_days)?;Ok(Json(writes::run(a,move|c,o|remove(c,o,d)).await?))}

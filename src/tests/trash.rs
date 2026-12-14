@@ -9,7 +9,7 @@ fn db()->Connection{
 #[test]
 fn restore_counts_and_duplicate_conflicts(){
     let c=db();assert_eq!(counts(&c,1,false).unwrap()["counts"]["item"],1);
-    assert_eq!(listing(&c,1,false,"item",1).unwrap()["data"][0]["id"],1);
+    assert_eq!(listing(&c,1,false,"item",1,10).unwrap()["data"][0]["id"],1);
     assert_eq!(restore(&c,1,false,"item",vec![1,2],"test").unwrap()["restored"],1);
     assert_eq!(counts(&c,2,false).unwrap()["counts"]["item"],1);
     let r=restore(&c,1,false,"vendor",vec![1],"test").unwrap();assert_eq!(r["restored"],0);assert!(r["failed"]["Brand"].is_string());
@@ -58,7 +58,7 @@ fn shared_trash_requires_restore_permission_and_active_parent(){
     assert!(matches!(restore(&c,2,false,"shared-item",vec![1],"test"),Err(ApiError::Forbidden)));
     c.execute("UPDATE access_grant SET rights='[\"view\",\"restore\"]'",[]).unwrap();
     assert_eq!(counts(&c,2,false).unwrap()["counts"]["shared-item"],1);
-    assert_eq!(listing(&c,2,false,"shared-item",1).unwrap()["can_purge"],false);
+    assert_eq!(listing(&c,2,false,"shared-item",1,10).unwrap()["can_purge"],false);
     assert!(matches!(purge(&c,2,"shared-item",vec![1],"test"),Err(ApiError::Forbidden)));
     assert!(matches!(restore(&c,2,false,"shared-item",vec![1,3],"test"),Err(ApiError::Forbidden)));
     assert_eq!(restore(&c,2,false,"shared-store",vec![11],"test").unwrap()["restored"],1);
@@ -107,7 +107,7 @@ fn inventory_trash_preserves_snapshot_and_disallows_purge(){
     let c=db();
     c.execute_batch("INSERT INTO inventory(id,user_id,session_key,root_id,root_kind,title,locations,deleted_at) VALUES(10,1,'test-inventory-0001',5,'store','Box','[]',CURRENT_TIMESTAMP),(11,2,'test-inventory-0002',5,'store','Private','[]',CURRENT_TIMESTAMP); INSERT INTO inventory_entry(inventory_id,entry_key,title,expected,actual,kind,codes) VALUES(10,'item:1','Bolt',20,17,'expected','[]');").unwrap();
     assert_eq!(counts(&c,1,false).unwrap()["counts"]["inventory"],1);
-    let list=listing(&c,1,false,"inventory",1).unwrap();
+    let list=listing(&c,1,false,"inventory",1,10).unwrap();
     assert_eq!(list["can_purge"],false);assert_eq!(list["data"][0]["id"],10);
     assert!(purge(&c,1,"inventory",vec![10],"test").is_err());
     assert_eq!(restore(&c,1,false,"inventory",vec![10,11],"test").unwrap()["restored"],1);

@@ -232,14 +232,14 @@ class CodeModule extends FetchFactory<CodeSearchResponse> {
     return await this.call('POST',`${this.baseUrl}/conflicts/regenerate`,{confirm:true,...(code?{code}:{})}) as unknown as {regenerated:number;items:number;groups:number}
   }
 
-  async conflicts(page?: number): Promise<CodeConflictsPage> {
+  async conflicts(page?: number, perPage?: number): Promise<CodeConflictsPage> {
     const result = await this.call('GET', `${this.baseUrl}/conflicts`, undefined, {
-      params: page && page > 1 ? { page } : undefined,
+      params: { ...(page ? { page } : {}), ...(perPage ? { per_page: perPage } : {}) },
     })
     return (
       (result as unknown as CodeConflictsPage) ?? {
         data: [],
-        meta: { current_page: 1, per_page: 25, total: 0, last_page: 1 },
+        meta: { current_page: 1, per_page: 10, total: 0, last_page: 1 },
       }
     )
   }

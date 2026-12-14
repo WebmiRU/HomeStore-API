@@ -62,9 +62,9 @@ class TrashModule extends FetchFactory<any> {
     return (result as any)?.counts ?? {}
   }
 
-  async list(section: string, page?: number): Promise<PaginatedResponse<TrashEntry>> {
+  async list(section: string, page?: number, perPage?: number): Promise<PaginatedResponse<TrashEntry>> {
     const result = await this.call('GET', `${this.baseUrl}/${section}`, undefined, {
-      params: page ? { page } : undefined,
+      params: { ...(page ? { page } : {}), ...(perPage ? { per_page: perPage } : {}) },
     })
     return result as unknown as PaginatedResponse<TrashEntry>
   }

@@ -71,29 +71,7 @@
 
       <div v-else class="empty">{{ t('trash.empty') }}</div>
 
-      <div v-if="meta.last_page > 1" class="pagination">
-        <button
-          :disabled="!meta.current_page || meta.current_page <= 1"
-          class="page-btn"
-          @click="goToPage((meta.current_page || 1) - 1)"
-        >
-          ← {{ t('common.back') }}
-        </button>
-        <span class="page-info">{{
-          t('trash.page_info', {
-            current: meta.current_page,
-            last: meta.last_page,
-            total: meta.total,
-          })
-        }}</span>
-        <button
-          :disabled="!meta.current_page || meta.current_page >= meta.last_page"
-          class="page-btn"
-          @click="goToPage((meta.current_page || 1) + 1)"
-        >
-          {{ t('common.forward') }} →
-        </button>
-      </div>
+      <TablePagination selectable-size :page="meta.current_page || 1" :last-page="meta.last_page" @go="goToPage" />
     </template>
   </div>
 </template>
@@ -107,6 +85,7 @@ const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const {perPage}=usePageSize()
 
 /**
  * Разделы корзины. Ключ — часть адреса, он же приходит на сервер в
@@ -190,7 +169,7 @@ async function load(page?: number) {
     // Счётчики обновляем на каждой загрузке: они меняются после
     // восстановления, удаления и перехода на другую вкладку.
     const [nextCounts, result] = await Promise.all([
-      $api.trash.counts(), $api.trash.list(section, page),
+      $api.trash.counts(), $api.trash.list(section, page, perPage.value),
     ])
     if (generation !== loadGeneration || section !== activeSection.value) return
     counts.value = nextCounts
@@ -302,7 +281,7 @@ async function purgeSelected() {
 onMounted(() => load(Number(route.query.page) || 1))
 
 watch(
-  () => [route.query.tab, route.query.page],
+  () => [route.query.tab, route.query.page, route.query.per_page],
   () => load(Number(route.query.page) || 1),
   { flush: 'sync' },
 )

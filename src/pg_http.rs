@@ -477,7 +477,7 @@ async fn orphans(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
 }
 async fn conflicts(State(s):State<PgState>,h:HeaderMap, Query(f):Query<Page>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=catalog_pg::conflicts(&tx,o,f.page.unwrap_or(1),f.per_page.unwrap_or(25)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
+    let v=catalog_pg::conflicts(&tx,o,f.page.unwrap_or(1),f.per_page.unwrap_or(10)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
     Ok(Json(v))
 }
 async fn regenerate_codes(State(s):State<PgState>,h:HeaderMap,Json(r):Json<crate::codes::Regenerate>)->Result<Json<Value>>{
@@ -736,7 +736,7 @@ async fn trash_counts(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
 }
 async fn trash_list(State(s):State<PgState>,h:HeaderMap,Path(k):Path<String>,Query(f):Query<Page>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=super::trash_pg::listing(&tx,o,o==s.admin,&k,f.page.unwrap_or(1)).await?;
+    let v=super::trash_pg::listing(&tx,o,o==s.admin,&k,f.page.unwrap_or(1),f.per_page.unwrap_or(10)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 async fn trash_restore(State(s):State<PgState>,h:HeaderMap,Path(k):Path<String>,Json(v):Json<Value>)->Result<Json<Value>>{

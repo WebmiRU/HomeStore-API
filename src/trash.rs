@@ -37,12 +37,12 @@ fn shared_count(c:&Connection,o:i64,k:&str)->Result<i64,ApiError>{
     let(tree,from)=shared_sql(k);
     Ok(c.query_row(&format!("{tree} SELECT count(*) {from}"),[o],|r|r.get(0))?)
 }
-fn shared_listing(c:&Connection,o:i64,k:&str,page:u32)->ApiResult{
+fn shared_listing(c:&Connection,o:i64,k:&str,page:u32,limit:u32)->ApiResult{
     let(tree,from)=shared_sql(k);
     let total=shared_count(c,o,k)?;
-    let mut stmt=c.prepare(&format!("{tree} SELECT x.id,{},CAST(x.deleted_at AS TEXT),strftime('%d.%m.%Y %H:%M',x.deleted_at),x.user_id,(SELECT name FROM \"user\" WHERE id=x.user_id) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT 50 OFFSET ?2",title(k)))?;
-    let data=stmt.query_map(params![o,i64::from(page-1)*50],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"deleted_date":r.get::<_,Option<String>>(3)?,"owner_id":r.get::<_,i64>(4)?,"owner_name":r.get::<_,Option<String>>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut v=catalog::pagination(data,page,50,total);v["can_purge"]=json!(false);Ok(v)
+    let mut stmt=c.prepare(&format!("{tree} SELECT x.id,{},CAST(x.deleted_at AS TEXT),strftime('%d.%m.%Y %H:%M',x.deleted_at),x.user_id,(SELECT name FROM \"user\" WHERE id=x.user_id) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT {limit} OFFSET ?2",title(k)))?;
+    let data=stmt.query_map(params![o,i64::from(page-1)*i64::from(limit)],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"deleted_date":r.get::<_,Option<String>>(3)?,"owner_id":r.get::<_,i64>(4)?,"owner_name":r.get::<_,Option<String>>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut v=catalog::pagination(data,page,limit,total);v["can_purge"]=json!(false);Ok(v)
 }
 fn shared_owner(c:&Connection,actor:i64,k:&str,id:i64)->Result<i64,ApiError>{
     let(tree,from)=shared_sql(k);
@@ -66,14 +66,15 @@ fn counts(c:&Connection,o:i64,admin:bool)->ApiResult{
     for(k,table)in [("shared-item","item"),("shared-store","store")]{result.insert(k.into(),json!(shared_count(c,o,table)?));}
     Ok(json!({"counts":result}))
 }
-fn listing(c:&Connection,o:i64,admin:bool,k:&str,page:u32)->ApiResult{
-    if let Some(k)=shared_kind(k){return shared_listing(c,o,k,page.max(1))}
+fn listing(c:&Connection,o:i64,admin:bool,k:&str,page:u32,limit:u32)->ApiResult{
+    let page=page.max(1);let limit=limit.clamp(1,100);
+    if let Some(k)=shared_kind(k){return shared_listing(c,o,k,page,limit)}
     let from=selection(k,admin)?;
     let total=c.query_row(&format!("SELECT count(*) {from}"),[o],|r|r.get::<_,i64>(0))?;
-    let sql=format!("SELECT x.id,{},CAST(x.deleted_at AS TEXT),strftime('%d.%m.%Y %H:%M',x.deleted_at) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT 50 OFFSET ?2",title(k));
+    let sql=format!("SELECT x.id,{},CAST(x.deleted_at AS TEXT),strftime('%d.%m.%Y %H:%M',x.deleted_at) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT {limit} OFFSET ?2",title(k));
     let mut s=c.prepare(&sql)?;
-    let rows=s.query_map(params![o,i64::from(page-1)*50],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"deleted_date":r.get::<_,Option<String>>(3)?})))?;
-    let mut v=catalog::pagination(rows.collect::<rusqlite::Result<Vec<_>>>()?,page,50,total);v["can_purge"]=json!(!matches!(k,"user"|"inventory"));Ok(v)
+    let rows=s.query_map(params![o,i64::from(page-1)*i64::from(limit)],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"deleted_date":r.get::<_,Option<String>>(3)?})))?;
+    let mut v=catalog::pagination(rows.collect::<rusqlite::Result<Vec<_>>>()?,page,limit,total);v["can_purge"]=json!(!matches!(k,"user"|"inventory"));Ok(v)
 }
 pub(crate) fn ids(v:&Value)->Result<Vec<i64>,ApiError>{
     let a=v["ids"].as_array().filter(|a|(1..=200).contains(&a.len())).ok_or_else(||bad("ids","Выберите от 1 до 200 записей"))?;
@@ -212,9 +213,9 @@ fn purge(c:&Connection,o:i64,k:&str,ids:Vec<i64>,agent:&str)->ApiResult{
     Ok(json!({"purged":titles.len(),"titles":titles}))
 }
 fn admin(a:&App,r:&Option<Extension<Runtime>>)->bool{r.as_ref().is_some_and(|r|r.0.is_admin(a.owner))}
-#[derive(Deserialize)]struct Page{page:Option<u32>}
+#[derive(Deserialize)]struct Page{page:Option<u32>,per_page:Option<u32>}
 async fn get_counts(Scoped(a):Scoped,r:Option<Extension<Runtime>>)->Result<Json<Value>,ApiError>{let admin=admin(&a,&r);a.read(move|c,o|counts(c,o,admin)).await}
-async fn list(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(k):Path<String>,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{let admin=admin(&a,&r);a.read(move|c,o|listing(c,o,admin,&k,p.page.unwrap_or(1).max(1))).await}
+async fn list(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(k):Path<String>,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{let admin=admin(&a,&r);a.read(move|c,o|listing(c,o,admin,&k,p.page.unwrap_or(1),p.per_page.unwrap_or(10))).await}
 async fn restore_api(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(k):Path<String>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{
     let admin=admin(&a,&r);let ids=ids(&v)?;let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|restore(c,o,admin,&k,ids,&agent)).await?))
 }

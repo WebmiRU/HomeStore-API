@@ -63,22 +63,9 @@
           </tbody>
         </table>
 
-        <div v-if="meta.last_page > 1" class="pager">
-          <button type="button" class="pager__btn" :disabled="page <= 1" @click="go(page - 1)"
-            >← {{ t('common.back') }}</button
-          >
-          <span class="pager__label">{{
-            t('codes.pager', { page, last: meta.last_page, total: meta.total })
-          }}</span>
-          <button
-            type="button"
-            class="pager__btn"
-            :disabled="page >= meta.last_page"
-            @click="go(page + 1)"
-            >{{ t('common.next') }} →</button
-          >
-        </div>
+
       </template>
+      <TablePagination selectable-size :page="page" :last-page="meta.last_page" @go="go" />
     </template>
   </div>
 </template>
@@ -90,11 +77,14 @@ import { formatApiError } from '~/composables/formatApiError'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const route=useRoute(), router=useRouter()
+const {perPage}=usePageSize()
+let generation=0
 
 const loading = ref(true)
 const error = ref<string | null>(null)
 const rows = ref<CodeConflict[]>([])
-const meta = ref({ current_page: 1, per_page: 25, total: 0, last_page: 1 })
+const meta = ref({ current_page: 1, per_page: 10, total: 0, last_page: 1 })
 const page = ref(1)
 const regenerating = ref(false)
 const regenerateError = ref('')
@@ -105,33 +95,37 @@ async function regenerate(code?:string) {
   try {
     const result=await $api.code.regenerateConflicts(code)
     $notify.add(t('codes.regenerate_done',{count:result.regenerated,items:result.items}),{type:'success',timer:8})
-    await load(1)
+    if(route.query.page!==undefined) await router.replace({query:{...route.query,page:undefined}})
+    else await load(1)
   } catch(err) {
     regenerateError.value=formatApiError(err,t('codes.regenerate_failed'))
   } finally {regenerating.value=false}
 }
 
 async function load(target: number) {
+  const request=++generation
   loading.value = true
   error.value = null
   try {
-    const result = await $api.code.conflicts(target)
+    const result = await $api.code.conflicts(target,perPage.value)
+    if(request!==generation)return
     rows.value = result.data
     meta.value = result.meta
     page.value = result.meta.current_page
   } catch (err: any) {
-    error.value = formatApiError(err, t('list_common.load_failed'))
+    if(request===generation)error.value = formatApiError(err, t('list_common.load_failed'))
   } finally {
-    loading.value = false
+    if(request===generation)loading.value = false
   }
 }
 
 function go(target: number) {
   if (regenerating.value || target < 1 || target > meta.value.last_page) return
-  void load(target)
+  void router.push({query:{...route.query,page:target}})
 }
 
-onMounted(() => load(1))
+onMounted(() => load(Number(route.query.page)||1))
+watch(()=>[route.query.page,route.query.per_page],()=>load(Number(route.query.page)||1))
 </script>
 
 <style scoped>

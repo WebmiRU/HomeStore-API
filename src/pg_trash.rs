@@ -27,12 +27,12 @@ async fn shared_count(c:&impl GenericClient,o:i64,k:&str)->Result<i64>{
     let(tree,from)=shared_sql(k);
     Ok(c.query_one(&format!("{tree} SELECT count(*) {from}"),&[&o]).await.map_err(err)?.get(0))
 }
-async fn shared_listing(c:&impl GenericClient,o:i64,k:&str,page:u32)->Result<Value>{
+async fn shared_listing(c:&impl GenericClient,o:i64,k:&str,page:u32,limit:u32)->Result<Value>{
     let(tree,from)=shared_sql(k);
     let total=shared_count(c,o,k).await?;
-    let sql=format!("{tree} SELECT x.id,{},x.deleted_at::text,to_char(x.deleted_at,'DD.MM.YYYY HH24:MI'),x.user_id,(SELECT name FROM public.\"user\" WHERE id=x.user_id) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT 50 OFFSET $2",title(k));
-    let data=c.query(&sql,&[&o,&(i64::from(page-1)*50)]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"deleted_at":r.get::<_,String>(2),"deleted_date":r.get::<_,Option<String>>(3),"owner_id":r.get::<_,i64>(4),"owner_name":r.get::<_,Option<String>>(5)})).collect();
-    let mut v=catalog::pagination(data,page,50,total);v["can_purge"]=json!(false);Ok(v)
+    let sql=format!("{tree} SELECT x.id,{},x.deleted_at::text,to_char(x.deleted_at,'DD.MM.YYYY HH24:MI'),x.user_id,(SELECT name FROM public.\"user\" WHERE id=x.user_id) {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT {limit} OFFSET $2",title(k));
+    let data=c.query(&sql,&[&o,&(i64::from(page-1)*i64::from(limit))]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"deleted_at":r.get::<_,String>(2),"deleted_date":r.get::<_,Option<String>>(3),"owner_id":r.get::<_,i64>(4),"owner_name":r.get::<_,Option<String>>(5)})).collect();
+    let mut v=catalog::pagination(data,page,limit,total);v["can_purge"]=json!(false);Ok(v)
 }
 async fn shared_owner(c:&impl GenericClient,actor:i64,k:&str,id:i64)->Result<i64>{
     let(tree,from)=shared_sql(k);
@@ -59,14 +59,14 @@ pub(super) async fn counts(c:&impl GenericClient,o:i64,admin:bool)->Result<Value
     for(k,table)in [("shared-item","item"),("shared-store","store")]{result.insert(k.into(),json!(shared_count(c,o,table).await?));}
     Ok(json!({"counts":result}))
 }
-pub(super) async fn listing(c:&impl GenericClient,o:i64,admin:bool,k:&str,page:u32)->Result<Value>{
-    let page=page.max(1);
-    if let Some(k)=crate::trash::shared_kind(k){return shared_listing(c,o,k,page).await}
+pub(super) async fn listing(c:&impl GenericClient,o:i64,admin:bool,k:&str,page:u32,limit:u32)->Result<Value>{
+    let page=page.max(1);let limit=limit.clamp(1,100);
+    if let Some(k)=crate::trash::shared_kind(k){return shared_listing(c,o,k,page,limit).await}
     let from=selection(k,admin)?;
     let total=c.query_one(&format!("SELECT count(*) {from}"),&[&o]).await.map_err(err)?.get::<_,i64>(0);
-    let sql=format!("SELECT x.id,{},x.deleted_at::text,to_char(x.deleted_at,'DD.MM.YYYY HH24:MI') {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT 50 OFFSET $2",title(k));
-    let rows=c.query(&sql,&[&o,&(i64::from(page-1)*50)]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"deleted_at":r.get::<_,String>(2),"deleted_date":r.get::<_,Option<String>>(3)})).collect();
-    let mut v=catalog::pagination(rows,page,50,total);v["can_purge"]=json!(!matches!(k,"user"|"inventory"));Ok(v)
+    let sql=format!("SELECT x.id,{},x.deleted_at::text,to_char(x.deleted_at,'DD.MM.YYYY HH24:MI') {from} ORDER BY x.deleted_at DESC,x.id DESC LIMIT {limit} OFFSET $2",title(k));
+    let rows=c.query(&sql,&[&o,&(i64::from(page-1)*i64::from(limit))]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"deleted_at":r.get::<_,String>(2),"deleted_date":r.get::<_,Option<String>>(3)})).collect();
+    let mut v=catalog::pagination(rows,page,limit,total);v["can_purge"]=json!(!matches!(k,"user"|"inventory"));Ok(v)
 }
 async fn entry(c:&impl GenericClient,o:i64,admin:bool,k:&str,id:i64)->Result<Option<String>>{
     Ok(c.query_opt(&format!("SELECT {} {} AND x.id=$2",title(k),selection(k,admin)?),&[&o,&id]).await.map_err(err)?.map(|r|r.get(0)))
