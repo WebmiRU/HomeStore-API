@@ -49,7 +49,7 @@
               @dblclick="
                 openRow(
                   $event,
-                  r.type === 'item' ? `/items/${r.payload.id}` : `/stores/${r.payload.id}`,
+                  r.type === 'item' ? itemLink(r.payload.id, route.fullPath) : `/stores/${r.payload.id}`,
                 )
               "
             >
@@ -91,7 +91,7 @@
                     @changed="onTogglerChanged"
                   />
                   <NuxtLink
-                    :to="r.type === 'item' ? `/items/${r.payload.id}` : `/stores/${r.payload.id}`"
+                    :to="r.type === 'item' ? itemLink(r.payload.id, route.fullPath) : `/stores/${r.payload.id}`"
                     class="action-link"
                     :class="canEdit(r) ? 'action-edit' : 'action-view'"
                     :title="canEdit(r) ? t('common.edit') : t('common.open')"
@@ -172,6 +172,7 @@
 </template>
 
 <script setup lang="ts">
+import { itemLink } from '~/utils/itemReturn'
 import { ref, computed, onMounted, watch } from 'vue'
 import type { FulltextSearchResult } from '~/repository/modules/code'
 import type { ChainCrumb } from '~/composables/useLocationChain'

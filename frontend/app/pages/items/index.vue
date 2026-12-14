@@ -95,7 +95,7 @@
         :empty-text="t('items.no_items')"
         :page="meta.current_page || 1"
         :last-page="meta.last_page"
-        :open-to="(item) => `/items/${item.payload.id}`"
+        :open-to="(item) => itemLink(item.payload.id, route.fullPath)"
         :row-key="(item) => item.payload.id"
         @page="goToPage"
       >
@@ -215,7 +215,7 @@
           />
           <NuxtLink
             v-if="canEdit(item)"
-            :to="`/items/${item.payload.id}`"
+            :to="itemLink(item.payload.id, route.fullPath)"
             class="action-link action-edit"
             :title="t('common.edit')"
             :aria-label="t('common.edit')"
@@ -224,7 +224,7 @@
           </NuxtLink>
           <NuxtLink
             v-else
-            :to="`/items/${item.payload.id}`"
+            :to="itemLink(item.payload.id, route.fullPath)"
             class="action-link action-view"
             :title="t('common.open')"
             :aria-label="t('common.open')"
@@ -248,6 +248,7 @@
 </template>
 
 <script setup lang="ts">
+import { itemLink } from '~/utils/itemReturn'
 import { ref, computed, onMounted, watch } from 'vue'
 import { formatAmount } from '~/utils/amount'
 import type { ItemResponse } from '~/repository/modules/item'

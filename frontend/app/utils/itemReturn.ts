@@ -20,3 +20,10 @@ export function safeItemReturn(value: unknown, currentPath: string): string | nu
       (itemPath(currentPath) !== null && itemPath(path) === itemPath(currentPath))) return null
   return value
 }
+
+/** Used in real hrefs as well as router navigation, so Ctrl+click keeps its origin. */
+export function itemLink(id: number, origin: string): string {
+  const path = '/items/' + id
+  const safe = safeItemReturn(origin, path)
+  return safe ? path + '?' + ITEM_RETURN_QUERY + '=' + encodeURIComponent(safe) : path
+}

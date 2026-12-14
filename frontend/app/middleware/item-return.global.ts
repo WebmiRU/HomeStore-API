@@ -5,6 +5,8 @@ export default defineNuxtRouteMiddleware((to, from) => {
   const target = itemPath(to.path)
   if (!target || safeItemReturn(to.query[ITEM_RETURN_QUERY], target)) return
   if (!from.matched.length || itemPath(from.path) === target) return
+  // Returning to a different item must not make the just-closed item its origin.
+  if (safeItemReturn(from.query[ITEM_RETURN_QUERY], from.path) === to.fullPath) return
   const origin = safeItemReturn(from.fullPath, target)
   if (!origin) return
   // Vue Router redirects the pending navigation, preserving its push/replace
