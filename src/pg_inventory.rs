@@ -43,6 +43,9 @@ pub(super) async fn detail(c:&Transaction<'_>,o:i64,id:i64)->ApiResult{
     let rows=c.query(&format!("SELECT {ENTRY_COLS} FROM public.inventory_entry WHERE inventory_id=$1 ORDER BY id"),&[&id]).await.map_err(err)?.into_iter().map(entry).collect::<Result<Vec<_>>>()?;
     v["summary"]=inv::summary(&rows);v["entries"]=json!(rows);Ok(v)
 }
+pub(super) async fn session_detail(c:&Transaction<'_>,o:i64,key:&str)->ApiResult{
+    let id=c.query_opt("SELECT id FROM public.inventory WHERE user_id=$1 AND session_key=$2",&[&o,&key]).await.map_err(err)?.ok_or(ApiError::Missing)?.get::<_,i64>(0);detail(c,o,id).await
+}
 pub(super) async fn history(c:&Transaction<'_>,o:i64)->ApiResult{
     let rows=c.query("SELECT i.id,i.title,i.root_kind,i.root_id,i.mode,i.created_at::text,i.updated_at::text,i.finished_at::text,COALESCE(sum(CASE WHEN e.kind='expected' AND (e.method='unchecked' OR e.actual<COALESCE(e.expected,1)) THEN 1 ELSE 0 END),0)::bigint,COALESCE(sum(CASE WHEN e.kind<>'expected' OR e.actual>COALESCE(e.expected,1) THEN 1 ELSE 0 END),0)::bigint FROM public.inventory i LEFT JOIN public.inventory_entry e ON e.inventory_id=i.id WHERE i.user_id=$1 GROUP BY i.id ORDER BY i.id DESC LIMIT 500",&[&o]).await.map_err(err)?;
     let data=rows.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"root_kind":r.get::<_,String>(2),"root_id":r.get::<_,i64>(3),"mode":r.get::<_,String>(4),"created_at":r.get::<_,String>(5),"updated_at":r.get::<_,String>(6),"finished_at":r.get::<_,Option<String>>(7),"missing":r.get::<_,i64>(8),"extra":r.get::<_,i64>(9)})).collect::<Vec<_>>();

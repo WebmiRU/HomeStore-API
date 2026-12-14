@@ -110,6 +110,12 @@ async function submitScan(code: string) {
   // A FIFO independent of navigation preserves consecutive identical scans.
   // Route changes are only for opening the page, not for transporting events.
   if (router.currentRoute.value.path === '/login') return
+  if (router.currentRoute.value.path.replace(/\/$/, '') === '/inventory/session') {
+    if (window.dispatchEvent(new CustomEvent('homestore-inventory-scan', { detail: code, cancelable: true }))) {
+      $notify.add(t('inventory.not_ready'), { type: 'error', timer: 5 })
+    }
+    return
+  }
   if (!enqueueScan(scanQueue.value, { code, actor: scanActor() })) {
     $notify.add(t('main.scan_queue_full'), { type: 'error', timer: 10 })
     return

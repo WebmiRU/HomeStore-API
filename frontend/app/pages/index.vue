@@ -94,6 +94,7 @@
         :chain="foundChain"
         :title-to="foundLink"
       />
+      <NuxtLink v-if="found.type === 'store' && !scanBusy" :to="{path: '/inventory/session', query: {kind: 'store', root: found.payload.id}}" class="btn-plain">{{ t('inventory.start') }}</NuxtLink>
     </div>
 
     <!-- Несколько предметов с одним кодом: показываем все варианты -->

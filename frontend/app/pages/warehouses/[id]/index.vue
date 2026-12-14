@@ -6,6 +6,7 @@
     <div v-else-if="loadError" class="error">{{ loadError }}</div>
 
     <template v-else>
+      <NuxtLink v-if="warehouse?.is_owner === true" :to="{path: '/inventory/session', query: {kind: 'warehouse', root: id}}" class="btn-plain">{{ t('inventory.start') }}</NuxtLink>
       <TabBar :tabs="tabs" class="edit-tabs" />
 
       <form @submit.prevent="save" class="edit-form">

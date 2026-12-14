@@ -57,6 +57,7 @@ export const navTree: NavEntry[] = [
     ],
   },
   { key: 'movements', labelKey: 'nav.movements', to: '/stock-operations' },
+  { key: 'inventory', labelKey: 'nav.inventory', to: '/inventory' },
   {
     key: 'marking',
     labelKey: 'nav.marking',

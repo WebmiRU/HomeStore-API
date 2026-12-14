@@ -208,9 +208,10 @@ fn apply(c:&Connection,o:i64,a:Action)->ApiResult{
 async fn preview(Scoped(a):Scoped,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>>{a.read(move|c,o|Ok(json!(snapshot(c,o,&kind,id)?))).await}
 async fn list(Scoped(a):Scoped)->Result<Json<Value>>{a.read(history).await}
 async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>>{a.read(move|c,o|detail(c,o,id)).await}
-async fn action(Scoped(a):Scoped,Json(v):Json<Action>)->Result<Json<Value>>{a.read(move|c,o|apply(c,o,v)).await}
+async fn get_session(Scoped(a):Scoped,Path(key):Path<String>)->Result<Json<Value>>{a.read(move|c,o|{let id=c.query_row("SELECT id FROM inventory WHERE user_id=?1 AND session_key=?2",params![o,key],|r|r.get::<_,i64>(0)).optional()?.ok_or(ApiError::Missing)?;detail(c,o,id)}).await}
+async fn action(Scoped(a):Scoped,Json(v):Json<Action>)->Result<Json<Value>>{Ok(Json(crate::writes::run(a,move|c,o|apply(c,o,v)).await?))}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/inventory",get(list).post(action)).route("/inventory/preview/{kind}/{id}",get(preview)).route("/inventory/{id}",get(get_one))
+    Router::new().route("/inventory",get(list).post(action)).route("/inventory/preview/{kind}/{id}",get(preview)).route("/inventory/session/{key}",get(get_session)).route("/inventory/{id}",get(get_one))
 }
 
 #[cfg(test)]

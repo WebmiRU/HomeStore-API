@@ -378,7 +378,7 @@ pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::Tra
     tx.query_one("SELECT pg_catalog.pg_advisory_xact_lock(70461217::bigint)",&[]).await.map_err(|_|ApiError::Internal)?;
     session::check_actor(&tx,actor,token).await?;
     let marker=tx.query_opt("SELECT version FROM public.migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|ApiError::Internal)?;
-    if marker.is_none_or(|r|r.get::<_,i64>(0)!=4){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    if marker.is_none_or(|r|r.get::<_,i64>(0)!=5){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
     load_tables(&tx,tables,true,Some(archive)).await?;
     let row=tx.query_opt("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL AND blocked_at IS NULL",&[&admin]).await.map_err(|_|ApiError::Internal)?.ok_or_else(||bad("В архиве отсутствует администратор"))?;
     if owner==0&&!row.get::<_,Option<String>>(0).as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
