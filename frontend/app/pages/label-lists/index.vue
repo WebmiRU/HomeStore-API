@@ -8,7 +8,7 @@
       </div>
     </div>
 
-    <IndexTable
+    <IndexTable size-selectable
       :rows="lists"
       :columns="columns"
       :loading="loading"
@@ -114,6 +114,7 @@ const { t } = useI18n()
 const { isOwner } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
+const { perPage } = usePageSize()
 
 const lists = ref<LabelListResponse[]>([])
 const sharedLists=ref<SharedLabelSet[]>([])
@@ -167,7 +168,7 @@ async function loadLists(page?: number) {
   loading.value = true
   error.value = null
   try {
-    const result = await $api.labelList.list(page)
+    const result = await $api.labelList.list(page, perPage.value)
     lists.value = result.data
     meta.value = {
       current_page: result.meta.current_page,
@@ -181,7 +182,7 @@ async function loadLists(page?: number) {
 }
 
 function goToPage(page: number) {
-  router.push({ query: { page } })
+  router.push({ query: { ...route.query, page } })
 }
 
 async function downloadPdf(id: number, shared=false) {
@@ -249,9 +250,9 @@ onBeforeUnmount(()=>{
 })
 
 watch(
-  () => route.query.page,
-  (newPage) => {
-    const page = Number(newPage) || 1
+  () => [route.query.page, route.query.per_page],
+  () => {
+    const page = Number(route.query.page) || 1
     loadLists(page)
   },
 )

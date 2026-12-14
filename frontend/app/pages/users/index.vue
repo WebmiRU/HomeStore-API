@@ -5,7 +5,7 @@
       <NuxtLink v-if="allowed" to="/users/create" class="btn-add">{{ t('common.add') }}</NuxtLink>
     </div>
 
-    <IndexTable
+    <IndexTable size-selectable
       :rows="users"
       :columns="columns"
       :loading="loading"
@@ -168,6 +168,7 @@ const { allowed } = useSystemAccess()
 const { currentUserId } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
+const { perPage } = usePageSize()
 
 const users = ref<UserProfileResponse[]>([])
 const busy = ref(false)
@@ -296,7 +297,7 @@ async function loadUsers(page?: number) {
   loading.value = true
   error.value = null
   try {
-    const result = await $api.userProfile.list(page)
+    const result = await $api.userProfile.list(page, perPage.value)
     users.value = result.data
     meta.value = {
       current_page: result.meta.current_page,
@@ -310,7 +311,7 @@ async function loadUsers(page?: number) {
 }
 
 function goToPage(page: number) {
-  router.push({ query: { page } })
+  router.push({ query: { ...route.query, page } })
 }
 
 function formatDate(iso: string): string {
@@ -384,9 +385,9 @@ onMounted(() => {
 })
 
 watch(
-  () => route.query.page,
-  (newPage) => {
-    const page = Number(newPage) || 1
+  () => [route.query.page, route.query.per_page],
+  () => {
+    const page = Number(route.query.page) || 1
     loadUsers(page)
   },
 )

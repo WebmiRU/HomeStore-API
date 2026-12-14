@@ -5,7 +5,7 @@
       <NuxtLink to="/label-presets/create" class="btn-add">{{ t('common.add') }}</NuxtLink>
     </div>
 
-    <IndexTable
+    <IndexTable size-selectable
       :rows="presets"
       :columns="columns"
       :loading="loading"
@@ -74,6 +74,7 @@ const { t } = useI18n()
 const { isOwner } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
+const { perPage } = usePageSize()
 
 const presets = ref<LabelPresetResponse[]>([])
 const loading = ref(true)
@@ -104,7 +105,7 @@ async function loadPresets(page?: number) {
   loading.value = true
   error.value = null
   try {
-    const result = await $api.labelPreset.list(page)
+    const result = await $api.labelPreset.list(page, perPage.value)
     presets.value = result.data
     meta.value = {
       current_page: result.meta.current_page,
@@ -118,7 +119,7 @@ async function loadPresets(page?: number) {
 }
 
 function goToPage(page: number) {
-  router.push({ query: { page } })
+  router.push({ query: { ...route.query, page } })
 }
 
 async function deletePreset(id: number) {
@@ -138,9 +139,9 @@ onMounted(() => {
 })
 
 watch(
-  () => route.query.page,
-  (newPage) => {
-    const page = Number(newPage) || 1
+  () => [route.query.page, route.query.per_page],
+  () => {
+    const page = Number(route.query.page) || 1
     loadPresets(page)
   },
 )

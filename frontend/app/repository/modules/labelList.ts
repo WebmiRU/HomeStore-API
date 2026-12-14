@@ -61,9 +61,9 @@ class LabelListModule extends FetchFactory<any> {
     super(fetcher)
   }
 
-  async list(page?: number): Promise<PaginatedResponse<LabelListResponse>> {
+  async list(page?: number, perPage?: number): Promise<PaginatedResponse<LabelListResponse>> {
     const result = await this.call('GET', this.baseUrl, undefined, {
-      params: page ? { page } : undefined,
+      params: { ...(page ? { page } : {}), ...(perPage ? { per_page: perPage } : {}) },
     })
     return result as unknown as PaginatedResponse<LabelListResponse>
   }
