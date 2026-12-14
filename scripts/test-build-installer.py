@@ -18,5 +18,15 @@ class CrashTests(unittest.TestCase):
         self.assertFalse(installer.compiler_crash("error[E0308]: mismatched types"))
 
 
+class WindowsVersionTests(unittest.TestCase):
+    def test_numeric_version(self):
+        self.assertEqual(installer.windows_numeric_version("0.9.0"), "0.9.0.0")
+        self.assertEqual(installer.windows_numeric_version("1.0.0"), "1.0.0.0")
+        self.assertEqual(installer.windows_numeric_version("0.0.0-dev+123456abcdef"), "0.0.0.0")
+        for value in ("1.2", "1.2.65536", "1.02.3"):
+            with self.assertRaises(ValueError):
+                installer.windows_numeric_version(value)
+
+
 if __name__ == "__main__":
     unittest.main()

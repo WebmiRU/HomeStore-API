@@ -8,7 +8,7 @@ fn stable_tag(tag:&str)->bool{
     let parts:Vec<_>=version.split('.').collect();
     parts.len()==3 && parts.iter().all(|p|!p.is_empty() && p.bytes().all(|c|c.is_ascii_digit()) && (*p=="0" || !p.starts_with('0')) && p.parse::<u32>().is_ok())
 }
-fn version(){
+fn version()->String{
     for name in ["HEAD","refs/heads","refs/tags","packed-refs"]{
         if let Some(path)=git(&["rev-parse","--git-path",name]){
             println!("cargo:rerun-if-changed={path}");
@@ -21,18 +21,19 @@ fn version(){
     let version=tags.first().map(|t|t[1..].to_owned()).unwrap_or_else(||format!("0.0.0-dev+{}", &commit[..commit.len().min(12)]));
     println!("cargo:rustc-env=HOMESTORE_VERSION={version}");
     println!("cargo:rustc-env=HOMESTORE_COMMIT={commit}");
+    version
 }
 fn main(){
-    version();
+    let _version=version();
     println!("cargo:rerun-if-changed=legacy/go/installer/windows/HomeStore-small.png");
     println!("cargo:rerun-if-changed=legacy/go/installer/windows/HomeStore-large.png");
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("windows") {
-        windows_icon();
+        windows_icon(&_version);
     }
 }
 #[cfg(windows)]
-fn windows_icon(){
+fn windows_icon(version:&str){
     use std::{env,fs,io::Cursor,path::PathBuf};
     use image::{ImageFormat,imageops::FilterType};
     let small=image::load_from_memory(include_bytes!("legacy/go/installer/windows/HomeStore-small.png")).expect("Go tray artwork");
@@ -76,7 +77,17 @@ fn windows_icon(){
     let path=out.join("HomeStore.ico");
     fs::write(out.join("HomeStore-installer.ico"),icon(dib_frames)).expect("write NSIS icon");
     fs::write(&path,icon(frames)).expect("write HomeStore icon");
-    winresource::WindowsResource::new().set_icon(path.to_str().expect("Unicode icon path"))
+    // Windows stores a four-part numeric version alongside the full text.
+    // The full version retains the development commit suffix.
+    let numeric=version.split('-').next().unwrap();
+    let parts:Vec<u16>=numeric.split('.').map(|s|s.parse::<u16>().expect("Windows version components must be in 0..=65535")).collect();
+    assert_eq!(parts.len(),3,"Expected a three-part HomeStore version");
+    let fixed=(u64::from(parts[0])<<48)|(u64::from(parts[1])<<32)|(u64::from(parts[2])<<16);
+    winresource::WindowsResource::new()
+        .set("FileVersion",version).set("ProductVersion",version)
+        .set_version_info(winresource::VersionInfo::FILEVERSION,fixed)
+        .set_version_info(winresource::VersionInfo::PRODUCTVERSION,fixed)
+        .set_icon(path.to_str().expect("Unicode icon path"))
         .set("ProductName","HomeStore").set("FileDescription","HomeStore").set("OriginalFilename","HomeStore.exe")
         .compile().expect("compile HomeStore Windows resources");
 }

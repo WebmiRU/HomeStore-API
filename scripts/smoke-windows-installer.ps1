@@ -84,6 +84,18 @@ try {
     }
     if($health.status -ne 'ok'){throw 'Installed application did not start'}
     if ((Get-ItemPropertyValue $unreg DisplayVersion) -ne $health.version) { throw 'Installer version does not match running executable' }
+    $expectedNumeric = (($health.version -split '-', 2)[0] + '.0')
+    foreach ($file in @($setup, (Join-Path $root 'HomeStore.exe'))) {
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)
+        if ($info.FileVersion -cne $health.version -or $info.ProductVersion -cne $health.version) {
+            throw "Version strings do not match build identity: $file ($($info.FileVersion), $($info.ProductVersion))"
+        }
+        $fixedFile = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+        $fixedProduct = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
+        if ($fixedFile -ne $expectedNumeric -or $fixedProduct -ne $expectedNumeric) {
+            throw "Numeric PE version mismatch: $file ($fixedFile, $fixedProduct)"
+        }
+    }
     # A duplicate background launch exits without replacing the active server.
     $duplicate=Start-Process -FilePath (Join-Path $root 'HomeStore.exe') -ArgumentList @('--background','--port',"$port") -WorkingDirectory $root -Wait -PassThru
     if($duplicate.ExitCode -ne 0 -or $server.HasExited){throw 'Duplicate background launch failed'}

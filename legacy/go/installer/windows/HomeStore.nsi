@@ -55,6 +55,21 @@ ShowUninstDetails show
 !ifdef APPVERSION
   LangString VersionedSetupCaption ${LANG_RUSSIAN} "Установка HomeStore v${APPVERSION}"
   LangString VersionedSetupCaption ${LANG_ENGLISH} "HomeStore v${APPVERSION} Setup"
+  !ifndef APPVERSION_NUMERIC
+    !error "APPVERSION_NUMERIC must contain the four-part Windows file version"
+  !endif
+  VIProductVersion "${APPVERSION_NUMERIC}"
+  VIFileVersion "${APPVERSION_NUMERIC}"
+  VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "HomeStore"
+  VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установщик HomeStore"
+  VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${APPVERSION}"
+  VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductVersion" "${APPVERSION}"
+  VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "HomeStore"
+  VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "HomeStore"
+  VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "HomeStore Setup"
+  VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${APPVERSION}"
+  VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${APPVERSION}"
+  VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "HomeStore"
 !endif
 
 LangString Core ${LANG_RUSSIAN} "HomeStore (обязательно)"

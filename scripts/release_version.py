@@ -26,6 +26,17 @@ def resolve_version():
     return (tags[0][1:] if tags else "0.0.0-dev+" + commit[:12], commit)
 
 
+def windows_numeric_version(version):
+    """Four unsigned 16-bit integers required by Windows PE resources."""
+    core = version.split("-", 1)[0]
+    if not TAG.fullmatch("v" + core):
+        raise ValueError(f"Invalid HomeStore version: {version}")
+    parts = [int(p) for p in core.split(".")]
+    if any(p > 65535 for p in parts):
+        raise ValueError("Windows version components must be in 0..=65535")
+    return core + ".0"
+
+
 def require_binary_identity(binary, version, commit):
     """Refuse to label a stale --skip-build executable as the current tag."""
     with tempfile.TemporaryDirectory(prefix="homestore-build-info-") as tmp:

@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from release_version import resolve_version, require_binary_identity
+from release_version import resolve_version, require_binary_identity, windows_numeric_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -125,6 +125,7 @@ def build_installer(makensis, output, binary, public, fonts, icon):
         subprocess.run([
             makensis, "/INPUTCHARSET", "UTF8",
             "/DAPPVERSION=" + version,
+            "/DAPPVERSION_NUMERIC=" + windows_numeric_version(version),
             "/DPAYLOAD_EXE=" + str(payload / "HomeStore.exe"),
             "/DPAYLOAD_FRONTEND=" + str(payload / "data/frontend/*"),
             "/DPAYLOAD_FONTS=" + str(payload / "data/fonts/*"),
