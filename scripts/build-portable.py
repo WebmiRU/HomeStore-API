@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import tempfile
+from release_version import resolve_version
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = ROOT / "frontend" / ".output" / "public"
@@ -114,6 +115,8 @@ def main():
         print(f"Updated {data / 'frontend'} and fonts; user data unchanged.")
         return
     if not args.skip_build:
+        version, _ = resolve_version()
+        print(f"Building HomeStore v{version} (Cargo package version 0.0.0 is a placeholder)", flush=True)
         subprocess.run(["cargo", "build", "--locked", "--release"] + (["--features", "desktop"] if os.name == "nt" else []), cwd=ROOT, check=True)
     binary = args.binary.resolve() if args.binary else ROOT / "target" / "release" / ("homestore-rust.exe" if os.name == "nt" else "homestore-rust")
     output = args.output.resolve() if args.output else ROOT / "build" / platform.system().lower()

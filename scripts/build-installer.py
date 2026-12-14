@@ -161,6 +161,8 @@ def main():
     if (args.binary or args.icon) and not args.skip_build:
         parser.error("--binary and --icon require --skip-build")
     nsis = find_makensis(args.makensis)
+    version, _ = resolve_version()
+    print(f"Building HomeStore installer v{version} (Cargo package version 0.0.0 is a placeholder)", flush=True)
     binary, icon = existing_release(args.binary, args.icon) if args.skip_build else build_release()
     output = args.output.resolve()
     cmd = [sys.executable, str(ROOT / "scripts/build-portable.py"),
