@@ -154,7 +154,7 @@ def main():
     parser.add_argument("--binary", type=Path, help="Existing desktop executable (requires --skip-build)")
     parser.add_argument("--icon", type=Path, help="Generated HomeStore-installer.ico (requires --skip-build)")
     parser.add_argument("--skip-frontend", action="store_true")
-    parser.add_argument("--output", type=Path, default=ROOT / "build/rust/windows")
+    parser.add_argument("--output", type=Path, default=ROOT / "build" / "windows")
     args = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("Build the native Windows installer on Windows")

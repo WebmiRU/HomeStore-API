@@ -84,7 +84,7 @@ def package(binary: Path, output: Path, frontend: Path = PUBLIC, fonts: Path = F
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "build" / "rust" / platform.system().lower())
+    parser.add_argument("--output", type=Path, default=ROOT / "build" / platform.system().lower())
     parser.add_argument("--skip-build", action="store_true", help="Use existing target/release binary")
     parser.add_argument("--binary", type=Path, help="Explicit executable path (requires --skip-build)")
     parser.add_argument("--skip-frontend", action="store_true", help="Use existing generated frontend")
