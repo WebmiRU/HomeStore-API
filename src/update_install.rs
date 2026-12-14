@@ -52,8 +52,8 @@ fn journal(stage:&Path,version:&str,os:&str,exe:&str,expected:&str,commit:&str,b
 }
 fn read_journal(stage:&Path)->Result<(String,String,String)>{
     directory(stage)?;let path=stage.join("journal.json");regular(&path,false)?;
-    let mut bytes=Vec::new();io(io(File::open(path))?.take(4097).read_to_end(&mut bytes))?;
-    if bytes.len()>4096{return Err(bad("Повреждён журнал обновления"))}
+    let mut bytes=Vec::new();io(io(File::open(path))?.take(16385).read_to_end(&mut bytes))?;
+    if bytes.len()>16384{return Err(bad("Повреждён журнал обновления"))}
     let v:serde_json::Value=serde_json::from_slice(&bytes).map_err(|_|bad("Повреждён журнал обновления"))?;
     let os=v["platform"].as_str().unwrap_or("");let exe=v["executable"].as_str().unwrap_or("");
     if v["format"]!=1||!matches!((os,exe),("windows","HomeStore.exe")|("linux","homestore")){

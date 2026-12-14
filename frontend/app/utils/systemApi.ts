@@ -46,7 +46,7 @@ export type SettingsResponse = {
   active_urls: string[]
   network_addresses: string[]
 }
-export type BackupReceipt = {type:'local'|'s3';size:number;path?:string;profile?:string;profile_name?:string;bucket?:string;endpoint?:string;key?:string}
+export type BackupReceipt = {type:'local'|'s3';size:number;path?:string;profile?:string;profile_name?:string;bucket?:string;endpoint?:string;key?:string;recovery?:string}
 export type BackupJob = {
   id: string
   status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed' | 'interrupted'

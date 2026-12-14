@@ -7,6 +7,7 @@
       {{ t('updates.archive_location') }}
       <input ref="pathInput" readonly :value="location" @focus="pathInput?.select()" />
     </label>
+    <div v-if="job.receipt.recovery" class="receipt-content">{{ t('updates.recovery_file') }}: {{ job.receipt.recovery }}</div>
     <div v-if="job.options" class="receipt-content">
       {{ t('system.database') }}
       <span v-if="job.options.include_images"> · {{ t('system.include_images') }}</span>

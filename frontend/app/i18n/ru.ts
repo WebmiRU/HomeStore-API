@@ -1010,6 +1010,7 @@ export type TranslationKey =
   | "updates.write_pause"
   | "updates.cancel_preparation"
   | "updates.preparation_expired"
+  | "updates.recovery_file"
   | "updates.title"
   | "updates.install"
   | "updates.install_warning"

@@ -1,5 +1,5 @@
 //! Hand off a verified update to a separate local process after graceful HTTP shutdown.
-use super::{Result,update_download,update_install,offline_update_backup,local_update_root,configured_port,path_contains};
+use super::{Result,update_download,update_install,offline_update_backup_at,update_backup,local_update_root,configured_port,path_contains};
 use crate::ApiError;
 use serde::{Deserialize,Serialize};
 use serde_json::{json,Value};
@@ -12,7 +12,8 @@ static SHUTDOWN:tokio::sync::Notify=tokio::sync::Notify::const_new();
 struct Context{root:PathBuf,config:PathBuf,port:u16,mode:String}
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Handoff{root:PathBuf,archive:PathBuf,sha256:String,version:String,config_sha256:String,port:u16,mode:String,log:String}
+struct Handoff{root:PathBuf,archive:PathBuf,sha256:String,version:String,config_sha256:String,port:u16,mode:String,log:String,
+    #[serde(default)] selection:Option<update_backup::Selection>,#[serde(default)] skip_backup:bool}
 fn bad(s:&str)->ApiError{ApiError::Validation("update".into(),s.into())}
 fn io<T>(r:std::io::Result<T>)->Result<T>{r.map_err(|e|{eprintln!("update controller: {e}");bad("Не удалось запустить контроллер обновления")})}
 fn local_file(path:&Path,max:u64)->Result<Vec<u8>>{
@@ -55,15 +56,15 @@ pub(super) fn status()->Result<Value>{
     let last=if path.exists(){serde_json::from_slice::<Value>(&local_file(&path,16*1024)?).map_err(|_|bad("Некорректный статус обновления"))?}else{Value::Null};
     Ok(json!({"available":true,"last":last}))
 }
-pub(super) fn launch(config:&Path,port:u16,version:&str)->Result<Value>{
+pub(super) fn launch(config:&Path,port:u16,version:&str,selection:Option<update_backup::Selection>,skip_backup:bool)->Result<Value>{
     let c=CONTEXT.get().ok_or_else(||bad("Для этого режима запуска требуется локальная установка обновления"))?;
     if io(config.canonicalize())?!=c.config||port!=c.port{return Err(bad("Конфигурация установки изменилась"))}
     let artifact=update_download::reserve(version)?;
-    let result=launch_reserved(c,artifact);
+    let result=launch_reserved(c,artifact,selection,skip_backup);
     if result.is_err(){update_download::release_reservation();}
     result
 }
-fn launch_reserved(c:&Context,a:update_download::Artifact)->Result<Value>{
+fn launch_reserved(c:&Context,a:update_download::Artifact,selection:Option<update_backup::Selection>,skip_backup:bool)->Result<Value>{
     let dir=io(std::env::temp_dir().canonicalize())?.join(format!("homestore-controller-{}",crate::item_write::fresh_code()?));
     if path_contains(&c.root,&dir){return Err(bad("Временный каталог расположен внутри установки"))}
     let builder=fs::DirBuilder::new();
@@ -77,7 +78,7 @@ fn launch_reserved(c:&Context,a:update_download::Artifact)->Result<Value>{
         io(io(fs::OpenOptions::new().write(true).open(&helper))?.sync_all())?;
         let log=format!(".homestore-update-{}.log",crate::item_write::fresh_code()?);
         let h=Handoff{root:c.root.clone(),archive:a.archive,sha256:a.sha256,version:a.version,
-            config_sha256:config_hash(&c.config)?,port:c.port,mode:c.mode.clone(),log};
+            config_sha256:config_hash(&c.config)?,port:c.port,mode:c.mode.clone(),log,selection,skip_backup};
         let request=dir.join("request.json");
         write_new(&request,&serde_json::to_vec(&h).map_err(|_|ApiError::Internal)?)?;
         let mut opts=fs::OpenOptions::new();opts.write(true).create_new(true);
@@ -140,7 +141,14 @@ pub(super) fn run(request:PathBuf)->Result<()>{
     let result=update_install::local_install(&h.root,&h.archive,&h.sha256,&h.version,true,||{
         check_config(&h)?;
         set_status(&h,"backup",None)?;
-        let receipt=offline_update_backup(&h.root)?;
+        let reused=match h.selection.as_ref(){Some(s)=>update_backup::try_reuse(&h.root,s)?,None=>None};
+        let receipt=match reused{
+            Some(receipt)=>{println!("Using verified pre-update archive");receipt},
+            None=>{
+                let include_images=h.selection.as_ref().map_or(!h.skip_backup,|s|s.include_images);
+                offline_update_backup_at(&h.root,h.selection.as_ref().map(|s|&s.context),include_images)?
+            }
+        };
         set_status(&h,"installing",None)?;
         Ok(receipt)
     });
@@ -163,7 +171,7 @@ pub(super) fn run(request:PathBuf)->Result<()>{
             return Err(e)
         }
     };
-    let journal:Value=serde_json::from_slice(&local_file(&retained.join("journal.json"),4096)?).map_err(|_|ApiError::Internal)?;
+    let journal:Value=serde_json::from_slice(&local_file(&retained.join("journal.json"),16384)?).map_err(|_|ApiError::Internal)?;
     let commit=journal["commit"].as_str().ok_or(ApiError::Internal)?;
     set_status(&h,"starting",None)?;
     let pid=match restart(&h,&h.version,commit){

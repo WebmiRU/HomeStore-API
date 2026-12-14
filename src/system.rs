@@ -16,6 +16,7 @@ type Result<T>=std::result::Result<T,ApiError>;
 #[path="update_install.rs"] mod update_install;
 #[path="update_controller.rs"] mod update_controller;
 #[path="update_prepare.rs"] mod update_prepare;
+#[path="update_backup.rs"] mod update_backup;
 pub(crate) fn update_mutation_guard(path:&str,method:&axum::http::Method)->Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>>{
     if matches!(*method,axum::http::Method::GET|axum::http::Method::HEAD|axum::http::Method::OPTIONS)||update_prepare::control_path(path,method){return Ok(None)}
     Ok(Some(update_prepare::write_permit()?))
@@ -33,6 +34,8 @@ pub(crate) async fn update_install_start(r:Runtime,v:Value)->Result<Json<Value>>
     let version=v["version"].as_str().ok_or(ApiError::Bad("version required"))?.to_owned();
     if v["confirm"]!="install"{return Err(ApiError::Bad("explicit update confirmation required"))}
     let backup_id=v.get("backup_id").and_then(Value::as_str).map(str::to_owned);
+    let skip=v["skip_backup"].as_bool().unwrap_or(false);
+    if skip&&backup_id.is_some(){return Err(ApiError::Bad("conflicting backup selection"))}
     let value=tokio::task::spawn_blocking(move||{
         let _gate=r.0.gate.try_lock().map_err(|_|invalid("update","Дождитесь завершения активных задач"))?;
         let cfg=r.load()?;r.validate_active(&cfg)?;
@@ -44,7 +47,16 @@ pub(crate) async fn update_install_start(r:Runtime,v:Value)->Result<Json<Value>>
         if jobs.as_array().is_some_and(|a|a.iter().any(|j|matches!(j["status"].as_str(),Some("queued"|"running"|"cancelling")))){
             return Err(invalid("update","Дождитесь завершения резервного копирования"))
         }
-        update_prepare::install(&version,backup_id.as_deref(),||update_controller::launch(&r.0.config,r.0.port,&version))
+        update_prepare::install(&version,backup_id.as_deref(),||{
+            let selection=if let Some(id)=backup_id.as_deref(){
+                let job=r.0.jobs.find(id)?;
+                let (_,name,receipt)=job_archive(&r,id)?;
+                let context=job.update.ok_or(ApiError::Missing)?;
+                if context.version!=version{return Err(invalid("update","Резервная копия создана для другой версии"))}
+                Some(update_backup::Selection{context,receipt,name,include_images:job.options.include_images,include_config:job.options.include_config})
+            }else{None};
+            update_controller::launch(&r.0.config,r.0.port,&version,selection,skip)
+        })
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(value))
 }
@@ -117,7 +129,8 @@ pub(crate) async fn local_update_apply(root:PathBuf,archive:PathBuf,sha:String,v
 }
 // Called only with the packaged installation locked and its web server stopped.
 // No migrations, setup, token changes, or database writes are performed.
-fn offline_update_backup(root:&Path)->Result<Value>{
+fn offline_update_backup(root:&Path)->Result<Value>{offline_update_backup_at(root,None,true)}
+fn offline_update_backup_at(root:&Path,context:Option<&UpdateBackupContext>,include_images:bool)->Result<Value>{
     let config_path=root.join("config.json");
     protect_user_path(root,&config_path)?;
     let meta=fs::metadata(&config_path).map_err(io_error)?;
@@ -128,7 +141,7 @@ fn offline_update_backup(root:&Path)->Result<Value>{
     let mut cfg=defaults(port);overlay(&mut cfg,raw);
     let admin=cfg["admin_user_id"].as_i64().filter(|id|*id>0).ok_or_else(||invalid("update","Не указан администратор"))?;
     let owner=if cfg["single_user_mode"].as_bool().ok_or_else(||invalid("update","Некорректный пользовательский режим"))?{admin}else{0};
-    if cfg["backup"]["type"]=="local"{
+    if context.is_none()&&cfg["backup"]["type"]=="local"{
         let p=cfg["backup"]["path"].as_str().filter(|s|!s.trim().is_empty()).ok_or_else(||invalid("update","Не указан каталог бэкапов"))?;
         protect_user_path(root,&root.join(p))?;
     }
@@ -162,11 +175,11 @@ fn offline_update_backup(root:&Path)->Result<Value>{
         _=>return Err(invalid("update","Неизвестный движок БД"))
     };
     if let Some((profile,cache))=remote{runtime.set_remote_images(profile,cache);}
-    let opt=backup::Options{include_images:true,include_config:true,include_db_credentials:false,include_s3_credentials:false};
-    let backup=create_backup(source,runtime,opt,&mut |stage,done,total|{
+    let opt=backup::Options{include_images,include_config:true,include_db_credentials:false,include_s3_credentials:false};
+    let backup=create_backup_at(source,runtime,opt,context,&mut |stage,done,total|{
         println!("Update backup: {stage} {done}/{total}");Ok(())
     })?;
-    Ok(json!({"name":backup["name"],"target":cfg["backup"]["type"],"profile":cfg["backup"]["s3_id"]}))
+    Ok(json!({"name":backup["name"],"target":backup["receipt"]["type"],"profile":backup["receipt"]["profile"],"receipt":backup["receipt"],"reused":false}))
 }
 pub(crate) fn update_download_start(v:Value)->Result<Json<Value>>{
     Ok(Json(update_download::start(v["version"].as_str().ok_or(ApiError::Bad("version required"))?.to_owned())?))
@@ -690,6 +703,9 @@ fn create_backup_at(source:BackupSource,r:Runtime,opt:backup::Options,context:Op
     report("prepare",0,1)?;
     let cfg=r.load()?;r.validate_active(&cfg)?;
     let target=update_backup_target(&r,&cfg,context)?;
+    let fingerprint=if context.is_some()&&opt.include_images&&opt.include_config&&r.0.postgres.is_none()&&r.0.remote_images.is_none()&&matches!(&target,BackupTarget::Local(_)){
+        update_backup::fingerprint(&r.0.config,&r.0.db)
+    }else{None};
     let dir=match &target{
         BackupTarget::Local(dir)=>{fs::create_dir_all(dir).map_err(io_error)?;dir.clone()},
         BackupTarget::S3(_)=>std::env::temp_dir(),
@@ -736,10 +752,34 @@ fn create_backup_at(source:BackupSource,r:Runtime,opt:backup::Options,context:Op
         backup::validate_archive(fs::File::open(&temp).map_err(io_error)?)?;
         report("archive",1,1)?;
         report("publish",0,1)?;
-        let receipt=backup_receipt(&target,&name,size)?;
+        let mut receipt=backup_receipt(&target,&name,size)?;
+        if let Some(snapshot)=fingerprint.filter(|s|update_backup::fingerprint(&r.0.config,&r.0.db).as_ref()==Some(s)){
+            receipt["source_fingerprint"]=json!(snapshot);
+            receipt["sha256"]=json!(update_backup::archive_hash(&temp).map_err(io_error)?);
+        }
         match &target{
             BackupTarget::Local(dir)=>fs::rename(&temp,dir.join(&name)).map_err(io_error)?,
             BackupTarget::S3(profile)=>crate::s3::S3::new(profile)?.put(&format!("backups/{name}"),fs::File::open(&temp).map_err(io_error)?,size)?,
+        }
+        if let Some(context)=context{
+            let text=update_backup::recovery_text(&name,&context.version);
+            let sidecar=format!("{}-RECOVERY.txt",name.trim_end_matches(".zip"));
+            let recovery=(||->Result<String>{
+                match &target{
+                    BackupTarget::Local(dir)=>{
+                        let p=dir.join(&sidecar);update_backup::write_recovery(&p,&text).map_err(io_error)?;
+                        Ok(crate::web::display_path(&p))
+                    }
+                    BackupTarget::S3(profile)=>{
+                        let (_stage,mut f)=temporary("recovery")?;
+                        f.write_all(text.as_bytes()).map_err(io_error)?;
+                        let key=format!("backups/{sidecar}");
+                        crate::s3::S3::new(profile)?.put(&key,f,text.len() as u64)?;
+                        Ok(key)
+                    }
+                }
+            })();
+            match recovery{Ok(path)=>receipt["recovery"]=json!(path),Err(e)=>eprintln!("Recovery instructions: {e:?}")}
         }
         // Once published, a lost response must not turn a valid archive
         // into an error or remove it. Reloading the list will find it.

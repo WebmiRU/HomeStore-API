@@ -414,7 +414,7 @@ async function installUpdate(){
   expectedVersion=job.version;installConfirmed.value=false;installing.value=true;installError.value=false
   try{
     const response=await fetch('/api/system/update/install',{method:'POST',headers:installHeaders(true),cache:'no-store',
-      body:JSON.stringify({version:job.version,confirm:'install',backup_id:preparedBackupId.value}),signal:AbortSignal.timeout(30000)})
+      body:JSON.stringify({version:job.version,confirm:'install',backup_id:preparedBackupId.value,skip_backup:preparedBackupId.value===null}),signal:AbortSignal.timeout(30000)})
     if(!response.ok){
       installing.value=false;installError.value=true
       await refreshInstallInfo().catch(()=>{})
