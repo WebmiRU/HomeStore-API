@@ -26,7 +26,7 @@
         @apply="applyNormDecision"
       />
 
-      <form @submit.prevent="save()" class="edit-form" :inert="saving">
+      <form @submit.prevent="save()" class="edit-form" :inert="saving || deleting">
         <section v-if="activeTab === 'main'" class="tab-section">
           <label class="field">
             <span class="field-label">{{ t('form.title') }}</span>
@@ -251,6 +251,7 @@
             class="btn-copy"
             >{{ t('form.clone') }}</NuxtLink
           >
+          <button v-if="itemEntity?.rights?.includes('delete')" type="button" class="btn-delete-item" :disabled="saving || deleting" @click="deleteCurrentItem"><img src="/img/icon/delete.svg" alt="" /> {{ t('common.delete') }}</button>
           <NuxtLink to="/items" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
         </div>
       </form>
@@ -288,6 +289,12 @@ const id = route.params.id as string
 const loading = ref(true)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
+const deleting = ref(false)
+async function deleteCurrentItem(){
+  if(saving.value||deleting.value||!itemEntity.value?.rights?.includes('delete')||!window.confirm(t('items.delete_confirm')))return
+  deleting.value=true
+  try{await $api.item.delete(Number(id));$notify.add(t('items.delete_done'),{type:'success'});await navigateTo('/items')}catch(err){$notify.add(formatApiError(err,t('items.delete_failed')),{type:'error',timer:10})}finally{deleting.value=false}
+}
 const quantityInput = ref('')
 const images = ref<ImageResponse[]>([])
 const itemEntity = ref<ItemResponse | null>(null)
@@ -1003,6 +1010,9 @@ onMounted(load)
   background: color-mix(in srgb, var(--warn) 24%, var(--bg-elevated));
 }
 
+.btn-delete-item { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border:1px solid #d64545; color:#d64545; background:transparent; border-radius:5px; cursor:pointer; }
+.btn-delete-item img { width:16px; height:16px; }
+.btn-delete-item:disabled { opacity:.5; cursor:default; }
 .form-actions {
   display: flex;
   gap: 10px;
