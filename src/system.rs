@@ -11,6 +11,7 @@ use tokio::io::AsyncReadExt;
 type Result<T>=std::result::Result<T,ApiError>;
 #[path="backup_jobs.rs"] mod jobs;
 #[path="update_check.rs"] mod update_check;
+#[path="update_schedule.rs"] mod update_schedule;
 #[path="update_download.rs"] mod update_download;
 #[path="update_install.rs"] mod update_install;
 #[path="update_controller.rs"] mod update_controller;
@@ -164,9 +165,22 @@ async fn update_job(State(a):State<App>,Extension(r):Extension<Runtime>,h:Header
 async fn update_cancel(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
     job_admin(a,&r,&h).await?;update_download_cancel()
 }
-pub(crate) async fn check_update()->Result<Json<Value>>{update_check::check().await}
+pub(crate) async fn check_update(r:Runtime)->Result<Json<Value>>{update_schedule::manual(&r.0.config).await}
+pub(crate) fn start_update_schedule(config:&Path){update_schedule::start(config.to_owned())}
+pub(crate) async fn update_preferences(r:Runtime)->Result<Json<Value>>{Ok(Json(update_schedule::preferences(&r.0.config).await?))}
+pub(crate) async fn update_preferences_save(r:Runtime,v:Value)->Result<Json<Value>>{Ok(Json(update_schedule::configure(&r.0.config,v).await?))}
+pub(crate) async fn update_notice(r:Runtime)->Result<Json<Value>>{Ok(Json(update_schedule::tick(&r.0.config,true).await?))}
 async fn update_status(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
-    job_admin(a,&r,&h).await?;check_update().await
+    job_admin(a,&r,&h).await?;check_update(r).await
+}
+async fn update_preferences_get(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;update_preferences(r).await
+}
+async fn update_preferences_put(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;update_preferences_save(r,v).await
+}
+async fn update_notice_post(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;update_notice(r).await
 }
 #[derive(Clone)]
 pub(crate) struct Runtime(Arc<Inner>);
@@ -1025,7 +1039,7 @@ pub(crate) async fn check_s3_profile(r:Runtime,id:String)->Result<Json<Value>>{
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
-        .route("/system/update",get(update_status)).route("/system/update/download",get(update_job).post(update_start).delete(update_cancel)).route("/system/update/install",get(install_update_status).post(install_update)).route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
+        .route("/system/update",get(update_status)).route("/system/update/preferences",get(update_preferences_get).put(update_preferences_put)).route("/system/update/notice",axum::routing::post(update_notice_post)).route("/system/update/download",get(update_job).post(update_start).delete(update_cancel)).route("/system/update/install",get(install_update_status).post(install_update)).route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
         .route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",axum::routing::post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",axum::routing::post(jobs_retry)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))

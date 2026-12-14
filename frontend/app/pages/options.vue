@@ -26,6 +26,16 @@
     <section v-if="activeTab === 'updates'" class="options-card">
       <h4 class="options-card__title">{{ t('updates.title') }}</h4>
       <p>{{ t('updates.hint') }}</p>
+      <fieldset v-if="updatePreferences" class="update-preferences" :disabled="savingUpdatePreferences">
+        <label class="update-confirm"><input v-model="updatePreferences.enabled" type="checkbox" /> {{ t('updates.auto_check') }}</label>
+        <label>{{ t('updates.interval') }}
+          <select v-model.number="updatePreferences.interval_days" :disabled="!updatePreferences.enabled">
+            <option v-for="days in [1,3,7,30]" :key="days" :value="days">{{ t('updates.interval_'+days as TranslationKey) }}</option>
+          </select>
+        </label>
+        <button type="button" class="btn-confirm" @click="saveUpdatePreferences">{{ t('updates.save_preferences') }}</button>
+      </fieldset>
+      <p v-if="updatePreferencesError" role="alert">{{ t('updates.preferences_error') }}</p>
       <p v-if="installedVersion">{{ t('updates.current') }}: {{ installedVersion }}</p>
       <button type="button" class="btn-confirm" :disabled="checkingUpdate || installing" @click="checkUpdate">{{ t('updates.check') }}</button>
       <p v-if="checkingUpdate" role="status">{{ t('updates.checking') }}</p>
@@ -275,6 +285,7 @@ import { isNavGroup, navTree, sortNavKeys, type NavGroup, type NavItem } from '~
 import type { Accent, LinkClick, Locale, OperationMode, Theme } from '~/repository/modules/option'
 import type { TranslationKey } from '~/i18n/ru'
 import { formatApiError } from '~/composables/formatApiError'
+import { systemJSON, jsonBody } from '~/utils/systemApi'
 
 const route = useRoute()
 const { $notify } = useNuxtApp()
@@ -418,10 +429,33 @@ watch([systemAllowed,activeTab],([allowed,tab])=>{
 },{immediate:true})
 watch(()=>downloadJob.value?.version,()=>{installConfirmed.value=false})
 onBeforeUnmount(()=>{disposed=true;if(downloadTimer)clearTimeout(downloadTimer);if(restartTimer)clearTimeout(restartTimer)})
+type UpdatePreferences = {enabled:boolean;interval_days:number;current:string;latest:string|null;available:boolean;url:string|null}
+const updatePreferences = ref<UpdatePreferences|null>(null)
+const savingUpdatePreferences = ref(false)
+const updatePreferencesError = ref(false)
+async function loadUpdatePreferences(){
+  try{
+    const v=await systemJSON<UpdatePreferences>('update/preferences')
+    updatePreferences.value=v
+    updatePreferencesError.value=false
+    if(v.latest&&!updateResult.value)updateResult.value=v
+  }catch{updatePreferencesError.value=true}
+}
+async function saveUpdatePreferences(){
+  const prefs=updatePreferences.value
+  if(!prefs||savingUpdatePreferences.value)return
+  savingUpdatePreferences.value=true;updatePreferencesError.value=false
+  try{
+    updatePreferences.value=await systemJSON<UpdatePreferences>('update/preferences',jsonBody('PUT',{enabled:prefs.enabled,interval_days:prefs.interval_days}))
+    window.dispatchEvent(new Event('homestore-update-settings'))
+  }catch{updatePreferencesError.value=true}
+  finally{savingUpdatePreferences.value=false}
+}
 const installedVersion = ref('')
 const checkingUpdate = ref(false)
 const updateError = ref(false)
 const updateResult = ref<{current:string;latest:string|null;available:boolean;url:string|null}|null>(null)
+watch([systemAllowed,activeTab],([allowed,tab])=>{if(allowed&&tab==='updates')void loadUpdatePreferences()},{immediate:true})
 onMounted(async()=>{
   try {
     const response=await fetch('/api/health',{cache:'no-store'})
@@ -436,6 +470,7 @@ async function checkUpdate(){
     if(!response.ok)throw new Error('HTTP '+response.status)
     updateResult.value=await response.json()
     if(updateResult.value)installedVersion.value=updateResult.value.current
+    window.dispatchEvent(new Event("homestore-update-settings"))
   }catch{updateError.value=true}
   finally{checkingUpdate.value=false}
 }
@@ -736,6 +771,16 @@ watch(systemAllowed, fillFromOptions)
   color: var(--text);
 }
 
+.update-preferences {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:12px;
+  border:0;
+  padding:0;
+  margin:12px 0;
+}
+.update-preferences select { margin-left:8px; }
 .update-actions {
   display: flex;
   flex-wrap: wrap;

@@ -23,7 +23,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { systemJSON } from '~/utils/systemApi'
 import { formatApiError } from '~/composables/formatApiError'
 import { keyToLatin } from '~/utils/scanKey'
 import { ScanBuffer, scanActor, enqueueScan, type QueuedScan } from '~/utils/scanBuffer'
@@ -33,6 +34,36 @@ const { items, remove: removeNotify } = $notify
 const router = useRouter()
 const { options, load: loadOptions } = useOptions()
 const { t, locale } = useI18n()
+const { allowed: updateAdmin, refresh: refreshUpdateAdmin } = useSystemAccess()
+let updateToast: number | null = null
+let updatePoll: ReturnType<typeof setInterval> | undefined
+let updateBusy = false
+let updateDisposed = false
+function clearUpdateToast() {
+  if(updateToast !== null) removeNotify(updateToast)
+  updateToast = null
+}
+async function pollUpdateNotice() {
+  if(updateDisposed || updateBusy || document.visibilityState !== 'visible') return
+  updateBusy = true
+  try {
+    if(!updateAdmin.value && !(await refreshUpdateAdmin())) { clearUpdateToast(); return }
+    const result = await systemJSON<{enabled:boolean;notify:boolean;latest:string|null}>('update/notice',{method:'POST',signal:AbortSignal.timeout(20000)})
+    if(updateDisposed) return
+    if(!result.enabled) { clearUpdateToast(); return }
+    if(result.notify && result.latest) {
+      clearUpdateToast()
+      updateToast = $notify.add(t('updates.toast_available',{version:result.latest}),{type:'info',timer:60,links:[{label:t('updates.toast_open'),to:'/options?tab=updates'}]})
+    }
+  } catch { /* An automatic check is silent on failure. */ }
+  finally { updateBusy = false }
+}
+function updateSettingsChanged() {
+  clearUpdateToast()
+  void pollUpdateNotice()
+}
+watch(updateAdmin,allowed=>{if(allowed)void pollUpdateNotice();else clearUpdateToast()})
+
 
 /**
  * Оформление — атрибуты на <html>, а не классы на теле: значения выбираются
@@ -145,6 +176,10 @@ async function submitScan(code: string) {
 
 onMounted(() => {
   void loadBuildVersion()
+  void pollUpdateNotice()
+  updatePoll=setInterval(()=>void pollUpdateNotice(),60000)
+  document.addEventListener("visibilitychange",pollUpdateNotice)
+  window.addEventListener("homestore-update-settings",updateSettingsChanged)
   window.addEventListener('keydown', onKeydown)
   // Настройки нужны в двух местах приложения: в шапке (меню) и здесь (блок
   // «Код»). Грузим из корня один раз — оба берут одно и то же состояние.
@@ -155,6 +190,10 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  updateDisposed=true
+  if(updatePoll)clearInterval(updatePoll)
+  document.removeEventListener('visibilitychange',pollUpdateNotice)
+  window.removeEventListener('homestore-update-settings',updateSettingsChanged)
   if (scanTimer) clearTimeout(scanTimer)
 })
 

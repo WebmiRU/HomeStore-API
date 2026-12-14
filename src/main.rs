@@ -803,6 +803,7 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         pg::http::production(config.database.postgres,owner,config.admin_user_id,runtime,frontend,port)
     };
     system::enable_update_controller(&config_path,port,args.console,auto_update_allowed);
+    if auto_update_allowed{system::start_update_schedule(&config_path);}
     #[cfg(all(windows,feature="desktop"))]
     {
         // Console mode has only the hidden control window. It does not create
