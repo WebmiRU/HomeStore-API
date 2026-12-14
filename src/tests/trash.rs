@@ -101,3 +101,17 @@ fn restore_refuses_live_scanner_collision_but_keeps_deleted_record(){
     assert_eq!(restore(&c,1,false,"item",vec![30],"test").unwrap()["restored"],0);
     assert_eq!(crate::lookup(&c,1,"scanner-collision").unwrap()["data"]["type"],"store");
 }
+
+#[test]
+fn inventory_trash_preserves_snapshot_and_disallows_purge(){
+    let c=db();
+    c.execute_batch("INSERT INTO inventory(id,user_id,session_key,root_id,root_kind,title,locations,deleted_at) VALUES(10,1,'test-inventory-0001',5,'store','Box','[]',CURRENT_TIMESTAMP),(11,2,'test-inventory-0002',5,'store','Private','[]',CURRENT_TIMESTAMP); INSERT INTO inventory_entry(inventory_id,entry_key,title,expected,actual,kind,codes) VALUES(10,'item:1','Bolt',20,17,'expected','[]');").unwrap();
+    assert_eq!(counts(&c,1,false).unwrap()["counts"]["inventory"],1);
+    let list=listing(&c,1,false,"inventory",1).unwrap();
+    assert_eq!(list["can_purge"],false);assert_eq!(list["data"][0]["id"],10);
+    assert!(purge(&c,1,"inventory",vec![10],"test").is_err());
+    assert_eq!(restore(&c,1,false,"inventory",vec![10,11],"test").unwrap()["restored"],1);
+    assert_eq!(counts(&c,1,false).unwrap()["counts"]["inventory"],0);
+    assert_eq!(counts(&c,2,false).unwrap()["counts"]["inventory"],1);
+    assert_eq!(c.query_row("SELECT actual FROM inventory_entry WHERE inventory_id=10",[],|r|r.get::<_,i64>(0)).unwrap(),17);
+}

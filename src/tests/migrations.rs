@@ -141,3 +141,13 @@ fn schema_object_names_are_implementation_neutral(){
         assert!(!["homestore_","go_","rust_","php_","laravel_"].iter().any(|prefix|name.starts_with(*prefix)),"Unexpected schema object: {name}");
     }
 }
+
+#[test]
+fn inventory_v21_migration_preserves_existing_checks(){
+    let mut c=Connection::open_in_memory().unwrap();
+    apply(&mut c).unwrap();crate::migrations::seed_local(&mut c).unwrap();
+    c.execute_batch("DROP INDEX inventory_trash_idx; ALTER TABLE inventory DROP COLUMN deleted_at; DELETE FROM migrations WHERE version=22; INSERT INTO inventory(user_id,session_key,root_id,root_kind,title,locations) VALUES(1,'old-inventory-0001',10,'store','Existing','[]');").unwrap();
+    apply(&mut c).unwrap();
+    assert_eq!(version(&c).unwrap(),22);
+    assert_eq!(c.query_row("SELECT title FROM inventory WHERE deleted_at IS NULL",[],|r|r.get::<_,String>(0)).unwrap(),"Existing");
+}

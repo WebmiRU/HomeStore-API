@@ -73,7 +73,9 @@ pub(super) async fn detail(c:&Transaction<'_>,o:i64,id:i64)->ApiResult{
     v["summary"]=inv::summary(&rows);v["entries"]=json!(rows);v["resolved"]=json!(resolutions(c,id).await?.into_iter().flat_map(|r|r.entry_keys).collect::<Vec<_>>());Ok(v)
 }
 pub(super) async fn session_detail(c:&Transaction<'_>,o:i64,key:&str)->ApiResult{
-    let id=c.query_opt("SELECT id FROM public.inventory WHERE user_id=$1 AND session_key=$2",&[&o,&key]).await.map_err(err)?.ok_or(ApiError::Missing)?.get::<_,i64>(0);detail(c,o,id).await
+    let row=c.query_opt("SELECT id,deleted_at IS NOT NULL FROM public.inventory WHERE user_id=$1 AND session_key=$2",&[&o,&key]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+    if row.get::<_,bool>(1){return Err(inv::bad("Инвентаризация находится в корзине"))}
+    detail(c,o,row.get::<_,i64>(0)).await
 }
 pub(super) async fn history(c:&Transaction<'_>,o:i64)->ApiResult{
     let rows=c.query("SELECT i.id,i.title,i.root_kind,i.root_id,i.mode,i.created_at::text,i.updated_at::text,i.finished_at::text,COALESCE(sum(CASE WHEN e.kind='expected' AND (e.method='unchecked' OR e.actual<COALESCE(e.expected,1)) THEN 1 ELSE 0 END),0)::bigint,COALESCE(sum(CASE WHEN e.kind<>'expected' OR e.actual>COALESCE(e.expected,1) THEN 1 ELSE 0 END),0)::bigint FROM public.inventory i LEFT JOIN public.inventory_entry e ON e.inventory_id=i.id WHERE i.user_id=$1 AND i.deleted_at IS NULL GROUP BY i.id ORDER BY i.id DESC LIMIT 500",&[&o]).await.map_err(err)?;

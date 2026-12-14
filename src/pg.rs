@@ -866,6 +866,16 @@ mod tests{
         assert_eq!(req(&app,"GET","/api/inventory/session/pg-inventory-check-0001",Some(token),Value::Null).await.1["id"],id);
         let(status,inv)=req(&app,"POST","/api/inventory",Some(token),json!({"session_key":"pg-inventory-check-0001","request_key":"pg-inventory-finish-0001","root_kind":"store","root_id":301,"action":"finish","mode":"presence"})).await;
         assert_eq!(status,200,"{inv}");assert!(inv["finished_at"].is_string());
+        let inventory_path=format!("/api/inventory/{id}");
+        assert_eq!(req(&app,"DELETE",&inventory_path,Some(token),Value::Null).await.0,200);
+        assert_eq!(req(&app,"GET",&inventory_path,Some(token),Value::Null).await.0,404);
+        assert_eq!(req(&app,"GET","/api/inventory/session/pg-inventory-check-0001",Some(token),Value::Null).await.0,422);
+        let(status,trash)=req(&app,"GET","/api/trash/inventory",Some(token),Value::Null).await;
+        assert_eq!(status,200,"{trash}");assert_eq!(trash["can_purge"],false);assert_eq!(trash["data"][0]["id"],id);
+        assert_eq!(req(&app,"POST","/api/trash/inventory/purge",Some(token),json!({"ids":[id]})).await.0,403);
+        let(status,restored)=req(&app,"POST","/api/trash/inventory/restore",Some(token),json!({"ids":[id]})).await;
+        assert_eq!(status,200,"{restored}");assert_eq!(restored["restored"],1);
+        assert_eq!(req(&app,"GET",&inventory_path,Some(token),Value::Null).await.1["entries"],inv["entries"]);
         assert_eq!(req(&app,"GET","/api/item/200",Some(token),Value::Null).await.1["data"]["payload"]["quantity"],8);
         let(status,cat)=req(&app,"POST","/api/category",Some(token),json!({"title":"New branch"})).await;
         assert_eq!(status,201,"{cat}");let cat=cat["data"]["id"].as_i64().unwrap();

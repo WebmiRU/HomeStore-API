@@ -267,7 +267,7 @@ fn apply(c:&Connection,o:i64,a:Action)->ApiResult{
 async fn preview(Scoped(a):Scoped,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>>{a.read(move|c,o|Ok(json!(snapshot(c,o,&kind,id)?))).await}
 async fn list(Scoped(a):Scoped)->Result<Json<Value>>{a.read(history).await}
 async fn get_one(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>>{a.read(move|c,o|detail(c,o,id)).await}
-async fn get_session(Scoped(a):Scoped,Path(key):Path<String>)->Result<Json<Value>>{a.read(move|c,o|{let id=c.query_row("SELECT id FROM inventory WHERE user_id=?1 AND session_key=?2",params![o,key],|r|r.get::<_,i64>(0)).optional()?.ok_or(ApiError::Missing)?;detail(c,o,id)}).await}
+async fn get_session(Scoped(a):Scoped,Path(key):Path<String>)->Result<Json<Value>>{a.read(move|c,o|{let(id,deleted)=c.query_row("SELECT id,deleted_at IS NOT NULL FROM inventory WHERE user_id=?1 AND session_key=?2",params![o,key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?))).optional()?.ok_or(ApiError::Missing)?;if deleted{return Err(bad("Инвентаризация находится в корзине"))}detail(c,o,id)}).await}
 async fn action(Scoped(a):Scoped,Json(v):Json<Action>)->Result<Json<Value>>{Ok(Json(crate::writes::run(a,move|c,o|apply(c,o,v)).await?))}
 async fn resolve_action(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(r):Json<Resolution>)->Result<Json<Value>>{let agent=crate::auth::agent(&h);Ok(Json(crate::writes::run(a,move|c,o|resolve(c,o,id,r,&agent)).await?))}
 fn remove(c:&Connection,o:i64,id:i64,agent:&str)->ApiResult{
