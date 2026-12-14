@@ -2,7 +2,7 @@
   <div class="update-backup">
     <h4>{{ t('updates.backup_title') }}</h4>
     <p v-if="!settings && !error">{{ t('system.loading') }}</p>
-    <fieldset v-if="settings" :disabled="busy||active||disabled" class="backup-selection">
+    <fieldset v-if="settings" :disabled="busy||active||disabled||ready" class="backup-selection">
       <label class="backup-check"><input v-model="enabled" type="checkbox" /> <strong>{{ t('updates.backup_recommended') }}</strong></label>
       <template v-if="enabled && !ready">
         <p>{{ t('updates.backup_database_always') }}</p>
@@ -25,7 +25,8 @@
         <p v-if="job.error" class="backup-warning">{{ job.error }}</p>
       </div>
       <BackupArchiveReceipt v-else :job="job" />
-      <button v-if="ready" type="button" class="btn-plain" :disabled="disabled" @click="reset">{{ t('updates.backup_new') }}</button>
+      <p v-if="ready" class="backup-warning">{{ t('updates.write_pause') }}</p>
+      <button v-if="ready" type="button" class="btn-plain" :disabled="disabled||busy" @click="reset">{{ t('updates.cancel_preparation') }}</button>
     </div>
     <p v-if="error" class="backup-warning" role="alert">{{ error }}</p>
     <button v-if="!settings&&error" type="button" class="btn-plain" @click="load">{{ t('system.refresh') }}</button>
@@ -36,7 +37,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { TranslationKey } from '~/i18n/ru'
 import { systemJSON,jsonBody,type BackupJob,type BackupOptions,type SettingsResponse,type StorageLocation } from '~/utils/systemApi'
 const props=defineProps<{version:string;disabled?:boolean}>()
-const emit=defineEmits<{(event:'ready',value:boolean):void}>()
+const emit=defineEmits<{(event:'ready',value:boolean,id:string|null):void}>()
 const {t}=useI18n()
 const settings=ref<SettingsResponse|null>(null),job=ref<BackupJob|null>(null)
 const enabled=ref(true),busy=ref(false),error=ref('')
@@ -44,10 +45,11 @@ const options=reactive<BackupOptions>({include_images:true,include_config:true,i
 const location=reactive<StorageLocation>({type:'local',path:'',s3_id:''})
 const stages=['prepare','database','images','config','archive','publish'] as const
 const active=computed(()=>!!job.value&&['queued','running','cancelling'].includes(job.value.status))
-const ready=computed(()=>job.value?.status==='completed'&&!!job.value.receipt&&job.value.update?.version===props.version)
+const lease=ref<{id:string;version:string;ready:boolean;installing:boolean}|null>(null)
+const ready=computed(()=>job.value?.status==='completed'&&!!job.value.receipt&&job.value.update?.version===props.version&&lease.value?.id===job.value.id&&lease.value?.ready===true)
 const completeSteps=computed(()=>stages.filter(done).length)
 function done(stage:string){const p=job.value?.progress[stage];return !!p&&p.done>=p.total}
-watch([enabled,ready,active,settings],()=>emit('ready',!!settings.value&&!active.value&&(!enabled.value||ready.value)),{immediate:true})
+watch([enabled,ready,active,settings,busy],()=>emit('ready',!!settings.value&&!busy.value&&!active.value&&(!enabled.value||ready.value),ready.value&&enabled.value?job.value?.id??null:null),{immediate:true})
 let timer:ReturnType<typeof setTimeout>|undefined
 let disposed=false
 async function load(){
@@ -57,23 +59,29 @@ async function load(){
     const b=settings.value.config.backup
     Object.assign(options,{include_images:b.include_images,include_config:b.include_config,include_db_credentials:b.include_db_credentials,include_s3_credentials:b.include_s3_credentials})
     Object.assign(location,{type:b.type,path:b.path,s3_id:b.s3_id})
-    // Reconnect only to an active task. A previous completed backup must not
-    // silently approve a new update attempt.
     const all=await systemJSON<BackupJob[]>('backups/jobs')
-    job.value=all.find(j=>j.update?.version===props.version&&['queued','running','cancelling'].includes(j.status))??null
-    if(active.value)schedule()
+    lease.value=await systemJSON<typeof lease.value>('update/prepare')
+    job.value=all.find(j=>j.id===lease.value?.id&&j.update?.version===props.version)??null
+    if(job.value)schedule()
   }catch(e){settings.value=null;error.value=e instanceof Error?e.message:t('system.error')}
 }
-function schedule(){if(timer)clearTimeout(timer);if(!disposed&&active.value)timer=setTimeout(()=>void poll(),800)}
+function schedule(){if(timer)clearTimeout(timer);if(!disposed&&job.value&&(active.value||job.value.status==='completed'))timer=setTimeout(()=>void poll(),active.value?800:3000)}
 async function poll(){
-  try{const id=job.value?.id;const all=await systemJSON<BackupJob[]>('backups/jobs');if(id&&job.value?.id===id){job.value=all.find(j=>j.id===id)??null;error.value=''}}
+  try{
+    const id=job.value?.id
+    const [all,current]=await Promise.all([systemJSON<BackupJob[]>('backups/jobs'),systemJSON<typeof lease.value>('update/prepare')])
+    if(id&&job.value?.id===id){
+      job.value=all.find(j=>j.id===id)??null;lease.value=current;error.value=''
+      if(job.value?.status==='completed'&&!current){error.value=t('updates.preparation_expired')}
+    }
+  }
   catch(e){error.value=e instanceof Error?e.message:t('system.error')}
   finally{schedule()}
 }
 async function create(){
   if(!settings.value||busy.value||active.value)return
   busy.value=true;error.value=''
-  try{job.value=await systemJSON<BackupJob>('backups/jobs',jsonBody('POST',{...options,update:{version:props.version,location:{...location}}}))}
+  try{job.value=await systemJSON<BackupJob>('backups/jobs',jsonBody('POST',{...options,update:{version:props.version,location:{...location}}}));lease.value=await systemJSON<typeof lease.value>('update/prepare')}
   catch(e){error.value=e instanceof Error?e.message:t('system.error')}
   finally{busy.value=false;schedule()}
 }
@@ -84,7 +92,15 @@ async function cancel(){
   catch(e){error.value=e instanceof Error?e.message:t('system.error')}
   finally{busy.value=false;schedule()}
 }
-function reset(){job.value=null;error.value=''}
+async function reset(){
+  if(!job.value||busy.value)return
+  busy.value=true
+  try{
+    await systemJSON('update/prepare',jsonBody('DELETE',{id:job.value.id}))
+    job.value=null;lease.value=null;error.value=''
+  }catch(e){error.value=e instanceof Error?e.message:t('system.error')}
+  finally{busy.value=false;schedule()}
+}
 onMounted(load)
 onBeforeUnmount(()=>{disposed=true;if(timer)clearTimeout(timer)})
 </script>

@@ -543,6 +543,10 @@ pub(crate) async fn guard_network(port:u16,has_frontend:bool,lan:Option<std::net
             }
         }
     }
+    let _mutation=match system::update_mutation_guard(path,req.method()){
+        Ok(guard)=>guard,
+        Err(_)=>return (StatusCode::LOCKED,Json(json!({"message":"HomeStore: подготовка обновления — запись данных временно запрещена"}))).into_response(),
+    };
     let mut response=next.run(req).await;
     response.headers_mut().insert(header::CACHE_CONTROL,"no-store".parse().unwrap());
     response.headers_mut().insert(header::X_FRAME_OPTIONS,"DENY".parse().unwrap());

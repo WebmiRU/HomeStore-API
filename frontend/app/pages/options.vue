@@ -57,7 +57,7 @@
         <p v-if="downloadJob.path" class="update-path">{{ t('updates.staged_path') }}: <code>{{ downloadJob.path }}</code></p>
         <div v-if="downloadJob.status==='ready' && !installing">
           <template v-if="installInfo?.available">
-            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :disabled="installing" @ready="backupReady=$event" />
+            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :disabled="installing" @ready="setBackupReady" />
             <p class="update-warning">⚠ {{ t('updates.install_warning') }}</p>
             <div class="update-actions">
               <label class="update-confirm"><input v-model="installConfirmed" type="checkbox" /> {{ t('updates.install_confirm') }}</label>
@@ -365,6 +365,8 @@ type InstallInfo={available:boolean;last:null|{version:string;status:string;log:
 const installInfo=ref<InstallInfo|null>(null)
 const installConfirmed=ref(false)
 const backupReady=ref(false)
+const preparedBackupId=ref<string|null>(null)
+function setBackupReady(ready:boolean,id:string|null){backupReady.value=ready;preparedBackupId.value=id;if(!ready)installConfirmed.value=false}
 const installing=ref(false)
 const installError=ref(false)
 const installLabels:Record<string,TranslationKey>={waiting:'updates.waiting',backup:'updates.backup',installing:'updates.installing',starting:'updates.starting',complete:'updates.complete',failed:'updates.install_failed',failed_start:'updates.start_failed'}
@@ -412,7 +414,7 @@ async function installUpdate(){
   expectedVersion=job.version;installConfirmed.value=false;installing.value=true;installError.value=false
   try{
     const response=await fetch('/api/system/update/install',{method:'POST',headers:installHeaders(true),cache:'no-store',
-      body:JSON.stringify({version:job.version,confirm:'install'}),signal:AbortSignal.timeout(30000)})
+      body:JSON.stringify({version:job.version,confirm:'install',backup_id:preparedBackupId.value}),signal:AbortSignal.timeout(30000)})
     if(!response.ok){
       installing.value=false;installError.value=true
       await refreshInstallInfo().catch(()=>{})
@@ -429,7 +431,7 @@ watch([systemAllowed,activeTab],([allowed,tab])=>{
     void refreshInstallInfo().catch(()=>{})
   }
 },{immediate:true})
-watch(()=>downloadJob.value?.version,()=>{installConfirmed.value=false;backupReady.value=false})
+watch(()=>downloadJob.value?.version,()=>{installConfirmed.value=false;backupReady.value=false;preparedBackupId.value=null})
 onBeforeUnmount(()=>{disposed=true;if(downloadTimer)clearTimeout(downloadTimer);if(restartTimer)clearTimeout(restartTimer)})
 type UpdatePreferences = {enabled:boolean;interval_days:number;current:string;latest:string|null;available:boolean;url:string|null}
 const updatePreferences = ref<UpdatePreferences|null>(null)

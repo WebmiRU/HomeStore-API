@@ -15,6 +15,11 @@ type Result<T>=std::result::Result<T,ApiError>;
 #[path="update_download.rs"] mod update_download;
 #[path="update_install.rs"] mod update_install;
 #[path="update_controller.rs"] mod update_controller;
+#[path="update_prepare.rs"] mod update_prepare;
+pub(crate) fn update_mutation_guard(path:&str,method:&axum::http::Method)->Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>>{
+    if matches!(*method,axum::http::Method::GET|axum::http::Method::HEAD|axum::http::Method::OPTIONS)||update_prepare::control_path(path,method){return Ok(None)}
+    Ok(Some(update_prepare::write_permit()?))
+}
 static SERVER_INSTALLATION_LOCK:std::sync::OnceLock<fs::File>=std::sync::OnceLock::new();
 pub(crate) fn enable_update_controller(config:&Path,port:u16,console:bool,allowed:bool){
     if allowed&&SERVER_INSTALLATION_LOCK.get().is_some(){update_controller::enable(config,port,console);}
@@ -27,6 +32,7 @@ pub(crate) fn update_install_status()->Result<Json<Value>>{Ok(Json(update_contro
 pub(crate) async fn update_install_start(r:Runtime,v:Value)->Result<Json<Value>>{
     let version=v["version"].as_str().ok_or(ApiError::Bad("version required"))?.to_owned();
     if v["confirm"]!="install"{return Err(ApiError::Bad("explicit update confirmation required"))}
+    let backup_id=v.get("backup_id").and_then(Value::as_str).map(str::to_owned);
     let value=tokio::task::spawn_blocking(move||{
         let _gate=r.0.gate.try_lock().map_err(|_|invalid("update","Дождитесь завершения активных задач"))?;
         let cfg=r.load()?;r.validate_active(&cfg)?;
@@ -38,12 +44,23 @@ pub(crate) async fn update_install_start(r:Runtime,v:Value)->Result<Json<Value>>
         if jobs.as_array().is_some_and(|a|a.iter().any(|j|matches!(j["status"].as_str(),Some("queued"|"running"|"cancelling")))){
             return Err(invalid("update","Дождитесь завершения резервного копирования"))
         }
-        update_controller::launch(&r.0.config,r.0.port,&version)
+        update_prepare::install(&version,backup_id.as_deref(),||update_controller::launch(&r.0.config,r.0.port,&version))
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(value))
 }
 async fn install_update(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{
     job_admin(a,&r,&h).await?;update_install_start(r,v).await
+}
+pub(crate) fn update_prepare_status()->Result<Json<Value>>{Ok(Json(update_prepare::status()?))}
+pub(crate) fn update_prepare_release(v:Value)->Result<Json<Value>>{
+    let id=v["id"].as_str().ok_or(ApiError::Bad("backup id required"))?;
+    update_prepare::release(id)?;Ok(Json(json!({"released":true})))
+}
+async fn prepare_status(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;update_prepare_status()
+}
+async fn prepare_release(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;update_prepare_release(v)
 }
 async fn install_update_status(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
     job_admin(a,&r,&h).await?;update_install_status()
@@ -747,14 +764,29 @@ async fn job_admin(mut a:App,r:&Runtime,h:&HeaderMap)->Result<App>{
     a.owner=actor;a.request_token=token;Ok(a)
 }
 fn launch_job(r:Runtime,source:BackupSource,opt:backup::Options,retry:Option<String>,context:Option<UpdateBackupContext>)->Result<Value>{
-    if let Some(context)=&context{update_backup_target(&r,&r.load()?,Some(context))?;}
+    let mut write=None;let mut read=None;
+    if let Some(context)=&context{
+        // A historical retry is a normal archive task, not authorization
+        // for an unrelated future update. The update panel starts a new job.
+        let download=update_download::status()?;
+        if download["status"]!="ready"||download["version"]!=context.version||update_controller::status()?["available"]!=true{
+            return Err(invalid("update","Сначала скачайте проверенное обновление"))
+        }
+        write=Some(update_prepare::begin_guard()?);
+        update_backup_target(&r,&r.load()?,Some(context))?;
+    }else{read=Some(update_prepare::write_permit()?);}
     let job=r.0.jobs.create_at(opt.clone(),retry,context.clone())?;
+    if let (Some(context),Some(guard))=(&context,write){update_prepare::begin(job.id.clone(),context.version.clone(),guard)?;}
+    drop(read);
     let id=job.id.clone();let worker=r.clone();
     tokio::task::spawn_blocking(move||{
         let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
             create_backup_at(source,worker.clone(),opt,context.as_ref(),&mut |stage,done,total|worker.0.jobs.report(&id,stage,done,total))
         })).unwrap_or(Err(ApiError::Internal));
-        if let Err(e)=worker.0.jobs.finish(&id,result){eprintln!("Failed to persist backup job terminal state: {e:?}");}
+        let success=result.is_ok();
+        let persisted=worker.0.jobs.finish(&id,result);
+        if context.is_some(){update_prepare::finish(&id,success&&persisted.is_ok());}
+        if let Err(e)=persisted{eprintln!("Failed to persist backup job terminal state: {e:?}");}
     });
     serde_json::to_value(job).map_err(|_|ApiError::Internal)
 }
@@ -1136,7 +1168,7 @@ pub(crate) async fn check_s3_profile(r:Runtime,id:String)->Result<Json<Value>>{
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
-        .route("/system/update",get(update_status)).route("/system/update/preferences",get(update_preferences_get).put(update_preferences_put)).route("/system/update/notice",axum::routing::post(update_notice_post)).route("/system/update/download",get(update_job).post(update_start).delete(update_cancel)).route("/system/update/install",get(install_update_status).post(install_update)).route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
+        .route("/system/update",get(update_status)).route("/system/update/preferences",get(update_preferences_get).put(update_preferences_put)).route("/system/update/notice",axum::routing::post(update_notice_post)).route("/system/update/download",get(update_job).post(update_start).delete(update_cancel)).route("/system/update/install",get(install_update_status).post(install_update)).route("/system/update/prepare",get(prepare_status).delete(prepare_release)).route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
         .route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",axum::routing::post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",axum::routing::post(jobs_retry)).route("/system/backups/jobs/{id}/archive",get(jobs_download)).route("/system/backups/jobs/{id}/reveal",axum::routing::post(jobs_reveal)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))
