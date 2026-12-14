@@ -278,23 +278,23 @@ fn incoming(c:&Connection,actor:i64)->ApiResult{
     Ok(json!({"data":rows.map(|r|canonical_grant(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?}))
 }
 #[derive(serde::Deserialize)]
-pub(crate) struct HistoryQuery{pub(crate) page:Option<u32>}
+pub(crate) struct HistoryQuery{pub(crate) page:Option<u32>,pub(crate) per_page:Option<u32>}
 pub(crate) fn history_row(mut v:Value)->ApiResult{
     if v["rights"].is_array(){v=canonical_grant(v)?;}
     Ok(v)
 }
-fn history(c:&Connection,actor:i64,page:u32)->ApiResult{
-    let page=page.max(1);
+fn history(c:&Connection,actor:i64,page:u32,limit:u32)->ApiResult{
+    let page=page.max(1);let limit=limit.clamp(1,100);
     // Only access-specific projected fields; never return arbitrary audit JSON.
     let scope=r#"a.action IN('access_grant.created','access_grant.updated','access_grant.deleted') AND (a.owner_id=?1 OR a.actor_id=?1 OR CAST(a.payload->>'$.snapshot.user.id' AS TEXT)=CAST(?1 AS TEXT))"#;
     let total:i64=c.query_row(&format!("SELECT count(*) FROM audit_log a WHERE {scope}"),[actor],|r|r.get(0))?;
-    let sql=format!(r#"SELECT json_object('id',a.id,'action',a.action,'grant_id',COALESCE(a.payload->>'entity_id',a.access_grant_id),'owner',o.name,'actor',u.name,'warehouse',a.payload->>'$.snapshot.warehouse.title','recipient',a.payload->>'$.snapshot.user.name','rights',json(a.payload->'$.snapshot.rights'),'reason',a.payload->>'reason','created_at',CAST(a.created_at AS TEXT)) FROM audit_log a LEFT JOIN "user" o ON o.id=a.owner_id LEFT JOIN "user" u ON u.id=a.actor_id WHERE {scope} ORDER BY a.id DESC LIMIT 100 OFFSET ?2"#);
+    let sql=format!(r#"SELECT json_object('id',a.id,'action',a.action,'grant_id',COALESCE(a.payload->>'entity_id',a.access_grant_id),'owner',o.name,'actor',u.name,'warehouse',a.payload->>'$.snapshot.warehouse.title','recipient',a.payload->>'$.snapshot.user.name','rights',json(a.payload->'$.snapshot.rights'),'reason',a.payload->>'reason','created_at',CAST(a.created_at AS TEXT)) FROM audit_log a LEFT JOIN "user" o ON o.id=a.owner_id LEFT JOIN "user" u ON u.id=a.actor_id WHERE {scope} ORDER BY a.id DESC LIMIT {limit} OFFSET ?2"#);
     let mut stmt=c.prepare(&sql)?;
-    let rows=stmt.query_map(params![actor,i64::from(page-1)*100],|r|r.get::<_,String>(0))?;
+    let rows=stmt.query_map(params![actor,i64::from(page-1)*i64::from(limit)],|r|r.get::<_,String>(0))?;
     let data=rows.map(|r|history_row(parse_json(r?)?)).collect::<Result<Vec<_>,ApiError>>()?;
-    Ok(crate::catalog::pagination(data,page,100,total))
+    Ok(crate::catalog::pagination(data,page,limit,total))
 }
-async fn history_list(Scoped(a):Scoped,axum::extract::Query(p):axum::extract::Query<HistoryQuery>)->Result<Json<Value>,ApiError>{a.read(move|c,o|history(c,o,p.page.unwrap_or(1))).await}
+async fn history_list(Scoped(a):Scoped,axum::extract::Query(p):axum::extract::Query<HistoryQuery>)->Result<Json<Value>,ApiError>{a.read(move|c,o|history(c,o,p.page.unwrap_or(1),p.per_page.unwrap_or(10))).await}
 async fn incoming_list(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,o|incoming(c,o)).await}
 pub(crate) const RIGHTS:[&str;13]=["view","create","modify","move","catalog","replenish","writeoff","correct","return","delete","restore","labels","manage_access"];
 // Stored pre-release grants/backups may contain edit (stock only). Normalize

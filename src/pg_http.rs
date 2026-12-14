@@ -325,7 +325,7 @@ async fn grants(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
 }
 async fn access_history(State(s):State<PgState>,h:HeaderMap,Query(p):Query<crate::access::HistoryQuery>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=super::access_pg::history(&tx,o,p.page.unwrap_or(1)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+    let v=super::access_pg::history(&tx,o,p.page.unwrap_or(1),p.per_page.unwrap_or(10)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 async fn delegated_grants(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;

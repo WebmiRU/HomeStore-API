@@ -53,8 +53,8 @@ class AccessModule extends FetchFactory<any> {
     return (result as any)?.data ?? result
   }
 
-  async history(page:number):Promise<AccessHistoryPage>{
-    return await this.call('GET',`${this.baseUrl}/history`,undefined,{params:{page}}) as AccessHistoryPage
+  async history(page:number,perPage=10):Promise<AccessHistoryPage>{
+    return await this.call('GET',`${this.baseUrl}/history`,undefined,{params:{page,per_page:perPage}}) as AccessHistoryPage
   }
   async delegated():Promise<AccessGrantResponse[]> {
     const result=await this.call('GET',`${this.baseUrl}/delegated`)

@@ -70,11 +70,7 @@
         <div v-if="row.reason==='parent_revoked'">{{t('access_rights.history_parent_revoked')}}</div>
         <small>{{formatDate(row.created_at)}}</small>
       </article>
-      <div v-if="historyLast>1" class="dialog-actions">
-        <button type="button" :disabled="historyBusy||historyPage<=1" @click="loadHistory(historyPage-1)">{{t('common.back')}}</button>
-        <span>{{historyPage}} / {{historyLast}}</span>
-        <button type="button" :disabled="historyBusy||historyPage>=historyLast" @click="loadHistory(historyPage+1)">{{t('common.forward')}}</button>
-      </div>
+      <TablePagination v-if="!historyError" selectable-size :page="historyPage" :last-page="historyLast" :size="historySize" :disabled="historyBusy" @go="loadHistory" @size="changeHistorySize" />
     </section>
   </div>
 </template>
@@ -89,6 +85,8 @@ const {currentUserId}=useCurrentUser()
 const delegated=ref<AccessGrantResponse[]>([])
 const historyRows=ref<AccessHistoryRow[]>([])
 const historyPage=ref(1)
+const historySize=ref(10)
+function changeHistorySize(size:number){historySize.value=size;void loadHistory(1)}
 const historyLast=ref(1)
 const historyBusy=ref(false)
 const historyError=ref('')
@@ -99,7 +97,7 @@ async function loadHistory(page:number){
   if(historyBusy.value)return
   historyBusy.value=true;historyError.value=''
   try{
-    const result=await $api.access.history(page)
+    const result=await $api.access.history(page,historySize.value)
     historyRows.value=result.data;historyPage.value=result.meta.current_page;historyLast.value=result.meta.last_page
   }catch(e:any){historyRows.value=[];historyError.value=e?.data?.error||e?.message||String(e)}
   finally{historyBusy.value=false}

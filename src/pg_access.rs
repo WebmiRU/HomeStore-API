@@ -228,14 +228,14 @@ pub(super) async fn incoming(c:&impl GenericClient,actor:i64)->Result<Value>{
     let rows=c.query(r#"SELECT jsonb_build_object('id',g.id,'parent_grant_id',g.parent_grant_id,'warehouse',jsonb_build_object('id',w.id,'title',w.title),'owner',jsonb_build_object('id',u.id,'name',u.name),'rights',g.rights,'created_at',g.created_at::text,'updated_at',g.updated_at::text)::text FROM public.access_grant g JOIN public.warehouse w ON w.id=g.entity_id AND w.user_id=g.owner_id AND w.deleted_at IS NULL JOIN public."user" u ON u.id=g.owner_id AND u.deleted_at IS NULL WHERE g.user_id=$1 AND g.owner_id<>$1 AND g.entity_type='warehouse' AND (g.parent_grant_id IS NULL OR EXISTS(SELECT 1 FROM public.access_grant p JOIN public."user" d ON d.id=p.user_id AND d.deleted_at IS NULL AND d.blocked_at IS NULL WHERE p.id=g.parent_grant_id AND p.parent_grant_id IS NULL AND p.owner_id=g.owner_id AND p.entity_id=g.entity_id AND p.entity_type=g.entity_type AND p.user_id<>g.user_id AND p.user_id<>g.owner_id AND p.rights @> '["manage_access","view"]'::jsonb AND p.rights @> g.rights AND NOT (g.rights @> '["manage_access"]'::jsonb))) AND g.rights @> '["view"]'::jsonb ORDER BY w.title,g.id"#,&[&actor]).await.map_err(err)?;
     Ok(json!({"data":rows.into_iter().map(|r|crate::access::canonical_grant(crate::parse_json(r.get(0))?)).collect::<Result<Vec<_>>>()?}))
 }
-pub(super) async fn history(c:&impl GenericClient,actor:i64,page:u32)->Result<Value>{
-    let page=page.max(1);
+pub(super) async fn history(c:&impl GenericClient,actor:i64,page:u32,limit:u32)->Result<Value>{
+    let page=page.max(1);let limit=limit.clamp(1,100);
     let scope=r#"a.action IN('access_grant.created','access_grant.updated','access_grant.deleted') AND (a.owner_id=$1 OR a.actor_id=$1 OR a.payload#>>'{snapshot,user,id}'=$1::bigint::text)"#;
     let total:i64=c.query_one(&format!("SELECT count(*) FROM public.audit_log a WHERE {scope}"),&[&actor]).await.map_err(err)?.get(0);
-    let sql=format!(r#"SELECT jsonb_build_object('id',a.id,'action',a.action,'grant_id',COALESCE(a.payload->>'entity_id',a.access_grant_id::text),'owner',o.name,'actor',u.name,'warehouse',a.payload#>>'{{snapshot,warehouse,title}}','recipient',a.payload#>>'{{snapshot,user,name}}','rights',a.payload#>'{{snapshot,rights}}','reason',a.payload->>'reason','created_at',a.created_at::text)::text FROM public.audit_log a LEFT JOIN public."user" o ON o.id=a.owner_id LEFT JOIN public."user" u ON u.id=a.actor_id WHERE {scope} ORDER BY a.id DESC LIMIT 100 OFFSET $2"#);
-    let rows=c.query(&sql,&[&actor,&(i64::from(page-1)*100)]).await.map_err(err)?;
+    let sql=format!(r#"SELECT jsonb_build_object('id',a.id,'action',a.action,'grant_id',COALESCE(a.payload->>'entity_id',a.access_grant_id::text),'owner',o.name,'actor',u.name,'warehouse',a.payload#>>'{{snapshot,warehouse,title}}','recipient',a.payload#>>'{{snapshot,user,name}}','rights',a.payload#>'{{snapshot,rights}}','reason',a.payload->>'reason','created_at',a.created_at::text)::text FROM public.audit_log a LEFT JOIN public."user" o ON o.id=a.owner_id LEFT JOIN public."user" u ON u.id=a.actor_id WHERE {scope} ORDER BY a.id DESC LIMIT {limit} OFFSET $2"#);
+    let rows=c.query(&sql,&[&actor,&(i64::from(page-1)*i64::from(limit))]).await.map_err(err)?;
     let data=rows.into_iter().map(|r|crate::access::history_row(crate::parse_json(r.get(0))?)).collect::<Result<Vec<_>>>()?;
-    Ok(crate::catalog::pagination(data,page,100,total))
+    Ok(crate::catalog::pagination(data,page,limit,total))
 }
 pub(super) async fn delegate(c:&Transaction<'_>,actor:i64,parent:i64,v:Value,agent:&str)->Result<Value>{
     let o:i64=c.query_opt("SELECT owner_id FROM public.access_grant WHERE id=$1 AND user_id=$2 AND parent_grant_id IS NULL",&[&parent,&actor]).await.map_err(err)?.ok_or(ApiError::Forbidden)?.get(0);
