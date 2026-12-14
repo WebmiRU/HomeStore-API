@@ -186,6 +186,53 @@ async fn update_notice_post(State(a):State<App>,Extension(r):Extension<Runtime>,
 pub(crate) struct Runtime(Arc<Inner>);
 struct Inner{config:PathBuf,db:PathBuf,postgres:Option<Value>,admin:i64,owner:i64,port:u16,lan:Option<std::net::Ipv4Addr>,images:Option<PathBuf>,remote_images:Option<(Value,PathBuf)>,gate:Mutex<()>,jobs:jobs::Store}
 enum BackupTarget{Local(PathBuf),S3(Value)}
+// Per-job destination; never changes the installation configuration.
+#[derive(Clone,Debug,serde::Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateBackupContext{
+    pub version:String, pub location:BackupLocation,
+}
+#[derive(Clone,Debug,serde::Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BackupLocation{
+    #[serde(rename="type")] kind:String,path:String,s3_id:String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BackupJobRequest{
+    include_images:bool,include_config:bool,include_db_credentials:bool,include_s3_credentials:bool,
+    #[serde(default)] update:Option<UpdateBackupContext>,
+}
+impl BackupJobRequest{
+    fn split(self)->(backup::Options,Option<UpdateBackupContext>){
+        (backup::Options{include_images:self.include_images,include_config:self.include_config,
+            include_db_credentials:self.include_config&&self.include_db_credentials,
+            include_s3_credentials:self.include_config&&self.include_s3_credentials},self.update)
+    }
+}
+fn update_backup_target(r:&Runtime,cfg:&Value,context:Option<&UpdateBackupContext>)->Result<BackupTarget>{
+    let mut selection=cfg.clone();
+    if let Some(context)=context{
+        if update_check::stable(&context.version).is_none(){return Err(invalid("update","Некорректная версия обновления"))}
+        let location=&context.location;
+        if location.path.len()>4096||location.s3_id.len()>128{return Err(invalid("backup","Некорректное место сохранения"))}
+        selection["backup"]["type"]=json!(location.kind);
+        selection["backup"]["path"]=json!(location.path);
+        selection["backup"]["s3_id"]=json!(location.s3_id);
+    }
+    let target=r.backup_target(&selection)?;
+    if context.is_some(){if let BackupTarget::Local(dir)=&target{
+        protect_user_path(&r.base().canonicalize().map_err(io_error)?,dir)?;
+    }}
+    Ok(target)
+}
+fn backup_receipt(target:&BackupTarget,name:&str,size:u64)->Result<Value>{
+    Ok(match target{
+        BackupTarget::Local(dir)=>json!({"type":"local","path":crate::web::display_path(&dir.canonicalize().map_err(io_error)?.join(name)),"size":size}),
+        BackupTarget::S3(profile)=>json!({"type":"s3","profile":profile["id"],"profile_name":profile["name"],"bucket":profile["bucket"],
+            "endpoint":profile["endpoint"],"key":format!("backups/{name}"),"size":size}),
+    })
+}
 fn invalid(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 fn io_error(e:io::Error)->ApiError{eprintln!("system I/O: {e}");ApiError::Internal}
 fn defaults(port:u16)->Value{json!({
@@ -619,10 +666,13 @@ pub(crate) async fn list_archives(r:Runtime)->Result<Json<Value>>{
 }
 enum BackupSource{Sqlite(App),Postgres{actor:i64,token:Option<String>}}
 fn create_backup(source:BackupSource,r:Runtime,opt:backup::Options,report:&mut backup::Report<'_>)->Result<Value>{
+    create_backup_at(source,r,opt,None,report)
+}
+fn create_backup_at(source:BackupSource,r:Runtime,opt:backup::Options,context:Option<&UpdateBackupContext>,report:&mut backup::Report<'_>)->Result<Value>{
     let _g=r.0.gate.lock().map_err(|_|ApiError::Internal)?;
     report("prepare",0,1)?;
     let cfg=r.load()?;r.validate_active(&cfg)?;
-    let target=r.backup_target(&cfg)?;
+    let target=update_backup_target(&r,&cfg,context)?;
     let dir=match &target{
         BackupTarget::Local(dir)=>{fs::create_dir_all(dir).map_err(io_error)?;dir.clone()},
         BackupTarget::S3(_)=>std::env::temp_dir(),
@@ -669,14 +719,15 @@ fn create_backup(source:BackupSource,r:Runtime,opt:backup::Options,report:&mut b
         backup::validate_archive(fs::File::open(&temp).map_err(io_error)?)?;
         report("archive",1,1)?;
         report("publish",0,1)?;
-        match target{
+        let receipt=backup_receipt(&target,&name,size)?;
+        match &target{
             BackupTarget::Local(dir)=>fs::rename(&temp,dir.join(&name)).map_err(io_error)?,
-            BackupTarget::S3(profile)=>crate::s3::S3::new(&profile)?.put(&format!("backups/{name}"),fs::File::open(&temp).map_err(io_error)?,size)?,
+            BackupTarget::S3(profile)=>crate::s3::S3::new(profile)?.put(&format!("backups/{name}"),fs::File::open(&temp).map_err(io_error)?,size)?,
         }
         // Once published, a lost response must not turn a valid archive
         // into an error or remove it. Reloading the list will find it.
         let _=report("publish",1,1);
-        Ok(json!({"name":name,"manifest":m}))
+        Ok(json!({"name":name,"manifest":m,"receipt":receipt}))
     })();
     result
 }
@@ -695,12 +746,13 @@ async fn job_admin(mut a:App,r:&Runtime,h:&HeaderMap)->Result<App>{
     }).await.map_err(|_|ApiError::Internal)??;
     a.owner=actor;a.request_token=token;Ok(a)
 }
-fn launch_job(r:Runtime,source:BackupSource,opt:backup::Options,retry:Option<String>)->Result<Value>{
-    let job=r.0.jobs.create(opt.clone(),retry)?;
+fn launch_job(r:Runtime,source:BackupSource,opt:backup::Options,retry:Option<String>,context:Option<UpdateBackupContext>)->Result<Value>{
+    if let Some(context)=&context{update_backup_target(&r,&r.load()?,Some(context))?;}
+    let job=r.0.jobs.create_at(opt.clone(),retry,context.clone())?;
     let id=job.id.clone();let worker=r.clone();
     tokio::task::spawn_blocking(move||{
         let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
-            create_backup(source,worker.clone(),opt,&mut |stage,done,total|worker.0.jobs.report(&id,stage,done,total))
+            create_backup_at(source,worker.clone(),opt,context.as_ref(),&mut |stage,done,total|worker.0.jobs.report(&id,stage,done,total))
         })).unwrap_or(Err(ApiError::Internal));
         if let Err(e)=worker.0.jobs.finish(&id,result){eprintln!("Failed to persist backup job terminal state: {e:?}");}
     });
@@ -714,21 +766,21 @@ pub(crate) async fn cancel_job(r:Runtime,id:String)->Result<Json<Value>>{
     let v=tokio::task::spawn_blocking(move||serde_json::to_value(r.0.jobs.cancel(&id)?).map_err(|_|ApiError::Internal)).await.map_err(|_|ApiError::Internal)??;
     Ok(Json(v))
 }
-async fn start_job(r:Runtime,source:BackupSource,opt:Option<backup::Options>,retry:Option<String>)->Result<(StatusCode,Json<Value>)>{
+async fn start_job(r:Runtime,source:BackupSource,opt:Option<BackupJobRequest>,retry:Option<String>)->Result<(StatusCode,Json<Value>)>{
     let v=tokio::task::spawn_blocking(move||{
-        let opt=match (opt,retry.as_deref()){(Some(o),None)=>o,(None,Some(id))=>r.0.jobs.retry_options(id)?,_=>return Err(ApiError::Internal)};
-        launch_job(r,source,opt,retry)
+        let (opt,context)=match (opt,retry.as_deref()){(Some(o),None)=>o.split(),(None,Some(id))=>(r.0.jobs.retry_options(id)?,r.0.jobs.find(id)?.update),_=>return Err(ApiError::Internal)};
+        launch_job(r,source,opt,retry,context)
     }).await.map_err(|_|ApiError::Internal)??;
     Ok((StatusCode::ACCEPTED,Json(v)))
 }
-pub(crate) async fn pg_start_job(r:Runtime,actor:i64,token:Option<String>,opt:Option<backup::Options>,retry:Option<String>)->Result<(StatusCode,Json<Value>)>{
+pub(crate) async fn pg_start_job(r:Runtime,actor:i64,token:Option<String>,opt:Option<BackupJobRequest>,retry:Option<String>)->Result<(StatusCode,Json<Value>)>{
     if !r.is_admin(actor){return Err(ApiError::Forbidden)}
     start_job(r,BackupSource::Postgres{actor,token},opt,retry).await
 }
 async fn jobs_list(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap)->Result<Json<Value>>{
     job_admin(a,&r,&h).await?;list_jobs(r).await
 }
-async fn jobs_create(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,Json(opt):Json<backup::Options>)->Result<(StatusCode,Json<Value>)>{
+async fn jobs_create(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,Json(opt):Json<BackupJobRequest>)->Result<(StatusCode,Json<Value>)>{
     let a=job_admin(a,&r,&h).await?;start_job(r,BackupSource::Sqlite(a),Some(opt),None).await
 }
 async fn jobs_cancel(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,AxPath(id):AxPath<String>)->Result<Json<Value>>{
@@ -802,6 +854,9 @@ async fn download(Scoped(a):Scoped,Extension(r):Extension<Runtime>,AxPath(name):
 pub(crate) async fn download_archive(r:Runtime,name:String)->Result<Response>{
     if !valid_name(&name){return Err(ApiError::Missing)}
     let target=r.backup_target(&r.load()?)?;
+    download_at(target,name).await
+}
+async fn download_at(target:BackupTarget,name:String)->Result<Response>{
     let download_name=name.clone();
     let (file,size,staged)=tokio::task::spawn_blocking(move||->Result<_>{
         match target{
@@ -824,6 +879,48 @@ pub(crate) async fn download_archive(r:Runtime,name:String)->Result<Response>{
     use futures_util::StreamExt;
     let stream=ReaderStream::new(tokio::fs::File::from_std(file)).map(move|v|{let _=&staged;v});
     Ok(([(header::CONTENT_TYPE,"application/zip".into()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"{download_name}\"")),(header::CONTENT_LENGTH,size.to_string())],Body::from_stream(stream)).into_response())
+}
+fn job_archive(r:&Runtime,id:&str)->Result<(BackupTarget,String,Value)>{
+    let job=r.0.jobs.find(id)?;
+    let name=job.name.as_ref().filter(|n|valid_name(n)).ok_or(ApiError::Missing)?.clone();
+    let receipt=job.receipt.ok_or(ApiError::Missing)?;
+    let target=update_backup_target(r,&r.load()?,job.update.as_ref())?;
+    let expected=backup_receipt(&target,&name,receipt["size"].as_u64().ok_or(ApiError::Missing)?)?;
+    // Do not open a different object if the original profile or path was changed.
+    for field in ["type","path","profile","bucket","endpoint","key"]{
+        if receipt[field]!=expected[field]{return Err(invalid("backup","Место хранения архива изменилось; используйте сохранённый путь"))}
+    }
+    Ok((target,name,receipt))
+}
+pub(crate) async fn download_job_archive(r:Runtime,id:String)->Result<Response>{
+    let (target,name,_)=tokio::task::spawn_blocking(move||job_archive(&r,&id)).await.map_err(|_|ApiError::Internal)??;
+    download_at(target,name).await
+}
+pub(crate) async fn reveal_job_archive(r:Runtime,id:String,peer:Option<std::net::SocketAddr>)->Result<Json<Value>>{
+    if !peer.is_some_and(|p|p.ip().is_loopback()){return Err(ApiError::Forbidden)}
+    tokio::task::spawn_blocking(move||{
+        let(target,name,_)=job_archive(&r,&id)?;
+        let BackupTarget::Local(dir)=target else{return Err(ApiError::Missing)};
+        let dir=dir.canonicalize().map_err(io_error)?;
+        let path=dir.join(name);
+        let meta=fs::symlink_metadata(&path).map_err(io_error)?;
+        if !meta.is_file()||meta.file_type().is_symlink(){return Err(ApiError::Missing)}
+        #[cfg(windows)]{
+            std::process::Command::new("explorer.exe").arg(format!("/select,{}",crate::web::display_path(&path))).spawn().map_err(io_error)?;
+        }
+        #[cfg(target_os="linux")]{
+            // The desktop file manager may not support selecting a particular file.
+            std::process::Command::new("xdg-open").arg(dir).spawn().map_err(io_error)?;
+        }
+        #[cfg(not(any(windows,target_os="linux")))]{return Err(ApiError::Missing)}
+        Ok(Json(json!({"opened":true})))
+    }).await.map_err(|_|ApiError::Internal)?
+}
+async fn jobs_download(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,AxPath(id):AxPath<String>)->Result<Response>{
+    job_admin(a,&r,&h).await?;download_job_archive(r,id).await
+}
+async fn jobs_reveal(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,AxPath(id):AxPath<String>,peer:Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;reveal_job_archive(r,id,peer.map(|Extension(axum::extract::ConnectInfo(addr))|addr)).await
 }
 #[derive(Deserialize)]pub(crate) struct Restore{confirm:Option<String>,restore_config:Option<bool>}
 struct Staged(PathBuf);
@@ -1040,7 +1137,7 @@ pub(crate) async fn check_s3_profile(r:Runtime,id:String)->Result<Json<Value>>{
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/system/access",get(access)).route("/system/settings",get(settings).put(save_settings))
         .route("/system/update",get(update_status)).route("/system/update/preferences",get(update_preferences_get).put(update_preferences_put)).route("/system/update/notice",axum::routing::post(update_notice_post)).route("/system/update/download",get(update_job).post(update_start).delete(update_cancel)).route("/system/update/install",get(install_update_status).post(install_update)).route("/system/backups",get(list).post(create)).route("/system/backups/progress",axum::routing::post(create_progress))
-        .route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",axum::routing::post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",axum::routing::post(jobs_retry)).route("/system/backups/{name}",get(download))
+        .route("/system/backups/jobs",get(jobs_list).post(jobs_create)).route("/system/backups/jobs/{id}/cancel",axum::routing::post(jobs_cancel)).route("/system/backups/jobs/{id}/retry",axum::routing::post(jobs_retry)).route("/system/backups/jobs/{id}/archive",get(jobs_download)).route("/system/backups/jobs/{id}/reveal",axum::routing::post(jobs_reveal)).route("/system/backups/{name}",get(download))
         .route("/system/backups/restore",axum::routing::post(restore))
         .route("/system/s3/{id}/check",axum::routing::post(check_s3))
         .route("/system/postgres/check",axum::routing::post(check_postgres))

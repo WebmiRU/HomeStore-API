@@ -18,7 +18,10 @@ struct Progress{done:usize,total:usize}
 pub(super) struct Job{
     pub id:String,status:Status,created_at:String,updated_at:String,
     pub options:backup::Options,stage:Option<String>,progress:BTreeMap<String,Progress>,
-    name:Option<String>,error:Option<String>,can_cancel:bool,retry_of:Option<String>,
+    pub name:Option<String>,error:Option<String>,can_cancel:bool,retry_of:Option<String>,
+    #[serde(default)] pub update:Option<super::UpdateBackupContext>,
+    #[serde(default)] pub source_version:Option<String>,
+    #[serde(default)] pub receipt:Option<serde_json::Value>,
 }
 #[derive(Serialize,Deserialize)]
 struct History{version:u32,jobs:Vec<Job>}
@@ -63,16 +66,19 @@ impl Store{
         f(g.as_mut().ok_or(ApiError::Internal)?)
     }
     pub(super) fn list(&self)->Result<Vec<Job>>{self.with(|s|Ok(s.history.jobs.clone()))}
-    pub(super) fn create(&self,opt:backup::Options,retry:Option<String>)->Result<Job>{
+    #[cfg(test)]
+    pub(super) fn create(&self,opt:backup::Options,retry:Option<String>)->Result<Job>{self.create_at(opt,retry,None)}
+    pub(super) fn create_at(&self,opt:backup::Options,retry:Option<String>,update:Option<super::UpdateBackupContext>)->Result<Job>{
         self.with(|s|{
             if s.history.jobs.iter().any(|j|j.status.active()){return Err(invalid("backup_jobs","Уже выполняется задача резервного копирования"))}
             let old=s.history.jobs.clone();
-            let time=now();let j=Job{id:item_write::fresh_code()?,status:Status::Queued,created_at:time.clone(),updated_at:time,options:opt,stage:None,progress:BTreeMap::new(),name:None,error:None,can_cancel:true,retry_of:retry};
+            let time=now();let j=Job{id:item_write::fresh_code()?,status:Status::Queued,created_at:time.clone(),updated_at:time,options:opt,stage:None,progress:BTreeMap::new(),name:None,error:None,can_cancel:true,retry_of:retry,source_version:update.as_ref().map(|_|env!("HOMESTORE_VERSION").to_owned()),update,receipt:None};
             s.history.jobs.insert(0,j.clone());s.history.jobs.truncate(50);
             if let Err(e)=self.save(s){s.history.jobs=old;return Err(e)}
             Ok(j)
         })
     }
+    pub(super) fn find(&self,id:&str)->Result<Job>{self.with(|s|s.history.jobs.iter().find(|j|j.id==id).cloned().ok_or(ApiError::Missing))}
     pub(super) fn retry_options(&self,id:&str)->Result<backup::Options>{
         self.with(|s|{
             let j=s.history.jobs.iter().find(|j|j.id==id).ok_or(ApiError::Missing)?;
@@ -107,7 +113,7 @@ impl Store{
         self.with(|s|{
             let j=s.history.jobs.iter_mut().find(|j|j.id==id).ok_or(ApiError::Missing)?;
             match result{
-                Ok(v)=>{j.status=Status::Completed;j.name=v["name"].as_str().map(str::to_owned);j.error=None;j.stage=None;},
+                Ok(v)=>{j.status=Status::Completed;j.name=v["name"].as_str().map(str::to_owned);j.receipt=v.get("receipt").cloned();j.error=None;j.stage=None;},
                 Err(_) if j.status==Status::Cancelling=>{j.status=Status::Cancelled;j.error=None;},
                 Err(e)=>{j.status=Status::Failed;j.error=Some(match e{
                     ApiError::Validation(_,s)=>s,ApiError::Unauthorized=>"Необходима авторизация".into(),

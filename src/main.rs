@@ -810,14 +810,14 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         // a tray icon, log window or launch a browser on startup.
         let (_control,stop)=match desktop_control{Some(c)=>{c.0.set_port(port);c},None=>desktop::start(&config_path,port,args.background,args.console)?};
         let console=args.console;
-        axum::serve(listener,router).with_graceful_shutdown(async move{
+        axum::serve(listener,router.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move{
             if console{tokio::select!{_ = stop => {}, _ = tokio::signal::ctrl_c() => {}, _ = system::update_shutdown() => {}}}
             else{tokio::select!{_ = stop => {}, _ = system::update_shutdown() => {}}}
         }).await?;
         println!("HomeStore stopped");
     }
     #[cfg(not(all(windows,feature="desktop")))]
-    axum::serve(listener,router).with_graceful_shutdown(async { tokio::select!{_ = tokio::signal::ctrl_c()=>{},_ = system::update_shutdown()=>{}} }).await?;
+    axum::serve(listener,router.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async { tokio::select!{_ = tokio::signal::ctrl_c()=>{},_ = system::update_shutdown()=>{}} }).await?;
     Ok(())
 }
 
