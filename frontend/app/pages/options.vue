@@ -72,7 +72,7 @@
               <strong>SQLite {{ downloadJob.metadata.target_schema_sqlite }} · PostgreSQL {{ downloadJob.metadata.target_schema_postgres }}</strong>
             </div>
             <p v-if="requiresImages" class="update-warning">⚠ {{ t('updates.sensitive_unknown') }}</p>
-            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :requires-images="requiresImages" :metadata="downloadJob.metadata" :disabled="installing" @ready="setBackupReady" />
+            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :requires-images="requiresImages" :metadata="downloadJob.metadata" :current-sqlite="updatePreferences?.current_schema_sqlite" :current-postgres="updatePreferences?.current_schema_postgres" :disabled="installing" @ready="setBackupReady" />
             <p class="update-warning">⚠ {{ t('updates.install_warning') }}</p>
             <div class="update-actions">
               <label class="update-confirm"><input v-model="installConfirmed" type="checkbox" /> {{ t('updates.install_confirm') }}</label>
@@ -339,7 +339,7 @@ const activeTab = computed(() => {
 const systemTab = computed(() => systemSections.includes(activeTab.value))
 
 type UpdateMetadata={target_schema_sqlite:number;target_schema_postgres:number;requires_backup:boolean;release_notes:string;sensitive_changes:null|{since:string|null;config:boolean|null;storage:boolean|null;user_data:boolean|null}}
-type ReleaseResult={current:string;latest:string|null;available:boolean;url:string|null;metadata?:UpdateMetadata|null;release_notes?:string|null}
+type ReleaseResult={current:string;latest:string|null;available:boolean;url:string|null;metadata?:UpdateMetadata|null;release_notes?:string|null;current_schema_sqlite?:number;current_schema_postgres?:number}
 type DownloadJob={version:string;status:string;received:number;total:number;path:string|null;error:string|null;metadata?:UpdateMetadata|null}
 const downloadJob=ref<DownloadJob|null>(null)
 const downloadBusy=ref(false)
@@ -459,6 +459,7 @@ async function loadUpdatePreferences(){
     const v=await systemJSON<UpdatePreferences>('update/preferences')
     updatePreferences.value=v
     updatePreferencesError.value=false
+    installedVersion.value=v.current
     if(v.latest&&!updateResult.value)updateResult.value=v
   }catch{updatePreferencesError.value=true}
 }
@@ -469,6 +470,7 @@ async function saveUpdatePreferences(){
   try{
     updatePreferences.value=await systemJSON<UpdatePreferences>('update/preferences',jsonBody('PUT',{enabled:prefs.enabled,interval_days:prefs.interval_days}))
     window.dispatchEvent(new CustomEvent('homestore-update-settings',{detail:updatePreferences.value.enabled}))
+    try{localStorage.setItem("homestore-update-settings",String(updatePreferences.value.enabled)+":"+Date.now())}catch{}
   }catch{updatePreferencesError.value=true}
   finally{savingUpdatePreferences.value=false}
 }

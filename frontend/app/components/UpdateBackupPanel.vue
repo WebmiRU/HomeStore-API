@@ -2,6 +2,10 @@
   <div class="update-backup">
     <h4>{{ t('updates.backup_title') }}</h4>
     <p v-if="!settings && !error">{{ t('system.loading') }}</p>
+    <div v-if="schemaTransition" class="schema-info" :class="schemaTransition.changed?'backup-warning':''">
+      <strong>{{ t(schemaTransition.changed?'updates.schema_changed':'updates.schema_unchanged') }}</strong>
+      <span>{{ schemaTransition.engine }}: {{ schemaTransition.current }} → {{ schemaTransition.target }}</span>
+    </div>
     <fieldset v-if="settings" :disabled="busy||active||disabled||ready" class="backup-selection">
       <label class="backup-check"><input v-model="enabled" type="checkbox" /> <strong>{{ t('updates.backup_recommended') }}</strong></label>
       <template v-if="enabled && !ready">
@@ -37,13 +41,21 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { TranslationKey } from '~/i18n/ru'
 import { systemJSON,jsonBody,type BackupJob,type BackupOptions,type SettingsResponse,type StorageLocation } from '~/utils/systemApi'
-const props=defineProps<{version:string;disabled?:boolean;requiresImages?:boolean;metadata?:{target_schema_sqlite:number;target_schema_postgres:number}|null}>()
+const props=defineProps<{version:string;disabled?:boolean;requiresImages?:boolean;metadata?:{target_schema_sqlite:number;target_schema_postgres:number}|null;currentSqlite?:number;currentPostgres?:number}>()
 const emit=defineEmits<{(event:'ready',value:boolean,id:string|null):void}>()
 const {t}=useI18n()
 const settings=ref<SettingsResponse|null>(null),job=ref<BackupJob|null>(null)
 const enabled=ref(true),busy=ref(false),error=ref('')
 const options=reactive<BackupOptions>({include_images:true,include_config:true,include_db_credentials:false,include_s3_credentials:false})
 const location=reactive<StorageLocation>({type:'local',path:'',s3_id:''})
+const schemaTransition=computed(()=>{
+  if(!settings.value||!props.metadata)return null
+  const pg=settings.value.active_driver==='postgres'
+  const current=pg?props.currentPostgres:props.currentSqlite
+  const target=pg?props.metadata.target_schema_postgres:props.metadata.target_schema_sqlite
+  if(typeof current!=='number')return null
+  return {engine:pg?'PostgreSQL':'SQLite',current,target,changed:current!==target}
+})
 const stages=['prepare','database','images','config','archive','publish'] as const
 const active=computed(()=>!!job.value&&['queued','running','cancelling'].includes(job.value.status))
 const lease=ref<{id:string;version:string;ready:boolean;installing:boolean}|null>(null)
@@ -54,7 +66,8 @@ watch([enabled,ready,active,settings,busy],()=>emit('ready',!!settings.value&&!b
 let timer:ReturnType<typeof setTimeout>|undefined
 let disposed=false
 async function load(){
-  error.value=''
+  if(busy.value)return
+  busy.value=true;error.value=''
   try{
     settings.value=await systemJSON<SettingsResponse>('settings')
     const b=settings.value.config.backup
@@ -65,6 +78,7 @@ async function load(){
     job.value=all.find(j=>j.id===lease.value?.id&&j.update?.version===props.version)??null
     if(job.value)schedule()
   }catch(e){settings.value=null;error.value=e instanceof Error?e.message:t('system.error')}
+  finally{busy.value=false}
 }
 function schedule(){if(timer)clearTimeout(timer);if(!disposed&&job.value&&(active.value||job.value.status==='completed'))timer=setTimeout(()=>void poll(),active.value?800:3000)}
 async function poll(){
@@ -118,5 +132,6 @@ onBeforeUnmount(()=>{disposed=true;if(timer)clearTimeout(timer)})
 .backup-stage.completed,.backup-stage.current{color:var(--link)}
 .backup-stage.current{font-weight:bold}
 .backup-stage small{margin-left:auto}
+.schema-info{display:flex;flex-wrap:wrap;gap:8px;color:var(--link)}
 .backup-warning{color:#d79542}
 </style>

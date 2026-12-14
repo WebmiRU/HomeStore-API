@@ -166,12 +166,50 @@ def run(binary):
             # Start the old server once more; a separate controller must wait
             # for its installation lock before making a full backup and restart.
             start(old_version)
+            # Create an ordinary valid archive in the live old application,
+            # then pass a confirmed preparation receipt to the real controller.
+            # The UI-level write lease is tested separately in Rust.
+            def fingerprint():
+                db = install / "data/database.sqlite"
+                cfg = install / "config.json"
+                assert not Path(str(db) + "-journal").exists()
+                parts = [cfg, db]
+                wal = Path(str(db) + "-wal")
+                if wal.exists() and wal.stat().st_size:
+                    parts.append(wal)
+                result = hashlib.sha256()
+                for path in parts:
+                    result.update(path.stat().st_size.to_bytes(8, "little"))
+                    result.update(digest(path).encode("ascii"))
+                return result.hexdigest()
+
+            source = fingerprint()
+            job = request("/api/system/backups/jobs", {"include_images": True,
+                "include_config": True, "include_db_credentials": False, "include_s3_credentials": False})
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                job = next(j for j in request("/api/system/backups/jobs") if j["id"] == job["id"])
+                if job["status"] not in ("queued", "running", "cancelling"):
+                    break
+                time.sleep(.2)
+            assert job["status"] == "completed", job
+            assert fingerprint() == source, "Source changed while creating the archive"
+            preview = install / "data/backups" / job["name"]
+            assert preview.is_file()
+            receipt = job["receipt"]
+            receipt.update({"source_fingerprint": source, "sha256": digest(preview)})
+            selection = {"context": {"version": version, "location": {
+                "type": "local", "path": "data/backups", "s3_id": ""}},
+                "receipt": receipt, "include_images": True, "include_config": True,
+                "name": job["name"]}
+            backup_count = len(list((install / "data/backups").glob("*.zip")))
             status = install / ".homestore-update-status.json"
             request_file = root / "handoff.json"
             request_file.write_text(json.dumps({
                 "root": str(install), "archive": str(good), "sha256": digest(good),
                 "version": version, "config_sha256": digest(install / "config.json"),
                 "port": port, "mode": "console", "log": ".homestore-update-smoke.log",
+                "selection": selection, "skip_backup": False, "requires_images": False,
             }), encoding="utf-8")
             with (root / "controller.log").open("wb") as out:
                 handoff_proc = subprocess.Popen([str(controller), "--update-handoff", str(request_file)],
@@ -180,6 +218,7 @@ def run(binary):
             assert handoff_proc.poll() is None
             assert digest(executable) == old_hash
             stop()
+            unchanged = fingerprint() == source
             handoff_proc.wait(timeout=240)
             if handoff_proc.returncode != 0:
                 raise RuntimeError((root / "controller.log").read_text(encoding="utf-8", errors="replace"))
@@ -197,6 +236,11 @@ def run(binary):
             assert digest(retained[0] / "old" / executable.name) == old_hash
             journal = json.loads((retained[0] / "journal.json").read_text(encoding="utf-8"))
             assert journal["version"] == version
+            if unchanged:
+                assert journal["backup"]["reused"] is True, journal
+                assert len(list((install / "data/backups").glob("*.zip"))) == backup_count
+            else:
+                assert journal["backup"]["reused"] is False, journal
             backup = install / "data/backups" / journal["backup"]["name"]
             assert backup.is_file()
             with zipfile.ZipFile(backup) as z:

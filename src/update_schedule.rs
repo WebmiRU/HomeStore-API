@@ -62,7 +62,8 @@ fn response(s:&State,notify:bool)->Value{
     let url=s.latest.as_ref().map(|v|format!("https://github.com/WebmiRU/HomeStore-API/releases/tag/v{v}"));
     json!({"enabled":s.enabled,"interval_days":s.interval_days,"last_attempt":s.last_attempt,
         "notify":notify,"current":current,"latest":s.latest,"available":available(s,current),"url":url,
-        "metadata":s.metadata,"release_notes":s.release_notes})
+        "metadata":s.metadata,"release_notes":s.release_notes,
+        "current_schema_sqlite":crate::migrations::VERSION,"current_schema_postgres":crate::pg::SCHEMA_VERSION})
 }
 pub(super) async fn preferences(config:&Path)->Result<Value>{
     let _guard=LOCK.lock().await;Ok(response(&load(config)?,false))

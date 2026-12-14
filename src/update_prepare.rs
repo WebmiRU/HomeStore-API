@@ -81,6 +81,17 @@ pub(super) fn control_path(path:&str,method:&axum::http::Method)->bool{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn completed_lease_expires_and_releases_writer(){
+        let gate=Arc::new(RwLock::new(()));
+        let guard=gate.clone().try_write_owned().unwrap();
+        let mut lease=Some(Lease{id:"test".into(),version:"0.9.2".into(),ready:None,installing:false,_guard:guard});
+        expire(&mut lease);
+        assert!(gate.clone().try_read_owned().is_err());
+        lease.as_mut().unwrap().ready=Instant::now().checked_sub(CONFIRM_TIMEOUT+Duration::from_secs(1));
+        expire(&mut lease);
+        assert!(lease.is_none());
+        assert!(gate.try_read_owned().is_ok());
+    }
     #[test]fn control_routes_are_narrow(){
         use axum::http::Method;
         assert!(control_path("/api/system/update/install",&Method::POST));

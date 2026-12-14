@@ -13,12 +13,14 @@ pub(super) fn stable(s:&str)->Option<(u32,u32,u32)>{
     if parts.next().is_some(){None}else{Some(v)}
 }
 pub(super) fn result(current:&str,release:Option<&Value>)->Result<Value>{
-    let Some(release)=release else{return Ok(json!({"current":current,"latest":null,"available":false,"url":null}))};
+    let Some(release)=release else{return Ok(json!({"current":current,"latest":null,"available":false,"url":null,
+        "current_schema_sqlite":crate::migrations::VERSION,"current_schema_postgres":crate::pg::SCHEMA_VERSION}))};
     let tag=release["tag_name"].as_str().and_then(|s|s.strip_prefix('v')).ok_or(ApiError::Internal)?;
     let v=stable(tag).ok_or(ApiError::Internal)?;
     if release["draft"].as_bool()!=Some(false)||release["prerelease"].as_bool()!=Some(false){return Err(ApiError::Internal)}
     let available=stable(current).is_none_or(|c|v>c);
     Ok(json!({"current":current,"latest":tag,"available":available,
+        "current_schema_sqlite":crate::migrations::VERSION,"current_schema_postgres":crate::pg::SCHEMA_VERSION,
         "url":format!("https://github.com/WebmiRU/HomeStore-API/releases/tag/v{tag}")}))
 }
 pub(super) async fn check()->Result<axum::Json<Value>>{

@@ -80,7 +80,7 @@ fn allowed(name:&str,exe:&str)->bool{
 // Accept legacy release manifests without these fields; once any new
 // field is present, all four must be valid. A manifest cannot disable backup.
 fn validate_metadata(v:&Value)->Result<()>{
-    let keys=["target_schema_sqlite","target_schema_postgres","requires_backup","release_notes"];
+    let keys=["target_schema_sqlite","target_schema_postgres","requires_backup","release_notes","sensitive_changes"];
     if !keys.iter().any(|k|v.get(*k).is_some()){return Ok(())}
     if !keys[..2].iter().all(|k|v[*k].as_i64().is_some_and(|n|n>0))||
         v["requires_backup"].as_bool()!=Some(true)||

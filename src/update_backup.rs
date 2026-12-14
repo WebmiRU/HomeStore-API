@@ -92,6 +92,22 @@ pub(super) fn write_recovery(path:&Path,text:&str)->std::io::Result<()>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn prepared_archive_reuse_and_tamper_check(){
+        let dir=std::env::temp_dir().join(format!("homestore-reuse-{}",crate::item_write::fresh_code().unwrap()));
+        fs::create_dir_all(dir.join("data/backups")).unwrap();let dir=dir.canonicalize().unwrap();
+        let cfg=dir.join("config.json");let db=dir.join("data/database.sqlite");
+        fs::write(&cfg,br#"{"database":{"driver":"sqlite","sqlite_path":"data/database.sqlite"},"images":{"type":"local","path":"data/files"}}"#).unwrap();
+        fs::write(&db,b"data").unwrap();
+        let name=format!("homestore-20261214T000000Z-{}.zip",crate::item_write::fresh_code().unwrap());
+        let path=dir.join("data/backups").join(&name);fs::write(&path,b"previously validated archive").unwrap();
+        let context=serde_json::from_value(json!({"version":"0.9.2","location":{"type":"local","path":"data/backups","s3_id":""}})).unwrap();
+        let mut selection=Selection{context,name,include_images:true,include_config:true,receipt:json!({"type":"local","path":crate::web::display_path(&path),"size":fs::metadata(&path).unwrap().len(),"sha256":archive_hash(&path).unwrap(),"source_fingerprint":fingerprint(&cfg,&db).unwrap()})};
+        assert_eq!(try_reuse(&dir,&selection).unwrap().unwrap()["reused"],true);
+        selection.include_images=false;assert!(try_reuse(&dir,&selection).unwrap().is_none());selection.include_images=true;
+        fs::write(&db,b"changed").unwrap();assert!(try_reuse(&dir,&selection).unwrap().is_none());fs::write(&db,b"data").unwrap();
+        fs::write(&path,b"tampered").unwrap();assert!(try_reuse(&dir,&selection).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]fn changes_in_db_or_wal_invalidate_receipt(){
         let dir=std::env::temp_dir().join(format!("homestore-fingerprint-{}",crate::item_write::fresh_code().unwrap()));
         fs::create_dir_all(&dir).unwrap();let cfg=dir.join("config.json");let db=dir.join("database.sqlite");

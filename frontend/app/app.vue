@@ -39,6 +39,8 @@ let updateToast: number | null = null
 let updatePoll: ReturnType<typeof setInterval> | undefined
 let updateBusy = false
 let updateDisposed = false
+let updateRevision = 0
+let updatePending = false
 function clearUpdateToast() {
   if(updateToast !== null) removeNotify(updateToast)
   updateToast = null
@@ -46,23 +48,32 @@ function clearUpdateToast() {
 async function pollUpdateNotice() {
   if(updateDisposed || updateBusy || document.visibilityState !== 'visible') return
   updateBusy = true
+  const revision=updateRevision
   try {
     if(!updateAdmin.value && !(await refreshUpdateAdmin())) { clearUpdateToast(); return }
     const result = await systemJSON<{enabled:boolean;notify:boolean;latest:string|null}>('update/notice',{method:'POST',signal:AbortSignal.timeout(20000)})
-    if(updateDisposed) return
+    if(updateDisposed||revision!==updateRevision||!updateAdmin.value) return
     if(!result.enabled) { clearUpdateToast(); return }
     if(result.notify && result.latest) {
       clearUpdateToast()
       updateToast = $notify.add(t('updates.toast_available',{version:result.latest}),{type:'info',timer:60,links:[{label:t('updates.toast_open'),to:'/options?tab=updates'}]})
     }
   } catch { /* An automatic check is silent on failure. */ }
-  finally { updateBusy = false }
+  finally {
+    updateBusy = false
+    if(updatePending){updatePending=false;void pollUpdateNotice()}
+  }
 }
-function updateSettingsChanged(event: Event) {
-  if ((event as CustomEvent<boolean>).detail === false) clearUpdateToast()
+function refreshUpdateNotice(enabled?:boolean){
+  if(enabled===false){updateRevision++;clearUpdateToast()}
+  if(updateBusy){updatePending=true;return}
   void pollUpdateNotice()
 }
-watch(updateAdmin,allowed=>{if(allowed)void pollUpdateNotice();else clearUpdateToast()})
+function updateSettingsChanged(event: Event) {refreshUpdateNotice((event as CustomEvent<boolean>).detail)}
+function updateSettingsStorage(event:StorageEvent){
+  if(event.key==="homestore-update-settings"&&event.newValue){refreshUpdateNotice(event.newValue.startsWith("true:"))}
+}
+watch(updateAdmin,allowed=>{if(allowed)void pollUpdateNotice();else{updateRevision++;clearUpdateToast()}})
 
 
 /**
@@ -180,6 +191,7 @@ onMounted(() => {
   updatePoll=setInterval(()=>void pollUpdateNotice(),60000)
   document.addEventListener("visibilitychange",pollUpdateNotice)
   window.addEventListener("homestore-update-settings",updateSettingsChanged)
+  window.addEventListener("storage",updateSettingsStorage)
   window.addEventListener('keydown', onKeydown)
   // Настройки нужны в двух местах приложения: в шапке (меню) и здесь (блок
   // «Код»). Грузим из корня один раз — оба берут одно и то же состояние.
@@ -194,6 +206,7 @@ onBeforeUnmount(() => {
   if(updatePoll)clearInterval(updatePoll)
   document.removeEventListener('visibilitychange',pollUpdateNotice)
   window.removeEventListener('homestore-update-settings',updateSettingsChanged)
+  window.removeEventListener('storage',updateSettingsStorage)
   if (scanTimer) clearTimeout(scanTimer)
 })
 

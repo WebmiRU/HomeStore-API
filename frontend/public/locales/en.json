@@ -1505,6 +1505,8 @@
   "updates.schema_targets": "Target database schemas",
   "updates.sensitive_unknown": "This update may affect images or other data: the required safety backup will include images if necessary.",
   "updates.backup_skip_full": "Storage changes are unknown or affect data. The safety backup will still include the database, settings and images.",
+  "updates.schema_changed": "The update changes the active database schema",
+  "updates.schema_unchanged": "The active database schema is unchanged",
   "updates.title": "Updates",
   "updates.hint": "HomeStore checks GitHub and verifies the downloaded archive on the server. Installation is started only after your confirmation and a successful backup.",
   "updates.current": "Installed version",

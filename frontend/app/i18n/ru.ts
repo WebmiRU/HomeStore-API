@@ -1015,6 +1015,8 @@ export type TranslationKey =
   | "updates.schema_targets"
   | "updates.sensitive_unknown"
   | "updates.backup_skip_full"
+  | "updates.schema_changed"
+  | "updates.schema_unchanged"
   | "updates.title"
   | "updates.install"
   | "updates.install_warning"
