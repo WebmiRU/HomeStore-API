@@ -74,7 +74,7 @@ fn writable_owned(path:&Path,uid:u32,dir:bool)->bool{
         if dir{m.is_dir()&&m.uid()==uid&&m.mode()&0o300==0o300}else{m.is_file()&&m.uid()==uid&&m.mode()&0o200!=0&&m.nlink()==1})
 }
 // The root here is the TARGET installation, not the temporary controller.
-pub(super) fn block_reason(root:&Path,restarting:bool)->Option<&'static str>{
+fn check(root:&Path,restarting:bool,recovering:bool)->Option<&'static str>{
     #[cfg(target_os="linux")]
     {
         if let Some(kind)=container_kind(){return Some(kind)}
@@ -84,12 +84,24 @@ pub(super) fn block_reason(root:&Path,restarting:bool)->Option<&'static str>{
         let Ok(root)=root.canonicalize()else{return Some("permissions")};
         let exe=root.join("homestore");
         if system_path(&root){return Some("system_path")}
-        if !writable_owned(&root,uid,true)||!writable_owned(&exe,uid,false){return Some("permissions")}
+        if !writable_owned(&root,uid,true)||!writable_owned(&root.join("data"),uid,true){return Some("permissions")}
+        if recovering{
+            // A crash between renames may leave the executable in old/.
+            // Recovery still requires an owned portable installation and
+            // the existing transaction journal; recover_pending validates it.
+            let old=root.join(".homestore-update-pending/old/homestore");
+            if !writable_owned(&exe,uid,false)&&!writable_owned(&old,uid,false){return Some("permissions")}
+        }else if !writable_owned(&exe,uid,false){return Some("permissions")}
         if let Some(kind)=package_owner(&exe){return Some(kind)}
     }
     #[cfg(not(target_os="linux"))]
-    {let _=(root,restarting);}
+    {let _=(root,restarting,recovering);}
     None
+}
+pub(super) fn block_reason(root:&Path,restarting:bool)->Option<&'static str>{check(root,restarting,false)}
+pub(super) fn require_recovery(root:&Path)->Result<()>{
+    if let Some(reason)=check(root,false,true){return Err(invalid("update",&format!("Восстановление Portable запрещено ({reason})")))}
+    Ok(())
 }
 pub(super) fn require(root:&Path,restarting:bool)->Result<()>{
     if let Some(reason)=block_reason(root,restarting){

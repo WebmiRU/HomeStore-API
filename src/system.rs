@@ -120,7 +120,7 @@ fn protect_user_path(root:&Path,path:&Path)->Result<PathBuf>{
 pub(crate) async fn local_update_recover(root:PathBuf)->std::io::Result<PathBuf>{
     tokio::task::spawn_blocking(move||{
         let root=local_update_root(&root)?;
-        update_policy::require(&root,false)?;
+        update_policy::require_recovery(&root)?;
         update_install::recover_pending(&root)
     }).await.map_err(std::io::Error::other)?.map_err(update_error)
 }

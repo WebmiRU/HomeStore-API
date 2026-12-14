@@ -188,6 +188,9 @@ def main():
         parser.error("--binary is required unless --verify is used")
     version, commit = resolve_version()
     schema = require_binary_identity(args.binary, version, commit)
+    expected_distribution = "windows" if os.name == "nt" else "portable"
+    if schema.get("distribution") != expected_distribution:
+        raise RuntimeError(f"Expected {expected_distribution} binary; rebuild the portable distribution")
     notes = args.release_notes.read_text(encoding="utf-8") if args.release_notes else default_release_notes()
     path = archive(args.binary, args.frontend, args.fonts, args.output, version, commit,
                    schema=schema, release_notes=notes)

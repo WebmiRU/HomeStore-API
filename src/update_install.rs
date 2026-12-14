@@ -44,6 +44,12 @@ pub(super) fn guard_running()->Result<Option<File>>{
     // update has temporarily moved its frontend or executable.
     let pending=root.join(PENDING);
     if !exists(&pending)?&&!root.join("data/frontend/index.html").is_file(){return Ok(None)}
+    // A managed or read-only installation must not create portable lock
+    // files in system directories. Still reject unfinished transactions.
+    if cfg!(target_os="linux")&&matches!(super::update_policy::block_reason(root,false),Some("deb"|"rpm"|"package"|"system_path"|"permissions"|"docker"|"flatpak")){
+        if exists(&pending)?{return Err(bad("Незавершённое обновление HomeStore"))}
+        return Ok(None)
+    }
     let lock=install_lock(root)?;
     if exists(&pending)?{return Err(bad("Незавершённое обновление HomeStore. Не запускайте программу до восстановления предыдущих файлов."))}
     Ok(Some(lock))
