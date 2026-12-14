@@ -11,7 +11,7 @@
       компонентом TablePagination. Копии разъезжались: правили одну — забывали
       про другую.
     -->
-    <IndexTable
+    <IndexTable size-selectable
       :rows="units"
       :columns="columns"
       :loading="loading"
@@ -58,6 +58,7 @@ const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const { perPage } = usePageSize()
 
 const units = ref<UnitResponse[]>([])
 const columns = computed(() => [
@@ -75,7 +76,7 @@ async function load(page?: number) {
   loading.value = true
   error.value = null
   try {
-    const result = await $api.unit.list(page)
+    const result = await $api.unit.list(page, perPage.value)
     units.value = result.data
     meta.value = { current_page: result.meta.current_page, last_page: result.meta.last_page }
   } catch (err: any) {
@@ -110,8 +111,8 @@ async function deleteUnit(u: UnitResponse) {
 onMounted(() => load(Number(route.query.page) || 1))
 
 watch(
-  () => route.query.page,
-  (page) => load(Number(page) || 1),
+  () => [route.query.page, route.query.per_page],
+  () => load(Number(route.query.page) || 1),
 )
 </script>
 

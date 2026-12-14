@@ -40,9 +40,9 @@ class PropertyGroupModule extends FetchFactory<any> {
     super(fetcher)
   }
 
-  async list(page?: number): Promise<PaginatedResponse<PropertyGroupResponse>> {
+  async list(page?: number, perPage?: number): Promise<PaginatedResponse<PropertyGroupResponse>> {
     const result = await this.call('GET', this.baseUrl, undefined, {
-      params: page ? { page } : undefined,
+      params: { ...(page ? { page } : {}), ...(perPage ? { per_page: perPage } : {}) },
     })
     return result as unknown as PaginatedResponse<PropertyGroupResponse>
   }

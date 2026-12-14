@@ -5,7 +5,7 @@
       <NuxtLink to="/property-groups/create" class="btn-add">{{ t('common.add') }}</NuxtLink>
     </div>
 
-    <IndexTable
+    <IndexTable size-selectable
       :rows="groups"
       :columns="columns"
       :loading="loading"
@@ -52,6 +52,7 @@ const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const { perPage } = usePageSize()
 
 const groups = ref<PropertyGroupResponse[]>([])
 const columns = computed(() => [
@@ -67,7 +68,7 @@ async function load(page?: number) {
   loading.value = true
   error.value = null
   try {
-    const result = await $api.propertyGroup.list(page)
+    const result = await $api.propertyGroup.list(page, perPage.value)
     groups.value = result.data
     meta.value = { current_page: result.meta.current_page, last_page: result.meta.last_page }
   } catch (err: any) {
@@ -96,8 +97,8 @@ async function deleteGroup(g: PropertyGroupResponse) {
 onMounted(() => load(Number(route.query.page) || 1))
 
 watch(
-  () => route.query.page,
-  (page) => load(Number(page) || 1),
+  () => [route.query.page, route.query.per_page],
+  () => load(Number(route.query.page) || 1),
 )
 </script>
 

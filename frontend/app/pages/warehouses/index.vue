@@ -5,7 +5,7 @@
       <NuxtLink to="/warehouses/create" class="btn-add">{{ t('common.add') }}</NuxtLink>
     </div>
 
-    <IndexTable
+    <IndexTable size-selectable
       :rows="warehouses"
       :columns="columns"
       :loading="loading"
@@ -76,6 +76,7 @@ const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const { isOwner } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
+const { perPage } = usePageSize()
 
 const warehouses = ref<WarehouseResponse[]>([])
 const loading = ref(true)
@@ -100,7 +101,7 @@ async function loadWarehouses(page?: number) {
   loading.value = true
   error.value = null
   try {
-    const result = await $api.warehouse.list(page)
+    const result = await $api.warehouse.list(page, perPage.value)
     warehouses.value = result.data
     meta.value = {
       current_page: result.meta.current_page,
@@ -114,7 +115,7 @@ async function loadWarehouses(page?: number) {
 }
 
 function goToPage(page: number) {
-  router.push({ query: { page } })
+  router.push({ query: { ...route.query, page } })
 }
 
 function formatDate(iso: string): string {
@@ -147,9 +148,9 @@ onMounted(() => {
 })
 
 watch(
-  () => route.query.page,
-  (newPage) => {
-    const page = Number(newPage) || 1
+  () => [route.query.page, route.query.per_page],
+  () => {
+    const page = Number(route.query.page) || 1
     loadWarehouses(page)
   },
 )

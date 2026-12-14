@@ -44,9 +44,9 @@ class UnitModule extends FetchFactory<any> {
     super(fetcher)
   }
 
-  async list(page?: number): Promise<PaginatedResponse<UnitResponse>> {
+  async list(page?: number, perPage?: number): Promise<PaginatedResponse<UnitResponse>> {
     const result = await this.call('GET', this.baseUrl, undefined, {
-      params: page ? { page } : undefined,
+      params: { ...(page ? { page } : {}), ...(perPage ? { per_page: perPage } : {}) },
     })
     return result as unknown as PaginatedResponse<UnitResponse>
   }
