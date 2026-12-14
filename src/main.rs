@@ -75,6 +75,7 @@ mod entities;
 mod journal;
 mod norms;
 mod contents;
+mod inventory;
 mod image_write;
 mod thumbnails;
 mod labels;
@@ -560,6 +561,7 @@ fn router_network(app:App,lan:Option<std::net::Ipv4Addr>)->Router{
         .merge(catalog::routes())
         .merge(journal::routes())
         .merge(contents::routes())
+        .merge(inventory::routes())
         .merge(image_write::routes())
         .merge(labels::routes())
         .merge(codes::routes())
