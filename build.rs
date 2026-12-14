@@ -25,6 +25,11 @@ fn version()->String{
 }
 fn main(){
     let _version=version();
+    println!("cargo:rerun-if-env-changed=HOMESTORE_DISTRIBUTION");
+    let os=std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let distribution=std::env::var("HOMESTORE_DISTRIBUTION").unwrap_or_else(|_|if os=="windows"{"windows".into()}else{"unmanaged".into()});
+    assert!(matches!((os.as_str(),distribution.as_str()),("windows","windows")|("linux","portable"|"deb"|"rpm"|"flatpak"|"docker"|"unmanaged"))||distribution=="unmanaged","Invalid HomeStore distribution for target OS");
+    println!("cargo:rustc-env=HOMESTORE_DISTRIBUTION={distribution}");
     println!("cargo:rerun-if-changed=legacy/go/installer/windows/HomeStore-small.png");
     println!("cargo:rerun-if-changed=legacy/go/installer/windows/HomeStore-large.png");
     #[cfg(windows)]

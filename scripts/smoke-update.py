@@ -41,7 +41,7 @@ def candidate(old, output):
         command = ["cargo", "+stable", "build", "--locked", "--release"]
         if os.name == "nt":
             command += ["--features", "desktop"]
-        subprocess.run(command, cwd=ROOT, check=True, timeout=600)
+        subprocess.run(command, cwd=ROOT, env=dict(os.environ, HOMESTORE_DISTRIBUTION="windows" if os.name == "nt" else "portable"), check=True, timeout=600)
         binary = ROOT / "target/release" / ("homestore-rust.exe" if os.name == "nt" else "homestore-rust")
         schema = require_binary_identity(binary, version, commit)
         good = release.archive(binary, old.parent / "data/frontend",

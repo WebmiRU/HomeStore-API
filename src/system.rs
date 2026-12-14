@@ -16,6 +16,7 @@ type Result<T>=std::result::Result<T,ApiError>;
 #[path="update_download.rs"] mod update_download;
 #[path="update_install.rs"] mod update_install;
 #[path="update_controller.rs"] mod update_controller;
+#[path="update_policy.rs"] mod update_policy;
 #[path="update_prepare.rs"] mod update_prepare;
 #[path="update_backup.rs"] mod update_backup;
 pub(crate) fn update_mutation_guard(path:&str,method:&axum::http::Method)->Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>>{
@@ -119,6 +120,7 @@ fn protect_user_path(root:&Path,path:&Path)->Result<PathBuf>{
 pub(crate) async fn local_update_recover(root:PathBuf)->std::io::Result<PathBuf>{
     tokio::task::spawn_blocking(move||{
         let root=local_update_root(&root)?;
+        update_policy::require(&root,false)?;
         update_install::recover_pending(&root)
     }).await.map_err(std::io::Error::other)?.map_err(update_error)
 }
@@ -183,6 +185,7 @@ fn offline_update_backup_at(root:&Path,context:Option<&UpdateBackupContext>,incl
     Ok(json!({"name":backup["name"],"target":backup["receipt"]["type"],"profile":backup["receipt"]["profile"],"receipt":backup["receipt"],"reused":false}))
 }
 pub(crate) fn update_download_start(v:Value)->Result<Json<Value>>{
+    if cfg!(target_os="linux")&&update_controller::status()?["available"]!=true{return Err(invalid("update","Используйте штатный способ обновления этой установки"))}
     Ok(Json(update_download::start(v["version"].as_str().ok_or(ApiError::Bad("version required"))?.to_owned())?))
 }
 pub(crate) fn update_download_status()->Result<Json<Value>>{Ok(Json(update_download::status()?))}

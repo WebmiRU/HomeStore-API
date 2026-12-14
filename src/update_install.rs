@@ -33,6 +33,9 @@ pub(super) fn install_lock(root:&Path)->Result<File>{
     Ok(file)
 }
 pub(super) fn guard_running()->Result<Option<File>>{
+    // Managed Linux packages use a read-only system install tree. The
+    // portable update lock must not prevent a packaged service from starting.
+    if cfg!(target_os="linux")&&super::update_policy::distribution()!="portable"{return Ok(None)}
     let exe=io(std::env::current_exe())?;
     let Some(root)=exe.parent() else{return Ok(None)};
     let name=exe.file_name().and_then(|n|n.to_str()).unwrap_or("");
@@ -270,6 +273,7 @@ fn check_probe(root:&Path,exe:&str,version:&str)->Result<()>{
     if v["version"].as_str()!=Some(version)||v["commit"].as_str()!=Some(commit.as_str()){
         return Err(bad("Новый исполняемый файл не подтвердил версию"))
     }
+    if cfg!(target_os="linux")&&v["distribution"]!="portable"{return Err(bad("Пакет обновления не является Linux Portable"))}
     if let Some(metadata)=update_download::archive_metadata(&pending.join("package.zip"))?{
         for k in ["target_schema_sqlite","target_schema_postgres"]{
             if v[k]!=metadata[k]{return Err(bad("Версии схем в исполняемом файле не совпадают с манифестом"))}
@@ -286,12 +290,14 @@ pub(super) fn verify_current_locked(root:&Path)->Result<()>{
     regular(&root.join(exe),false)?;
     let stage=workspace(root)?;
     let v=probe_identity(&root.join(exe),&stage.path.join("current.json"))?;
-    if v["version"]!=env!("HOMESTORE_VERSION")||v["commit"]!=env!("HOMESTORE_COMMIT"){
+    if v["version"]!=env!("HOMESTORE_VERSION")||v["commit"]!=env!("HOMESTORE_COMMIT")||
+        (cfg!(target_os="linux")&&v["distribution"]!="portable"){
         return Err(bad("Контроллер не соответствует установленной версии HomeStore"))
     }
     Ok(())
 }
 pub(super) fn local_install(root:&Path,archive:&Path,sha:&str,version:&str,wait:bool,backup:impl FnOnce()->Result<serde_json::Value>)->Result<PathBuf>{
+    super::update_policy::require(root,wait)?;
     let exe=executable_name()?;let os=std::env::consts::OS;
     if super::update_check::stable(version).is_none(){return Err(bad("Некорректная версия обновления"))}
     if super::update_check::stable(env!("HOMESTORE_VERSION")).is_some_and(|current|super::update_check::stable(version).is_some_and(|next|next<=current)){
@@ -305,6 +311,7 @@ pub(super) fn local_install(root:&Path,archive:&Path,sha:&str,version:&str,wait:
             Err(_)=>std::thread::sleep(std::time::Duration::from_millis(250)),
         }
     };
+    super::update_policy::require(root,wait)?;
     verify_current_locked(root)?;
     if let Err(e)=prepare_after_backup(root,archive,sha,version,os,exe,backup){
         // No new executable has been started. A rollback of program files

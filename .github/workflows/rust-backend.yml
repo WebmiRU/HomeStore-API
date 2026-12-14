@@ -23,6 +23,8 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo +stable build --locked --release --features desktop
       - if: runner.os == 'Linux'
+        env:
+          HOMESTORE_DISTRIBUTION: portable
         run: cargo +stable build --locked --release
       - uses: actions/setup-node@v4
         with:

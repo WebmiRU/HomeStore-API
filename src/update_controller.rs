@@ -1,5 +1,5 @@
 //! Hand off a verified update to a separate local process after graceful HTTP shutdown.
-use super::{Result,update_download,update_install,offline_update_backup_at,update_backup,local_update_root,configured_port,path_contains};
+use super::{Result,update_download,update_install,offline_update_backup_at,update_backup,local_update_root,configured_port,path_contains,update_policy};
 use crate::ApiError;
 use serde::{Deserialize,Serialize};
 use serde_json::{json,Value};
@@ -39,11 +39,9 @@ fn set_status_pid(h:&Handoff,phase:&str,message:Option<&str>,pid:Option<u32>)->R
     let result=io(fs::rename(&tmp,&dest));if result.is_err(){let _=fs::remove_file(tmp);}result
 }
 pub(super) fn enable(config:&Path,port:u16,console:bool){
-    // System services should be restarted by their own supervisor, not by an
-    // updater launched as a child of the supervised application.
-    if cfg!(target_os="linux")&&["INVOCATION_ID","NOTIFY_SOCKET","JOURNAL_STREAM"].iter().any(|k|std::env::var_os(k).is_some()){return}
     let Ok(exe)=std::env::current_exe().and_then(|p|p.canonicalize()) else{return};
     let Some(root)=exe.parent() else{return};
+    if update_policy::require(root,true).is_err(){return}
     let Ok(config)=config.canonicalize() else{return};
     if root.join("config.json").canonicalize().ok().as_ref()!=Some(&config){return}
     let mode=if cfg!(windows)&&cfg!(feature="desktop")&&!console{"background"}else{"console"};
@@ -51,13 +49,18 @@ pub(super) fn enable(config:&Path,port:u16,console:bool){
 }
 pub(super) async fn shutdown(){SHUTDOWN.notified().await}
 pub(super) fn status()->Result<Value>{
-    let Some(c)=CONTEXT.get()else{return Ok(json!({"available":false,"last":null}))};
+    let Some(c)=CONTEXT.get()else{
+        let reason=std::env::current_exe().ok().and_then(|p|p.parent().and_then(|root|update_policy::block_reason(root,true))).unwrap_or("launch_mode");
+        return Ok(json!({"available":false,"last":null,"distribution":update_policy::installation_kind(),"reason":reason}))
+    };
     let path=c.root.join(STATUS);
     let last=if path.exists(){serde_json::from_slice::<Value>(&local_file(&path,16*1024)?).map_err(|_|bad("Некорректный статус обновления"))?}else{Value::Null};
-    Ok(json!({"available":true,"last":last}))
+    let reason=update_policy::block_reason(&c.root,true);
+    Ok(json!({"available":reason.is_none(),"last":last,"distribution":update_policy::installation_kind(),"reason":reason}))
 }
 pub(super) fn launch(config:&Path,port:u16,version:&str,selection:Option<update_backup::Selection>,skip_backup:bool)->Result<Value>{
     let c=CONTEXT.get().ok_or_else(||bad("Для этого режима запуска требуется локальная установка обновления"))?;
+    update_policy::require(&c.root,true)?;
     if io(config.canonicalize())?!=c.config||port!=c.port{return Err(bad("Конфигурация установки изменилась"))}
     let artifact=update_download::reserve(version)?;
     let result=launch_reserved(c,artifact,selection,skip_backup);
@@ -138,6 +141,7 @@ fn restart(h:&Handoff,version:&str,commit:&str)->Result<u32>{
 pub(super) fn run(request:PathBuf)->Result<()>{
     let mut h:Handoff=serde_json::from_slice(&local_file(&request,32768)?).map_err(|_|bad("Некорректный запрос контроллера"))?;
     h.root=local_update_root(&h.root)?;
+    update_policy::require(&h.root,true)?;
     if h.port==0||!matches!(h.mode.as_str(),"console"|"background")||!valid_log(&h.log){return Err(bad("Некорректный запрос контроллера"))}
     let result=update_install::local_install(&h.root,&h.archive,&h.sha256,&h.version,true,||{
         check_config(&h)?;

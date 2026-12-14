@@ -54,11 +54,12 @@
           </details>
         </div>
         <div v-if="updateResult.available" class="update-actions">
-          <button type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || installing || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
+          <button v-if="installInfo?.available" type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || installing || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
           <a v-if="updateResult.url" :href="updateResult.url" target="_blank" rel="noopener noreferrer">{{ t('updates.download') }}</a>
         </div>
+        <p v-if="updateResult.available && installInfo && !installInfo.available" class="update-warning">{{ t(manualUpdateHint) }}</p>
       </div>
-      <div v-if="downloadJob" role="status" aria-live="polite" class="update-block" :class="downloadJob.status==='ready'?'update-accent':downloadJob.status==='failed'?'update-danger':''">
+      <div v-if="downloadJob && installInfo?.available" role="status" aria-live="polite" class="update-block" :class="downloadJob.status==='ready'?'update-accent':downloadJob.status==='failed'?'update-danger':''">
         <p class="update-status">{{ downloadJob.status==='ready'?'✓ ':'' }}v{{ downloadJob.version }} — {{ t(downloadLabels[downloadJob.status] || 'updates.error') }}</p>
         <progress v-if="downloadActive && downloadJob.total && downloadJob.status==='downloading'" :value="downloadJob.received" :max="downloadJob.total" />
         <progress v-else-if="downloadActive" />
@@ -368,7 +369,7 @@ async function pollDownload(){
 }
 async function startDownload(){
   const version=updateResult.value?.latest
-  if(!version||downloadBusy.value)return
+  if(!version||downloadBusy.value||!installInfo.value?.available)return
   downloadBusy.value=true;downloadError.value=false
   try{await downloadRequest('POST',version)}catch{downloadError.value=true}
   finally{downloadBusy.value=false;scheduleDownloadPoll()}
@@ -378,8 +379,13 @@ async function cancelDownload(){
   try{await downloadRequest('DELETE')}catch{downloadError.value=true}
   finally{downloadBusy.value=false;scheduleDownloadPoll()}
 }
-type InstallInfo={available:boolean;last:null|{version:string;status:string;log:string;message:string|null}}
+type InstallInfo={available:boolean;distribution?:string;reason?:string|null;last:null|{version:string;status:string;log:string;message:string|null}}
 const installInfo=ref<InstallInfo|null>(null)
+const manualUpdateHint=computed<TranslationKey>(()=>{
+  const kind=installInfo.value?.reason||installInfo.value?.distribution
+  const hints:Record<string,TranslationKey>={deb:'updates.managed_deb',rpm:'updates.managed_rpm',flatpak:'updates.managed_flatpak',docker:'updates.managed_docker',service:'updates.managed_service'}
+  return hints[kind||'']||'updates.manual_only'
+})
 const installConfirmed=ref(false)
 const backupReady=ref(false)
 const preparedBackupId=ref<string|null>(null)

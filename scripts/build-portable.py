@@ -117,7 +117,7 @@ def main():
     if not args.skip_build:
         version, _ = resolve_version()
         print(f"Building HomeStore v{version} (Cargo package version 0.0.0 is a placeholder)", flush=True)
-        subprocess.run(["cargo", "build", "--locked", "--release"] + (["--features", "desktop"] if os.name == "nt" else []), cwd=ROOT, check=True)
+        subprocess.run(["cargo", "build", "--locked", "--release"] + (["--features", "desktop"] if os.name == "nt" else []), cwd=ROOT, env=dict(os.environ, HOMESTORE_DISTRIBUTION="windows" if os.name == "nt" else "portable"), check=True)
     binary = args.binary.resolve() if args.binary else ROOT / "target" / "release" / ("homestore-rust.exe" if os.name == "nt" else "homestore-rust")
     output = args.output.resolve() if args.output else ROOT / "build" / platform.system().lower()
     dest = package(binary, output)

@@ -636,7 +636,8 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
         use std::io::Write;
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path)?;
         let bytes=serde_json::to_vec(&json!({"version":env!("HOMESTORE_VERSION"),"commit":env!("HOMESTORE_COMMIT"),
-            "target_schema_sqlite":crate::migrations::VERSION,"target_schema_postgres":crate::pg::SCHEMA_VERSION}))?;
+            "target_schema_sqlite":crate::migrations::VERSION,"target_schema_postgres":crate::pg::SCHEMA_VERSION,
+            "distribution":env!("HOMESTORE_DISTRIBUTION")}))?;
         file.write_all(&bytes)?;file.sync_all()?;
         return Ok(())
     }
