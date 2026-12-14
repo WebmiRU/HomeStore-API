@@ -10,7 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from release_version import resolve_version, require_binary_identity
+from release_version import resolve_version, require_binary_identity, git, TAG
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +33,30 @@ def asset_files(root, prefix):
             raise ValueError(f"Unsupported asset: {path}")
 
 
-def archive(binary, frontend, fonts, output, version, commit="unknown", target=None):
+METADATA_KEYS = ("target_schema_sqlite", "target_schema_postgres", "requires_backup", "release_notes")
+
+
+def validate_metadata(manifest, *, required=False):
+    if not required and not any(key in manifest for key in METADATA_KEYS):
+        return  # Packages from 0.9.0/0.9.1 have no schema metadata.
+    for key in METADATA_KEYS[:2]:
+        if type(manifest.get(key)) is not int or not 1 <= manifest[key] <= 2**63 - 1:
+            raise ValueError(f"Invalid manifest field: {key}")
+    if manifest.get("requires_backup") is not True:
+        raise ValueError("Updates require a backup")
+    if not isinstance(manifest.get("release_notes"), str) or len(manifest["release_notes"].encode("utf-8")) > 65536:
+        raise ValueError("Invalid release notes")
+
+
+def default_release_notes():
+    # Use commit subjects since the previous stable release (not the tag on HEAD).
+    previous = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD^")
+    rev = previous + "..HEAD" if TAG.fullmatch(previous) else "HEAD"
+    notes = git("log", "-n", "100", "--format=%s", rev)
+    return notes.encode("utf-8")[:65536].decode("utf-8", errors="ignore")
+
+
+def archive(binary, frontend, fonts, output, version, commit="unknown", target=None, *, schema, release_notes=""):
     target = target or platform.system().lower()
     executable = "HomeStore.exe" if target == "windows" else "homestore"
     if not binary.is_file() or binary.is_symlink() or binary.stat().st_size == 0:
@@ -61,7 +84,11 @@ def archive(binary, frontend, fonts, output, version, commit="unknown", target=N
     with tempfile.TemporaryDirectory(prefix=".release-stage-", dir=output) as temp:
         stage = Path(temp)
         staged = stage / name
-        manifest = {"version": version, "commit": commit, "platform": target, "files": {}}
+        manifest = {"version": version, "commit": commit, "platform": target,
+                    "target_schema_sqlite": schema["target_schema_sqlite"],
+                    "target_schema_postgres": schema["target_schema_postgres"],
+                    "requires_backup": True, "release_notes": release_notes, "files": {}}
+        validate_metadata(manifest, required=True)
         with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for path, member in files:
                 # The archive must contain the same bytes as its manifest.
@@ -92,6 +119,7 @@ def verify(path):
         if len(set(names)) != len(names):
             raise ValueError("Duplicate archive entry")
         manifest = json.loads(z.read("manifest.json"))
+        validate_metadata(manifest)
         if set(names) != set(manifest["files"]) | {"manifest.json", "START.txt"}:
             raise ValueError("Archive and manifest disagree")
         executable = "HomeStore.exe" if manifest["platform"] == "windows" else "homestore"
@@ -121,6 +149,7 @@ def main():
     parser.add_argument("--fonts", type=Path, default=ROOT / "resources/fonts")
     parser.add_argument("--output", type=Path, default=ROOT / "build/releases")
     parser.add_argument("--verify", type=Path)
+    parser.add_argument("--release-notes", type=Path, help="Optional UTF-8 release notes file")
     parser.add_argument("--smoke", action="store_true", help="Test the executable extracted from the newly built ZIP")
     args = parser.parse_args()
     if args.verify:
@@ -132,8 +161,10 @@ def main():
     if not args.binary:
         parser.error("--binary is required unless --verify is used")
     version, commit = resolve_version()
-    require_binary_identity(args.binary, version, commit)
-    path = archive(args.binary, args.frontend, args.fonts, args.output, version, commit)
+    schema = require_binary_identity(args.binary, version, commit)
+    notes = args.release_notes.read_text(encoding="utf-8") if args.release_notes else default_release_notes()
+    path = archive(args.binary, args.frontend, args.fonts, args.output, version, commit,
+                   schema=schema, release_notes=notes)
     print(f"Clean distribution: {path}\nSHA-256: {digest(path)}")
     if args.smoke:
         # Run the existing production API smoke on the actual extracted

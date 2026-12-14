@@ -38,9 +38,31 @@ class ReleaseTest(unittest.TestCase):
             (root / "config.json").write_text("PRIVATE")
             binary = root / "homestore"
             binary.write_bytes(b"executable")
-            path = release.archive(binary, front, fonts, root / "out", "0.1.0", "test-sha", "linux")
+            path = release.archive(binary, front, fonts, root / "out", "0.1.0", "test-sha", "linux",
+                                   schema={"target_schema_sqlite": 22, "target_schema_postgres": 6},
+                                   release_notes="Test release")
             manifest = release.verify(path)
             self.assertEqual(manifest["commit"], "test-sha")
+            self.assertEqual(manifest["target_schema_sqlite"], 22)
+            self.assertEqual(manifest["target_schema_postgres"], 6)
+            self.assertIs(manifest["requires_backup"], True)
+            self.assertEqual(manifest["release_notes"], "Test release")
+            # Verify old archives and reject incomplete or malformed new metadata.
+            legacy = root / "legacy.zip"
+            invalid = root / "invalid.zip"
+            for dest, edit in ((legacy, lambda m: [m.pop(k) for k in release.METADATA_KEYS]),
+                               (invalid, lambda m: m.update(requires_backup=False))):
+                with zipfile.ZipFile(path) as original, zipfile.ZipFile(dest, "w") as modified:
+                    for name in original.namelist():
+                        if name == "manifest.json":
+                            m = json.loads(original.read(name))
+                            edit(m)
+                            modified.writestr(name, json.dumps(m))
+                        else:
+                            modified.writestr(name, original.read(name))
+            self.assertNotIn("target_schema_sqlite", release.verify(legacy))
+            with self.assertRaisesRegex(ValueError, "backup"):
+                release.verify(invalid)
             with zipfile.ZipFile(path) as z:
                 self.assertEqual(z.read("data/locales/ru.json"), b'{"name":"default"}')
                 self.assertTrue(z.getinfo("homestore").external_attr >> 16 & 0o111)

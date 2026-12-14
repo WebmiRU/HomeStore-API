@@ -76,6 +76,18 @@ fn allowed(name:&str,exe:&str)->bool{
     safe_name(name)&&(name==exe||name.starts_with("data/frontend/")||name.starts_with("data/fonts/")||
         matches!(name,"data/locales/ru.json"|"data/locales/en.json"|"manifest.json"|"START.txt"))
 }
+// Accept legacy release manifests without these fields; once any new
+// field is present, all four must be valid. A manifest cannot disable backup.
+fn validate_metadata(v:&Value)->Result<()>{
+    let keys=["target_schema_sqlite","target_schema_postgres","requires_backup","release_notes"];
+    if !keys.iter().any(|k|v.get(*k).is_some()){return Ok(())}
+    if !keys[..2].iter().all(|k|v[*k].as_i64().is_some_and(|n|n>0))||
+        v["requires_backup"].as_bool()!=Some(true)||
+        !v["release_notes"].as_str().is_some_and(|s|s.len()<=65536){
+        return Err(bad("Некорректные метаданные обновления"))
+    }
+    Ok(())
+}
 pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progress:impl FnMut()->Result<()>)->Result<String>{
     let mut z=zip(zip::ZipArchive::new(io(File::open(path))?))?;
     if z.len()>MAX_FILES{return Err(bad("Слишком много файлов обновления"))}
@@ -104,6 +116,7 @@ pub(super) fn verify_archive(path:&Path,version:&str,os:&str,exe:&str,mut progre
         !v["commit"].as_str().is_some_and(|s|s.len()==40&&s.bytes().all(|b|b.is_ascii_hexdigit())){
         return Err(bad("Версия или платформа архива не совпадает"))
     }
+    validate_metadata(&v)?;
     let files=v["files"].as_object().ok_or_else(||bad("Некорректный манифест"))?;
     if !names.remove("manifest.json")||!names.remove("START.txt")||
         names!=files.keys().cloned().collect::<BTreeSet<_>>(){return Err(bad("Состав архива не совпадает с манифестом"))}
@@ -222,6 +235,15 @@ pub(super) fn cancel()->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn manifest_metadata_compatibility(){
+        use serde_json::json;
+        assert!(validate_metadata(&json!({"version":"0.9.1"})).is_ok());
+        let mut v=json!({"target_schema_sqlite":22,"target_schema_postgres":6,"requires_backup":true,"release_notes":"test"});
+        assert!(validate_metadata(&v).is_ok());
+        v["requires_backup"]=json!(false);
+        assert!(validate_metadata(&v).is_err());
+        assert!(validate_metadata(&json!({"target_schema_sqlite":22})).is_err());
+    }
     #[test]fn checksum_and_paths(){
         let h="a".repeat(64);
         assert_eq!(checksum(format!("{h}  update.zip\n").as_bytes(),"update.zip").unwrap(),h);

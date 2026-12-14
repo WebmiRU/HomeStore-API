@@ -45,5 +45,10 @@ def require_binary_identity(binary, version, commit):
                        check=True, timeout=15, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
         info = json.loads(output.read_text(encoding="utf-8"))
-    if info != {"version": version, "commit": commit}:
+    if not isinstance(info, dict) or info.get("version") != version or info.get("commit") != commit:
         raise RuntimeError(f"Stale HomeStore binary: {info!r}, expected {version} / {commit}. Rebuild before packaging.")
+
+    for key in ("target_schema_sqlite", "target_schema_postgres"):
+        if type(info.get(key)) is not int or not 1 <= info[key] <= 2**63 - 1:
+            raise RuntimeError(f"Missing or invalid {key} in binary build information")
+    return info

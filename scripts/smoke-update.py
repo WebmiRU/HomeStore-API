@@ -43,13 +43,13 @@ def candidate(old, output):
             command += ["--features", "desktop"]
         subprocess.run(command, cwd=ROOT, check=True, timeout=600)
         binary = ROOT / "target/release" / ("homestore-rust.exe" if os.name == "nt" else "homestore-rust")
-        require_binary_identity(binary, version, commit)
+        schema = require_binary_identity(binary, version, commit)
         good = release.archive(binary, old.parent / "data/frontend",
-                               old.parent / "data/fonts", output / "good", version, commit)
+                               old.parent / "data/fonts", output / "good", version, commit, schema=schema)
         # Valid ZIP and hashes but an intentionally wrong compiled version:
         # must force rollback after the backup, before opening the database.
         bad = release.archive(old, old.parent / "data/frontend",
-                              old.parent / "data/fonts", output / "bad", version, commit)
+                              old.parent / "data/fonts", output / "bad", version, commit, schema=schema)
         return old_version, version, good, bad
     finally:
         subprocess.run(["git", "tag", "-d", tag], cwd=ROOT, check=True)
