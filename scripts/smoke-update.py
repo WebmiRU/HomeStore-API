@@ -83,9 +83,9 @@ def run(binary):
         restarted_pid = None
         log = root / "server.log"
 
-        def request(path, data=None):
+        def request(path, data=None, method=None):
             body = json.dumps(data).encode() if data is not None else None
-            req = urllib.request.Request(origin + path, data=body,
+            req = urllib.request.Request(origin + path, data=body, method=method,
                                          headers={"Content-Type": "application/json"})
             with opener.open(req, timeout=5) as res:
                 return json.loads(res.read())
@@ -154,6 +154,24 @@ def run(binary):
             # Refuse to replace an installation while its process is alive.
             apply(good, False)
             assert not list((install / "data/backups").glob("*.zip"))
+            stop()
+            # Simulate the config of 0.9.3 (settings in a sidecar), then
+            # verify the migration on a real startup before testing handoff.
+            config_path = install / "config.json"
+            original = json.loads(config_path.read_text(encoding="utf-8"))
+            legacy = original.pop("updates")
+            legacy.update({"enabled": False, "interval_days": 7,
+                           "last_attempt": "2026-12-14", "last_notice": "2026-12-14",
+                           "latest": "0.9.3"})
+            sidecar = config_path.with_suffix(".update-check.json")
+            config_path.write_text(json.dumps(original), encoding="utf-8")
+            sidecar.write_text(json.dumps(legacy), encoding="utf-8")
+            start(old_version)
+            migrated = json.loads(config_path.read_text(encoding="utf-8"))
+            assert not sidecar.exists()
+            assert migrated.pop("updates") == legacy
+            assert migrated == original
+            assert request("/api/system/update/preferences")["enabled"] is False
             stop()
             protected = [install / "config.json", install / "data/database.sqlite", locale, private]
             before = {p: digest(p) for p in protected}
