@@ -1,6 +1,7 @@
 //! Native PostgreSQL HTTP router. It deliberately has no SQLite fallback.
 use super::{config,tls,require_version,Driver,Result,native,session,catalog_pg,journal};
 use crate::{ApiError,auth,item_write,operations};
+#[path="pg_inventory.rs"] mod inventory_pg;
 use axum::{Router,Json,extract::{State,Path,Query,Multipart,DefaultBodyLimit},http::{HeaderMap,StatusCode,header},response::{Response,IntoResponse},routing::{get,post}};
 use serde::Deserialize;
 use serde_json::{json,Value};
@@ -901,6 +902,30 @@ async fn update_job(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
 async fn update_cancel(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
     admin_runtime(&s,&h).await?;crate::system::update_download_cancel()
 }
+async fn inventory_preview(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=json!(inventory_pg::snapshot(&tx,o,&kind,id).await?);
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn inventory_history(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=inventory_pg::history(&tx,o).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn inventory_detail(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let v=inventory_pg::detail(&tx,o,id).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
+async fn inventory_action(State(s):State<PgState>,h:HeaderMap,Json(v):Json<crate::inventory::Action>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;
+    // READ COMMITTED is intentional: the advisory lock must see the
+    // preceding request's committed session even for simultaneous retries.
+    let tx=c.client.transaction().await.map_err(|_|ApiError::Internal)?;
+    session::check_actor(&tx,o,t.as_deref()).await?;
+    let v=inventory_pg::apply(&tx,o,v).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 async fn install_update(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>>{
     crate::system::update_install_start(admin_runtime(&s,&h).await?,v).await
 }
@@ -932,6 +957,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/category/{id}/properties",get(category_properties)).route("/dictionary/{id}/values",get(dictionary_values).post(create_value))
         .route("/dictionary/{dict}/values/{id}",axum::routing::put(update_value).delete(delete_value))
         .route("/store/series",post(create_store_series))
+        .route("/inventory",get(inventory_history).post(inventory_action)).route("/inventory/preview/{kind}/{id}",get(inventory_preview)).route("/inventory/{id}",get(inventory_detail))
         .route("/store/{id}/contents",get(store_contents)).route("/store/{id}/contents/items",get(store_items)).route("/warehouse/{id}/contents",get(warehouse_contents))
         .route("/image",post(upload).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/image/{kind}/{id}",post(upload_link).get(crate::thumbnails::legacy_redirect).layer(DefaultBodyLimit::max(21*1024*1024)))
