@@ -58,8 +58,8 @@ async function pollUpdateNotice() {
   } catch { /* An automatic check is silent on failure. */ }
   finally { updateBusy = false }
 }
-function updateSettingsChanged() {
-  clearUpdateToast()
+function updateSettingsChanged(event: Event) {
+  if ((event as CustomEvent<boolean>).detail === false) clearUpdateToast()
   void pollUpdateNotice()
 }
 watch(updateAdmin,allowed=>{if(allowed)void pollUpdateNotice();else clearUpdateToast()})

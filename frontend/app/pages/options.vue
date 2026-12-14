@@ -447,7 +447,7 @@ async function saveUpdatePreferences(){
   savingUpdatePreferences.value=true;updatePreferencesError.value=false
   try{
     updatePreferences.value=await systemJSON<UpdatePreferences>('update/preferences',jsonBody('PUT',{enabled:prefs.enabled,interval_days:prefs.interval_days}))
-    window.dispatchEvent(new Event('homestore-update-settings'))
+    window.dispatchEvent(new CustomEvent('homestore-update-settings',{detail:updatePreferences.value.enabled}))
   }catch{updatePreferencesError.value=true}
   finally{savingUpdatePreferences.value=false}
 }

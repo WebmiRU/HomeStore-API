@@ -10,8 +10,8 @@ static LOCK:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(default,deny_unknown_fields)]
 struct State{
-    enabled:bool,interval_days:u32,last_attempt:Option<NaiveDate>,
-    last_notice:Option<NaiveDate>,latest:Option<String>,
+    enabled:bool,interval_days:u32,last_attempt:Option<String>,
+    last_notice:Option<String>,latest:Option<String>,
 }
 impl Default for State{
     fn default()->Self{Self{enabled:true,interval_days:1,last_attempt:None,last_notice:None,latest:None}}
@@ -30,7 +30,8 @@ fn load(config:&Path)->Result<State>{
         Err(e)=>return Err(io_error(e)),
     };
     let s:State=serde_json::from_slice(&bytes).map_err(|_|invalid("updates","Некорректный файл настроек обновлений"))?;
-    if !valid_interval(s.interval_days)||s.latest.as_deref().is_some_and(|s|update_check::stable(s).is_none()){
+    if !valid_interval(s.interval_days)||s.latest.as_deref().is_some_and(|s|update_check::stable(s).is_none())||
+        [&s.last_attempt,&s.last_notice].iter().any(|d|d.as_deref().is_some_and(|v|parse_date(v).is_none())){
         return Err(invalid("updates","Некорректные настройки обновлений"))
     }
     Ok(s)
@@ -46,14 +47,15 @@ fn save(config:&Path,s:&State)->Result<()>{
         fs::rename(&tmp,&dest)
     })();let _=fs::remove_file(tmp);result.map_err(io_error)
 }
+fn parse_date(value:&str)->Option<NaiveDate>{NaiveDate::parse_from_str(value,"%Y-%m-%d").ok()}
 fn due(s:&State,today:NaiveDate)->bool{
-    s.enabled&&s.last_attempt.is_none_or(|d|today.signed_duration_since(d).num_days()>=i64::from(s.interval_days))
+    s.enabled&&s.last_attempt.as_deref().and_then(parse_date).is_none_or(|d|today.signed_duration_since(d).num_days()>=i64::from(s.interval_days))
 }
 fn available(s:&State,current:&str)->bool{
     s.latest.as_deref().and_then(update_check::stable).is_some_and(|v|update_check::stable(current).is_none_or(|c|v>c))
 }
 fn notice_due(s:&State,today:NaiveDate,current:&str)->bool{
-    s.enabled&&available(s,current)&&s.last_notice.is_none_or(|d|today>d)
+    s.enabled&&available(s,current)&&s.last_notice.as_deref().and_then(parse_date).is_none_or(|d|today>d)
 }
 fn response(s:&State,notify:bool)->Value{
     let current=env!("HOMESTORE_VERSION");
@@ -86,14 +88,14 @@ pub(super) async fn tick(config:&Path,claim:bool)->Result<Value>{
     if due(&s,today){
         // Record even a failed attempt BEFORE making the network request.
         // Restarting the process cannot cause repeated automatic requests.
-        s.last_attempt=Some(today);save(config,&s)?;
+        s.last_attempt=Some(today.to_string());save(config,&s)?;
         if let Ok(result)=update_check::check().await{
             s.latest=result.0["latest"].as_str().map(str::to_owned);save(config,&s)?;
         }
     }
     let today=Local::now().date_naive();
     let notify=claim&&notice_due(&s,today,env!("HOMESTORE_VERSION"));
-    if notify{s.last_notice=Some(today);save(config,&s)?;}
+    if notify{s.last_notice=Some(today.to_string());save(config,&s)?;}
     Ok(response(&s,notify))
 }
 pub(super) fn start(config:PathBuf){
@@ -109,18 +111,18 @@ mod tests{
     #[test]fn calendar_quota_and_disabled_notice(){
         let day=NaiveDate::from_ymd_opt(2026,12,14).unwrap();
         let next=day.succ_opt().unwrap();
-        let mut s=State::default();assert!(due(&s,day));s.last_attempt=Some(day);
+        let mut s=State::default();assert!(due(&s,day));s.last_attempt=Some(day.to_string());
         assert!(!due(&s,day));assert!(due(&s,next));
         s.interval_days=7;assert!(!due(&s,next));
         s.latest=Some("1.2.0".into());assert!(notice_due(&s,day,"1.1.0"));
-        s.last_notice=Some(day);assert!(!notice_due(&s,day,"1.1.0"));assert!(notice_due(&s,next,"1.1.0"));
+        s.last_notice=Some(day.to_string());assert!(!notice_due(&s,day,"1.1.0"));assert!(notice_due(&s,next,"1.1.0"));
         s.enabled=false;assert!(!notice_due(&s,next,"1.1.0"));assert!(!due(&s,next));
         s.enabled=true;assert!(!notice_due(&s,next,"1.2.0"));
     }
     #[test]fn state_survives_reload(){
         let dir=std::env::temp_dir().join(format!("homestore-schedule-{}",crate::item_write::fresh_code().unwrap()));
         fs::create_dir_all(&dir).unwrap();let config=dir.join("config.json");
-        let mut s=State::default();s.enabled=false;s.last_notice=Some(Local::now().date_naive());
+        let mut s=State::default();s.enabled=false;s.last_notice=Some(Local::now().date_naive().to_string());
         save(&config,&s).unwrap();let read=load(&config).unwrap();
         assert!(!read.enabled);assert_eq!(read.last_notice,s.last_notice);
         fs::remove_dir_all(dir).unwrap();
