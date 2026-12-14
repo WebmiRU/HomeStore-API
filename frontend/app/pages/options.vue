@@ -25,7 +25,7 @@
     -->
     <section v-if="activeTab === 'updates'" class="options-card">
       <h4 class="options-card__title">{{ t('updates.title') }}</h4>
-      <p>{{ t('updates.hint') }}</p>
+      <p class="update-muted">{{ t('updates.hint') }}</p>
       <fieldset v-if="updatePreferences" class="update-preferences" :disabled="savingUpdatePreferences">
         <label class="update-confirm"><input v-model="updatePreferences.enabled" type="checkbox" /> {{ t('updates.auto_check') }}</label>
         <label>{{ t('updates.interval') }}
@@ -36,43 +36,44 @@
         <button type="button" class="btn-confirm" @click="saveUpdatePreferences">{{ t('updates.save_preferences') }}</button>
       </fieldset>
       <p v-if="updatePreferencesError" role="alert">{{ t('updates.preferences_error') }}</p>
-      <p v-if="installedVersion">{{ t('updates.current') }}: {{ installedVersion }}</p>
+      <div v-if="installedVersion" class="update-version"><span>{{ t('updates.current') }}</span><strong>v{{ installedVersion }}</strong></div>
       <button type="button" class="btn-confirm" :disabled="checkingUpdate || installing" @click="checkUpdate">{{ t('updates.check') }}</button>
       <p v-if="checkingUpdate" role="status">{{ t('updates.checking') }}</p>
       <p v-if="updateError" role="alert">{{ t('updates.error') }}</p>
-      <div v-if="updateResult" role="status">
-        <p v-if="updateResult.latest">{{ t('updates.latest') }}: {{ updateResult.latest }}</p>
-        <p>{{ t(updateResult.available ? 'updates.available' : updateResult.latest ? 'updates.current_latest' : 'updates.no_release') }}</p>
+      <div v-if="updateResult" role="status" class="update-block" :class="updateResult.available?'update-accent':''">
+        <div v-if="updateResult.latest" class="update-version"><span>{{ t('updates.latest') }}</span><strong>v{{ updateResult.latest }}</strong></div>
+        <p class="update-status">{{ updateResult.available ? '↑' : '✓' }} {{ t(updateResult.available ? 'updates.available' : updateResult.latest ? 'updates.current_latest' : 'updates.no_release') }}</p>
         <div v-if="updateResult.available" class="update-actions">
           <button type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || installing || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
           <a v-if="updateResult.url" :href="updateResult.url" target="_blank" rel="noopener noreferrer">{{ t('updates.download') }}</a>
         </div>
       </div>
-      <div v-if="downloadJob" role="status" aria-live="polite">
-        <p>{{ downloadJob.version }} — {{ t(downloadLabels[downloadJob.status] || 'updates.error') }}</p>
+      <div v-if="downloadJob" role="status" aria-live="polite" class="update-block" :class="downloadJob.status==='ready'?'update-accent':downloadJob.status==='failed'?'update-danger':''">
+        <p class="update-status">{{ downloadJob.status==='ready'?'✓ ':'' }}v{{ downloadJob.version }} — {{ t(downloadLabels[downloadJob.status] || 'updates.error') }}</p>
         <progress v-if="downloadActive && downloadJob.total && downloadJob.status==='downloading'" :value="downloadJob.received" :max="downloadJob.total" />
         <progress v-else-if="downloadActive" />
         <p v-if="downloadJob.total && downloadJob.status==='downloading'">{{ Math.floor(downloadJob.received*100/downloadJob.total) }}%</p>
         <button v-if="downloadActive && downloadJob.status!=='cancelling'" type="button" :disabled="downloadBusy" @click="cancelDownload">{{ t('updates.cancel') }}</button>
-        <p v-if="downloadJob.path">{{ t('updates.staged_path') }}: <code>{{ downloadJob.path }}</code></p>
+        <p v-if="downloadJob.path" class="update-path">{{ t('updates.staged_path') }}: <code>{{ downloadJob.path }}</code></p>
         <div v-if="downloadJob.status==='ready' && !installing">
           <template v-if="installInfo?.available">
-            <p>{{ t('updates.install_warning') }}</p>
+            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :disabled="installing" @ready="backupReady=$event" />
+            <p class="update-warning">⚠ {{ t('updates.install_warning') }}</p>
             <div class="update-actions">
               <label class="update-confirm"><input v-model="installConfirmed" type="checkbox" /> {{ t('updates.install_confirm') }}</label>
-              <button type="button" class="btn-confirm" :disabled="!installConfirmed || downloadBusy || checkingUpdate" @click="installUpdate">{{ t('updates.install') }}</button>
+              <button type="button" class="btn-confirm" :disabled="!backupReady || !installConfirmed || downloadBusy || checkingUpdate" @click="installUpdate">{{ t('updates.install') }}</button>
             </div>
           </template>
           <p v-else>{{ t('updates.manual_only') }}</p>
         </div>
       </div>
-      <div v-if="installing" role="status" aria-live="polite">
+      <div v-if="installing" role="status" aria-live="polite" class="update-block update-accent">
         <p>{{ t('updates.restarting') }}</p>
         <progress />
         <p>{{ t('updates.restarting_hint') }}</p>
       </div>
-      <div v-if="installInfo?.last" role="status">
-        <p>{{ t('updates.last_install') }}: {{ installInfo.last.version }} — {{ t(installLabels[installInfo.last.status] || 'updates.error') }}</p>
+      <div v-if="installInfo?.last" role="status" class="update-block" :class="installInfo.last.status==='complete'?'update-accent':['failed','failed_start'].includes(installInfo.last.status)?'update-danger':''">
+        <p class="update-status">{{ installInfo.last.status==='complete'?'✓ ':'' }}{{ t('updates.last_install') }}: {{ installInfo.last.version }} — {{ t(installLabels[installInfo.last.status] || 'updates.error') }}</p>
         <p v-if="installInfo.last.status==='failed_start'">{{ t('updates.start_failed_hint') }}</p>
         <p v-if="installInfo.last.log">{{ t('updates.log') }}: <code>{{ installInfo.last.log }}</code></p>
       </div>
@@ -363,6 +364,7 @@ async function cancelDownload(){
 type InstallInfo={available:boolean;last:null|{version:string;status:string;log:string;message:string|null}}
 const installInfo=ref<InstallInfo|null>(null)
 const installConfirmed=ref(false)
+const backupReady=ref(false)
 const installing=ref(false)
 const installError=ref(false)
 const installLabels:Record<string,TranslationKey>={waiting:'updates.waiting',backup:'updates.backup',installing:'updates.installing',starting:'updates.starting',complete:'updates.complete',failed:'updates.install_failed',failed_start:'updates.start_failed'}
@@ -406,7 +408,7 @@ async function pollRestart(){
 }
 async function installUpdate(){
   const job=downloadJob.value
-  if(!job||job.status!=='ready'||!installInfo.value?.available||!installConfirmed.value||installing.value)return
+  if(!job||job.status!=='ready'||!installInfo.value?.available||!backupReady.value||!installConfirmed.value||installing.value)return
   expectedVersion=job.version;installConfirmed.value=false;installing.value=true;installError.value=false
   try{
     const response=await fetch('/api/system/update/install',{method:'POST',headers:installHeaders(true),cache:'no-store',
@@ -427,7 +429,7 @@ watch([systemAllowed,activeTab],([allowed,tab])=>{
     void refreshInstallInfo().catch(()=>{})
   }
 },{immediate:true})
-watch(()=>downloadJob.value?.version,()=>{installConfirmed.value=false})
+watch(()=>downloadJob.value?.version,()=>{installConfirmed.value=false;backupReady.value=false})
 onBeforeUnmount(()=>{disposed=true;if(downloadTimer)clearTimeout(downloadTimer);if(restartTimer)clearTimeout(restartTimer)})
 type UpdatePreferences = {enabled:boolean;interval_days:number;current:string;latest:string|null;available:boolean;url:string|null}
 const updatePreferences = ref<UpdatePreferences|null>(null)
@@ -771,6 +773,19 @@ watch(systemAllowed, fillFromOptions)
   color: var(--text);
 }
 
+.update-muted{color:var(--text-muted);line-height:1.55}
+.update-block{border:1px solid var(--border);border-left:3px solid var(--border-strong);border-radius:6px;padding:14px;margin:12px 0;background:var(--bg-elevated);min-width:0;overflow-wrap:anywhere}
+.update-accent{border-left-color:var(--accent)}
+.update-accent>.update-status{color:var(--link)}
+.update-status{font-size:15px;font-weight:600;margin:0 0 8px}
+.update-version{display:flex;align-items:center;gap:12px;margin:8px 0;color:var(--text-secondary)}
+.update-version strong{font-size:19px;color:var(--text);font-variant-numeric:tabular-nums}
+.update-accent .update-version strong{color:var(--link)}
+.update-path code{display:block;color:var(--text);background:var(--bg-sunken);border-radius:4px;padding:8px;margin-top:5px;overflow-wrap:anywhere;white-space:pre-wrap}
+.update-warning{padding:10px 12px;border-left:3px solid #d79542;background:color-mix(in srgb,#d79542 12%,transparent);color:var(--text)}
+.update-danger{border-left-color:#d65c68}
+.update-danger>.update-status,[role="alert"]{color:#d65c68}
+.update-block progress{width:100%;accent-color:var(--accent)}
 .update-preferences {
   display:flex;
   flex-wrap:wrap;

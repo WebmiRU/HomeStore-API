@@ -25,6 +25,7 @@
             :aria-pressed="selected === job.id" @click="selected = job.id">
             <span>{{ new Date(job.created_at).toLocaleString() }}</span>
             <strong>{{ t('system.backup_job_' + job.status) }}</strong>
+            <small v-if="job.update" class="update-job-tag">{{ t('updates.before_update') }}: {{ job.source_version }} → {{ job.update.version }}</small>
             <small v-if="job.name">{{ job.name }}</small>
           </button>
         </div>
@@ -34,6 +35,7 @@
           <button v-if="selectedJob.can_cancel" class="btn-plain" :disabled="busy" @click="jobAction('cancel')">{{ t('system.backup_cancel') }}</button>
           <button v-if="retryable.includes(selectedJob.status)" class="btn-plain" :disabled="blocked" @click="jobAction('retry')">{{ t('system.backup_retry') }}</button>
         </div>
+        <BackupArchiveReceipt v-if="selectedJob?.update && selectedJob.receipt" :job="selectedJob" />
         <p v-if="selectedJob?.error" class="error">{{ selectedJob.error }}</p>
         <p v-if="retryable.includes(selectedJob?.status ?? '')" class="hint">{{ t('system.backup_retry_hint') }}</p>
         <div v-if="progressVisible" class="backup-progress" role="status" aria-live="polite">

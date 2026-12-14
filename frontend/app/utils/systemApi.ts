@@ -46,6 +46,7 @@ export type SettingsResponse = {
   active_urls: string[]
   network_addresses: string[]
 }
+export type BackupReceipt = {type:'local'|'s3';size:number;path?:string;profile?:string;profile_name?:string;bucket?:string;endpoint?:string;key?:string}
 export type BackupJob = {
   id: string
   status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed' | 'interrupted'
@@ -57,6 +58,10 @@ export type BackupJob = {
   error: string | null
   can_cancel: boolean
   retry_of: string | null
+  options?: BackupOptions
+  update?: {version:string;location:StorageLocation}|null
+  source_version?: string|null
+  receipt?: BackupReceipt|null
 }
 export type BackupEntry = { name: string; size: number; modified: string }
 export async function systemRequest(path: string, init: RequestInit = {}): Promise<Response> {
