@@ -178,10 +178,12 @@ class ItemModule extends FetchFactory<any> {
     categoryId?: number | null,
     vendorId?: number | null,
     storeId?: number | null,
+    perPage?: number,
   ): Promise<PaginatedResponse<ItemResponse>> {
     const result = await this.call('GET', this.baseUrl, undefined, {
       params: {
         ...(page ? { page } : {}),
+        ...(perPage ? { per_page: perPage } : {}),
         ...(categoryId ? { category_id: categoryId } : {}),
         ...(vendorId ? { vendor_id: vendorId } : {}),
         ...(storeId ? { store_id: storeId } : {}),

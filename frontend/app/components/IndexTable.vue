@@ -54,7 +54,7 @@
 
       <div v-else class="empty">{{ emptyText }}</div>
 
-      <TablePagination :page="page" :last-page="lastPage" @go="$emit('page', $event)" />
+      <TablePagination :selectable-size="sizeSelectable" :page="page" :last-page="lastPage" @go="$emit('page', $event)" />
     </template>
   </div>
 </template>
@@ -103,6 +103,7 @@ const props = withDefaults(
     /** Страница пагинации, как отдаёт сервер. */
     page?: number
     lastPage?: number
+    sizeSelectable?: boolean
     /** Карточка строки для двойного клика; без него клик ничего не делает. */
     /**
      * Карточка строки для двойного клика.

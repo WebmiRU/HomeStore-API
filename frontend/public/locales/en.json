@@ -1592,5 +1592,6 @@
   "codes.collision_yes": "Yes",
   "codes.collision_no": "No",
   "codes.print_collision_warning": "This set contains conflicting barcodes. Scanning may require choosing an item.",
-  "codes.download_collision_notice": "Attention! This label set contains barcode collisions."
+  "codes.download_collision_notice": "Attention! This label set contains barcode collisions.",
+  "list_common.per_page": "Items per page"
 }

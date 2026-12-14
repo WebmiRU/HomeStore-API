@@ -1,5 +1,6 @@
 // Generated translation keys; actual strings are external UTF-8 JSON files.
 export type TranslationKey =
+  | "list_common.per_page"
   | "codes.copy_fresh_hint"
   | "codes.regenerate_all"
   | "codes.regenerate_group"

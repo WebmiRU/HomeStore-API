@@ -9,7 +9,7 @@
       </div>
     </div>
 
-    <IndexTable
+    <IndexTable size-selectable
       :rows="pageList"
       :columns="columns"
       :loading="loading"
@@ -123,10 +123,10 @@ const page = ref(1)
 // Иначе страница могла бы начаться с вложенного хранилища, родителя которого
 // осталось на предыдущей странице, — отступ-«ёлочка» смотрел бы в пустоту.
 // Отступ поэтому и показан: по нему видно, что запись вложена.
-const PER_PAGE = 10
-const lastPage = computed(() => Math.max(1, Math.ceil(flatList.value.length / PER_PAGE)))
+const { perPage } = usePageSize()
+const lastPage = computed(() => Math.max(1, Math.ceil(flatList.value.length / perPage.value)))
 const pageList = computed(() =>
-  flatList.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE),
+  flatList.value.slice((page.value - 1) * perPage.value, page.value * perPage.value),
 )
 
 function goToPage(to: number) {
@@ -304,7 +304,7 @@ async function deleteStore(id: number) {
 
 onMounted(load)
 
-watch(() => route.query.page, () => { selected.value = new Set(); syncPage() }, {flush:'sync'})
+watch(() => [route.query.page, route.query.per_page], () => { selected.value = new Set(); syncPage() }, {flush:'sync'})
 </script>
 
 <style scoped>

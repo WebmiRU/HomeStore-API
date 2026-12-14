@@ -6,8 +6,11 @@
       <NuxtLink to="/categories/create" class="btn-add">{{ t('categories.add') }}</NuxtLink></div>
     </div>
 
-    <IndexTable
-      :rows="rows"
+    <IndexTable size-selectable
+      :rows="pageRows"
+      :page="page"
+      :last-page="lastPage"
+      @page="goToPage"
       :columns="columns"
       :loading="loading"
       :error="error"
@@ -90,7 +93,7 @@ const columns = computed(() => [
 const loading = ref(true)
 const error = ref<string | null>(null)
 
-/** Дерево раскладывается целиком: список категорий без пагинации. */
+/** Flatten the entire tree first, then paginate the resulting rows. */
 const rows = computed(() => {
   const byId = new Map(categories.value.map((category) => [category.id, category]))
 
@@ -104,6 +107,14 @@ const rows = computed(() => {
     }
   })
 })
+
+const route = useRoute()
+const router = useRouter()
+const { perPage } = usePageSize()
+const lastPage = computed(() => Math.max(1, Math.ceil(rows.value.length / perPage.value)))
+const page = computed(() => Math.min(lastPage.value, Math.max(1, Math.floor(Number(route.query.page) || 1))))
+const pageRows = computed(() => rows.value.slice((page.value - 1) * perPage.value, page.value * perPage.value))
+function goToPage(page: number) { void router.push({ query: { ...route.query, page } }) }
 
 async function load() {
   loading.value = true

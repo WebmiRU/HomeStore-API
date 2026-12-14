@@ -87,7 +87,7 @@
     <div v-else-if="error" class="error">{{ error }}</div>
 
     <template v-else>
-      <IndexTable
+      <IndexTable size-selectable
         :rows="items"
         :columns="columns"
         :loading="loading"
@@ -267,6 +267,7 @@ const singleUserMode = useState<boolean>('single-user-mode', () => false)
 const { isOwner } = useCurrentUser()
 const route = useRoute()
 const router = useRouter()
+const { perPage } = usePageSize()
 
 const items = ref<ItemResponse[]>([])
 const categories = ref<CategoryResponse[]>([])
@@ -458,6 +459,7 @@ async function loadItems(page?: number) {
       categoryFilter.value,
       vendorFilter.value,
       storeFilter.value,
+      perPage.value,
     )
     if (generation !== loadGeneration) return
     items.value = result.data
@@ -561,7 +563,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => [route.query.page, route.query.category_id, route.query.vendor_id, route.query.store_id],
+  () => [route.query.page, route.query.per_page, route.query.category_id, route.query.vendor_id, route.query.store_id],
   () => loadItems(Number(route.query.page) || 1),
   { flush: 'sync' },
 )

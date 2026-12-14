@@ -166,7 +166,7 @@
         </template>
       </table>
 
-      <TablePagination :page="page" :last-page="lastPage" @go="goToPage" />
+      <TablePagination selectable-size :page="page" :last-page="lastPage" @go="goToPage" />
     </template>
   </div>
 </template>
@@ -199,11 +199,11 @@ const resultChains = ref<Record<string, ChainCrumb[]>>({})
 // хранилищам, и постранично делить его на сервере не выйдет, не разрезав
 // запрос на части. Поэтому постраничный вывод считается здесь, на том же
 // списке, что пришёл: колонка и пагинация у всех таблиц одни и те же.
-const PER_PAGE = 10
+const { perPage } = usePageSize()
 const page = ref(1)
-const lastPage = computed(() => Math.max(1, Math.ceil(results.value.length / PER_PAGE)))
+const lastPage = computed(() => Math.max(1, Math.ceil(results.value.length / perPage.value)))
 const pageResults = computed(() =>
-  results.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE),
+  results.value.slice((page.value - 1) * perPage.value, page.value * perPage.value),
 )
 
 function goToPage(to: number) {
@@ -430,7 +430,7 @@ watch(
   },
 )
 
-watch(() => route.query.page, syncPage)
+watch(() => [route.query.page, route.query.per_page], syncPage)
 
 watch(trigger, () => {
   search()
