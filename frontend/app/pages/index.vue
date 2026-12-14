@@ -686,7 +686,9 @@ const listTitle = computed(() =>
 const foundLink = computed(() => {
   if (!found.value) return null
   return found.value.type === 'item'
-    ? `/items/${found.value.payload.id}`
+    ? router.resolve({ path: `/items/${found.value.payload.id}`, query: {
+        returnTo: router.resolve({ path: '/', query: { lookup: found.value.code } }).fullPath,
+      } }).fullPath
     : `/stores/${found.value.payload.id}`
 })
 
@@ -1272,6 +1274,21 @@ watch(
   () => [scanQueue.value.length, submitting.value, scanning.value, scanHold.value, currentAmbiguity.value],
   () => { void drainScans() },
   { flush: 'post', immediate: true },
+)
+// A return from an item card restores the previous search result using
+// a read-only query. Never enqueue it as a new warehouse operation.
+watch(
+  () => route.query.lookup,
+  (value) => {
+    if (!import.meta.client || typeof value !== 'string' || !value || value.length > 256) return
+    if (scanQueue.value.length || hasUnfinishedScans() || route.query.scan) return
+    activeMode.value = 'search'
+    void refreshFoundItem(value)
+    const rest = { ...route.query }
+    delete rest.lookup
+    void router.replace({ query: rest })
+  },
+  { immediate: true },
 )
 watch(
   () => route.query.scan,

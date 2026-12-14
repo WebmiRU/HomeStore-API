@@ -1,12 +1,22 @@
 <template>
   <div class="edit-page">
-    <h3 class="page-title">{{ t('items.edit_title', { id }) }}</h3>
+    <div class="item-page-header">
+      <h3 class="page-title">
+        <span class="edit-prefix">[{{ t('items.edit_prefix') }}]</span>
+        <span v-if="itemEntity?.payload?.title"> {{ itemEntity.payload.title }}</span>
+        <span v-else> #{{ id }}</span>
+      </h3>
+      <NuxtLink :to="returnTo" replace class="btn-return" :aria-disabled="saving || deleting" @click="guardReturn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg>
+        {{ t('items.return') }}
+      </NuxtLink>
+    </div>
 
     <div v-if="loading" class="loading">{{ t('form.loading') }}</div>
     <div v-else-if="loadError" class="error">{{ loadError }}</div>
 
     <template v-else>
-      <TabBar :tabs="tabs" class="edit-tabs" />
+      <TabBar :tabs="tabs" replace-history class="edit-tabs" />
 
       <!--
       Обе формы — поверх всего, а не внутри вкладки: диалог смены нормы
@@ -251,7 +261,7 @@
             class="btn-copy"
             >{{ t('form.clone') }}</NuxtLink
           >
-          <NuxtLink to="/items" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
+          <NuxtLink :to="returnTo" replace class="btn-cancel" @click="guardReturn">{{ t('form.cancel') }}</NuxtLink>
           <button v-if="itemEntity?.rights?.includes('delete')" type="button" class="btn-delete-item" :disabled="saving || deleting" @click="deleteCurrentItem"><img src="/img/icon/delete.svg" alt="" /> {{ t('common.delete') }}</button>
         </div>
       </form>
@@ -278,11 +288,22 @@ import { categorySelectOptions } from '~/composables/categorySelectOptions'
 import { deletedOption } from '~/composables/deletedOption'
 import { vendorSelectOptions } from '~/composables/vendorSelectOptions'
 import { useCodeConflictNotice } from '~/composables/useCodeConflictNotice'
+import { ITEM_RETURN_QUERY, ITEM_RETURN_FALLBACK, safeItemReturn } from '~/utils/itemReturn'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
 const { notifyCodeConflicts } = useCodeConflictNotice()
 const route = useRoute()
+const router = useRouter()
+const returnTo = computed(() => {
+  const origin = safeItemReturn(route.query[ITEM_RETURN_QUERY], route.path)
+  if (!origin) return ITEM_RETURN_FALLBACK
+  try {
+    return router.resolve(origin).matched.length ? origin : ITEM_RETURN_FALLBACK
+  } catch {
+    return ITEM_RETURN_FALLBACK
+  }
+})
 
 const id = route.params.id as string
 
@@ -290,10 +311,13 @@ const loading = ref(true)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
 const deleting = ref(false)
+function guardReturn(event: MouseEvent) {
+  if (saving.value || deleting.value) event.preventDefault()
+}
 async function deleteCurrentItem(){
   if(saving.value||deleting.value||!itemEntity.value?.rights?.includes('delete')||!window.confirm(t('items.delete_confirm')))return
   deleting.value=true
-  try{await $api.item.delete(Number(id));$notify.add(t('items.delete_done'),{type:'success'});await navigateTo('/items')}catch(err){$notify.add(formatApiError(err,t('items.delete_failed')),{type:'error',timer:10})}finally{deleting.value=false}
+  try{await $api.item.delete(Number(id));$notify.add(t('items.delete_done'),{type:'success'});await navigateTo(returnTo.value, { replace: true })}catch(err){$notify.add(formatApiError(err,t('items.delete_failed')),{type:'error',timer:10})}finally{deleting.value=false}
 }
 const quantityInput = ref('')
 const images = ref<ImageResponse[]>([])
@@ -881,11 +905,48 @@ onMounted(load)
   flex-direction: column;
 }
 
-.page-title {
+.item-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   margin: 24px 0 8px;
+}
+.page-title {
+  margin: 0;
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 20px;
   color: var(--text-secondary);
 }
+.edit-prefix {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.btn-return {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.btn-return svg { width: 18px; height: 18px; }
+.btn-return:hover {
+  background: var(--bg-hover);
+  color: var(--link);
+  text-decoration: none;
+}
+.btn-return[aria-disabled="true"] { opacity: .5; cursor: default; }
 
 /*
  * Отступ блока настроек расхода от значений свойств: это отдельная настройка

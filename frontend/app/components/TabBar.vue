@@ -4,6 +4,7 @@
       v-for="tab in tabs"
       :key="tab.key"
       :to="{ query: { ...route.query, tab: tab.key } }"
+      :replace="replaceHistory"
       class="tabbar__item"
       :class="{ 'tabbar__item--active': isActive(tab.key) }"
       role="tab"
@@ -29,6 +30,8 @@ const props = withDefaults(
      * вкладки просто ложатся в несколько строк.
      */
     wrap?: boolean
+    /** Internal view switch: don't create another browser history entry. */
+    replaceHistory?: boolean
   }>(),
   { wrap: false },
 )

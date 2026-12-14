@@ -1578,5 +1578,7 @@
   "inventory.remove_codes": "Удалить коды",
   "inventory.delete_check": "Удалить инвентаризацию",
   "inventory.delete_check_confirm": "Переместить инвентаризацию в корзину? Складские операции и изменения товаров не отменяются.",
-  "inventory.delete_check_done": "Инвентаризация перемещена в корзину"
+  "inventory.delete_check_done": "Инвентаризация перемещена в корзину",
+  "items.edit_prefix": "Редактирование",
+  "items.return": "Вернуться"
 }

@@ -1578,5 +1578,7 @@
   "inventory.remove_codes": "Remove codes",
   "inventory.delete_check": "Delete inventory check",
   "inventory.delete_check_confirm": "Move this inventory check to trash? Stock operations and item changes will not be undone.",
-  "inventory.delete_check_done": "Inventory check moved to trash"
+  "inventory.delete_check_done": "Inventory check moved to trash",
+  "items.edit_prefix": "Edit",
+  "items.return": "Return"
 }
