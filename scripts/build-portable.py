@@ -84,7 +84,7 @@ def package(binary: Path, output: Path, frontend: Path = PUBLIC, fonts: Path = F
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "build" / platform.system().lower())
+    parser.add_argument("--output", type=Path, help="Destination directory (default: project root for --frontend-only, build/<platform> otherwise)")
     parser.add_argument("--skip-build", action="store_true", help="Use existing target/release binary")
     parser.add_argument("--binary", type=Path, help="Explicit executable path (requires --skip-build)")
     parser.add_argument("--skip-frontend", action="store_true", help="Use existing generated frontend")
@@ -104,15 +104,20 @@ def main():
             raise SystemExit("Frontend build is incomplete")
         if not (FONTS / "robotocondensedb.z").is_file():
             raise SystemExit("Missing external fonts")
-        publish_dir(PUBLIC, ROOT / "data" / "frontend")
-        publish_dir(FONTS, ROOT / "data" / "fonts")
-        seed_locales(PUBLIC, ROOT / "data")
-        print("Updated data/frontend and data/fonts; user data unchanged.")
+        output = args.output.resolve() if args.output else ROOT
+        data = output / "data"
+        if data.is_symlink():
+            raise RuntimeError("Refusing symlink data directory")
+        publish_dir(PUBLIC, data / "frontend")
+        publish_dir(FONTS, data / "fonts")
+        seed_locales(PUBLIC, data)
+        print(f"Updated {data / 'frontend'} and fonts; user data unchanged.")
         return
     if not args.skip_build:
         subprocess.run(["cargo", "build", "--locked", "--release"] + (["--features", "desktop"] if os.name == "nt" else []), cwd=ROOT, check=True)
     binary = args.binary.resolve() if args.binary else ROOT / "target" / "release" / ("homestore-rust.exe" if os.name == "nt" else "homestore-rust")
-    dest = package(binary, args.output.resolve())
+    output = args.output.resolve() if args.output else ROOT / "build" / platform.system().lower()
+    dest = package(binary, output)
     with dest.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     print(f"Executable: {dest}")

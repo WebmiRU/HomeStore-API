@@ -1,0 +1,13 @@
+{
+  "name": "homestore-build",
+  "private": true,
+  "description": "HomeStore developer build commands (no runtime dependencies)",
+  "scripts": {
+    "build:frontend": "python scripts/build-portable.py --frontend-only",
+    "build:frontend:windows": "python scripts/build-portable.py --frontend-only --output build/windows",
+    "build:frontend:linux": "python scripts/build-portable.py --frontend-only --output build/linux",
+    "build:portable": "python scripts/build-portable.py",
+    "build:installer": "python scripts/build-installer.py",
+    "test:backend": "cargo test --locked"
+  }
+}
