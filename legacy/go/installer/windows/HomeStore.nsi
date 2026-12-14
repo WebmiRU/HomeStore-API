@@ -19,11 +19,13 @@ Unicode true
   !error "APPICON must point to HomeStore.ico"
 !endif
 
+; Keep the product name short: MUI uses it in fixed-height welcome
+; and finish headings. A long development version would clip those headings.
+Name "HomeStore"
 !ifdef APPVERSION
-  Name "HomeStore v${APPVERSION}"
+  Caption "$(VersionedSetupCaption)"
   BrandingText "HomeStore v${APPVERSION}"
 !else
-  Name "HomeStore"
   BrandingText "HomeStore"
 !endif
 OutFile "${OUTPUT}"
@@ -49,6 +51,11 @@ ShowUninstDetails show
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
+
+!ifdef APPVERSION
+  LangString VersionedSetupCaption ${LANG_RUSSIAN} "Установка HomeStore v${APPVERSION}"
+  LangString VersionedSetupCaption ${LANG_ENGLISH} "HomeStore v${APPVERSION} Setup"
+!endif
 
 LangString Core ${LANG_RUSSIAN} "HomeStore (обязательно)"
 LangString Core ${LANG_ENGLISH} "HomeStore (required)"
