@@ -72,7 +72,7 @@ fn condition(f:&Filters,o:i64)->(String,Vec<Sql>){
     (sql,args)
 }
 fn listing(c:&Connection,o:i64,f:Filters)->ApiResult{
-    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(50).clamp(10,200);
+    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(10).clamp(1,200);
     let (sql,mut args)=condition(&f,o);
     let count:i64=c.query_row(&format!("SELECT count(*) FROM stock_operation o WHERE {sql}"),rusqlite::params_from_iter(args.iter()),|r|r.get(0))?;
     let n=args.len();args.push(Sql::Integer(i64::from(limit)));args.push(Sql::Integer(i64::from(page-1)*i64::from(limit)));

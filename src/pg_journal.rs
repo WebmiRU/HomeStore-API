@@ -107,7 +107,7 @@ fn condition(owner:i64,f:&Filters)->Result<Bound>{
     Ok(b)
 }
 pub(super) async fn listing(c:&impl GenericClient,owner:i64,f:&Filters)->Result<Value>{
-    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(50).clamp(10,200);
+    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(10).clamp(1,200);
     let mut b=condition(owner,f)?;
     let count:i64=c.query_one(&format!("SELECT count(*) FROM public.stock_operation o WHERE {}",b.sql),&b.params()).await.map_err(db_error)?.get(0);
     let n=b.push(i64::from(limit));let m=b.push(i64::from(page-1)*i64::from(limit));

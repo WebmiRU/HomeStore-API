@@ -94,11 +94,7 @@
         <span>{{list.title}} — {{list.owner_name}} ({{list.preset_title}})</span>
         <button type="button" :disabled="downloading!==null" @click="downloadPdf(list.id,true)">{{t('label_lists.shared_print')}}</button>
       </div>
-      <div v-if="sharedLast>1" class="page-actions">
-        <button type="button" :disabled="sharedPage<=1" @click="loadShared(sharedPage-1)">{{t('common.back')}}</button>
-        <span>{{sharedPage}} / {{sharedLast}}</span>
-        <button type="button" :disabled="sharedPage>=sharedLast" @click="loadShared(sharedPage+1)">{{t('common.forward')}}</button>
-      </div>
+      <TablePagination selectable-size :page="sharedPage" :last-page="sharedLast" :size="sharedSize" @go="loadShared" @size="changeSharedSize" />
     </section>
   </div>
 </template>
@@ -119,6 +115,8 @@ const { perPage } = usePageSize()
 const lists = ref<LabelListResponse[]>([])
 const sharedLists=ref<SharedLabelSet[]>([])
 const sharedPage=ref(1)
+const sharedSize=ref(10)
+function changeSharedSize(size:number){sharedSize.value=size;void loadShared(1)}
 const sharedLast=ref(1)
 const sharedError=ref('')
 let sharedTimer:ReturnType<typeof setInterval>|undefined
@@ -126,7 +124,7 @@ let sharedSeq=0
 async function loadShared(page=sharedPage.value){
   const seq=++sharedSeq
   try{
-    const result=await $api.labelList.shared(page)
+    const result=await $api.labelList.shared(page,sharedSize.value)
     if(seq!==sharedSeq)return
     sharedLists.value=result.data;sharedPage.value=result.meta.current_page;sharedLast.value=result.meta.last_page;sharedError.value=''
   }catch(e:any){

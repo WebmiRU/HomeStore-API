@@ -687,7 +687,7 @@ async fn generate_labels(State(s):State<PgState>,h:HeaderMap,Json(body):Json<Val
 }
 async fn shared_label_sets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=super::labels_pg::shared_sets(&tx,o,f.page.unwrap_or(1)).await?;
+    let v=super::labels_pg::shared_sets(&tx,o,f.page.unwrap_or(1),f.per_page.unwrap_or(10)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 async fn shared_label_collisions(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{

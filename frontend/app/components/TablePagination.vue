@@ -1,18 +1,18 @@
 <template>
   <div class="pagination" v-if="lastPage > 1 || selectableSize">
     <div v-if="lastPage > 1" class="page-nav">
-    <button :disabled="page <= 1" @click="$emit('go', page - 1)" class="page-btn">
+    <button :disabled="disabled || page <= 1" @click="$emit('go', page - 1)" class="page-btn">
       ← {{ t('common.back') }}
     </button>
     <span class="page-info">{{ page }} / {{ lastPage }}</span>
-    <button :disabled="page >= lastPage" @click="$emit('go', page + 1)" class="page-btn">
+    <button :disabled="disabled || page >= lastPage" @click="$emit('go', page + 1)" class="page-btn">
       {{ t('common.forward') }} →
     </button>
     </div>
     <div v-else class="page-nav"><span class="page-info">{{ page }} / {{ Math.max(1,lastPage) }}</span></div>
     <label v-if="selectableSize" class="page-size">
       <span>{{ t('list_common.per_page') }}</span>
-      <select :value="perPage" @change="setPerPage(Number(($event.target as HTMLSelectElement).value))">
+      <select :value="size ?? perPage" :disabled="disabled" @change="changeSize(Number(($event.target as HTMLSelectElement).value))">
         <option v-for="size in PAGE_SIZES" :key="size" :value="size">{{size}}</option>
       </select>
     </label>
@@ -30,11 +30,13 @@ import { PAGE_SIZES } from '~/utils/pageSize'
 const { t } = useI18n()
 const { perPage, setPerPage } = usePageSize()
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     page: number
     lastPage: number
     selectableSize?: boolean
+    size?: number
+    disabled?: boolean
   }>(),
   {
     page: 1,
@@ -43,7 +45,11 @@ withDefaults(
   },
 )
 
-defineEmits<{ go: [page: number] }>()
+const emit = defineEmits<{ go: [page: number]; size: [size: number] }>()
+function changeSize(value: number) {
+  if (props.size !== undefined) emit('size', value)
+  else void setPerPage(value)
+}
 </script>
 
 <style scoped>

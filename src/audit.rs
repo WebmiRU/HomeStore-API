@@ -74,7 +74,7 @@ pub(crate) fn scrub(v:&mut Value){
 fn listing(c:&Connection,o:i64,f:&Filter)->ApiResult{
     let (sql,mut args)=filters(c,o,f)?;let(t,id)=expr();
     let total=c.query_row(&format!("SELECT count(*) FROM audit_log a WHERE {sql}"),rusqlite::params_from_iter(args.iter()),|r|r.get::<_,i64>(0))?;
-    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(25).clamp(1,200);
+    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(10).clamp(1,200);
     let p=bind(&mut args,Sql::Integer(i64::from(limit)));let q=bind(&mut args,Sql::Integer(i64::from(page-1)*i64::from(limit)));
     let mut s=c.prepare(&format!("SELECT json_object('id',a.id,'action',a.action,'entity_type',{t},'entity_id',{id},'owner_id',a.owner_id,'actor',CASE WHEN u.id IS NOT NULL THEN json_object('id',u.id,'name',u.name,'email',u.email) END,'payload',json(COALESCE(a.payload,'{{}}')),'created_at',strftime('%Y-%m-%dT%H:%M:%SZ',a.created_at)) FROM audit_log a LEFT JOIN \"user\" u ON u.id=a.actor_id AND u.deleted_at IS NULL WHERE {sql} ORDER BY a.id DESC LIMIT {p} OFFSET {q}"))?;
     let rows=s.query_map(rusqlite::params_from_iter(args),|r|r.get::<_,String>(0))?;

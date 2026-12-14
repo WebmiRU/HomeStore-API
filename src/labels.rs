@@ -144,18 +144,18 @@ pub(crate) fn shared_set_owner(c:&Connection,actor:i64,id:i64)->Result<i64,ApiEr
     let(tree,from)=shared_scope(false);
     c.query_row(&format!("{tree} SELECT l.user_id {from} AND l.id=?2"),params![actor,id],|r|r.get(0)).optional()?.ok_or(ApiError::Forbidden)
 }
-fn shared_sets(c:&Connection,actor:i64,page:u32)->ApiResult{
-    let page=page.max(1);
+fn shared_sets(c:&Connection,actor:i64,page:u32,limit:u32)->ApiResult{
+    let page=page.max(1);let limit=limit.clamp(1,100);
     let(tree,from)=shared_scope(false);
     let total=c.query_row(&format!("{tree} SELECT count(*) {from}"),[actor],|r|r.get::<_,i64>(0))?;
-    let mut stmt=c.prepare(&format!("{tree} SELECT l.id,l.title,u.name,p.title {from} ORDER BY l.id DESC LIMIT 50 OFFSET ?2"))?;
-    let data=stmt.query_map(params![actor,i64::from(page-1)*50],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"owner_name":r.get::<_,String>(2)?,"preset_title":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(catalog::pagination(data,page,50,total))
+    let mut stmt=c.prepare(&format!("{tree} SELECT l.id,l.title,u.name,p.title {from} ORDER BY l.id DESC LIMIT {limit} OFFSET ?2"))?;
+    let data=stmt.query_map(params![actor,i64::from(page-1)*i64::from(limit)],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"owner_name":r.get::<_,String>(2)?,"preset_title":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(catalog::pagination(data,page,limit,total))
 }
 async fn shared_collisions(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
     a.read(move|c,actor|{let owner=shared_set_owner(c,actor,id)?;Ok(json!({"has_collisions":crate::codes::label_conflicts(c,owner,id)?}))}).await
 }
-async fn shared_list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|shared_sets(c,o,p.page.unwrap_or(1))).await}
+async fn shared_list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|shared_sets(c,o,p.page.unwrap_or(1),p.per_page.unwrap_or(10))).await}
 #[derive(Deserialize)]struct Page{page:Option<u32>,per_page:Option<u32>}
 fn listing(c:&Connection,o:i64,presets:bool,page:Option<u32>,limit:u32)->ApiResult{
     let limit=limit.clamp(1,100);

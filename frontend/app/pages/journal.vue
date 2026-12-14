@@ -103,23 +103,7 @@
 
         <div v-else class="empty">{{ t('journal.empty') }}</div>
 
-        <div class="pagination" v-if="meta.last_page > 1">
-          <button
-            :disabled="!meta.current_page || meta.current_page <= 1"
-            @click="goToPage((meta.current_page || 1) - 1)"
-            class="page-btn"
-          >
-            ← {{ t('common.back') }}
-          </button>
-          <span class="page-info">{{ meta.current_page }} / {{ meta.last_page }}</span>
-          <button
-            :disabled="!meta.current_page || meta.current_page >= meta.last_page"
-            @click="goToPage((meta.current_page || 1) + 1)"
-            class="page-btn"
-          >
-            {{ t('common.forward') }} →
-          </button>
-        </div>
+        <TablePagination selectable-size :page="meta.current_page || 1" :last-page="meta.last_page" @go="goToPage" />
       </template>
     </template>
   </div>
@@ -144,6 +128,8 @@ const { t } = useI18n()
 const { actions: actionLabels, entities: entityLabels } = useAuditLabelMaps()
 const route = useRoute()
 const router = useRouter()
+const {perPage}=usePageSize()
+let listGeneration=0
 
 // ---- табы ----
 const tabDefs = computed(() => [
@@ -251,15 +237,18 @@ const meta = ref<{ current_page: number; last_page: number; total: number }>({
 })
 
 async function loadList() {
+  const request=++listGeneration
   listLoading.value = true
   listError.value = null
   const page = Number(route.query.page) || 1
   try {
     const result = await $api.auditLog.list({
       page,
+      per_page: perPage.value,
       entity_type: entityFilter.value || undefined,
       ...rangeParams(),
     })
+    if(request!==listGeneration)return
     entries.value = result.data
     meta.value = {
       current_page: result.meta.current_page,
@@ -267,9 +256,9 @@ async function loadList() {
       total: result.meta.total,
     }
   } catch (err: any) {
-    listError.value = err?.data?.error || err?.message || String(err)
+    if(request===listGeneration)listError.value = err?.data?.error || err?.message || String(err)
   } finally {
-    listLoading.value = false
+    if(request===listGeneration)listLoading.value = false
   }
 }
 
@@ -296,7 +285,7 @@ onMounted(() => {
 })
 
 watch(
-  () => route.query.page,
+  () => [route.query.page,route.query.per_page],
   () => loadList(),
 )
 watch(activeTab, () => loadActive())

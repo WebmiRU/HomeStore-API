@@ -64,7 +64,7 @@ fn filters(o:i64,f:&Filter)->Result<Bound>{
 pub(super) async fn listing(c:&impl GenericClient,o:i64,f:&Filter)->Result<Value>{
     let mut b=filters(o,f)?;let(t,id)=expressions();
     let total=c.query_one(&format!("SELECT count(*) FROM public.audit_log a WHERE {}",b.sql),&b.params()).await.map_err(err)?.get::<_,i64>(0);
-    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(25).clamp(1,200);
+    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(10).clamp(1,200);
     let p=b.push(i64::from(limit));let q=b.push(i64::from(page-1)*i64::from(limit));
     let sql=format!(r#"SELECT jsonb_build_object('id',a.id,'action',a.action,'entity_type',{t},'entity_id',{id},'owner_id',a.owner_id,
         'actor',CASE WHEN u.id IS NOT NULL THEN jsonb_build_object('id',u.id,'name',u.name,'email',u.email) END,
