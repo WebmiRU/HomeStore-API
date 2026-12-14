@@ -246,3 +246,22 @@ async fn lan_guard_allows_only_configured_host_and_same_origin(){
     }
     }
 }
+
+#[tokio::test]
+async fn index_page_sizes_are_consistent(){
+    use tower::ServiceExt;
+    use axum::{body::{Body,to_bytes},http::Request};
+    let app=router(App{db:Arc::new(Mutex::new(fixture())),owner:1,port:8082,frontend:None,image_root:None,request_token:None,login_limit:Default::default()});
+    for endpoint in ["/api/item","/api/category","/api/warehouse","/api/vendor","/api/property","/api/unit","/api/dictionary","/api/label-list","/api/label-preset","/api/user","/api/trash/item","/api/code/conflicts","/api/audit-log","/api/stock-operation","/api/access/history","/api/label-list/shared"]{
+        for size in [None,Some(5),Some(25),Some(100)]{
+            let path=if let Some(n)=size{format!("{endpoint}?page=1&per_page={n}")}else{endpoint.to_owned()};
+            let r=app.clone().oneshot(Request::builder().uri(&path).header("host","127.0.0.1:8082").body(Body::empty()).unwrap()).await.unwrap();
+            let status=r.status();let b=to_bytes(r.into_body(),1024*1024).await.unwrap();
+            assert_eq!(status,StatusCode::OK,"{path}: {}",String::from_utf8_lossy(&b));
+            let v:Value=serde_json::from_slice(&b).unwrap();
+            let expected=size.unwrap_or(10);
+            assert_eq!(v["meta"]["per_page"],expected,"{path}");
+            assert!(v["data"].as_array().unwrap().len()<=expected as usize,"{path}");
+        }
+    }
+}

@@ -1,15 +1,14 @@
 <template>
   <div class="pagination" v-if="lastPage > 1 || selectableSize">
-    <div v-if="lastPage > 1" class="page-nav">
+    <div class="page-nav">
     <button :disabled="disabled || page <= 1" @click="$emit('go', page - 1)" class="page-btn">
       ← {{ t('common.back') }}
     </button>
-    <span class="page-info">{{ page }} / {{ lastPage }}</span>
+    <span class="page-info">{{ Math.max(1,page) }} / {{ Math.max(1,lastPage) }}</span>
     <button :disabled="disabled || page >= lastPage" @click="$emit('go', page + 1)" class="page-btn">
       {{ t('common.forward') }} →
     </button>
     </div>
-    <div v-else class="page-nav"><span class="page-info">{{ page }} / {{ Math.max(1,lastPage) }}</span></div>
     <label v-if="selectableSize" class="page-size">
       <span>{{ t('list_common.per_page') }}</span>
       <select :value="size ?? perPage" :disabled="disabled" @change="changeSize(Number(($event.target as HTMLSelectElement).value))">

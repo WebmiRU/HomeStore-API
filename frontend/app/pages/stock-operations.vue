@@ -437,7 +437,9 @@ function applyFilters() {
 }
 
 /** Период приходит из PeriodPicker: фильтры применяются на его смену. */
-watch(dateRange, () => applyFilters())
+watch(dateRange, () => {
+  if ((dateRange.value?.[0] ?? undefined) !== route.query.date_from || (dateRange.value?.[1] ?? undefined) !== route.query.date_to) applyFilters()
+})
 
 function setState(state: 'all' | 'active' | 'reversed' | 'reversals') {
   onlyActive.value = state === 'active'
@@ -583,7 +585,8 @@ watch(
     // Период в адресе хранится двумя датами: заготовки «Сегодня» и «Неделя»
     // меняются день ото дня, и код в адресе устаревал бы, показывая период,
     // которого уже нет.
-    dateRange.value = from && to ? [from, to] : null
+    const nextRange: [string,string] | null = from && to ? [from,to] : null
+    if (dateRange.value?.[0] !== nextRange?.[0] || dateRange.value?.[1] !== nextRange?.[1]) dateRange.value = nextRange
     direction.value = (route.query.direction as StockDirectionValue) ?? ''
     comment.value = (route.query.comment as string) ?? ''
     onlyActive.value = route.query.only_active === '1'

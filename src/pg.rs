@@ -845,6 +845,15 @@ mod tests{
         assert_eq!(status,200,"{lookup}");assert_eq!(lookup["data"]["payload"]["id"],200);
         assert_eq!(req(&app,"GET","/api/code/orphans",Some(token),Value::Null).await.0,200);
         assert_eq!(req(&app,"GET","/api/code/conflicts",Some(token),Value::Null).await.0,200);
+        for endpoint in ["/api/item","/api/warehouse","/api/label-list","/api/label-preset","/api/user","/api/trash/item","/api/code/conflicts","/api/audit-log","/api/stock-operation","/api/access/history","/api/label-list/shared"]{
+            for size in [5,10,25,50,100]{
+                let path=format!("{endpoint}?page=1&per_page={size}");
+                let(status,v)=req(&app,"GET",&path,Some(token),Value::Null).await;
+                assert_eq!(status,200,"{path}: {v}");
+                assert_eq!(v["meta"]["per_page"],size,"{path}");
+                assert!(v["data"].as_array().unwrap().len()<=size as usize,"{path}");
+            }
+        }
         let(status,props)=req(&app,"GET","/api/category/30/properties",Some(token),Value::Null).await;
         assert_eq!(status,200,"{props}");assert_eq!(props["data"][0]["id"],61);
         let(status,opts)=req(&app,"PUT","/api/option",Some(token),json!({"theme":"dark","accent":"purple"})).await;

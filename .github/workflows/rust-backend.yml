@@ -120,7 +120,7 @@ jobs:
       - run: python scripts/check-locales.py
       - run: npm ci
         working-directory: frontend
-      - run: node --experimental-strip-types --test tests/scan-buffer.test.mjs tests/item-return.test.mjs
+      - run: node --experimental-strip-types --test tests/scan-buffer.test.mjs tests/item-return.test.mjs tests/page-size.test.mjs
         working-directory: frontend
       - run: npm run generate
         working-directory: frontend
