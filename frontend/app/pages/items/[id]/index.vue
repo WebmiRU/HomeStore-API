@@ -251,8 +251,8 @@
             class="btn-copy"
             >{{ t('form.clone') }}</NuxtLink
           >
-          <button v-if="itemEntity?.rights?.includes('delete')" type="button" class="btn-delete-item" :disabled="saving || deleting" @click="deleteCurrentItem"><img src="/img/icon/delete.svg" alt="" /> {{ t('common.delete') }}</button>
           <NuxtLink to="/items" class="btn-cancel">{{ t('form.cancel') }}</NuxtLink>
+          <button v-if="itemEntity?.rights?.includes('delete')" type="button" class="btn-delete-item" :disabled="saving || deleting" @click="deleteCurrentItem"><img src="/img/icon/delete.svg" alt="" /> {{ t('common.delete') }}</button>
         </div>
       </form>
     </template>
@@ -1010,7 +1010,7 @@ onMounted(load)
   background: color-mix(in srgb, var(--warn) 24%, var(--bg-elevated));
 }
 
-.btn-delete-item { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border:1px solid #d64545; color:#d64545; background:transparent; border-radius:5px; cursor:pointer; }
+.btn-delete-item { margin-inline-start:auto; display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border:1px solid #d64545; color:#d64545; background:transparent; border-radius:5px; cursor:pointer; }
 .btn-delete-item img { width:16px; height:16px; }
 .btn-delete-item:disabled { opacity:.5; cursor:default; }
 .form-actions {
