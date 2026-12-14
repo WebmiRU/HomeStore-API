@@ -10,7 +10,7 @@ export type TranslationKey =
   | "codes.collisions_column"
   | "codes.collision_yes"
   | "codes.collision_no"
-  | "codes.print_collision_blocked"
+  | "codes.print_collision_warning"
   | "items.edit_prefix"
   | "items.return"
   | "inventory.delete_check"

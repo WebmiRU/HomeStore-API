@@ -47,7 +47,7 @@
         <span v-else class="muted">—</span>
       </template>
       <template #cell-has_collisions="{ row: list }">
-        <NuxtLink v-if="list.has_collisions" to="/code-conflicts" :title="t('codes.print_collision_blocked')" class="collision-link"><CollisionBadge :value="true" /></NuxtLink>
+        <NuxtLink v-if="list.has_collisions" to="/code-conflicts" :title="t('codes.print_collision_warning')" class="collision-link"><CollisionBadge :value="true" /></NuxtLink>
         <CollisionBadge v-else :value="list.has_collisions" />
       </template>
       <template #cell-created_at="{ row: list }">{{ formatDate(list.created_at) }}</template>
@@ -189,13 +189,11 @@ async function downloadPdf(id: number, shared=false) {
   downloading.value = id
   try {
     if (!shared) {
-      const current = await $api.labelList.get(id)
-      const row = lists.value.find(l=>l.id===id)
-      if (row) row.has_collisions = current.has_collisions
-      if (current.has_collisions) {
-        $notify.add(t('codes.print_collision_blocked'),{type:'error',timer:10})
-        return
-      }
+      try {
+        const current = await $api.labelList.get(id)
+        const row = lists.value.find(l=>l.id===id)
+        if (row) row.has_collisions = current.has_collisions
+      } catch { /* Informational status only; printing has its own access checks. */ }
     }
     const blob = await (shared?$api.labelList.generateShared(id):$api.labelList.generate(id))
     const url = URL.createObjectURL(blob)

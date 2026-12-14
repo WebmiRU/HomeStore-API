@@ -9,7 +9,7 @@
         {{ downloading ? t('form.loading') : t('label_lists.download') }}
       </button></div>
     </div>
-    <p v-if="hasCollisions" class="collision-warning" role="alert">{{ t('codes.print_collision_blocked') }} <NuxtLink to="/code-conflicts">{{ t('codes.conflicts_title') }}</NuxtLink></p>
+    <p v-if="hasCollisions" class="collision-warning" role="alert">{{ t('codes.print_collision_warning') }} <NuxtLink to="/code-conflicts">{{ t('codes.conflicts_title') }}</NuxtLink></p>
 
     <div v-if="loading" class="loading">{{ t('form.loading') }}</div>
     <div v-else-if="loadError" class="error">{{ loadError }}</div>
@@ -272,9 +272,8 @@ async function downloadPdf() {
   }
   downloading.value = true
   try {
-    // Recheck, since another browser could have created or resolved a collision.
-    hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions
-    if(hasCollisions.value){$notify.add(t('codes.print_collision_blocked'),{type:'error',timer:10});return}
+    // Informational only: a status refresh must not prevent printing.
+    try { hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions } catch {}
     const blob = await $api.labelList.generate(Number(id))
     if (!alive) return
     const url = URL.createObjectURL(blob)

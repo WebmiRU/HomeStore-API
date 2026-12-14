@@ -1591,5 +1591,5 @@
   "codes.collisions_column": "Коллизии",
   "codes.collision_yes": "Да",
   "codes.collision_no": "Нет",
-  "codes.print_collision_blocked": "В наборе есть конфликтующие штрихкоды. Устраните коллизии перед печатью."
+  "codes.print_collision_warning": "В наборе есть конфликтующие штрихкоды. При сканировании может потребоваться выбор предмета."
 }

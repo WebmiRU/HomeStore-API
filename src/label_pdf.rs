@@ -159,7 +159,6 @@ fn render(ls:&[Label],o:&Options)->Result<Vec<u8>,ApiError>{
 }
 fn set_job(c:&Connection,o:i64,id:i64)->ApiResult{
     let set=labels::set_base(c,o,id)?;let p=set["label_preset_id"].as_i64().ok_or_else(||invalid("Шаблон не указан"))?;
-    if crate::codes::label_conflicts(c,o,id)?{return Err(invalid("Набор содержит конфликтующие штрихкоды. Устраните коллизии перед печатью."))}
     let options=labels::preset(c,o,p,true)?;
     let mut out=Vec::new();
     let mut q=String::from("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title) FROM item i JOIN label_list_m2m_item t ON t.item_id=i.id JOIN code c ON c.item_id=i.id WHERE t.label_list_id=?2 AND i.user_id=?1 AND i.deleted_at IS NULL");
