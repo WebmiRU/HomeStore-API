@@ -188,13 +188,14 @@ async function downloadPdf(id: number, shared=false) {
   if (downloading.value !== null) return
   downloading.value = id
   try {
-    if (!shared) {
-      try {
-        const current = await $api.labelList.get(id)
-        const row = lists.value.find(l=>l.id===id)
-        if (row) row.has_collisions = current.has_collisions
-      } catch { /* Informational status only; printing has its own access checks. */ }
-    }
+    const row = shared ? undefined : lists.value.find(l=>l.id===id)
+    let hasCollisions = row?.has_collisions
+    try {
+      const current = await (shared ? $api.labelList.sharedCollisions(id) : $api.labelList.get(id))
+      hasCollisions = current.has_collisions
+      if (row) row.has_collisions = hasCollisions
+    } catch { /* Keep the last known status; do not prevent downloading. */ }
+    if (hasCollisions) window.alert(t('codes.download_collision_notice'))
     const blob = await (shared?$api.labelList.generateShared(id):$api.labelList.generate(id))
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

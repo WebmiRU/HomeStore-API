@@ -1030,11 +1030,15 @@ mod tests{
         let shared_set=client.query_one("INSERT INTO public.label_list(user_id,title,label_preset_id) VALUES(1,'Shared print test',$1) RETURNING id",&[&preset_id]).await.unwrap().get::<_,i64>(0);
         client.execute("INSERT INTO public.label_list_m2m_item(label_list_id,item_id) VALUES($1,200)",&[&shared_set]).await.unwrap();
         let print_path=format!("/api/label-list/shared/{shared_set}/generate");
+        let collision_path=format!("/api/label-list/shared/{shared_set}/collisions");
+        assert_eq!(req(&app,"GET",&collision_path,Some(other_token),Value::Null).await.0,403);
         assert_eq!(req(&app,"GET","/api/label-list/shared",Some(other_token),Value::Null).await.1["meta"]["total"],0);
         assert_eq!(req(&app,"GET",&print_path,Some(other_token),Value::Null).await.0,403);
         assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view","labels"]})).await.0,200);
         let shared=req(&app,"GET","/api/label-list/shared",Some(other_token),Value::Null).await.1;
         assert_eq!(shared["data"][0]["id"],shared_set);
+        let(status,collisions)=req(&app,"GET",&collision_path,Some(other_token),Value::Null).await;
+        assert_eq!(status,200,"{collisions}");assert!(collisions["has_collisions"].is_boolean());
         let res=app.clone().oneshot(Request::builder().uri(&print_path).header("Authorization",format!("Bearer {other_token}")).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status().as_u16(),200);
         assert_eq!(req(&app,"PUT",&format!("/api/access/{gid}"),Some(token),json!({"rights":["view"]})).await.0,200);

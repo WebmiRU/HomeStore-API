@@ -1591,5 +1591,6 @@
   "codes.collisions_column": "Коллизии",
   "codes.collision_yes": "Да",
   "codes.collision_no": "Нет",
-  "codes.print_collision_warning": "В наборе есть конфликтующие штрихкоды. При сканировании может потребоваться выбор предмета."
+  "codes.print_collision_warning": "В наборе есть конфликтующие штрихкоды. При сканировании может потребоваться выбор предмета.",
+  "codes.download_collision_notice": "Внимание! Данный набор этикеток содержит коллизии."
 }

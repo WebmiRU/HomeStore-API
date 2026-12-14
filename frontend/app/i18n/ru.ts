@@ -11,6 +11,7 @@ export type TranslationKey =
   | "codes.collision_yes"
   | "codes.collision_no"
   | "codes.print_collision_warning"
+  | "codes.download_collision_notice"
   | "items.edit_prefix"
   | "items.return"
   | "inventory.delete_check"

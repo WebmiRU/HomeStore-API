@@ -274,6 +274,8 @@ async function downloadPdf() {
   try {
     // Informational only: a status refresh must not prevent printing.
     try { hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions } catch {}
+    if (!alive) return
+    if (hasCollisions.value) window.alert(t('codes.download_collision_notice'))
     const blob = await $api.labelList.generate(Number(id))
     if (!alive) return
     const url = URL.createObjectURL(blob)

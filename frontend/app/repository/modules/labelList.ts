@@ -71,6 +71,9 @@ class LabelListModule extends FetchFactory<any> {
   async shared(page:number):Promise<PaginatedResponse<SharedLabelSet>>{
     return await this.call('GET',`${this.baseUrl}/shared`,undefined,{params:{page}}) as PaginatedResponse<SharedLabelSet>
   }
+  async sharedCollisions(id:number):Promise<{has_collisions:boolean}>{
+    return await this.call('GET',`${this.baseUrl}/shared/${id}/collisions`) as {has_collisions:boolean}
+  }
   async generateShared(id:number):Promise<Blob>{
     return await this.call('GET',`${this.baseUrl}/shared/${id}/generate`,undefined,{responseType:'blob'}) as Blob
   }

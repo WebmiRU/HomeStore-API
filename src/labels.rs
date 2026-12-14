@@ -152,6 +152,9 @@ fn shared_sets(c:&Connection,actor:i64,page:u32)->ApiResult{
     let data=stmt.query_map(params![actor,i64::from(page-1)*50],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"owner_name":r.get::<_,String>(2)?,"preset_title":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(catalog::pagination(data,page,50,total))
 }
+async fn shared_collisions(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
+    a.read(move|c,actor|{let owner=shared_set_owner(c,actor,id)?;Ok(json!({"has_collisions":crate::codes::label_conflicts(c,owner,id)?}))}).await
+}
 async fn shared_list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|shared_sets(c,o,p.page.unwrap_or(1))).await}
 #[derive(Deserialize)]struct Page{page:Option<u32>}
 fn listing(c:&Connection,o:i64,presets:bool,page:Option<u32>)->ApiResult{
@@ -229,7 +232,7 @@ fn choices(c:&Connection,o:i64,q:ChoicesQuery)->ApiResult{
 async fn label_choices(Scoped(a):Scoped,Query(q):Query<ChoicesQuery>)->Result<Json<Value>,ApiError>{a.read(move|c,o|choices(c,o,q)).await}
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
-        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all)).route("/label-list/choices",get(label_choices)).route("/label-list/shared",get(shared_list)).route("/label-list/blank",post(create_blank))
+        .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all)).route("/label-list/choices",get(label_choices)).route("/label-list/shared",get(shared_list)).route("/label-list/shared/{id}/collisions",get(shared_collisions)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/attach-batch",post(attach_batch)).route("/label-list/{id}/{kind}/{target}",post(attach).delete(detach))
 }
 #[cfg(test)]
