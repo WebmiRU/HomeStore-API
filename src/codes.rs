@@ -12,7 +12,7 @@ const ORPHANS:&str="user_id=?1 AND item_id IS NULL AND store_id IS NULL AND labe
 // ordinary EAN/Code128 values or arbitrary strings.
 pub(crate) fn canonical_sql(column:&str,pg:bool)->String{
     let bare=format!("replace({column},'-','')");
-    let hex=if pg{format!("{bare} ~ '^[0-9A-Fa-f]{32}$'")}else{format!("length({bare})=32 AND {bare} NOT GLOB '*[^0-9A-Fa-f]*'")};
+    let hex=if pg{format!("{bare} ~ '^[0-9A-Fa-f]{{32}}$'")}else{format!("length({bare})=32 AND {bare} NOT GLOB '*[^0-9A-Fa-f]*'")};
     format!("CASE WHEN (length({column})=32 OR (length({column})=36 AND substr({column},9,1)='-' AND substr({column},14,1)='-' AND substr({column},19,1)='-' AND substr({column},24,1)='-')) AND {hex} THEN lower({bare}) ELSE {column} END")
 }
 pub(crate) fn group_sql(pg:bool)->String{
