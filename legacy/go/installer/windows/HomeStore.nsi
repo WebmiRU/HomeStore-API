@@ -19,7 +19,13 @@ Unicode true
   !error "APPICON must point to HomeStore.ico"
 !endif
 
-Name "HomeStore"
+!ifdef APPVERSION
+  Name "HomeStore v${APPVERSION}"
+  BrandingText "HomeStore v${APPVERSION}"
+!else
+  Name "HomeStore"
+  BrandingText "HomeStore"
+!endif
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\HomeStore"
 InstallDirRegKey HKCU "Software\HomeStore" "InstallDir"

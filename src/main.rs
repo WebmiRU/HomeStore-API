@@ -494,6 +494,10 @@ async fn list_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Page>) -> Res
 async fn search_api(auth::Scoped(app): auth::Scoped, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
     app.read(move |c, owner| {let mut r=search(c,owner,&q.q)?;if let Some(rows)=r["data"].as_array_mut(){for v in rows{let kind=v["type"].as_str().unwrap_or("").to_owned();scan_rights(c,&mut v["payload"],owner,&kind);}}Ok(r)}).await
 }
+// Build identity is immutable and does not depend on database availability.
+pub(crate) async fn build_version() -> Json<Value> {
+    Json(json!({"version":env!("HOMESTORE_VERSION"),"commit":env!("HOMESTORE_COMMIT")}))
+}
 async fn health() -> Json<Value> {
     Json(json!({"status":"ok","version":env!("HOMESTORE_VERSION"),"commit":env!("HOMESTORE_COMMIT"),"backend":"rust","read_only":false}))
 }
@@ -552,6 +556,7 @@ fn router_network(app:App,lan:Option<std::net::Ipv4Addr>)->Router{
     let api = Router::new()
         .route("/store/series", axum::routing::post(entities::series))
         .route("/health", get(health))
+        .route("/version", get(build_version))
         .route("/code/search", get(code_api))
         .route("/item", get(list_api).post(item_write::create))
         .route("/item/{id}", get(detail_api).put(item_write::update).delete(item_write::remove))

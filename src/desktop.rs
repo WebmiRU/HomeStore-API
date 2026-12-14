@@ -100,7 +100,7 @@ unsafe fn notification(w:HWND,add:bool)->bool{
     d.cbSize=std::mem::size_of::<NOTIFYICONDATAW>() as u32;d.hWnd=w;d.uID=1;
     if add{
         d.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;d.uCallbackMessage=TRAY;d.hIcon=ICON.with(Cell::get);
-        let tip=wide("HomeStore");d.szTip[..tip.len()].copy_from_slice(&tip);
+        let tip=wide(concat!("HomeStore v",env!("HOMESTORE_VERSION")));let len=tip.len().min(d.szTip.len()-1);d.szTip[..len].copy_from_slice(&tip[..len]);
     }
     Shell_NotifyIconW(if add{NIM_ADD}else{NIM_DELETE},&d)!=0
 }

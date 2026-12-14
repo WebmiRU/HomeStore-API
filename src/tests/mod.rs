@@ -96,6 +96,7 @@ async fn http_contract() {
         ("GET","/api/code/uuid",200),
         ("GET","/api/image/22x22_cover/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",307),
         ("GET","/api/system/session",200),
+        ("GET","/api/version",200),
         ("GET","/api/store/all",200),
         ("GET","/api/item/1",200),
         ("GET","/api/category/all",200),
@@ -111,6 +112,10 @@ async fn http_contract() {
             let b=to_bytes(r.into_body(),1024).await.unwrap();
             let code=std::str::from_utf8(&b).unwrap();
             assert_eq!(code.len(),36);assert_eq!(&code[14..15],"7");
+        }else if path=="/api/version"{
+            let b=to_bytes(r.into_body(),1024).await.unwrap();
+            let v:Value=serde_json::from_slice(&b).unwrap();
+            assert_eq!(v["version"],env!("HOMESTORE_VERSION"));assert_eq!(v["commit"],env!("HOMESTORE_COMMIT"));
         }else if path=="/api/code/search?q=0123456789012"{
             let b=to_bytes(r.into_body(),1024*1024).await.unwrap();
             let v:Value=serde_json::from_slice(&b).unwrap();

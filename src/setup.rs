@@ -265,7 +265,7 @@ pub(crate) async fn serve(listener:Listener,config:PathBuf,frontend:Option<PathB
     let reserved=Arc::new(Mutex::new(None));
     let s=Setup{config,frontend,port,done,gate:Arc::new(Mutex::new(())),reserved:reserved.clone()};
     let router=Router::new().route("/api/setup",get(status).post(complete)).route("/api/setup/addresses",get(addresses))
-        .route("/api/health",get(not_ready)).route("/health",get(not_ready))
+        .route("/api/health",get(not_ready)).route("/health",get(not_ready)).route("/api/version",get(crate::build_version))
         .fallback(ui).layer(axum::extract::DefaultBodyLimit::max(64*1024))
         .layer(middleware::from_fn_with_state(s.clone(),guard)).with_state(s);
     println!("HomeStore initial setup: http://127.0.0.1:{port}/");

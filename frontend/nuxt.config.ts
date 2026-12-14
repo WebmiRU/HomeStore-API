@@ -11,7 +11,7 @@ export default defineNuxtConfig({
 
   app: {
     head: {
-      title: 'HomeStore v1',
+      title: 'HomeStore',
     },
   },
 

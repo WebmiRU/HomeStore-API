@@ -46,6 +46,10 @@ def run(binary):
                     page = context.new_page()
                     page.set_default_timeout(20000)
                     page.goto(origin + "/setup.html")
+                    identity = page.request.get(origin + "/api/version")
+                    assert identity.ok, identity.text()
+                    version_title = "HomeStore v" + identity.json()["version"]
+                    expect(page).to_have_title(version_title)
                     # Wait for the default dictionary and available languages.
                     expect(page.locator("#submit")).not_to_have_text("")
                     page.select_option("#locale", "en")
@@ -53,6 +57,8 @@ def run(binary):
                     page.locator("#submit").click()
                     expect(page.locator(".mode-btn--search")).to_have_text("Search", timeout=60000)
                     expect(page.locator(".mode-btn--writeoff")).to_be_enabled()
+                    expect(page).to_have_title(version_title)
+                    assert page.request.get(origin + "/api/health").json()["version"] == identity.json()["version"]
                     code = "4607131330097"
                     response = page.request.post(origin + "/api/item", data={"title": "Browser fixture", "quantity": 10, "codes": [code]})
                     assert response.ok, response.text()

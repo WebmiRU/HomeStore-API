@@ -1,4 +1,5 @@
 'use strict';
+(async()=>{try{const r=await fetch('/api/version',{cache:'no-store',signal:AbortSignal.timeout(6000)});if(r.ok){const v=await r.json();if(typeof v.version==='string'&&v.version)document.title='HomeStore v'+v.version;}}catch{}})();
 const form=document.getElementById('setup'),status=document.getElementById('status'),button=document.getElementById('submit');
 const field=name=>form.elements.namedItem(name);
 let ru={},current={},busy=false,languageEpoch=0;

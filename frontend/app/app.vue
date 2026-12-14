@@ -42,7 +42,19 @@ const { t, locale } = useI18n()
  */
 const { resolved: theme, accent, watchSystem: watchSystemTheme } = useTheme()
 
+// Ask the running executable rather than the static frontend bundle:
+ // the latter may have been rebuilt independently of the server.
+const version = ref('')
+async function loadBuildVersion() {
+  try {
+    const response = await fetch('/api/version', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+    if (!response.ok) return
+    const info = await response.json()
+    if (typeof info.version === 'string' && info.version) version.value = info.version
+  } catch { /* Leave the plain product name if the server is unreachable. */ }
+}
 useHead({
+  title: computed(() => version.value ? 'HomeStore v' + version.value : 'HomeStore'),
   htmlAttrs: {
     lang: locale,
     'data-theme': theme,
@@ -132,6 +144,7 @@ async function submitScan(code: string) {
 }
 
 onMounted(() => {
+  void loadBuildVersion()
   window.addEventListener('keydown', onKeydown)
   // Настройки нужны в двух местах приложения: в шапке (меню) и здесь (блок
   // «Код»). Грузим из корня один раз — оба берут одно и то же состояние.
