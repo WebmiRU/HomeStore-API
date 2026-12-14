@@ -228,6 +228,10 @@ class CodeModule extends FetchFactory<CodeSearchResponse> {
    * Коды, по которым предметов больше одного, — коллизии. Страница нужна,
    * чтобы найти и починить дубли, не сканируя каждый код руками.
    */
+  async regenerateConflicts(code?:string):Promise<{regenerated:number;items:number;groups:number}>{
+    return await this.call('POST',`${this.baseUrl}/conflicts/regenerate`,{confirm:true,...(code?{code}:{})}) as unknown as {regenerated:number;items:number;groups:number}
+  }
+
   async conflicts(page?: number): Promise<CodeConflictsPage> {
     const result = await this.call('GET', `${this.baseUrl}/conflicts`, undefined, {
       params: page && page > 1 ? { page } : undefined,

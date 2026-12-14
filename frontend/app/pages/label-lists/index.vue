@@ -46,6 +46,10 @@
         }}</NuxtLink>
         <span v-else class="muted">—</span>
       </template>
+      <template #cell-has_collisions="{ row: list }">
+        <NuxtLink v-if="list.has_collisions" to="/code-conflicts" :title="t('codes.print_collision_blocked')" class="collision-link"><CollisionBadge :value="true" /></NuxtLink>
+        <CollisionBadge v-else :value="list.has_collisions" />
+      </template>
       <template #cell-created_at="{ row: list }">{{ formatDate(list.created_at) }}</template>
       <template #cell-updated_at="{ row: list }">{{ formatDate(list.updated_at) }}</template>
       <template #actions="{ row: list }">
@@ -140,6 +144,7 @@ const columns = computed(() => [
   { key: 'id', label: 'ID' },
   { key: 'title', label: t('common.title') },
   { key: 'label_preset', label: t('label_lists.template') },
+  { key: 'has_collisions', label: t('codes.collisions_column') },
   { key: 'created_at', label: t('common.created') },
   { key: 'updated_at', label: t('common.updated') },
   ...(showOwnerColumn.value ? [{ key: 'user', label: t('common.owner') }] : []),
@@ -180,6 +185,10 @@ function goToPage(page: number) {
 }
 
 async function downloadPdf(id: number, shared=false) {
+  if (!shared && lists.value.find(l=>l.id===id)?.has_collisions) {
+    $notify.add(t('codes.print_collision_blocked'),{type:'error',timer:10})
+    return
+  }
   downloading.value = id
   try {
     const blob = await (shared?$api.labelList.generateShared(id):$api.labelList.generate(id))
@@ -357,4 +366,4 @@ watch(
     gap: 8px;
   }
 }
-</style>
+.collision-link{display:inline-block;text-decoration:none}.collision-link:hover{filter:brightness(1.1)}</style>

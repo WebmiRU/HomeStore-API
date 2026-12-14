@@ -58,6 +58,7 @@
 
         <div class="field">
           <span class="field-label">{{ t('items.codes') }}</span>
+          <p v-if="copyFrom" class="field-hint">{{ t('codes.copy_fresh_hint') }}</p>
           <ItemCodesEditor
             v-model="codes"
             v-model:release-code-on-writeoff="releaseCodeOnWriteoff"
@@ -162,6 +163,9 @@ const { notifyCodeConflicts } = useCodeConflictNotice()
 const router = useRouter()
 const route = useRoute()
 
+// A new saved copy must remount the form instead of keeping the preceding
+// form's code buffer (Nuxt otherwise reuses the same /items/create page).
+definePageMeta({ key: route => route.path + ':' + String(route.query.copy_from ?? '') + ':' + String(route.query.code ?? '') })
 const scannedCode = typeof route.query.code === 'string' ? route.query.code : ''
 const copyTitle = typeof route.query.copy_title === 'string' ? route.query.copy_title : ''
 const copyTitlePrint =
@@ -193,42 +197,10 @@ const copyQuantity = typeof route.query.copy_quantity === 'string' ? route.query
 const copyCategoryId = copyIdParam(route.query.copy_category_id)
 const copyProperties = parseCopiedProperties(route.query.copy_properties)
 const copyPartialProperties = parseCopiedPartialProperties(route.query.copy_partial_properties)
-const copyCodes = parseCopiedCodes(route.query.copy_codes, route.query.code)
-
-/**
- * Коды копии — из ?copy_codes, а если его нет, из прежнего ?copy_code.
- *
- * Второе нужно не для красоты: ссылку «создать копию» могли сохранить
- * закладкой или передать в мессенджере до того, как появился список, и
- * такой ссылкой ещё пользуются.
- */
-function parseCopiedCodes(raw: unknown, scanned: unknown): string[] {
-  if (typeof raw === 'string' && raw !== '') {
-    try {
-      const parsed = JSON.parse(raw)
-
-      if (Array.isArray(parsed)) {
-        const list = parsed.filter((c): c is string => typeof c === 'string')
-
-        if (list.length > 0) {
-          return list
-        }
-      }
-    } catch {
-      // Ссылка могла прийти обрезанной — падаем на пустой список.
-    }
-  }
-
-  // Параметр ссылки приходит и массивом (код повторился в адресе), и вовсе
-  // отсутствует. Берём первый непустой вариант: без этого в списке кодов
-  // оказывалось undefined, и любое обращение к нему падало — страница
-  // создания не открывалась вовсе.
-  const candidates = (Array.isArray(scanned) ? scanned : [scanned]).filter(
-    (value): value is string => typeof value === 'string' && value !== '',
-  )
-
-  return candidates.length > 0 ? [candidates[0]] : ['']
-}
+// Copies never inherit barcode values, including old bookmarked copy URLs.
+const copyCodes: string[] = route.query.copy_from || route.query.copy_codes || route.query.copy_code
+  ? ['']
+  : scannedCode ? [scannedCode] : ['']
 
 /** Настройки расхода из ссылки «создать копию». */
 function parseCopiedPartialProperties(raw: unknown): ItemPartialPropertyInput[] {
@@ -538,7 +510,9 @@ async function saveAndCopy() {
   try {
     const created = await $api.item.create(itemPayload())
     $notify.add(t('form.created', { title: t('items.one') }), { type: 'success' })
-    router.push({
+    notifyCodeConflicts(created)
+    // The newly mounted form starts empty; the backend assigns a fresh UUID.
+    await router.push({
       path: '/items/create',
       query: {
         copy_from: created.payload.id,
@@ -547,11 +521,6 @@ async function saveAndCopy() {
         copy_store_id: form.store_id,
         copy_category_id: form.category_id,
         copy_vendor_id: form.vendor_id,
-        // Все коды, а не только главный. Как и раньше, значения просто
-        // переносятся в форму: сервер заведёт копии строк кода, и эти
-        // значения станут общими у двух предметов — то же, что делало
-        // «создать копию» с единственным кодом.
-        copy_codes: JSON.stringify(filledCodes()),
         copy_quantity: quantityInput.value,
         copy_properties: JSON.stringify(properties.value),
         copy_partial_properties: JSON.stringify(partialProperties.value),

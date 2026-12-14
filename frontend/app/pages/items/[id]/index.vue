@@ -6,7 +6,7 @@
         <span v-if="itemEntity?.payload?.title"> {{ itemEntity.payload.title }}</span>
         <span v-else> #{{ id }}</span>
       </h3>
-      <NuxtLink :to="returnTo" replace class="btn-return" :aria-disabled="saving || deleting" @click="guardReturn">
+      <NuxtLink v-if="false" :to="returnTo" replace class="btn-return" :aria-disabled="saving || deleting" @click="guardReturn">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg>
         {{ t('items.return') }}
       </NuxtLink>
@@ -249,7 +249,6 @@
                 copy_store_id: form.store_id,
                 copy_category_id: form.category_id,
                 copy_vendor_id: form.vendor_id,
-                copy_codes: JSON.stringify(filledCodes()),
                 copy_quantity: quantityInput,
                 copy_properties: JSON.stringify(properties),
                 // Без .value: в шаблоне ссылка на ref уже развёрнута, и

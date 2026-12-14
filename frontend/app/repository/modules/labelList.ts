@@ -23,6 +23,7 @@ export type LabelListResponse = {
   stores?: StoreResponse[]
   /** Сколько кодов сгенерировано в наборе. Непустой — набор безымянных этикеток. */
   codes_count?: number
+  has_collisions?: boolean
 }
 
 export type LabelListChoice = { id: number; title: string; selected: boolean }

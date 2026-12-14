@@ -1580,5 +1580,16 @@
   "inventory.delete_check_confirm": "Move this inventory check to trash? Stock operations and item changes will not be undone.",
   "inventory.delete_check_done": "Inventory check moved to trash",
   "items.edit_prefix": "Edit",
-  "items.return": "Return"
+  "items.return": "Return",
+  "codes.copy_fresh_hint": "Original barcodes are not copied. Leave blank for a new automatic code or enter a shared barcode manually.",
+  "codes.regenerate_all": "Regenerate all conflicting codes",
+  "codes.regenerate_group": "Regenerate codes",
+  "codes.regenerate_all_confirm": "Replace ALL conflicting codes on your items, including other pages? All old labels with these codes must be replaced. Quantities and other codes will not change.",
+  "codes.regenerate_group_confirm": "Replace this code on every matching item? Old labels with it must be replaced.",
+  "codes.regenerate_done": "New codes: {count}; items: {items}. Reprint the labels.",
+  "codes.regenerate_failed": "Could not regenerate codes",
+  "codes.collisions_column": "Collisions",
+  "codes.collision_yes": "Yes",
+  "codes.collision_no": "No",
+  "codes.print_collision_blocked": "This set contains conflicting barcodes. Resolve collisions before printing."
 }

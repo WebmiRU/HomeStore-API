@@ -2,10 +2,14 @@
   <div class="edit-page">
     <div class="page-header">
       <h3 class="page-title">{{ t('label_lists.edit_title', { id }) }}</h3>
+      <div class="print-actions">
+        <NuxtLink v-if="hasCollisions" to="/code-conflicts" class="collision-link"><CollisionBadge :value="true" /> {{ t('codes.collisions_column') }}</NuxtLink>
+        <span v-else-if="hasCollisions===false" class="collision-link">{{t('codes.collisions_column')}} <CollisionBadge :value="false" /></span>
       <button class="btn-download" :disabled="busy || loading || !!loadError" @click="downloadPdf">
         {{ downloading ? t('form.loading') : t('label_lists.download') }}
-      </button>
+      </button></div>
     </div>
+    <p v-if="hasCollisions" class="collision-warning" role="alert">{{ t('codes.print_collision_blocked') }} <NuxtLink to="/code-conflicts">{{ t('codes.conflicts_title') }}</NuxtLink></p>
 
     <div v-if="loading" class="loading">{{ t('form.loading') }}</div>
     <div v-else-if="loadError" class="error">{{ loadError }}</div>
@@ -169,6 +173,7 @@ const listStores = ref<StoreResponse[]>([])
 const removingItem = ref<number | null>(null)
 const removingStore = ref<number | null>(null)
 const downloading = ref(false)
+const hasCollisions = ref<boolean|undefined>()
 const busy = computed(() => saving.value || downloading.value || removingItem.value !== null || removingStore.value !== null)
 let alive = true
 onBeforeUnmount(() => { alive = false })
@@ -193,6 +198,7 @@ async function load() {
     form.print_all_codes = list.print_all_codes ?? false
     baseline = { ...form }
     presets.value = presetsResult.data
+    hasCollisions.value=list.has_collisions
     listItems.value = list.items ?? []
     listStores.value = list.stores ?? []
   } catch (err: any) {
@@ -217,6 +223,7 @@ async function save() {
     form.label_preset_id = saved.label_preset_id
     form.print_all_codes = saved.print_all_codes ?? false
     baseline = { ...form }
+    hasCollisions.value=saved.has_collisions
     listItems.value = saved.items ?? []
     listStores.value = saved.stores ?? []
     $notify.add(t('form.saved', { title: t('label_lists.one') }), { type: 'success' })
@@ -233,6 +240,7 @@ async function removeItem(itemId: number) {
   try {
     await $api.labelList.detachItem(Number(id), itemId)
     listItems.value = listItems.value.filter((i) => i.payload.id !== itemId)
+    hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions
     $notify.add(t('label_lists.item_removed'), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
@@ -247,6 +255,7 @@ async function removeStore(storeId: number) {
   try {
     await $api.labelList.detachStore(Number(id), storeId)
     listStores.value = listStores.value.filter((s) => s.id !== storeId)
+    hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions
     $notify.add(t('label_lists.store_removed'), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
@@ -263,6 +272,9 @@ async function downloadPdf() {
   }
   downloading.value = true
   try {
+    // Recheck, since another browser could have created or resolved a collision.
+    hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions
+    if(hasCollisions.value){$notify.add(t('codes.print_collision_blocked'),{type:'error',timer:10});return}
     const blob = await $api.labelList.generate(Number(id))
     if (!alive) return
     const url = URL.createObjectURL(blob)
@@ -625,4 +637,4 @@ onMounted(load)
     background: transparent;
   }
 }
-</style>
+.print-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:flex-end}.collision-link{display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary);text-decoration:none}.collision-warning{color:var(--danger);padding:10px;border:1px solid var(--danger);border-radius:5px}</style>

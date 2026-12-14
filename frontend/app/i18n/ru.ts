@@ -1,5 +1,16 @@
 // Generated translation keys; actual strings are external UTF-8 JSON files.
 export type TranslationKey =
+  | "codes.copy_fresh_hint"
+  | "codes.regenerate_all"
+  | "codes.regenerate_group"
+  | "codes.regenerate_all_confirm"
+  | "codes.regenerate_group_confirm"
+  | "codes.regenerate_done"
+  | "codes.regenerate_failed"
+  | "codes.collisions_column"
+  | "codes.collision_yes"
+  | "codes.collision_no"
+  | "codes.print_collision_blocked"
   | "items.edit_prefix"
   | "items.return"
   | "inventory.delete_check"

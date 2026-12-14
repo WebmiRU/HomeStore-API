@@ -2,10 +2,17 @@
   <div class="conflicts-page">
     <div class="page-header">
       <h3 class="page-title">{{ t('codes.conflicts_title') }}</h3>
-      <NuxtLink to="/orphan-codes" class="btn-back">{{ t('codes.to_cleanup') }}</NuxtLink>
+      <div class="page-actions">
+        <button v-if="meta.total > 0" type="button" class="regenerate-btn" :disabled="loading || regenerating" @click="regenerate()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.2 8A8 8 0 0 1 19 6l1 6M4 12l1 6a8 8 0 0 0 13.8-2"/></svg>
+          {{ t('codes.regenerate_all') }}
+        </button>
+        <NuxtLink to="/orphan-codes" class="btn-back">{{ t('codes.to_cleanup') }}</NuxtLink>
+      </div>
     </div>
 
-    <div v-if="loading" class="loading">{{ t('form.loading') }}</div>
+    <p v-if="regenerateError" class="error" role="alert">{{ regenerateError }}</p>
+    <div v-if="loading || regenerating" class="loading">{{ t('form.loading') }}</div>
 
     <div v-else-if="error" class="error">{{ error }}</div>
 
@@ -35,7 +42,7 @@
           <thead>
             <tr>
               <th>{{ t('form.code') }}</th>
-              <th>{{ t('codes.items_with_code') }}</th>
+              <th>{{ t('codes.items_with_code') }}</th><th></th>
             </tr>
           </thead>
           <tbody>
@@ -51,6 +58,7 @@
                   </li>
                 </ul>
               </td>
+              <td class="regenerate-cell"><button type="button" class="regenerate-btn secondary" :disabled="regenerating" @click="regenerate(row.code)">{{ t('codes.regenerate_group') }}</button></td>
             </tr>
           </tbody>
         </table>
@@ -80,7 +88,7 @@ import { ref, onMounted } from 'vue'
 import type { CodeConflict } from '~/repository/modules/code'
 import { formatApiError } from '~/composables/formatApiError'
 
-const { $api } = useNuxtApp()
+const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
 
 const loading = ref(true)
@@ -88,6 +96,20 @@ const error = ref<string | null>(null)
 const rows = ref<CodeConflict[]>([])
 const meta = ref({ current_page: 1, per_page: 25, total: 0, last_page: 1 })
 const page = ref(1)
+const regenerating = ref(false)
+const regenerateError = ref('')
+async function regenerate(code?:string) {
+  if(regenerating.value || loading.value || !window.confirm(t(code ? 'codes.regenerate_group_confirm' : 'codes.regenerate_all_confirm'))) return
+  regenerating.value=true
+  regenerateError.value=''
+  try {
+    const result=await $api.code.regenerateConflicts(code)
+    $notify.add(t('codes.regenerate_done',{count:result.regenerated,items:result.items}),{type:'success',timer:8})
+    await load(1)
+  } catch(err) {
+    regenerateError.value=formatApiError(err,t('codes.regenerate_failed'))
+  } finally {regenerating.value=false}
+}
 
 async function load(target: number) {
   loading.value = true
@@ -105,7 +127,7 @@ async function load(target: number) {
 }
 
 function go(target: number) {
-  if (target < 1 || target > meta.value.last_page) return
+  if (regenerating.value || target < 1 || target > meta.value.last_page) return
   void load(target)
 }
 
@@ -265,4 +287,8 @@ onMounted(() => load(1))
   color: var(--text-muted);
   font-size: 13px;
 }
+.page-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.regenerate-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:8px 14px;border:1px solid var(--accent);border-radius:5px;background:var(--accent);color:white;cursor:pointer;font:inherit;font-weight:600}
+.regenerate-btn svg{width:18px;height:18px}.regenerate-btn.secondary{background:transparent;color:var(--link);border-color:var(--border-strong);font-weight:500;white-space:nowrap}.regenerate-btn:disabled{opacity:.5;cursor:default}.regenerate-cell{text-align:right}
+@media(max-width:600px){.page-header{flex-wrap:wrap}.page-actions{justify-content:flex-start}.regenerate-btn.secondary{white-space:normal}}
 </style>
