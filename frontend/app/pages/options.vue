@@ -33,8 +33,10 @@
       <div v-if="updateResult" role="status">
         <p v-if="updateResult.latest">{{ t('updates.latest') }}: {{ updateResult.latest }}</p>
         <p>{{ t(updateResult.available ? 'updates.available' : updateResult.latest ? 'updates.current_latest' : 'updates.no_release') }}</p>
-        <button v-if="updateResult.available" type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || installing || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
-        <a v-if="updateResult.available && updateResult.url" :href="updateResult.url" target="_blank" rel="noopener noreferrer">{{ t('updates.download') }}</a>
+        <div v-if="updateResult.available" class="update-actions">
+          <button type="button" class="btn-confirm" :disabled="downloadBusy || downloadActive || installing || (downloadJob?.status==='ready' && downloadJob.version===updateResult.latest)" @click="startDownload">{{ t('updates.prepare') }}</button>
+          <a v-if="updateResult.url" :href="updateResult.url" target="_blank" rel="noopener noreferrer">{{ t('updates.download') }}</a>
+        </div>
       </div>
       <div v-if="downloadJob" role="status" aria-live="polite">
         <p>{{ downloadJob.version }} — {{ t(downloadLabels[downloadJob.status] || 'updates.error') }}</p>
@@ -46,8 +48,10 @@
         <div v-if="downloadJob.status==='ready' && !installing">
           <template v-if="installInfo?.available">
             <p>{{ t('updates.install_warning') }}</p>
-            <label><input v-model="installConfirmed" type="checkbox" /> {{ t('updates.install_confirm') }}</label>
-            <button type="button" class="btn-confirm" :disabled="!installConfirmed || downloadBusy || checkingUpdate" @click="installUpdate">{{ t('updates.install') }}</button>
+            <div class="update-actions">
+              <label class="update-confirm"><input v-model="installConfirmed" type="checkbox" /> {{ t('updates.install_confirm') }}</label>
+              <button type="button" class="btn-confirm" :disabled="!installConfirmed || downloadBusy || checkingUpdate" @click="installUpdate">{{ t('updates.install') }}</button>
+            </div>
           </template>
           <p v-else>{{ t('updates.manual_only') }}</p>
         </div>
@@ -730,6 +734,20 @@ watch(systemAllowed, fillFromOptions)
   margin: 0 0 4px;
   font-size: 15px;
   color: var(--text);
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.update-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .accent-hint {
