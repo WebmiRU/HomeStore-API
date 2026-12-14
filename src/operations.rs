@@ -182,7 +182,6 @@ fn apply_body(c:&Connection,actor:i64,body:Value,agent:&str)->ApiResult{
     let op=record_as(c,actor,o,direction,comment,None,journal.into_iter().map(|r|(r,None)).collect(),agent)?;
     Ok(json!({"type":body["type"],"comment":comment,"operation":crate::journal::detail(c,o,op)?,"payload":input,"rows":results}))
 }
-fn record(c:&Connection,o:i64,direction:&str,comment:Option<&str>,source:Option<i64>,journal:Vec<(Row,Option<i64>)>,agent:&str)->Result<i64,ApiError>{record_as(c,o,o,direction,comment,source,journal,agent)}
 fn record_as(c:&Connection,actor:i64,o:i64,direction:&str,comment:Option<&str>,source:Option<i64>,journal:Vec<(Row,Option<i64>)>,agent:&str)->Result<i64,ApiError>{
     if journal.is_empty(){return Err(invalid("Нет изменений остатка"))}
     c.execute("INSERT INTO stock_operation(user_id,direction,comment,reversed_operation_id,created_at,updated_at) VALUES(?1,?2,?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![actor,direction,comment,source])?;

@@ -97,7 +97,7 @@ mod trash;
 mod desktop;
 
 use axum::{
-    extract::{Path, Query, Request, State},
+    extract::{Path, Query, Request},
     http::{header, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -545,6 +545,7 @@ pub(crate) async fn guard_network(port:u16,has_frontend:bool,lan:Option<std::net
     response
 }
 
+#[cfg(test)]
 fn router(app: App) -> Router {router_network(app,None)}
 fn router_network(app:App,lan:Option<std::net::Ipv4Addr>)->Router{
     let port=app.port;let has_frontend=app.frontend.is_some();

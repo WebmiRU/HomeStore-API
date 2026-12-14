@@ -66,8 +66,9 @@ pub(super) fn launch(config:&Path,port:u16,version:&str)->Result<Value>{
 fn launch_reserved(c:&Context,a:update_download::Artifact)->Result<Value>{
     let dir=io(std::env::temp_dir().canonicalize())?.join(format!("homestore-controller-{}",crate::item_write::fresh_code()?));
     if path_contains(&c.root,&dir){return Err(bad("Временный каталог расположен внутри установки"))}
-    let mut builder=fs::DirBuilder::new();
-    #[cfg(unix)]{use std::os::unix::fs::DirBuilderExt;builder.mode(0o700);}
+    let builder=fs::DirBuilder::new();
+    #[cfg(unix)]
+    let builder={use std::os::unix::fs::DirBuilderExt;let mut builder=builder;builder.mode(0o700);builder};
     io(builder.create(&dir))?;
     let mut launched=false;
     let result=(||->Result<Value>{

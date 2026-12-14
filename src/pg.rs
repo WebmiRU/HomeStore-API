@@ -109,7 +109,13 @@ fn tls()->Result<tokio_postgres_rustls::MakeRustlsConnect>{
     // stores. Even "require" verifies the certificate and hostname here.
     let mut roots=rustls::RootCertStore{roots:webpki_roots::TLS_SERVER_ROOTS.to_vec()};
     roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-    let cfg=rustls::ClientConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+    // Retain ring for the current lightweight distribution and its existing
+    // TLS compatibility. rustls deprecates this provider because it lacks
+    // post-quantum algorithms, not because certificate verification is disabled.
+    // Revisit the provider separately; do not change TLS behavior for lint cleanup.
+    #[allow(deprecated)]
+    let provider=rustls::crypto::ring::default_provider();
+    let cfg=rustls::ClientConfig::builder_with_provider(provider.into())
         .with_safe_default_protocol_versions().map_err(|_|bad("Не удалось настроить TLS PostgreSQL"))?
         .with_root_certificates(roots).with_no_client_auth();
     Ok(tokio_postgres_rustls::MakeRustlsConnect::new(cfg))
@@ -347,9 +353,11 @@ async fn export_inner<F:FnMut(crate::backup::PgEvent)->Result<()>>(client:&mut t
     tx.commit().await.map_err(|_|bad("Не удалось завершить снимок PostgreSQL"))?;
     Ok(result)
 }
+#[cfg(test)]
 pub(crate) async fn export_snapshot(profile:Value,expected:Value)->Result<Vec<crate::backup::TransferTable>>{
     export_authorized(profile,expected,None).await
 }
+#[cfg(test)]
 pub(crate) async fn export_authorized(profile:Value,expected:Value,actor:Option<(i64,Option<String>)>)->Result<Vec<crate::backup::TransferTable>>{
     export_to(profile,expected,actor,false,|_|Ok(())).await
 }

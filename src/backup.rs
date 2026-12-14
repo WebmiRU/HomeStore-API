@@ -99,12 +99,14 @@ pub(crate) fn transfer_snapshot(c:&Connection)->Result<Vec<TransferTable>>{
     }
     Ok(out)
 }
+#[cfg(test)]
 pub(crate) fn write_postgres_archive<W:Write+Seek>(tables:Vec<TransferTable>,out:W,now:&str)->Result<Manifest>{
     let opt=Options{include_images:false,include_config:false,include_db_credentials:false,include_s3_credentials:false};
     let mut report=|_:&str,_:usize,_:usize|Ok(());
     let pending=begin_pg_archive(tables,out,now,opt,&mut report)?;
     Ok(finish_archive(pending,None,Value::Null,&mut report)?.0)
 }
+#[cfg(test)]
 pub(crate) fn begin_pg_archive<W:Write+Seek>(tables:Vec<TransferTable>,out:W,now:&str,mut opt:Options,report:&mut Report<'_>)->Result<PendingArchive<W>>{
     if !opt.include_config{opt.include_db_credentials=false;opt.include_s3_credentials=false;}
     let names=tables.iter().map(|t|t.name.as_str()).collect::<BTreeSet<_>>();

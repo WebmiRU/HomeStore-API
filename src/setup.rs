@@ -1,7 +1,7 @@
 //! First launch is a separate loopback-only server. No inventory API is
 //! reachable until storage checks, initial database and config publication succeed.
 use crate::{ApiError,Config,web};
-use axum::{Router,Json,extract::{State,Request},http::StatusCode,middleware::{self,Next},response::{IntoResponse,Response,Redirect},routing::{get,post}};
+use axum::{Router,Json,extract::{State,Request},http::StatusCode,middleware::{self,Next},response::{IntoResponse,Response,Redirect},routing::get};
 use rusqlite::{Connection,OpenFlags,params};
 use serde::Deserialize;
 use serde_json::{json,Value};

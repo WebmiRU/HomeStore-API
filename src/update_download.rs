@@ -150,8 +150,9 @@ fn download(version:&str)->Result<PathBuf>{
     report("preparing",0,total)?;
     let expected=checksum(&fetch_small(&client,&format!("{base}/{sum_name}"),4096)?,&name)?;
     let dir=std::env::temp_dir().join(format!("homestore-update-{}",crate::item_write::fresh_code()?));
-    let mut builder=fs::DirBuilder::new();
-    #[cfg(unix)]{use std::os::unix::fs::DirBuilderExt;builder.mode(0o700);}
+    let builder=fs::DirBuilder::new();
+    #[cfg(unix)]
+    let builder={use std::os::unix::fs::DirBuilderExt;let mut builder=builder;builder.mode(0o700);builder};
     io(builder.create(&dir))?;
     let mut stage=Stage(dir.clone(),false);
     let path=dir.join(&name);

@@ -52,7 +52,7 @@ fn account_restore_must_use_privileged_recovery(){
 
 #[test]
 fn shared_trash_requires_restore_permission_and_active_parent(){
-    let mut c=db();
+    let c=db();
     c.execute_batch("INSERT INTO warehouse(id,user_id,title) VALUES(10,1,'Shared'); INSERT INTO store(id,user_id,title,warehouse_id,warehouse_root_id) VALUES(10,1,'Shelf',10,10); UPDATE item SET store_id=10 WHERE id=1; INSERT INTO store(id,user_id,title,parent_id,warehouse_root_id,deleted_at) VALUES(11,1,'Deleted shelf',10,10,CURRENT_TIMESTAMP); INSERT INTO item(id,user_id,title,store_id,deleted_at) VALUES(3,1,'Hidden child',11,CURRENT_TIMESTAMP); INSERT INTO access_grant(id,owner_id,user_id,entity_type,entity_id,rights) VALUES(1,1,2,'warehouse',10,'[\"view\",\"delete\"]');").unwrap();
     assert_eq!(counts(&c,2,false).unwrap()["counts"]["shared-item"],0);
     assert!(matches!(restore(&c,2,false,"shared-item",vec![1],"test"),Err(ApiError::Forbidden)));

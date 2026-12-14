@@ -129,8 +129,9 @@ struct Workspace{path:PathBuf,keep:bool}
 impl Drop for Workspace{fn drop(&mut self){if !self.keep{let _=fs::remove_dir_all(&self.path);}}}
 fn workspace(root:&Path)->Result<Workspace>{
     let p=root.join(format!(".homestore-update-{}",crate::item_write::fresh_code()?));
-    let mut b=fs::DirBuilder::new();
-    #[cfg(unix)]{use std::os::unix::fs::DirBuilderExt;b.mode(0o700);}
+    let b=fs::DirBuilder::new();
+    #[cfg(unix)]
+    let b={use std::os::unix::fs::DirBuilderExt;let mut b=b;b.mode(0o700);b};
     io(b.create(&p))?;Ok(Workspace{path:p,keep:false})
 }
 fn copy_verified(source:&Path,dest:&Path,expected:&str)->Result<()>{

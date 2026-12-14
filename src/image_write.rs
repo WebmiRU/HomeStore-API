@@ -90,11 +90,11 @@ pub(crate) fn alt(v:&Value)->Result<Option<String>,ApiError>{
 fn attached(c:&Connection,o:i64,k:&str,id:i64,img:i64)->ApiResult{
     media::images(c,o,k,id)?.into_iter().find(|r|r["id"].as_i64()==Some(img)).ok_or(ApiError::Missing)
 }
-fn audit(c:&Connection,o:i64,k:&str,id:i64,action:&str,v:Value,agent:&str)->Result<(),ApiError>{audit_as(c,o,o,k,id,action,v,agent)}
 fn audit_as(c:&Connection,actor:i64,o:i64,k:&str,id:i64,action:&str,mut v:Value,agent:&str)->Result<(),ApiError>{
     v["entity_type"]=json!(k);v["entity_id"]=json!(id);
     c.execute(&format!("INSERT INTO audit_log(actor_id,owner_id,{k}_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,?5,'127.0.0.1',?6,CURRENT_TIMESTAMP)"),params![actor,o,id,action,v.to_string(),agent])?;Ok(())
 }
+#[cfg(test)]
 fn attach(c:&Connection,o:i64,k:&str,id:i64,img:i64,description:Option<String>,agent:&str)->Result<bool,ApiError>{attach_as(c,o,o,k,id,img,description,agent)}
 fn attach_as(c:&Connection,actor:i64,o:i64,k:&str,id:i64,img:i64,description:Option<String>,agent:&str)->Result<bool,ApiError>{
     target(c,o,k,id)?;
