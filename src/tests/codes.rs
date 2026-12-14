@@ -29,3 +29,15 @@ fn regeneration_preserves_code_rows_stock_and_other_users(){
     assert_eq!(c.query_row("SELECT count(*) FROM code WHERE user_id=2",[],|r|r.get::<_,i64>(0)).unwrap(),unaffected);
     assert_eq!(regenerate(&c,1,Regenerate{confirm:true,code:None},"test").unwrap()["regenerated"],0);
 }
+
+#[test]
+fn uuid_alias_collision_is_detected_and_repaired_without_changing_other_codes(){
+    let c=crate::tests::fixture();
+    c.execute("INSERT INTO code(code,user_id,item_id,sort) VALUES('ABCDEF1234567890ABCDEF1234567890',1,2,2)",[]).unwrap();
+    let groups=conflicts(&c,1,1,25).unwrap();
+    assert_eq!(groups["meta"]["total"],2);
+    let r=regenerate(&c,1,Regenerate{confirm:true,code:Some("ABCDEF1234567890ABCDEF1234567890".into())},"test").unwrap();
+    assert_eq!(r["regenerated"],2);
+    assert_eq!(conflicts(&c,1,1,25).unwrap()["meta"]["total"],1);
+    assert_eq!(c.query_row("SELECT code FROM code WHERE id=3",[],|r|r.get::<_,String>(0)).unwrap(),"duplicate");
+}

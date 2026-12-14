@@ -185,12 +185,18 @@ function goToPage(page: number) {
 }
 
 async function downloadPdf(id: number, shared=false) {
-  if (!shared && lists.value.find(l=>l.id===id)?.has_collisions) {
-    $notify.add(t('codes.print_collision_blocked'),{type:'error',timer:10})
-    return
-  }
+  if (downloading.value !== null) return
   downloading.value = id
   try {
+    if (!shared) {
+      const current = await $api.labelList.get(id)
+      const row = lists.value.find(l=>l.id===id)
+      if (row) row.has_collisions = current.has_collisions
+      if (current.has_collisions) {
+        $notify.add(t('codes.print_collision_blocked'),{type:'error',timer:10})
+        return
+      }
+    }
     const blob = await (shared?$api.labelList.generateShared(id):$api.labelList.generate(id))
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

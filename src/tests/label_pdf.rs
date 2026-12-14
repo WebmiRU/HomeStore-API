@@ -80,6 +80,12 @@ fn print_job_selects_primary_all_and_blank_codes_without_foreign_items(){
         UPDATE code SET sort=10 WHERE item_id=1;
         UPDATE code SET sort=0 WHERE id=3;
         UPDATE code SET label_list_id=10 WHERE id IN (5,9);").unwrap();
+    // A conflicting primary barcode must block printing, even when the
+    // other matching item is not in this label set.
+    assert!(crate::codes::label_conflicts(&c,1,10).unwrap());
+    assert!(set_job(&c,1,10).is_err());
+    c.execute("UPDATE code SET code='unique-nut' WHERE id=4",[]).unwrap();
+    assert!(!crate::codes::label_conflicts(&c,1,10).unwrap());
     let job=set_job(&c,1,10).unwrap();
     assert_eq!(job["labels"],json!([
         {"code":"duplicate","title":"Print bolt"},
