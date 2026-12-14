@@ -15,7 +15,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="grant in grants" :key="grant.id">
+          <tr v-for="grant in visibleGrants" :key="grant.id">
             <td v-if="!scopedWarehouse" :data-label="t('form.warehouse')">{{
               grant.warehouse?.title ?? '—'
             }}</td>
@@ -69,6 +69,8 @@
       </table>
 
       <div v-else class="state">{{ t('access_rights.no_grants') }}</div>
+
+      <TablePagination selectable-size :page="grantsPage" :last-page="grantsLast" :size="grantsSize" :disabled="savingRow!==null" @go="goGrants" @size="resizeGrants" />
 
       <form class="grant-form" @submit.prevent="addGrant">
         <div class="grant-form__title">{{
@@ -176,6 +178,7 @@ const sending = ref(false)
 const savingRow = ref<number | null>(null)
 
 const grants = ref<AccessGrantResponse[]>([])
+const {size:grantsSize,last:grantsLast,page:grantsPage,visible:visibleGrants,go:goGrants,resize:resizeGrants}=useLocalPagination(grants)
 const users = ref<UserProfileResponse[]>([])
 const warehouses = ref<WarehouseResponse[]>([])
 

@@ -21,13 +21,14 @@
         <h4>{{ t('system.backup_jobs') }}</h4>
         <p v-if="!jobs.length" class="hint">{{ t('system.backup_no_jobs') }}</p>
         <div class="job-list">
-          <button v-for="job in jobs" :key="job.id" type="button" class="btn-plain job-row"
+          <button v-for="job in visibleJobs" :key="job.id" type="button" class="btn-plain job-row"
             :aria-pressed="selected === job.id" @click="selected = job.id">
             <span>{{ new Date(job.created_at).toLocaleString() }}</span>
             <strong>{{ t('system.backup_job_' + job.status) }}</strong>
             <small v-if="job.name">{{ job.name }}</small>
           </button>
         </div>
+        <TablePagination selectable-size :page="jobsPage" :last-page="jobsLast" :size="jobsSize" @go="goJobs" @size="resizeJobs" />
         <div v-if="selectedJob" class="head">
           <span>{{ t('system.backup_job_' + selectedJob.status) }}</span>
           <button v-if="selectedJob.can_cancel" class="btn-plain" :disabled="busy" @click="jobAction('cancel')">{{ t('system.backup_cancel') }}</button>
@@ -60,7 +61,7 @@
           }}</button></div
         >
         <p v-if="!entries.length" class="hint">{{ t('system.no_backups') }}</p>
-        <div v-for="entry in entries" :key="entry.name" class="archive"
+        <div v-for="entry in visibleEntries" :key="entry.name" class="archive"
           ><div
             ><strong>{{ entry.name }}</strong
             ><p class="hint"
@@ -70,6 +71,7 @@
             t('system.download')
           }}</button></div
         >
+        <TablePagination selectable-size :page="entriesPage" :last-page="entriesLast" :size="entriesSize" @go="goEntries" @size="resizeEntries" />
       </section>
       <section>
         <h4>{{ t('system.restore') }}</h4
@@ -124,6 +126,8 @@ const options = reactive<BackupOptions>({
 const stages = ['prepare', 'database', 'images', 'config', 'archive', 'publish'] as const
 type Stage = (typeof stages)[number]
 const jobs = ref<BackupJob[]>([])
+const {size:jobsSize,last:jobsLast,page:jobsPage,visible:visibleJobs,go:goJobs,resize:resizeJobs}=useLocalPagination(jobs)
+const {size:entriesSize,last:entriesLast,page:entriesPage,visible:visibleEntries,go:goEntries,resize:resizeEntries}=useLocalPagination(entries)
 const selected = ref<string | null>(null)
 const active = ['queued', 'running', 'cancelling']
 const retryable = ['cancelled', 'failed', 'interrupted']

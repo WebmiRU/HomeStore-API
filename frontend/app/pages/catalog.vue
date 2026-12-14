@@ -98,7 +98,7 @@
               молча, как будто он и неполон.
             -->
             <TablePagination
-              v-if="lastPage > 1"
+              selectable-size
               :page="page"
               :last-page="lastPage"
               @go="goToPage"
@@ -134,6 +134,7 @@ const { $api } = useNuxtApp()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const {perPage}=usePageSize()
 
 const categories = ref<CategoryResponse[]>([])
 const items = ref<ItemResponse[]>([])
@@ -163,7 +164,7 @@ async function loadItems() {
     return
   }
   try {
-    const result = await $api.item.list(page.value, category)
+    const result = await $api.item.list(page.value, category, null, null, perPage.value)
     if (request !== itemRequest) return
     items.value = result.data
     lastPage.value = result.meta?.last_page ?? 1
@@ -177,8 +178,7 @@ async function loadItems() {
  * «назад» в браузере возвращать список не должна.
  */
 function goToPage(next: number) {
-  page.value = next
-  void loadItems()
+  void router.push({query:{...route.query,page:next}})
 }
 
 async function load() {
@@ -188,6 +188,7 @@ async function load() {
     categories.value = await $api.category.all()
     const fromQuery = Number(route.query.category_id)
     selectedId.value = Number.isFinite(fromQuery) && fromQuery > 0 ? fromQuery : null
+    page.value=Math.max(1,Math.floor(Number(route.query.page)||1))
     await loadItems()
   } catch (err: any) {
     error.value = formatApiError(err, t('catalog.load_failed'))
@@ -199,7 +200,7 @@ async function load() {
 function select(id: number) {
   if (selectedId.value === id) return
   // Each category is a separate browser history entry.
-  void router.push({ query: { ...route.query, category_id: String(id) } })
+  void router.push({ query: { ...route.query, category_id: String(id), page:undefined } })
 }
 
 /*
@@ -208,11 +209,11 @@ function select(id: number) {
  * страница выглядела прежней, хотя меняться должна была.
  */
 watch(
-  () => route.query.category_id,
-  (value) => {
-    const id = Number(value)
+  () => [route.query.category_id,route.query.page,route.query.per_page],
+  () => {
+    const id = Number(route.query.category_id)
     selectedId.value = Number.isFinite(id) && id > 0 ? id : null
-    page.value = 1
+    page.value = Math.max(1,Math.floor(Number(route.query.page)||1))
     items.value = []
     lastPage.value = 1
     error.value = null

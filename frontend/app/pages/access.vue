@@ -16,21 +16,23 @@
       <p v-if="error">{{error}}</p>
       <p v-else-if="loading">{{t('form.loading')}}</p>
       <p v-else-if="!incoming.length">{{t('access_rights.no_incoming')}}</p>
-      <article v-for="grant in incoming" :key="grant.id" class="incoming-card">
+      <article v-for="grant in incomingVisible" :key="grant.id" class="incoming-card">
         <NuxtLink :to="`/warehouses/${grant.warehouse.id}`">{{grant.warehouse.title}}</NuxtLink>
         <div>{{t('access_rights.owner')}}: {{grant.owner.name}}</div>
         <div class="rights">{{grant.rights.map(rightLabel).join(' · ')}}</div>
         <button v-if="grant.rights.includes('manage_access') && !grant.parent_grant_id" type="button" @click="openDelegate(grant)">{{t('access_rights.delegate')}}</button>
         <small>{{t('common.created')}}: {{formatDate(grant.created_at)}} · {{t('access_rights.changed_at')}}: {{formatDate(grant.updated_at)}}</small>
       </article>
+      <TablePagination v-if="!error&&!loading" selectable-size :page="incomingPage" :last-page="incomingLast" :size="incomingSize" @go="goIncoming" @size="resizeIncoming" />
     </section>
     <section v-if="delegated.length" class="incoming">
       <h4>{{t('access_rights.delegated_by_me')}}</h4>
-      <article v-for="grant in delegated" :key="grant.id" class="incoming-card">
+      <article v-for="grant in delegatedVisible" :key="grant.id" class="incoming-card">
         <div>{{grant.warehouse?.title}} — {{grant.user?.name}}</div>
         <div>{{grant.rights.map(rightLabel).join(' · ')}}</div>
         <button type="button" :disabled="busy" @click="revoke(grant.id)">{{t('access_rights.revoke_delegated')}}</button>
       </article>
+      <TablePagination selectable-size :page="delegatedPage" :last-page="delegatedLast" :size="delegatedSize" @go="goDelegated" @size="resizeDelegated" />
     </section>
     <dialog ref="delegateDialog" @close="clearDelegate">
       <form @submit.prevent="applyDelegate">
@@ -83,6 +85,7 @@ const { t } = useI18n()
 const {$api,$notify}=useNuxtApp()
 const {currentUserId}=useCurrentUser()
 const delegated=ref<AccessGrantResponse[]>([])
+const {size:delegatedSize,last:delegatedLast,page:delegatedPage,visible:delegatedVisible,go:goDelegated,resize:resizeDelegated}=useLocalPagination(delegated)
 const historyRows=ref<AccessHistoryRow[]>([])
 const historyPage=ref(1)
 const historySize=ref(10)
@@ -134,6 +137,7 @@ async function revoke(id:number){
   finally{busy.value=false}
 }
 const incoming=ref<IncomingGrant[]>([])
+const {size:incomingSize,last:incomingLast,page:incomingPage,visible:incomingVisible,go:goIncoming,resize:resizeIncoming}=useLocalPagination(incoming)
 const loading=ref(false)
 const error=ref('')
 let timer:ReturnType<typeof setInterval>|undefined

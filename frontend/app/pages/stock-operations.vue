@@ -224,25 +224,7 @@
       </article>
     </div>
 
-    <div v-if="!loading && meta.last_page > 1" class="pagination">
-      <button
-        type="button"
-        class="page-btn"
-        :disabled="meta.current_page <= 1"
-        @click="goToPage(meta.current_page - 1)"
-      >
-        ← {{ t('common.back') }}
-      </button>
-      <span class="page-info">{{ meta.current_page }} / {{ meta.last_page }}</span>
-      <button
-        type="button"
-        class="page-btn"
-        :disabled="meta.current_page >= meta.last_page"
-        @click="goToPage(meta.current_page + 1)"
-      >
-        {{ t('common.forward') }} →
-      </button>
-    </div>
+    <TablePagination v-if="!loading && !error" selectable-size :page="meta.current_page || 1" :last-page="meta.last_page" @go="goToPage" />
 
     <!-- Форма отката: выборочный, по строкам и по количеству -->
     <div v-if="reversing" class="modal-backdrop" @click.self="closeReverse">
@@ -357,6 +339,8 @@ const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const {perPage}=usePageSize()
+let loadGeneration=0
 
 const operations = ref<StockOperation[]>([])
 const summary = ref<StockOperationSummary | null>(null)
@@ -405,25 +389,28 @@ function currentFilters() {
 }
 
 async function load(page?: number) {
+  const request=++loadGeneration
   loading.value = true
   error.value = null
   try {
     const filters = currentFilters()
-    const result = await $api.stockOperation.list({ ...filters, page })
+    const result = await $api.stockOperation.list({ ...filters, page, per_page: perPage.value })
+    if(request!==loadGeneration)return
     operations.value = result.data
     meta.value = { current_page: result.meta.current_page, last_page: result.meta.last_page }
     // Сводка с теми же фильтрами, но без страницы: иначе в шапке считались бы
     // только операции текущей страницы.
-    summary.value = await $api.stockOperation.summary(filters)
+    const nextSummary=await $api.stockOperation.summary(filters)
+    if(request===loadGeneration)summary.value=nextSummary
   } catch (err: any) {
-    error.value = formatApiError(err, t('movements.load_failed'))
+    if(request===loadGeneration)error.value = formatApiError(err, t('movements.load_failed'))
   } finally {
-    loading.value = false
+    if(request===loadGeneration)loading.value = false
   }
 }
 
 function syncQuery() {
-  const query: Record<string, string> = {}
+  const query: Record<string, string> = perPage.value===10?{}:{per_page:String(perPage.value)}
   if (dateRange.value) {
     query.period = 'custom'
     query.date_from = dateRange.value[0]

@@ -82,11 +82,7 @@
             <option v-for="o in scopedObjects" :key="o.id" :value="o.id">{{o.title}} (#{{o.id}})</option>
           </select>
         </label>
-        <div v-if="scopedLastPage>1" class="recovery-row">
-          <button type="button" :disabled="busy||scopedPage<=1" @click="loadScopedObjects(scopedPage-1)">{{t('common.back')}}</button>
-          <span>{{scopedPage}} / {{scopedLastPage}}</span>
-          <button type="button" :disabled="busy||scopedPage>=scopedLastPage" @click="loadScopedObjects(scopedPage+1)">{{t('common.forward')}}</button>
-        </div>
+        <TablePagination selectable-size :page="scopedPage" :last-page="scopedLastPage" :size="scopedSize" :disabled="busy" @go="loadScopedObjects" @size="changeScopedSize" />
         <label>{{t('team.transfer_target')}}
           <select v-model.number="scopedTarget" :disabled="busy" @change="resetScopedPlan">
             <option :value="0">—</option>
@@ -178,6 +174,8 @@ const scopedKind=ref<ObjectKind>('warehouse')
 const scopedSearch=ref('')
 const scopedObjects=ref<TransferObject[]>([])
 const scopedPage=ref(1)
+const scopedSize=ref(10)
+function changeScopedSize(size:number){scopedSize.value=size;void loadScopedObjects(1)}
 const scopedLastPage=ref(1)
 const scopedEntity=ref(0)
 const scopedTarget=ref(0)
@@ -198,7 +196,7 @@ async function fetchScopedObjects(page:number){
   const id=scopedSource.value
   if(id===null)return
   scopedEntity.value=0;resetScopedPlan();scopedObjects.value=[]
-  const result=await $api.userProfile.transferObjects(id,scopedKind.value,page,scopedSearch.value)
+  const result=await $api.userProfile.transferObjects(id,scopedKind.value,page,scopedSearch.value,scopedSize.value)
   scopedObjects.value=result.data;scopedPage.value=result.meta.current_page;scopedLastPage.value=result.meta.last_page
 }
 async function openScoped(id:number){
