@@ -919,8 +919,8 @@ pub(crate) async fn reveal_job_archive(r:Runtime,id:String,peer:Option<std::net:
 async fn jobs_download(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,AxPath(id):AxPath<String>)->Result<Response>{
     job_admin(a,&r,&h).await?;download_job_archive(r,id).await
 }
-async fn jobs_reveal(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,AxPath(id):AxPath<String>,peer:Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>)->Result<Json<Value>>{
-    job_admin(a,&r,&h).await?;reveal_job_archive(r,id,peer.map(|Extension(axum::extract::ConnectInfo(addr))|addr)).await
+async fn jobs_reveal(State(a):State<App>,Extension(r):Extension<Runtime>,h:HeaderMap,AxPath(id):AxPath<String>,peer:Option<Extension<axum::extract::ConnectInfo<crate::setup::PeerAddr>>>)->Result<Json<Value>>{
+    job_admin(a,&r,&h).await?;reveal_job_archive(r,id,peer.map(|Extension(axum::extract::ConnectInfo(crate::setup::PeerAddr(addr)))|addr)).await
 }
 #[derive(Deserialize)]pub(crate) struct Restore{confirm:Option<String>,restore_config:Option<bool>}
 struct Staged(PathBuf);

@@ -895,8 +895,8 @@ async fn jobs_retry(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->
 async fn jobs_download(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->Result<Response>{
     crate::system::download_job_archive(admin_runtime(&s,&h).await?,id).await
 }
-async fn jobs_reveal(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>,peer:Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>)->Result<Json<Value>>{
-    crate::system::reveal_job_archive(admin_runtime(&s,&h).await?,id,peer.map(|axum::Extension(axum::extract::ConnectInfo(addr))|addr)).await
+async fn jobs_reveal(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>,peer:Option<axum::Extension<axum::extract::ConnectInfo<crate::setup::PeerAddr>>>)->Result<Json<Value>>{
+    crate::system::reveal_job_archive(admin_runtime(&s,&h).await?,id,peer.map(|axum::Extension(axum::extract::ConnectInfo(crate::setup::PeerAddr(addr)))|addr)).await
 }
 async fn backup_create(State(s):State<PgState>,h:HeaderMap,Json(opt):Json<crate::backup::Options>)->Result<Json<Value>>{
     let(r,o,t)=admin_session(&s,&h).await?;crate::system::pg_create_backup(r,o,t,opt).await

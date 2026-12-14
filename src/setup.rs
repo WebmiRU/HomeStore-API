@@ -307,3 +307,11 @@ mod listener_tests{
         }
     }
 }
+
+// The production listener multiplexes loopback and LAN sockets. Carry the
+// actual peer address, not the Host header, into privileged local actions.
+#[derive(Clone,Copy)]
+pub(crate) struct PeerAddr(pub std::net::SocketAddr);
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_,Listener>> for PeerAddr{
+    fn connect_info(stream:axum::serve::IncomingStream<'_,Listener>)->Self{Self(*stream.remote_addr())}
+}
