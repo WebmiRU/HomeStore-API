@@ -163,12 +163,13 @@ pub(super) async fn choices(c:&impl GenericClient,o:i64,q:crate::labels::Choices
     let rows=c.query(&sql,&[&o,&q.target]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"selected":r.get::<_,bool>(2)})).collect::<Vec<_>>();
     Ok(json!({"data":rows}))
 }
-pub(super) async fn listing(c:&impl GenericClient,o:i64,presets:bool,page:Option<u32>)->Result<Value>{
+pub(super) async fn listing(c:&impl GenericClient,o:i64,presets:bool,page:Option<u32>,limit:u32)->Result<Value>{
+    let limit=limit.clamp(1,100);
     let (query,count)=if presets{
         (format!("{PRESET} AND p.deleted_at IS NULL ORDER BY p.id DESC"),"SELECT count(*) FROM public.label_preset WHERE deleted_at IS NULL AND (user_id=$1 OR is_system)")
     }else{(format!("{SET} ORDER BY l.id DESC"),"SELECT count(*) FROM public.label_list WHERE user_id=$1 AND deleted_at IS NULL")};
     let rows=if let Some(p)=page{
-        c.query(&format!("{query} LIMIT 15 OFFSET $2"),&[&o,&(i64::from(p.max(1)-1)*15)]).await.map_err(err)?
+        c.query(&format!("{query} LIMIT {limit} OFFSET $2"),&[&o,&(i64::from(p.max(1)-1)*i64::from(limit))]).await.map_err(err)?
     }else{c.query(&query,&[&o]).await.map_err(err)?};
     let mut out=Vec::new();
     for r in rows{
@@ -177,7 +178,7 @@ pub(super) async fn listing(c:&impl GenericClient,o:i64,presets:bool,page:Option
     }
     if let Some(p)=page{
         let total=c.query_one(count,&[&o]).await.map_err(err)?.get::<_,i64>(0);
-        Ok(crate::catalog::pagination(out,p.max(1),15,total))
+        Ok(crate::catalog::pagination(out,p.max(1),limit,total))
     }else{Ok(json!({"data":out}))}
 }
 

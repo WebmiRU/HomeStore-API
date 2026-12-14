@@ -156,20 +156,21 @@ async fn shared_collisions(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Val
     a.read(move|c,actor|{let owner=shared_set_owner(c,actor,id)?;Ok(json!({"has_collisions":crate::codes::label_conflicts(c,owner,id)?}))}).await
 }
 async fn shared_list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|shared_sets(c,o,p.page.unwrap_or(1))).await}
-#[derive(Deserialize)]struct Page{page:Option<u32>}
-fn listing(c:&Connection,o:i64,presets:bool,page:Option<u32>)->ApiResult{
+#[derive(Deserialize)]struct Page{page:Option<u32>,per_page:Option<u32>}
+fn listing(c:&Connection,o:i64,presets:bool,page:Option<u32>,limit:u32)->ApiResult{
+    let limit=limit.clamp(1,100);
     let (query,count)=if presets{(format!("{} AND p.deleted_at IS NULL ORDER BY p.id DESC",preset_query()),"SELECT count(*) FROM label_preset WHERE deleted_at IS NULL AND (user_id=?1 OR is_system=1)")}else{(format!("{SET} ORDER BY l.id DESC"),"SELECT count(*) FROM label_list WHERE user_id=?1 AND deleted_at IS NULL")};
     let total:i64=c.query_row(count,[o],|r|r.get(0))?;
-    let query=if page.is_some(){format!("{query} LIMIT 15 OFFSET ?2")}else{query};
+    let query=if page.is_some(){format!("{query} LIMIT {limit} OFFSET ?2")}else{query};
     let mut s=c.prepare(&query)?;
-    let args=if let Some(p)=page{vec![o,i64::from(p.max(1)-1)*15]}else{vec![o]};
+    let args=if let Some(p)=page{vec![o,i64::from(p.max(1)-1)*i64::from(limit)]}else{vec![o]};
     let rows=s.query_map(rusqlite::params_from_iter(args),|r|r.get::<_,String>(0))?;
     let mut out=Vec::new();for row in rows{let v=parse_json(row?)?;out.push(if presets{layout(v)}else{hydrate(c,o,v)?});}
-    Ok(if let Some(p)=page{catalog::pagination(out,p.max(1),15,total)}else{json!({"data":out})})
+    Ok(if let Some(p)=page{catalog::pagination(out,p.max(1),limit,total)}else{json!({"data":out})})
 }
-async fn presets(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,true,Some(p.page.unwrap_or(1)))).await}
-async fn sets(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,false,Some(p.page.unwrap_or(1)))).await}
-async fn all(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,false,None)).await}
+async fn presets(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,true,Some(p.page.unwrap_or(1)),p.per_page.unwrap_or(10))).await}
+async fn sets(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,false,Some(p.page.unwrap_or(1)),p.per_page.unwrap_or(10))).await}
+async fn all(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,false,None,10)).await}
 async fn get_preset(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":preset(c,o,id,false)?}))).await}
 async fn get_set(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":set(c,o,id)?}))).await}
 async fn create_preset(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|save_preset(c,o,None,v,&agent)).await?)))}

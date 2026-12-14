@@ -93,7 +93,7 @@ async fn listing(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>,Que
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let rows=catalog_pg::visible_records(&tx,o,&kind).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;
-    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(15).clamp(1,100);let total=rows.len() as i64;
+    let page=f.page.unwrap_or(1).max(1);let limit=f.per_page.unwrap_or(10).clamp(1,100);let total=rows.len() as i64;
     let out=rows.into_iter().skip((u64::from(page-1)*u64::from(limit)) as usize).take(limit as usize).collect();
     Ok(Json(crate::catalog::pagination(out,page,limit,total)))
 }
@@ -622,14 +622,14 @@ async fn label_choices(State(s):State<PgState>,h:HeaderMap,Query(q):Query<crate:
     let v=super::labels_pg::choices(&tx,o,q).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
-async fn label_listing(s:PgState,h:HeaderMap,presets:bool,page:Option<u32>)->Result<Json<Value>>{
+async fn label_listing(s:PgState,h:HeaderMap,presets:bool,page:Option<u32>,limit:u32)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=super::labels_pg::listing(&tx,o,presets,page).await?;
+    let v=super::labels_pg::listing(&tx,o,presets,page,limit).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
-async fn presets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{label_listing(s,h,true,Some(f.page.unwrap_or(1))).await}
-async fn sets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{label_listing(s,h,false,Some(f.page.unwrap_or(1))).await}
-async fn all_sets(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{label_listing(s,h,false,None).await}
+async fn presets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{label_listing(s,h,true,Some(f.page.unwrap_or(1)),f.per_page.unwrap_or(10)).await}
+async fn sets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{label_listing(s,h,false,Some(f.page.unwrap_or(1)),f.per_page.unwrap_or(10)).await}
+async fn all_sets(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{label_listing(s,h,false,None,10).await}
 async fn label_detail(s:PgState,h:HeaderMap,id:i64,presets:bool)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=if presets{super::labels_pg::preset(&tx,o,id,false).await?}else{super::labels_pg::set(&tx,o,id).await?};
@@ -752,13 +752,13 @@ async fn trash_purge(State(s):State<PgState>,h:HeaderMap,Path(k):Path<String>,Js
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
 
-async fn user_listing(s:PgState,h:HeaderMap,page:Option<u32>)->Result<Json<Value>>{
+async fn user_listing(s:PgState,h:HeaderMap,page:Option<u32>,limit:u32)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=super::users_pg::listing(&tx,page).await?;
+    let v=super::users_pg::listing(&tx,page,limit).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
 }
-async fn users(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{user_listing(s,h,Some(f.page.unwrap_or(1))).await}
-async fn all_users(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{user_listing(s,h,None).await}
+async fn users(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<Json<Value>>{user_listing(s,h,Some(f.page.unwrap_or(1)),f.per_page.unwrap_or(10)).await}
+async fn all_users(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{user_listing(s,h,None,10).await}
 async fn user_detail(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=session::profile(&tx,id).await?;

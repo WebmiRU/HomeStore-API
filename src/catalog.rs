@@ -139,7 +139,7 @@ async fn all(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>)->Result<Json<
 async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Query<Pages>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|{
         let rows=visible_records(c,o,&kind)?;
-        let page=q.page.unwrap_or(1).max(1);let limit=q.per_page.unwrap_or(15).clamp(1,100);
+        let page=q.page.unwrap_or(1).max(1);let limit=q.per_page.unwrap_or(10).clamp(1,100);
         let total=rows.len() as i64;
         let out=rows.into_iter().skip(((u64::from(page)-1)*u64::from(limit)) as usize).take(limit as usize).collect();
         Ok(pagination(out,page,limit,total))

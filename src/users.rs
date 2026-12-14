@@ -10,14 +10,15 @@ fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
 pub(crate) fn profile(c:&Connection,id:i64)->ApiResult{
     c.query_row(&format!("{SELECT} AND u.id=?1"),[id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
 }
-fn listing(c:&Connection,page:Option<u32>)->ApiResult{
+fn listing(c:&Connection,page:Option<u32>,limit:u32)->ApiResult{
+    let limit=limit.clamp(1,100);
     let total:i64=c.query_row("SELECT count(*) FROM \"user\" WHERE deleted_at IS NULL",[],|r|r.get(0))?;
-    let sql=format!("{SELECT} ORDER BY u.id{}",if page.is_some(){" LIMIT 15 OFFSET ?1"}else{""});
+    let sql=if page.is_some(){format!("{SELECT} ORDER BY u.id LIMIT {limit} OFFSET ?1")}else{format!("{SELECT} ORDER BY u.id")};
     let mut s=c.prepare(&sql)?;
-    let args=page.map(|p|vec![i64::from(p.max(1)-1)*15]).unwrap_or_default();
+    let args=page.map(|p|vec![i64::from(p.max(1)-1)*i64::from(limit)]).unwrap_or_default();
     let rows=s.query_map(rusqlite::params_from_iter(args),|r|r.get::<_,String>(0))?;
     let data=rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,ApiError>>()?;
-    Ok(if let Some(p)=page{catalog::pagination(data,p.max(1),15,total)}else{json!({"data":data})})
+    Ok(if let Some(p)=page{catalog::pagination(data,p.max(1),limit,total)}else{json!({"data":data})})
 }
 fn audit(c:&Connection,actor:i64,target:i64,action:&str,mut v:Value,agent:&str)->Result<(),ApiError>{
     v["entity_type"]=json!("user");v["entity_id"]=json!(target);
@@ -447,9 +448,9 @@ async fn recovery_apply(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):P
     Ok(Json(writes::run(a,move|c,o|recover(c,o,admin,id,&agent,confirmation)).await?))
 }
 fn is_admin(a:&App,r:&Option<Extension<Runtime>>)->bool{r.as_ref().is_some_and(|r|r.0.is_admin(a.owner))}
-#[derive(Deserialize)]struct Page{page:Option<u32>}
-async fn list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,_|listing(c,Some(p.page.unwrap_or(1)))).await}
-async fn all(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,_|listing(c,None)).await}
+#[derive(Deserialize)]struct Page{page:Option<u32>,per_page:Option<u32>}
+async fn list(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,_|listing(c,Some(p.page.unwrap_or(1)),p.per_page.unwrap_or(10))).await}
+async fn all(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(|c,_|listing(c,None,10)).await}
 async fn detail(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,_|Ok(json!({"data":profile(c,id)?}))).await}
 async fn save_body(a:App,r:Option<Extension<Runtime>>,id:Option<i64>,h:HeaderMap,p:Patch)->Result<Json<Value>,ApiError>{
     let admin=is_admin(&a,&r);

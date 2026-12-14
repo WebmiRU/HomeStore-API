@@ -8,13 +8,14 @@ fn err(e:tokio_postgres::Error)->ApiError{
     eprintln!("PostgreSQL user SQLSTATE {}",e.code().map(|c|c.code()).unwrap_or("unknown"));ApiError::Internal
 }
 fn bad(k:&str,s:&str)->ApiError{ApiError::Validation(k.into(),s.into())}
-pub(super) async fn listing(c:&impl GenericClient,page:Option<u32>)->Result<Value>{
+pub(super) async fn listing(c:&impl GenericClient,page:Option<u32>,limit:u32)->Result<Value>{
+    let limit=limit.clamp(1,100);
     let sql=format!("{} ORDER BY u.id",session::PROFILE);
-    let rows=if let Some(p)=page{c.query(&format!("{sql} LIMIT 15 OFFSET $1"),&[&(i64::from(p.max(1)-1)*15)]).await.map_err(err)?}else{c.query(&sql,&[]).await.map_err(err)?};
+    let rows=if let Some(p)=page{c.query(&format!("{sql} LIMIT {limit} OFFSET $1"),&[&(i64::from(p.max(1)-1)*i64::from(limit))]).await.map_err(err)?}else{c.query(&sql,&[]).await.map_err(err)?};
     let data=rows.into_iter().map(|r|crate::parse_json(r.get(0))).collect::<Result<Vec<_>>>()?;
     if let Some(p)=page{
         let total=c.query_one("SELECT count(*) FROM public.\"user\" WHERE deleted_at IS NULL",&[]).await.map_err(err)?.get::<_,i64>(0);
-        Ok(catalog::pagination(data,p.max(1),15,total))
+        Ok(catalog::pagination(data,p.max(1),limit,total))
     }else{Ok(json!({"data":data}))}
 }
 pub(super) async fn encoded(p:&Patch)->Result<Option<String>>{
