@@ -2,7 +2,7 @@
 //! to unversioned imported databases.
 use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
 use std::io;
-const VERSION:i64=20;
+const VERSION:i64=21;
 const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/001.sql"),
     include_str!("../migrations/sqlite/002.sql"),
@@ -92,7 +92,8 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
             if obsolete{tx.execute_batch("DROP TABLE migrations")?;}
             tx.execute_batch("CREATE TABLE migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); WITH RECURSIVE versions(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM versions WHERE n<20) INSERT INTO migrations(version) SELECT n FROM versions;")?;
             eprintln!("Registered compatible unversioned SQLite import");
-            tx.commit()?;return Ok(())
+            tx.commit()?;
+            return apply(c)
         }
         tx.execute_batch("CREATE TABLE migrations(version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")?;
     }
@@ -159,6 +160,14 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
         if version(&tx)?==19{
             normalize_upload(&tx)?;
             tx.execute("INSERT INTO migrations(version) VALUES(20)",[])?;
+        }
+        tx.commit()?;
+    }
+    if v<21{
+        let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)?==20{
+            tx.execute_batch(include_str!("../migrations/sqlite/021.sql"))?;
+            tx.execute("INSERT INTO migrations(version) VALUES(21)",[])?;
         }
         tx.commit()?;
     }

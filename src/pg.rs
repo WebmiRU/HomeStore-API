@@ -158,6 +158,7 @@ pub(crate) async fn probe(profile:Value,expected:Value)->Result<Value>{
 // foreign keys and identity resets are one transaction; no existing tables
 // are removed, and the active SQLite configuration is never changed.
 const SCHEMA:&str=include_str!("../migrations/postgres/001.sql");
+const INVENTORY_SCHEMA:&str=include_str!("../migrations/postgres/005.sql");
 struct Driver(tokio::task::JoinHandle<()>);
 impl Drop for Driver{fn drop(&mut self){self.0.abort();}}
 fn qi(s:&str)->String{format!("\"{}\"",s.replace('"',"\"\""))}
@@ -177,8 +178,9 @@ async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::bac
     // pg_catalog remains implicitly searched before public; CREATE targets public.
     tx.batch_execute("SET LOCAL search_path=public").await.map_err(|_|bad("Не удалось выбрать схему public"))?;
     tx.batch_execute(SCHEMA).await.map_err(|e|{eprintln!("PostgreSQL schema initialization failed: {}",e.code().map(|c|c.code()).unwrap_or("unknown"));bad("Не удалось создать схему PostgreSQL")})?;
+    tx.batch_execute(INVENTORY_SCHEMA).await.map_err(|_|bad("Не удалось создать таблицы инвентаризации"))?;
     let mut result=load_tables(&tx,tables,false,None).await?;
-    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
+    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4),(5)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
     tx.commit().await.map_err(|_|bad("Не удалось подтвердить перенос PostgreSQL"))?;
     result["active_driver"]=json!("sqlite");
     Ok(result)
@@ -193,7 +195,7 @@ async fn load_tables(tx:&tokio_postgres::Transaction<'_>,tables:Vec<crate::backu
     types.remove("image_upload");types.remove("migrations");
     let source=tables.iter().map(|t|t.name.as_str()).collect::<BTreeSet<_>>();
     let dest=types.keys().map(String::as_str).collect::<BTreeSet<_>>();
-    if source!=dest{return Err(bad("Набор таблиц отличается от схемы PostgreSQL; перенос отменён"))}
+    if !crate::backup::compatible_tables(&source,&dest){return Err(bad("Набор таблиц отличается от схемы PostgreSQL; перенос отменён"))}
     for t in &tables{
         if !crate::backup::compatible_columns(&t.name,t.columns.iter().map(String::as_str).collect(),types[&t.name].keys().map(String::as_str).collect()){
             return Err(bad(&format!("Столбцы таблицы {} отличаются от схемы PostgreSQL",t.name)))
@@ -431,7 +433,7 @@ async fn migration_version(c:&impl tokio_postgres::GenericClient,ledger:&str)->R
     let rows=c.query(&sql,&[]).await.map_err(|_|bad("Некорректная таблица миграций PostgreSQL"))?;
     let versions=rows.iter().map(|r|r.get::<_,i64>(0)).collect::<Vec<_>>();
     let version=versions.len() as i64;
-    if !(1..=4).contains(&version)||versions!=(1..=version).collect::<Vec<_>>(){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
+    if !(1..=5).contains(&version)||versions!=(1..=version).collect::<Vec<_>>(){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
     Ok(version)
 }
 // Only a dedicated empty public schema may be initialized. A transient
@@ -464,7 +466,10 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
         if schema_version==1{expected["user"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="blocked_at");}
         expected["access_grant"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="parent_grant_id");
     }
-    if schema_version<4||ledger!="migrations"||legacy_go{
+    if schema_version<5{
+        for table in crate::backup::INVENTORY_TABLES{expected.as_object_mut().ok_or(ApiError::Internal)?.remove(*table);}
+    }
+    if schema_version<5||ledger!="migrations"||legacy_go{
         if probe(profile.clone(),expected.clone()).await?["columns_match"]!=true{return Err(bad("Старая схема PostgreSQL не соответствует HomeStore"))}
         if initialize{
             let mut cfg=config(&profile)?;
@@ -494,6 +499,10 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
                 }else if !new{return Err(bad("Отсутствует таблица разрешений изображений"))}
                 tx.execute("INSERT INTO public.migrations(version) VALUES(4)",&[]).await.map_err(|_|ApiError::Internal)?;
             }
+            if version<5{
+                tx.batch_execute(INVENTORY_SCHEMA).await.map_err(|_|bad("Не удалось создать таблицы инвентаризации"))?;
+                tx.execute("INSERT INTO public.migrations(version) VALUES(5)",&[]).await.map_err(|_|ApiError::Internal)?;
+            }
             if legacy_go{
                 // A separate SQLite/Go ledger is not the PostgreSQL ledger.
                 // Remove only recognized redundant metadata, never CASCADE.
@@ -505,7 +514,7 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
                 tx.batch_execute("DROP TABLE public.homestore_go_migrations").await.map_err(|_|bad("Не удалось удалить избыточную таблицу старых миграций"))?;
             }
             tx.commit().await.map_err(|_|ApiError::Internal)?;
-            schema_version=4;
+            schema_version=5;
             expected=tokio::task::spawn_blocking(expected_schema).await.map_err(|_|ApiError::Internal)??;
         }
     }
@@ -606,12 +615,12 @@ mod tests{
         let(client,connection)=cfg.connect(tokio_postgres::NoTls).await.unwrap();
         let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
         // Recreate the prior schema names and redundant old SQLite ledger.
-        client.batch_execute("INSERT INTO public.image(id,path,sha256) VALUES(501,'fixture','migration-image'); INSERT INTO public.image_upload VALUES(1,501); DELETE FROM public.migrations WHERE version=4; UPDATE public.migrations SET applied_at='2026-01-01' WHERE version=3; ALTER TABLE public.migrations RENAME CONSTRAINT migrations_pkey TO homestore_rust_pg_migrations_pkey; ALTER TABLE public.migrations RENAME TO homestore_rust_pg_migrations; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_pkey TO rust_image_upload_pkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_user_id_fkey TO rust_image_upload_user_id_fkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_image_id_fkey TO rust_image_upload_image_id_fkey; ALTER TABLE public.image_upload RENAME TO rust_image_upload; CREATE TABLE public.homestore_go_migrations(version bigint PRIMARY KEY, applied_at timestamp DEFAULT CURRENT_TIMESTAMP); INSERT INTO public.homestore_go_migrations(version) SELECT generate_series(1,19)").await.unwrap();
+        client.batch_execute("INSERT INTO public.image(id,path,sha256) VALUES(501,'fixture','migration-image'); INSERT INTO public.image_upload VALUES(1,501); DROP TABLE public.inventory_event; DROP TABLE public.inventory_entry; DROP TABLE public.inventory; DELETE FROM public.migrations WHERE version>=4; UPDATE public.migrations SET applied_at='2026-01-01' WHERE version=3; ALTER TABLE public.migrations RENAME CONSTRAINT migrations_pkey TO homestore_rust_pg_migrations_pkey; ALTER TABLE public.migrations RENAME TO homestore_rust_pg_migrations; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_pkey TO rust_image_upload_pkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_user_id_fkey TO rust_image_upload_user_id_fkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_image_id_fkey TO rust_image_upload_image_id_fkey; ALTER TABLE public.image_upload RENAME TO rust_image_upload; CREATE TABLE public.homestore_go_migrations(version bigint PRIMARY KEY, applied_at timestamp DEFAULT CURRENT_TIMESTAMP); INSERT INTO public.homestore_go_migrations(version) SELECT generate_series(1,19)").await.unwrap();
         prepare(p.clone(),1,1,false).await.unwrap();
         assert!(table_exists(&client,"homestore_rust_pg_migrations").await.unwrap());
         prepare(p.clone(),1,1,true).await.unwrap();
         prepare(p.clone(),1,1,true).await.unwrap();
-        assert_eq!(migration_version(&client,"migrations").await.unwrap(),4);
+        assert_eq!(migration_version(&client,"migrations").await.unwrap(),5);
         assert_eq!(client.query_one("SELECT applied_at::text FROM public.migrations WHERE version=3",&[]).await.unwrap().get::<_,String>(0),"2026-01-01 00:00:00");
         assert_eq!(client.query_one("SELECT image_id FROM public.image_upload WHERE user_id=1",&[]).await.unwrap().get::<_,i64>(0),501);
         for name in ["homestore_go_migrations","homestore_rust_pg_migrations","rust_image_upload"]{assert!(!table_exists(&client,name).await.unwrap());}

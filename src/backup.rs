@@ -15,7 +15,13 @@ pub(crate) const MAX_TABLE:usize=64*1024*1024;
 const MAX_IMAGE:usize=20*1024*1024;
 #[path="backup_stream.rs"] mod stream;
 use stream::{write_table,scan_table};
-const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file"];
+const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file","inventory","inventory_entry","inventory_event"];
+pub(crate) const INVENTORY_TABLES:&[&str]=&["inventory","inventory_entry","inventory_event"];
+pub(crate) fn compatible_tables(source:&BTreeSet<&str>,dest:&BTreeSet<&str>)->bool{
+    if source==dest{return true}
+    let added=INVENTORY_TABLES.iter().copied().collect::<BTreeSet<_>>();
+    added.is_subset(dest)&&added.is_disjoint(source)&&source==&dest.difference(&added).copied().collect::<BTreeSet<_>>()
+}
 const IGNORE:&[&str]=&["migrations","image_upload","homestore_go_migrations","rust_image_upload","users","password_reset_tokens","sessions","cache","cache_locks","jobs","job_batches","failed_jobs"];
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -383,7 +389,7 @@ pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::Imag
     let mut z=zip(ZipArchive::new(input))?;
     let archive=validate(&mut z,false)?;
     let schema=expected.as_object().ok_or(ApiError::Internal)?;
-    if archive.tables.keys().ne(schema.keys()){return Err(bad("Набор таблиц отличается от схемы PostgreSQL"))}
+    if !compatible_tables(&archive.tables.keys().map(String::as_str).collect(),&schema.keys().map(String::as_str).collect()){return Err(bad("Набор таблиц отличается от схемы PostgreSQL"))}
     for(t,table)in &archive.tables{
         let columns=schema[t].as_array().ok_or(ApiError::Internal)?.iter().filter_map(Value::as_str).collect::<BTreeSet<_>>();
         if !compatible_columns(t,table.columns.iter().map(String::as_str).collect(),columns){return Err(bad("Столбцы архива отличаются от схемы PostgreSQL"))}
@@ -441,18 +447,19 @@ pub(crate) fn restore<R:Read+Seek>(c:&mut Connection,root:Option<&Path>,input:R,
 pub(crate) fn restore_with_storage<R:Read+Seek>(c:&mut Connection,storage:Option<&media::ImageStore>,input:R,admin:i64,require_password:bool)->Result<()>{
     let mut z=zip(ZipArchive::new(input))?;let archive=validate(&mut z,false)?;
     let dest=schema(c)?;
-    if dest.iter().collect::<BTreeSet<_>>()!=archive.tables.keys().collect::<BTreeSet<_>>(){return Err(bad("Набор таблиц отличается от текущей базы"))}
+    if !compatible_tables(&archive.tables.keys().map(String::as_str).collect(),&dest.iter().map(String::as_str).collect()){return Err(bad("Набор таблиц отличается от текущей базы"))}
     // Check column compatibility before starting any replacement.
     for t in &dest{
         let cols=columns(c,t)?;
-        if !compatible_columns(t,archive.tables[t].columns.iter().map(String::as_str).collect(),cols.iter().map(|(n,_)|n.as_str()).collect()){return Err(bad("Столбцы архива отличаются от текущей базы"))}
+        let Some(table)=archive.tables.get(t)else{continue};
+        if !compatible_columns(t,table.columns.iter().map(String::as_str).collect(),cols.iter().map(|(n,_)|n.as_str()).collect()){return Err(bad("Столбцы архива отличаются от текущей базы"))}
     }
     let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch("PRAGMA defer_foreign_keys=ON; DELETE FROM image_upload;")?;
     for t in dest.iter().rev(){tx.execute(&format!("DELETE FROM {}",qi(t)),[])?;}
     let now:String=tx.query_row("SELECT datetime('now')",[],|r|r.get(0))?;
     for t in &dest{
-        let table=&archive.tables[t];let types=columns(&tx,t)?.into_iter().collect::<BTreeMap<_,_>>();
+        let Some(table)=archive.tables.get(t)else{continue};let types=columns(&tx,t)?.into_iter().collect::<BTreeMap<_,_>>();
         let names=table.columns.iter().map(|n|qi(n)).collect::<Vec<_>>().join(",");
         let placeholders=(1..=table.columns.len()).map(|i|format!("?{i}")).collect::<Vec<_>>().join(",");
         let mut stmt=tx.prepare(&format!("INSERT INTO {}({names}) VALUES({placeholders})",qi(t)))?;
