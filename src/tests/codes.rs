@@ -13,3 +13,19 @@ fn conflicts_and_orphans_are_scoped(){
     assert!(age(Some(-1)).is_err());
     assert_eq!(conflicts(&c,1,1,25).unwrap()["meta"]["total"],1);
 }
+
+#[test]
+fn regeneration_preserves_code_rows_stock_and_other_users(){
+    let c=crate::tests::fixture();
+    let before=conflict_rows(&c,1).unwrap();assert!(before.len()>=2);
+    let stock=c.query_row("SELECT COALESCE(sum(quantity),0) FROM item WHERE user_id=1",[],|r|r.get::<_,i64>(0)).unwrap();
+    let unaffected=c.query_row("SELECT count(*) FROM code WHERE user_id=2",[],|r|r.get::<_,i64>(0)).unwrap();
+    assert!(regenerate(&c,1,Regenerate{confirm:false,code:None},"test").is_err());
+    let result=regenerate(&c,1,Regenerate{confirm:true,code:None},"test").unwrap();
+    assert_eq!(result["regenerated"],before.len());
+    assert_eq!(conflicts(&c,1,1,25).unwrap()["meta"]["total"],0);
+    for(id,old,item,_)in before{let (new,target):(String,i64)=c.query_row("SELECT code,item_id FROM code WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();assert_ne!(new,old);assert_eq!(target,item);}
+    assert_eq!(c.query_row("SELECT COALESCE(sum(quantity),0) FROM item WHERE user_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),stock);
+    assert_eq!(c.query_row("SELECT count(*) FROM code WHERE user_id=2",[],|r|r.get::<_,i64>(0)).unwrap(),unaffected);
+    assert_eq!(regenerate(&c,1,Regenerate{confirm:true,code:None},"test").unwrap()["regenerated"],0);
+}

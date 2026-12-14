@@ -77,7 +77,7 @@ fn hydrate(c:&Connection,o:i64,mut v:Value)->ApiResult{
     for n in linked(c,o,id,"item")?{let mut x=item_detail(c,o,n)?["data"].clone();item_write::capability(c,o,&mut x)?;items.push(x)}
     let wanted=linked(c,o,id,"store")?;
     let stores=if wanted.is_empty(){Vec::new()}else{catalog::records(c,o,"store")?.into_iter().filter(|v|v["id"].as_i64().is_some_and(|id|wanted.contains(&id))).collect()};
-    v["items"]=json!(items);v["stores"]=json!(stores);Ok(v)
+    v["items"]=json!(items);v["stores"]=json!(stores);v["has_collisions"]=json!(crate::codes::label_conflicts(c,o,id)?);Ok(v)
 }
 pub(crate) fn set(c:&Connection,o:i64,id:i64)->ApiResult{hydrate(c,o,set_base(c,o,id)?)}
 pub(crate) fn save_set(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{

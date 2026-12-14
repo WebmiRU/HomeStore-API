@@ -480,6 +480,11 @@ async fn conflicts(State(s):State<PgState>,h:HeaderMap, Query(f):Query<Page>)->R
     let v=catalog_pg::conflicts(&tx,o,f.page.unwrap_or(1),f.per_page.unwrap_or(25)).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
     Ok(Json(v))
 }
+async fn regenerate_codes(State(s):State<PgState>,h:HeaderMap,Json(r):Json<crate::codes::Regenerate>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=catalog_pg::regenerate(&tx,o,r,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 async fn fonts(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
     let v=catalog_pg::fonts(&tx).await?;tx.commit().await.map_err(|_|ApiError::Internal)?;
@@ -968,7 +973,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/stock-operation",get(stock_list)).route("/stock-operation/summary",get(stock_summary)).route("/stock-operation/{id}",get(stock_detail))
         .route("/item/{id}/movements",get(movements))
         .route("/code/search",get(lookup)).route("/code",get(uuid)).route("/code/uuid",get(uuid))
-        .route("/code/orphans",get(orphans).delete(delete_orphans)).route("/code/conflicts",get(conflicts))
+        .route("/code/orphans",get(orphans).delete(delete_orphans)).route("/code/conflicts",get(conflicts)).route("/code/conflicts/regenerate",post(regenerate_codes))
         .route("/font/all",get(fonts)).route("/font",get(fonts))
         .route("/category/{id}/properties",get(category_properties)).route("/dictionary/{id}/values",get(dictionary_values).post(create_value))
         .route("/dictionary/{dict}/values/{id}",axum::routing::put(update_value).delete(delete_value))

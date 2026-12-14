@@ -95,7 +95,7 @@ async fn hydrate(c:&impl GenericClient,o:i64,mut v:Value)->Result<Value>{
     for n in linked(c,o,id,"item").await?{items.push(catalog_pg::item_detail(c,o,n).await?["data"].clone());}
     let wanted=linked(c,o,id,"store").await?;
     let stores=if wanted.is_empty(){Vec::new()}else{catalog_pg::records(c,o,"store").await?.into_iter().filter(|r|r["id"].as_i64().is_some_and(|id|wanted.contains(&id))).collect()};
-    v["items"]=json!(items);v["stores"]=json!(stores);
+    v["items"]=json!(items);v["stores"]=json!(stores);v["has_collisions"]=json!(catalog_pg::label_conflicts(c,o,id).await?);
     Ok(v)
 }
 pub(super) async fn set(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
@@ -200,6 +200,7 @@ pub(super) async fn shared_sets(c:&impl GenericClient,actor:i64,page:u32)->Resul
 pub(super) async fn print_job(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
     let set=set_base(c,o,id).await?;
     let p=set["label_preset_id"].as_i64().ok_or_else(||bad("options","Шаблон не указан"))?;
+    if catalog_pg::label_conflicts(c,o,id).await?{return Err(bad("codes","Набор содержит конфликтующие штрихкоды. Устраните коллизии перед печатью."))}
     let options=preset(c,o,p,true).await?;
     let mut q=String::from("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title) FROM public.item i JOIN public.label_list_m2m_item t ON t.item_id=i.id JOIN public.code c ON c.item_id=i.id WHERE t.label_list_id=$2 AND i.user_id=$1 AND i.deleted_at IS NULL");
     if set["print_all_codes"]!=true{q.push_str(" AND c.id=(SELECT id FROM public.code WHERE item_id=i.id ORDER BY sort,id LIMIT 1)")}

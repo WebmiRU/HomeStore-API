@@ -306,18 +306,32 @@ pub(super) async fn remove_orphans(c:&impl GenericClient,o:i64,d:i64)->Result<Va
     let n=c.execute(&format!("DELETE FROM public.code WHERE {ORPHANS} AND ($2::bigint=0 OR created_at<CURRENT_TIMESTAMP-($2*interval '1 day'))"),&[&o,&d]).await.map_err(db_error)?;
     Ok(json!({"deleted":n}))
 }
+async fn conflict_rows(c:&impl GenericClient,o:i64)->Result<Vec<crate::codes::ConflictRow>>{
+    Ok(c.query(&crate::codes::rows_sql(true),&[&o]).await.map_err(db_error)?.into_iter().map(|r|(r.get(0),r.get(1),r.get(2),r.get(3))).collect())
+}
 pub(super) async fn conflicts(c:&impl GenericClient,o:i64,page:u32,limit:u32)->Result<Value>{
-    let page=page.max(1);let limit=limit.clamp(1,100);
-    let grouped="SELECT c.code FROM public.code c JOIN public.item i ON i.id=c.item_id WHERE i.deleted_at IS NULL AND i.user_id=$1 GROUP BY c.code HAVING count(DISTINCT c.item_id)>1";
-    let total:i64=c.query_one(&format!("SELECT count(*) FROM ({grouped}) AS conflicts"),&[&o]).await.map_err(db_error)?.get(0);
-    let rows=c.query(&format!("{grouped} ORDER BY c.code LIMIT $2 OFFSET $3"),&[&o,&i64::from(limit),&(i64::from(page-1)*i64::from(limit))]).await.map_err(db_error)?;
-    let mut out=Vec::new();
-    for row in rows{
-        let code:String=row.get(0);
-        let items=c.query("SELECT i.id,i.title FROM public.code c JOIN public.item i ON i.id=c.item_id WHERE i.deleted_at IS NULL AND i.user_id=$1 AND c.code=$2 GROUP BY i.id,i.title ORDER BY min(c.id)",&[&o,&code]).await.map_err(db_error)?;
-        out.push(json!({"code":code,"items":items.iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1)})).collect::<Vec<_>>()}));
+    Ok(crate::codes::page_rows(&conflict_rows(c,o).await?,page,limit))
+}
+pub(super) async fn regenerate(c:&tokio_postgres::Transaction<'_>,o:i64,r:crate::codes::Regenerate,agent:&str)->Result<Value>{
+    use std::collections::{BTreeMap,BTreeSet};
+    let rows=crate::codes::selected_rows(conflict_rows(c,o).await?,r)?;
+    let mut used=c.query("SELECT code FROM public.code WHERE user_id=$1",&[&o]).await.map_err(db_error)?.into_iter().map(|r|crate::candidates(&r.get::<_,String>(0)).2).collect::<HashSet<_>>();
+    let groups=rows.iter().map(|(_,code,_,_)|crate::candidates(code).2).collect::<BTreeSet<_>>().len();
+    let mut changed=BTreeMap::<i64,Vec<Value>>::new();
+    for(id,old,item,_)in rows{
+        let new=crate::codes::unique_code(&mut used)?;
+        if c.execute("UPDATE public.code SET code=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND item_id=$3",&[&new,&id,&item]).await.map_err(db_error)?!=1{return Err(ApiError::Internal)}
+        changed.entry(item).or_default().push(json!({"old":old,"new":new}));
     }
-    Ok(catalog::pagination(out,page,limit,total))
+    let count=changed.values().map(Vec::len).sum::<usize>();
+    for(item,changes)in &changed{
+        c.execute("UPDATE public.item SET updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2",&[item,&o]).await.map_err(db_error)?;
+        super::write_pg::audit(c,"item",o,*item,"updated",json!({"code_regeneration":changes}),agent).await?;
+    }
+    Ok(json!({"regenerated":count,"items":changed.len(),"groups":groups}))
+}
+pub(super) async fn label_conflicts(c:&impl GenericClient,o:i64,id:i64)->Result<bool>{
+    Ok(c.query_one(&crate::codes::label_conflict_sql(true),&[&o,&id]).await.map_err(db_error)?.get(0))
 }
 pub(super) async fn fonts(c:&impl GenericClient)->Result<Value>{
     let rows=c.query("SELECT id,name,key FROM public.font ORDER BY name,id",&[]).await.map_err(db_error)?;
