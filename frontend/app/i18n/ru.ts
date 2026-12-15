@@ -1697,3 +1697,4 @@ export type TranslationKey =
   | "item_packs.error_catalog_invalid"
   | "item_packs.error_property_invalid"
   | "item_packs.error_item_invalid"
+  | "item_packs.vendor_logo"

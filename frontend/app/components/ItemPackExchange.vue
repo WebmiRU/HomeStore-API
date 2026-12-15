@@ -78,6 +78,7 @@
                 <summary>{{t('item_packs.details')}}</summary>
                 <p v-if="rows[index]!.item.title_print">{{t('form.title_print')}}: {{rows[index]!.item.title_print}}</p>
                 <p v-if="rows[index]!.item.vendor">{{t('item_packs.vendor')}}: {{rows[index]!.item.vendor}}</p>
+                <p v-if="rows[index]!.item.vendor_logo">{{t('item_packs.vendor_logo')}}: {{rows[index]!.item.vendor_logo!.name}}</p>
                 <div v-for="prop in rows[index]!.item.properties" :key="prop.name"><strong>{{prop.name}}:</strong> {{prop.values.join('; ')}}</div>
                 <div v-for="(asset,i) in rows[index]!.item.images" :key="'img'+i">{{t('item_packs.images')}}: {{asset.name}}<span v-if="asset.description"> — {{asset.description}}</span></div>
                 <div v-for="(asset,i) in rows[index]!.item.files" :key="'file'+i">{{t('item_packs.files')}}: {{asset.name}}<span v-if="asset.description"> — {{asset.description}}</span></div>
@@ -109,7 +110,7 @@
 import type { ItemResponse } from '~/repository/modules/item'
 import type { TranslationKey } from '~/i18n/ru'
 type Options = { categories:boolean;properties:boolean;vendor:boolean;images:boolean;files:boolean }
-type PackItem = {title:string;title_print?:string|null;vendor?:string|null;category_path:string[];images:{name:string;description?:string|null}[];files:{name:string;description?:string|null}[];properties:{name:string;values:string[]}[]}
+type PackItem = {title:string;title_print?:string|null;vendor?:string|null;vendor_logo?:{name:string}|null;category_path:string[];images:{name:string;description?:string|null}[];files:{name:string;description?:string|null}[];properties:{name:string;values:string[]}[]}
 type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]}}
 type Row = {item:PackItem;selected:boolean;destination:string[]}
 type Group = {key:string;path:string[];indices:number[];direct:number[]}

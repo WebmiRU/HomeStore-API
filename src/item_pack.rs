@@ -428,4 +428,47 @@ mod tests{
         assert_eq!(c.query_row("SELECT count(*) FROM image_m2m_item WHERE item_id=?1",[skipped],|r|r.get::<_,i64>(0)).unwrap(),0);
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]fn catalog_conflicts_are_non_destructive_and_manufacturer_logo_roundtrips(){
+        let mut c=crate::tests::fixture();
+        c.execute("INSERT INTO unit(id,user_id,title_short,title_full) VALUES(99,1,'В','вольт')",[]).unwrap();
+        c.execute("INSERT INTO vendor(id,user_id,title,description) VALUES(99,1,'International Rectifier','Existing local description')",[]).unwrap();
+        let dir=std::env::temp_dir().join(format!("homestore-item-pack-merge-{}",crate::item_write::fresh_code().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage=media::ImageStore::Local(dir.canonicalize().unwrap());
+        let img=br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M1 1L15 15"/></svg>"#;
+        let h=hash(img);
+        let logo=Asset{sha256:h.clone(),name:"logo.svg".into(),description:None};
+        let item=Item{title:"Imported MOSFET".into(),title_print:None,category_path:vec!["Electronics".into(),"MOSFET".into()],vendor:Some("International Rectifier".into()),vendor_logo:Some(logo),properties:vec![Property{name:"Объём".into(),values:vec!["55".into()]}],images:vec![],files:vec![]};
+        let defs:Vec<CatalogRow>=serde_json::from_value(json!([
+            {"kind":"unit","name":"В","detail":"Вольт"},
+            {"kind":"vendor","name":"International Rectifier","detail":"Archive description"},
+            {"kind":"property","name":"Объём","detail":"int","unit":"В"}
+        ])).unwrap();
+        let make_pack=||Pack{items:vec![item.clone()],catalog:defs.clone(),assets:BTreeMap::from([(h.clone(),img.to_vec())])};
+        let make_sel=||Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:item.category_path.clone()}],create_categories:true};
+        let initial=data_packs::catalog_rows(&c,1).unwrap();
+        let preview=preview(&make_pack(),&data_packs::index(data_packs::sqlite_rows(&c,1).unwrap()).unwrap(),&initial);
+        assert_eq!(preview["catalog"]["conflict"],0);
+        assert_eq!(preview["catalog"]["renamed"],1);
+        for _ in 0..2{
+            let tx=c.transaction().unwrap();
+            let result=apply(&tx,1,make_pack(),make_sel(),Some(storage.clone()),"test").unwrap();
+            let id=result["ids"][0].as_i64().unwrap();
+            tx.commit().unwrap();
+            let def=c.query_row("SELECT p.title,p.type,p.unit_id FROM item_property ip JOIN property p ON p.id=ip.property_id WHERE ip.item_id=?1",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))).unwrap();
+            assert_eq!(def,("Объём [import]".into(),"int".into(),99));
+            let source=export_source(&c,1,&Export{ids:vec![id],options:Options::default()}).unwrap();
+            let pack=decode_inner(&encode(source,Some(storage.clone())).unwrap()).unwrap();
+            assert_eq!(pack.items[0].vendor_logo.as_ref().unwrap().sha256,h);
+            assert_eq!(pack.catalog.iter().find(|r|r.kind=="vendor").unwrap().detail.as_deref(),Some("Existing local description"));
+        }
+        assert_eq!(c.query_row("SELECT count(*) FROM property WHERE title='Объём [import]'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(c.query_row("SELECT type FROM property WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),"float");
+        assert_eq!(c.query_row("SELECT title_full FROM unit WHERE id=99",[],|r|r.get::<_,String>(0)).unwrap(),"вольт");
+        assert_eq!(c.query_row("SELECT description FROM vendor WHERE id=99",[],|r|r.get::<_,String>(0)).unwrap(),"Existing local description");
+        assert!(c.query_row("SELECT logo_id FROM vendor WHERE id=99",[],|r|r.get::<_,Option<i64>>(0)).unwrap().is_some());
+        assert_eq!(c.query_row("SELECT count(*) FROM category WHERE user_id=1 AND title='MOSFET'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }

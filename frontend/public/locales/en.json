@@ -1696,5 +1696,6 @@
   "item_packs.error_storage_unavailable": "File storage is unavailable.",
   "item_packs.error_catalog_invalid": "Invalid catalog definitions in the archive.",
   "item_packs.error_property_invalid": "Invalid properties or values.",
-  "item_packs.error_item_invalid": "Invalid product fields."
+  "item_packs.error_item_invalid": "Invalid product fields.",
+  "item_packs.vendor_logo": "Manufacturer logo"
 }

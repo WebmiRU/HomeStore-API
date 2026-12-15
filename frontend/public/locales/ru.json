@@ -1696,5 +1696,6 @@
   "item_packs.error_storage_unavailable": "Файловое хранилище недоступно.",
   "item_packs.error_catalog_invalid": "Некорректные определения справочников в архиве.",
   "item_packs.error_property_invalid": "Некорректные свойства или значения.",
-  "item_packs.error_item_invalid": "Некорректные поля товара."
+  "item_packs.error_item_invalid": "Некорректные поля товара.",
+  "item_packs.vendor_logo": "Логотип производителя"
 }
