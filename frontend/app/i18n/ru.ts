@@ -1791,3 +1791,4 @@ export type TranslationKey =
   | "item_packs.start_import"
   | "item_packs.retry_title"
   | "item_packs.retry_explanation"
+  | "item_packs.resolve_required"

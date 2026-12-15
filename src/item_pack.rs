@@ -251,10 +251,13 @@ pub(crate) fn reconcile(rows:&[CatalogRow],existing:&CatalogIndex)->Result<(Vec<
 }
 fn compatible(a:&CatalogRow,b:&CatalogRow)->bool{a.kind==b.kind&&(a.kind!="property"||(a.detail==b.detail&&a.unit==b.unit&&a.dictionary==b.dictionary))}
 fn reconcile_with(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases)->Result<(Vec<CatalogRow>,Aliases,Value)>{
+    reconcile_inner(rows,existing,manual,false)
+}
+fn reconcile_inner(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases,preview:bool)->Result<(Vec<CatalogRow>,Aliases,Value)>{
     let mut known=existing.clone();
     let reserved=rows.iter().map(CatalogRow::key).collect::<BTreeSet<_>>();
     let mut inserts=Vec::new();let mut aliases=BTreeMap::new();let mut entries=Vec::new();
-    let mut create=0;let mut matched=0;let mut renamed=0;
+    let mut create=0;let mut matched=0;let mut renamed=0;let mut conflict=0;
     for original in rows{
         let mut r=original.clone();
         let k=r.key();
@@ -270,7 +273,10 @@ fn reconcile_with(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases)->Re
         let candidate=if let Some(exact)=known.get(&k){Some(exact)}else if matches!(r.kind.as_str(),"vendor"|"property"){
             let mut candidates=known.values().filter(|(_,old)|old.kind==r.kind&&normalized(&old.name)==normalized(&r.name));
             let first=candidates.next();
-            if candidates.next().is_some(){return Err(bad("Ambiguous catalog match"))}
+            if candidates.next().is_some(){
+                if preview{conflict+=1;entries.push(json!({"path":k,"action":"conflict","destination":r.name}));continue}
+                return Err(bad("Ambiguous catalog match"))
+            }
             first
         }else{None};
         if let Some((_,old))=candidate{
@@ -298,7 +304,7 @@ fn reconcile_with(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases)->Re
         if action=="create"{create+=1;known.insert(r.key(),(0,r.clone()));inserts.push(r.clone());}else{matched+=1;}
         entries.push(json!({"path":k,"action":if incompatible{"rename"}else{action},"destination":r.name}));
     }
-    Ok((inserts,aliases,json!({"total":rows.len(),"create":create,"match":matched,"conflict":0,"renamed":renamed,"entries":entries})))
+    Ok((inserts,aliases,json!({"total":rows.len(),"create":create,"match":matched,"conflict":conflict,"renamed":renamed,"entries":entries})))
 }
 pub(crate) fn alias_catalog(catalog:&mut CatalogIndex,aliases:&Aliases)->Result<()>{
     let mut resolved=Vec::new();
@@ -339,7 +345,7 @@ pub(crate) fn save_matches(c:&Connection,o:i64,changes:&MatchChanges)->Result<()
 }
 pub(crate) fn preview(pack:&Pack,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Value{
     json!({"items":pack.items,"categories":categories.keys().collect::<Vec<_>>(),
-        "catalog":reconcile(&pack.catalog,catalog).map(|(_,_,p)|p).unwrap_or_else(|_|data_packs::catalog_plan(&pack.catalog,catalog)),
+        "catalog":reconcile_inner(&pack.catalog,catalog,&BTreeMap::new(),true).map(|(_,_,p)|p).unwrap_or_else(|_|data_packs::catalog_plan(&pack.catalog,catalog)),
         "catalog_sources":pack.catalog.iter().filter(|r|matches!(r.kind.as_str(),"vendor"|"property")).collect::<Vec<_>>(),
         "catalog_targets":catalog.values().map(|(_,r)|r).filter(|r|matches!(r.kind.as_str(),"vendor"|"property")).collect::<Vec<_>>()})
 }
@@ -689,6 +695,22 @@ mod tests{
         source.items[0].title_print=Some("IRFZ44N".into());
         let body=item_body(&source.items[0],&Choice{index:0,category_path:vec![]},&Options::default(),&BTreeMap::new(),&BTreeMap::new()).unwrap();
         assert_eq!(body["title"],"Transistor IRFZ44N");assert!(body["title_print"].is_null());
+    }
+
+    #[test]fn preview_marks_only_ambiguous_rows_as_conflicting(){
+        let rows:Vec<CatalogRow>=serde_json::from_value(json!([
+            {"kind":"vendor","name":"AcME"},
+            {"kind":"property","name":"Voltage","detail":"int","unit":"V"}
+        ])).unwrap();
+        let local:Vec<CatalogRow>=serde_json::from_value(json!([
+            {"kind":"vendor","name":"Acme"},
+            {"kind":"vendor","name":"ACME"},
+            {"kind":"property","name":"Voltage","detail":"int","unit":"V","group":"Other"}
+        ])).unwrap();
+        let catalog:CatalogIndex=local.into_iter().enumerate().map(|(i,r)|(r.key(),(i as i64+1,r))).collect();
+        let(_,_,plan)=reconcile_inner(&rows,&catalog,&BTreeMap::new(),true).unwrap();
+        assert_eq!(plan["conflict"],1);assert_eq!(plan["match"],1);
+        assert!(reconcile_with(&rows,&catalog,&BTreeMap::new()).is_err());
     }
 
 }

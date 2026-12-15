@@ -163,6 +163,7 @@
             <button type="button" :class="{filterActive:catalogFilter==='all'}" @click="catalogFilter='all'">{{t('item_packs.mapping_all')}} ({{catalogRows.length}})</button>
             <input v-model="catalogSearch" type="search" :placeholder="t('item_packs.search_mapping')" />
           </div>
+          <p v-if="unresolvedCatalog" class="pack-warning">{{t('item_packs.resolve_required')}}</p>
           <p v-if="!visibleCatalog.length" class="empty-note">{{catalogFilter==='attention'&&!catalogSearch?t('item_packs.no_attention'):t('item_packs.no_matches')}}</p>
           <template v-for="kind in (['vendor','property'] as const)" :key="kind">
             <div v-if="visibleCatalog.some(d=>d.kind===kind)" class="catalog-table">
@@ -184,7 +185,7 @@
             </div>
           </template>
         </div>
-        <div class="wizard-actions"><button type="button" :disabled="busy" @click="goStep(2)">← {{t('item_packs.back')}}</button><button class="primary-action" type="button" :disabled="busy||missingDestination||!selectedCount" @click="goStep(4)">{{t('item_packs.next')}} →</button></div>
+        <div class="wizard-actions"><button type="button" :disabled="busy" @click="goStep(2)">← {{t('item_packs.back')}}</button><button class="primary-action" type="button" :disabled="busy||missingDestination||unresolvedCatalog||!selectedCount" @click="goStep(4)">{{t('item_packs.next')}} →</button></div>
       </div>
       <div v-else-if="wizardStep===4 && preview" class="wizard-content">
         <h4>{{t('item_packs.step_review')}}</h4>
@@ -193,6 +194,7 @@
         <div class="review-row"><span>{{t('item_packs.include_data')}}</span><strong>{{importOptionKeys.filter(k=>importOptions[k]).map(optionLabel).join(', ')||'—'}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(2)">{{t('item_packs.change')}}</button></div>
         <div class="review-row"><span>{{t('item_packs.match_catalog')}}</span><strong>{{t('item_packs.mapping_existing')}}: {{catalogTotals.match}} · {{t('item_packs.mapping_create')}}: {{catalogTotals.create}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(3)">{{t('item_packs.change')}}</button></div>
         <p v-if="catalogTotals.attention" class="pack-warning">{{t('item_packs.review_attention',{count:catalogTotals.attention})}}</p>
+        <p v-if="unresolvedCatalog" class="pack-error">{{t('item_packs.resolve_required')}}</p>
         <p v-if="remoteAssets.length" class="muted">{{!downloadRemote?t('item_packs.remote_disabled'):skipUnavailable?t('item_packs.remote_skip'):t('item_packs.stop_on_failure')}}</p>
         <label class="confirm-line"><input v-model="confirmed" :disabled="busy" type="checkbox" /> {{t('item_packs.confirm')}}</label>
         <div class="wizard-actions"><button type="button" :disabled="busy" @click="goStep(3)">← {{t('item_packs.back')}}</button><button class="primary-action" type="button" :disabled="busy||!confirmed||!selectedCount||missingDestination||unresolvedCatalog" @click="apply">{{t('item_packs.start_import')}} ({{selectedCount}})</button></div>
@@ -262,9 +264,10 @@ const categorySearch=ref(''),categoryChoice=ref('source'),categoryCustom=ref('')
 const catalogEdit=ref<string|null>(null),catalogChoice=ref(''),targetSearch=ref('')
 const catalogFilter=ref<'attention'|'create'|'all'>('attention'),catalogSearch=ref('')
 function goStep(step:number){
-  if(busy.value||step<1||step>4||step>1&&!preview.value||step>2&&!selectedCount.value||step===4&&missingDestination.value)return
+  if(busy.value||step<1||step>4||step>1&&!preview.value||step>2&&!selectedCount.value||step===4&&(missingDestination.value||unresolvedCatalog.value))return
   wizardStep.value=step;wizardReach.value=Math.max(wizardReach.value,step);confirmed.value=false
   closeCategory();catalogEdit.value=null
+  nextTick(()=>document.querySelector('.wizard-steps')?.scrollIntoView({block:'start'}))
 }
 function setAll(on:boolean){rows.value.forEach(r=>r.selected=on);confirmed.value=false}
 function pathLabel(path:string[]){return path.join(' / ')||t('item_packs.no_category')}
@@ -274,10 +277,11 @@ function groupTarget(group:Group):string[]|null{
     const suffix=row.item.category_path.slice(group.path.length)
     const path=row.destination
     if(!path.length)return []
-    return suffix.length&&JSON.stringify(path.slice(-suffix.length))===JSON.stringify(suffix)?path.slice(0,-suffix.length):path
+    if(suffix.length&&JSON.stringify(path.slice(-suffix.length))!==JSON.stringify(suffix))return null
+    return suffix.length?path.slice(0,-suffix.length):path
   })
   if(!targets.length)return group.path
-  return targets.every(p=>JSON.stringify(p)===JSON.stringify(targets[0]))?targets[0]!:null
+  return targets[0]!==null&&targets.every(p=>JSON.stringify(p)===JSON.stringify(targets[0]))?targets[0]!:null
 }
 function toggleGroup(key:string){
   const next=new Set(collapsedGroups.value)
@@ -621,6 +625,7 @@ async function inspect(){
     for(const k of Object.keys(groupDestination))delete groupDestination[k]
     Object.assign(importOptions,defaults());downloadRemote.value=true;skipUnavailable.value=false;warnings.value=[]
     wizardStep.value=2;wizardReach.value=2;collapsedGroups.value=new Set();catalogFilter.value='attention';catalogSearch.value='';closeCategory();catalogEdit.value=null
+    nextTick(()=>document.querySelector('.wizard-steps')?.scrollIntoView({block:'start'}))
   }catch(e){error.value=err(e)}finally{endOperation(false);busy.value=false}
 }
 function setGroupSelected(indices:number[],selected:boolean){for(const i of indices)if(rows.value[i])rows.value[i]!.selected=selected;confirmed.value=false}

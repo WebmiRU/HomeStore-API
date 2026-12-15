@@ -1790,5 +1790,6 @@
   "item_packs.stop_on_failure": "If an external file is unavailable, the import will stop.",
   "item_packs.start_import": "Import",
   "item_packs.retry_title": "Retry skipped downloads",
-  "item_packs.retry_explanation": "Only files that could not be downloaded during earlier imports appear here. Product cards already exist. Retrying adds missing attachments without duplicating products."
+  "item_packs.retry_explanation": "Only files that could not be downloaded during earlier imports appear here. Product cards already exist. Retrying adds missing attachments without duplicating products.",
+  "item_packs.resolve_required": "Choose a specific HomeStore record for ambiguous entries. Other matches do not require manual changes."
 }

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Real Chromium browser acceptance on a disposable portable installation."""
 import argparse
+import io
+import json
+import zipfile
 import re
 from pathlib import Path
 import shutil
@@ -185,6 +188,44 @@ def run(binary):
                     item_label.uncheck()
                     expect(item_label).to_be_enabled()
                     assert not next(r for r in page.request.get(origin + f"/api/label-list/choices?kind=item&target={iid}").json()["data"] if r["id"] == list_id)["selected"]
+                    # Import wizard: no empty retry panel, no permanent selects,
+                    # group remapping and individual destinations survive navigation.
+                    archive=io.BytesIO()
+                    with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:
+                        z.writestr("manifest.json",json.dumps({"format":"homestore-item-pack-v1","items":["items/1.json","items/2.json"],"catalog":[{"kind":"vendor","name":"Wizard maker"}]}))
+                        for n in (1,2):
+                            z.writestr(f"items/{n}.json",json.dumps({"title":f"Wizard item {n}","category_path":["Wizard category"],"vendor":"Wizard maker"}))
+                    page.goto(origin+"/item-import")
+                    expect(page.locator(".retry-panel")).to_have_count(0)
+                    page.locator('input[type=file]').set_input_files({"name":"wizard.zip","mimeType":"application/zip","buffer":archive.getvalue()})
+                    page.get_by_role("button",name=re.compile("Read archive")).click()
+                    expect(page.locator(".product-row")).to_have_count(2)
+                    page.get_by_role("button",name=re.compile("^Next")).click()
+                    expect(page.locator(".category-tree")).to_be_visible()
+                    expect(page.locator(".import-wizard select")).to_have_count(0)
+                    page.locator(".group-row").first.get_by_role("button",name="Change").click()
+                    expect(page.locator(".inline-editor select")).to_have_count(1)
+                    page.locator(".inline-editor select").select_option("custom")
+                    page.locator(".inline-editor > input").fill("Wizard destination")
+                    page.locator(".inline-editor .primary-action").click()
+                    expect(page.locator(".item-tree-row .tree-target").first).to_contain_text("Wizard destination")
+                    expect(page.locator(".item-tree-row .tree-target").last).to_contain_text("Wizard destination")
+                    page.locator(".item-tree-row").last.get_by_role("button",name="Change").click()
+                    page.locator(".inline-editor select").select_option("none")
+                    page.locator(".inline-editor .primary-action").click()
+                    expect(page.locator(".item-tree-row .tree-target").last).to_have_text("Uncategorized")
+                    page.get_by_role("button",name=re.compile("^All \\(")).click()
+                    expect(page.locator(".catalog-row")).to_have_count(1)
+                    expect(page.locator(".import-wizard select")).to_have_count(0)
+                    page.locator(".catalog-row").get_by_role("button",name="Change").click()
+                    expect(page.locator(".inline-editor select")).to_have_count(1)
+                    page.locator(".inline-editor .primary-action").click()
+                    page.get_by_role("button",name=re.compile("^Next")).click()
+                    expect(page.locator(".review-stats")).to_be_visible()
+                    page.locator(".confirm-line input").check()
+                    page.get_by_role("button",name="Import (2)",exact=True).click()
+                    expect(page.locator(".success-notice")).to_contain_text("2")
+                    expect(page.locator(".progress-box")).to_contain_text("Operation completed")
                     browser.close()
                 print("Browser smoke passed: first-run English, mobile viewport, repeated scans, cancelled navigation, unknown code, network recovery and committed balance.")
             finally:
