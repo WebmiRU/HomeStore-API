@@ -4,6 +4,6 @@
     "since": "0.9.5",
     "config": false,
     "storage": false,
-    "user_data": false
+    "user_data": true
   }
 }

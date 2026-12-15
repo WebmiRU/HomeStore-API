@@ -307,9 +307,10 @@ pub(crate) fn alias_catalog(catalog:&mut CatalogIndex,aliases:&Aliases)->Result<
 }
 // Signature contains semantic constraints, not just the incoming label.
 // Target is a local ID, revalidated against active owned catalog rows each time.
-fn match_key(r:&CatalogRow)->String{
+fn match_signature(r:&CatalogRow)->String{
     json!([normalized(&r.name),if r.kind=="property"{r.detail.as_deref()}else{None},r.unit,r.dictionary]).to_string()
 }
+fn match_key(r:&CatalogRow)->String{data_packs::image_hash(match_signature(r).as_bytes())}
 pub(crate) fn saved_rows(c:&Connection,o:i64)->Result<SavedMatches>{
     let mut s=c.prepare("SELECT kind,source_key,target_id FROM import_catalog_match WHERE user_id=?1")?;
     let rows=s.query_map([o],|r|Ok(((r.get(0)?,r.get(1)?),r.get(2)?)))?.collect::<rusqlite::Result<SavedMatches>>()?;
@@ -319,7 +320,7 @@ pub(crate) fn saved_suggestions(pack:&Pack,catalog:&CatalogIndex,saved:&SavedMat
     let mut out=Vec::new();
     for r in &pack.catalog{
         if !matches!(r.kind.as_str(),"vendor"|"property"){continue}
-        if let Some(id)=saved.get(&(r.kind.clone(),match_key(r))){
+        if let Some(id)=saved.get(&(r.kind.clone(),match_key(r))).or_else(||saved.get(&(r.kind.clone(),match_signature(r)))){
             if let Some((_,target))=catalog.values().find(|(n,t)|n==id&&compatible(r,t)){
                 out.push(json!({"kind":r.kind,"source":r.name,"target":target.name}));
             }
@@ -377,6 +378,7 @@ pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>
         for r in &defs{
             if !matches!(r.kind.as_str(),"vendor"|"property"){continue}
             let target=manual.get(&r.key()).map(|key|catalog.get(key).filter(|(_,t)|compatible(r,t)).map(|(id,_)|*id).ok_or_else(||bad("Incompatible catalog match"))).transpose()?;
+            match_changes.push((r.kind.clone(),match_signature(r),None));
             match_changes.push((r.kind.clone(),match_key(r),target));
         }
     }

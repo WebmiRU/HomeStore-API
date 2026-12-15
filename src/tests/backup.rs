@@ -166,3 +166,26 @@ fn shared_attachment_original_is_included_once_and_restored(){
     assert_eq!(c.query_row("SELECT count(*) FROM item_file",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn import_queue_and_catalog_mappings_survive_backup_and_old_archive_restore(){
+    let mut c=new_db();
+    c.execute_batch("INSERT INTO item(id,user_id,title) VALUES(100,1,'Queued product'); INSERT INTO vendor(id,user_id,title) VALUES(100,1,'IR');").unwrap();
+    c.execute("INSERT INTO import_catalog_match(user_id,kind,source_key,target_id) VALUES(1,'vendor','test-match',100)",[]).unwrap();
+    let asset=serde_json::json!({"sha256":"","name":"datasheet.pdf","url":"https://example.com/data.pdf","description":"Pending document"}).to_string();
+    c.execute("INSERT INTO import_pending_asset(user_id,item_id,kind,asset,source_key,reason) VALUES(1,100,'file',?1,'test-source','download')",[&asset]).unwrap();
+    let mut out=Cursor::new(Vec::new());
+    create(&c,None,serde_json::json!({}),archive_options(false),&mut out).unwrap();
+    c.execute_batch("DELETE FROM import_pending_asset; DELETE FROM import_catalog_match;").unwrap();
+    restore(&mut c,None,Cursor::new(out.get_ref()),1,false).unwrap();
+    assert_eq!(c.query_row("SELECT target_id FROM import_catalog_match WHERE user_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),100);
+    assert_eq!(c.query_row("SELECT asset FROM import_pending_asset WHERE item_id=100",[],|r|r.get::<_,String>(0)).unwrap(),asset);
+    let mut old=new_db();
+    old.execute_batch("DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DELETE FROM migrations WHERE version>=24; INSERT INTO item(id,user_id,title,quantity) VALUES(100,1,'Old archive',7);").unwrap();
+    let mut older=Cursor::new(Vec::new());
+    create(&old,None,serde_json::json!({}),archive_options(false),&mut older).unwrap();
+    restore(&mut c,None,Cursor::new(older.get_ref()),1,false).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM import_pending_asset",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT count(*) FROM import_catalog_match",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=100",[],|r|r.get::<_,i64>(0)).unwrap(),7);
+}
