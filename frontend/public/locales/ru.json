@@ -1727,5 +1727,16 @@
   "item_packs.cancel_import": "Отменить импорт",
   "item_packs.stage_cancelling": "Отмена импорта",
   "item_packs.import_cancelled": "Импорт отменён. Изменения в базе данных не сохранены.",
-  "item_packs.remember_matches": "Запоминать сопоставления для следующих импортов"
+  "item_packs.remember_matches": "Запоминать сопоставления для следующих импортов",
+  "item_packs.pending_title": "Недоступные вложения",
+  "item_packs.pending_hint": "Повторно загрузите пропущенные фотографии, документы и логотипы. Новые карточки создаваться не будут.",
+  "item_packs.pending_refresh": "Обновить список",
+  "item_packs.pending_empty": "Нет вложений, ожидающих повторной загрузки.",
+  "item_packs.pending_open_item": "Открыть товар",
+  "item_packs.pending_dismiss": "Убрать из очереди",
+  "item_packs.pending_dismiss_confirm": "Убрать вложение из очереди повторной загрузки? Существующие файлы и товары не изменятся.",
+  "item_packs.pending_retry": "Повторить загрузку",
+  "item_packs.pending_limit": "Показаны первые 128 вложений. После обработки обновите список.",
+  "item_packs.pending_done": "Обработано: {completed}. Не удалось загрузить: {remaining}. Пропущено: {skipped}.",
+  "item_packs.pending_invalid": "Выберите от 1 до 128 вложений для повторной загрузки."
 }

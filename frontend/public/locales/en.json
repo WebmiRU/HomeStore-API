@@ -1727,5 +1727,16 @@
   "item_packs.cancel_import": "Cancel import",
   "item_packs.stage_cancelling": "Cancelling import",
   "item_packs.import_cancelled": "Import cancelled. Database changes were not saved.",
-  "item_packs.remember_matches": "Remember mappings for future imports"
+  "item_packs.remember_matches": "Remember mappings for future imports",
+  "item_packs.pending_title": "Unavailable attachments",
+  "item_packs.pending_hint": "Retry skipped photographs, documents and logos without creating new product cards.",
+  "item_packs.pending_refresh": "Refresh list",
+  "item_packs.pending_empty": "No attachments waiting to be retried.",
+  "item_packs.pending_open_item": "Open product",
+  "item_packs.pending_dismiss": "Remove from queue",
+  "item_packs.pending_dismiss_confirm": "Remove this attachment from the retry queue? Existing files and products will not change.",
+  "item_packs.pending_retry": "Retry downloads",
+  "item_packs.pending_limit": "Showing the first 128 attachments. Refresh after processing them.",
+  "item_packs.pending_done": "Processed: {completed}. Download failed: {remaining}. Skipped: {skipped}.",
+  "item_packs.pending_invalid": "Select 1–128 attachments to retry."
 }

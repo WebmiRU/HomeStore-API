@@ -13,7 +13,7 @@ fn jobs()->&'static Mutex<Jobs>{JOBS.get_or_init(||Mutex::new(BTreeMap::new()))}
 #[derive(Clone)]
 pub(crate) struct Progress(Arc<Mutex<Value>>,Arc<tokio::sync::Notify>);
 impl Progress{
-    fn new()->Self{Self(Arc::new(Mutex::new(json!({"stage":"reading","current":0,"total":0}))),Arc::new(tokio::sync::Notify::new()))}
+    pub(crate) fn new()->Self{Self(Arc::new(Mutex::new(json!({"stage":"reading","current":0,"total":0}))),Arc::new(tokio::sync::Notify::new()))}
     pub(crate) fn set(&self,stage:&str,current:usize,total:usize,name:Option<&str>){
         if let Ok(mut v)=self.0.lock(){if v["stage"]!="cancelling"&&v["stage"]!="committing"{*v=json!({"stage":stage,"current":current,"total":total,"name":name});}}
     }

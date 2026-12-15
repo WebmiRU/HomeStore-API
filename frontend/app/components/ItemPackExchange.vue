@@ -122,6 +122,29 @@
         <button type="button" :disabled="!confirmed || !selectedCount || missingDestination" @click="apply">{{t('packs.apply')}}</button>
       </fieldset>
     </section>
+<section v-if="mode==='import'">
+      <fieldset :disabled="busy || pendingLoading">
+        <legend>{{t('item_packs.pending_title')}} ({{pendingAssets.length}})</legend>
+        <p>{{t('item_packs.pending_hint')}}</p>
+        <div class="pack-controls">
+          <button type="button" @click="loadPending">{{t('item_packs.pending_refresh')}}</button>
+          <button v-if="pendingAssets.length" type="button" @click="pendingSelected=pendingAssets.map(a=>a.id)">{{t('item_packs.select_all')}}</button>
+          <button v-if="pendingAssets.length" type="button" @click="pendingSelected=[]">{{t('item_packs.clear')}}</button>
+        </div>
+        <p v-if="pendingLoading">{{t('form.loading')}}</p>
+        <p v-else-if="!pendingAssets.length">{{t('item_packs.pending_empty')}}</p>
+        <div v-for="asset in pendingAssets" :key="asset.id" class="pending-row">
+          <label><input v-model="pendingSelected" type="checkbox" :value="asset.id" /> <strong>{{asset.name}}</strong></label>
+          <small>{{asset.title}} · {{pendingKind(asset.kind)}} · {{warningLabel(asset.reason)}}</small>
+          <div class="pack-controls">
+            <NuxtLink v-if="asset.item_id" :to="'/items/'+asset.item_id">{{t('item_packs.pending_open_item')}}</NuxtLink>
+            <button type="button" @click="dismissPending(asset.id)">{{t('item_packs.pending_dismiss')}}</button>
+          </div>
+        </div>
+        <button type="button" :disabled="!pendingSelected.length" @click="retryPending">{{t('item_packs.pending_retry')}} ({{pendingSelected.length}})</button>
+        <small v-if="pendingAssets.length===128">{{t('item_packs.pending_limit')}}</small>
+      </fieldset>
+    </section>
     <div v-if="busy" class="progress-box" role="status" aria-live="polite">
       <strong>{{stageLabel}}</strong>
       <progress v-if="progress && progress.total>0" :value="progress.current" :max="progress.total"></progress>
@@ -147,6 +170,7 @@ type PackAsset = {name:string;description?:string|null;url?:string|null}
 type PackItem = {title:string;title_print?:string|null;vendor?:string|null;vendor_logo?:PackAsset|null;category_path:string[];images:PackAsset[];files:PackAsset[];properties:{name:string;values:string[]}[]}
 type Progress = {stage:string;current:number;total:number;name?:string|null}
 type Warning = {name:string;reason:string}
+type PendingAsset = {id:number;item_id:number|null;vendor_id:number|null;kind:string;title:string;name:string;reason:string}
 type CatalogDefinition = {kind:'vendor'|'property';name:string;detail?:string|null;unit?:string|null;dictionary?:string|null;group?:string|null}
 type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]};catalog_sources?:CatalogDefinition[];catalog_targets?:CatalogDefinition[];saved_matches?:{kind:string;source:string;target:string}[]}
 type Row = {item:PackItem;selected:boolean;destination:string[]}
@@ -167,6 +191,47 @@ const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<
 const downloadRemote=ref(true),skipUnavailable=ref(false),warnings=ref<Warning[]>([])
 const catalogMatches=reactive<Record<string,string>>({})
 const rememberMatches=ref(true)
+const pendingAssets=ref<PendingAsset[]>([]),pendingSelected=ref<number[]>([]),pendingLoading=ref(false)
+const pendingKind=(kind:string)=>t(({
+  image:'item_packs.images',file:'item_packs.files',vendor_logo:'item_packs.vendor_logo'
+} as Record<string,TranslationKey>)[kind]||'item_packs.files')
+async function loadPending(){
+  if(props.mode!=='import'||pendingLoading.value)return
+  pendingLoading.value=true
+  try{
+    const response=await fetch('/api/item-packs/pending',{headers:authHeaders(),cache:'no-store'})
+    if(!response.ok)throw responseError(response.status,await response.json().catch(()=>({})))
+    const rows:PendingAsset[]=await response.json()
+    pendingAssets.value=rows
+    pendingSelected.value=rows.map(r=>r.id)
+  }catch(e){error.value=err(e)}finally{pendingLoading.value=false}
+}
+async function dismissPending(id:number){
+  if(busy.value||pendingLoading.value||!window.confirm(t('item_packs.pending_dismiss_confirm')))return
+  pendingLoading.value=true;error.value=''
+  try{
+    const response=await fetch('/api/item-packs/pending/'+id,{method:'DELETE',headers:authHeaders(),cache:'no-store'})
+    if(!response.ok)throw responseError(response.status,await response.json().catch(()=>({})))
+    pendingAssets.value=pendingAssets.value.filter(a=>a.id!==id)
+    pendingSelected.value=pendingSelected.value.filter(n=>n!==id)
+  }catch(e){error.value=err(e)}finally{pendingLoading.value=false}
+}
+async function retryPending(){
+  if(busy.value||pendingLoading.value||!pendingSelected.value.length)return
+  busy.value=true;error.value='';message.value='';warnings.value=[]
+  progress.value={stage:'reading',current:0,total:0}
+  const id=jobId();startPolling(id)
+  try{
+    const headers=authHeaders();headers.set('Content-Type','application/json');headers.set('x-homestore-pack-job',id)
+    const response=await fetch('/api/item-packs/retry',{method:'POST',headers,body:JSON.stringify({ids:pendingSelected.value}),cache:'no-store'})
+    const result=await response.json().catch(()=>({}))
+    if(!response.ok)throw responseError(response.status,result)
+    message.value=t('item_packs.pending_done',{completed:result.completed,remaining:result.remaining,skipped:result.skipped})
+  }catch(e){
+    if(e instanceof Error&&e.message===t('item_packs.import_cancelled'))message.value=e.message
+    else error.value=err(e)
+  }finally{stopPolling();busy.value=false;progress.value=null;await loadPending()}
+}
 const catalogKey=(row:CatalogDefinition)=>JSON.stringify([row.kind,row.name])
 const catalogRows=computed(()=>{
   const selected=new Set<string>()
@@ -282,7 +347,7 @@ const groups=computed(()=>{
     return a.path.length-b.path.length
   })
 })
-const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Ambiguous catalog match":"item_packs.match_ambiguous","Import cancelled":"item_packs.import_cancelled","Invalid catalog match":"item_packs.match_invalid","Catalog match target not found":"item_packs.match_invalid","Incompatible catalog match":"item_packs.match_incompatible","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
+const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Ambiguous catalog match":"item_packs.match_ambiguous","Invalid retry selection":"item_packs.pending_invalid","Invalid queued asset":"item_packs.remote_invalid","Import cancelled":"item_packs.import_cancelled","Invalid catalog match":"item_packs.match_invalid","Catalog match target not found":"item_packs.match_invalid","Incompatible catalog match":"item_packs.match_incompatible","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
 function errorKey(message:unknown){return typeof message==='string'?errors[message]:undefined}
 function err(e:unknown){
   if(e instanceof Error && !('data' in e) && e.message.startsWith('HTTP '))return t('item_packs.request_failed',{status:e.message.slice(5)})
@@ -304,7 +369,7 @@ function selectPage(on:boolean){
 function unpick(id:number){picked.value.delete(id)}
 function toggle(id:number,title:string,e:Event){if((e.target as HTMLInputElement).checked)picked.value.set(id,title);else unpick(id)}
 onMounted(async()=>{
-  if(props.mode!=='export')return
+  if(props.mode==='import'){await loadPending();return}
   await loadPage(1)
   const ids=String(route.query.ids||'').split(',').map(Number).filter(n=>Number.isSafeInteger(n)&&n>0)
   for(const id of [...new Set(ids)].slice(0,1000)){
@@ -416,6 +481,7 @@ async function apply(){
     message.value=t('item_packs.done',{count:result.created})
     warnings.value=result.warnings||[]
     preview.value=null;rows.value=[];confirmed.value=false;file.value=null
+    await loadPending()
   }catch(e){
     if(e instanceof Error&&e.message===t('item_packs.import_cancelled')){message.value=e.message;error.value='';confirmed.value=false}
     else error.value=err(e)
@@ -441,6 +507,7 @@ button:not(:disabled):hover,button:focus-visible{background:var(--bg-hover);colo
 .pack-error{color:#d33;white-space:pre-wrap}
 .pack-warning{color:var(--text-secondary,inherit);font-weight:500}
 small{opacity:.8}
+.pending-row{display:grid;gap:6px;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent);padding:10px 0;overflow-wrap:anywhere}
 .progress-box{display:grid;gap:8px;padding:12px;border:1px solid var(--border-strong);border-radius:8px}
 .progress-box progress{width:100%;height:14px;accent-color:var(--accent)}
 .remote-source{overflow-wrap:anywhere;white-space:normal}

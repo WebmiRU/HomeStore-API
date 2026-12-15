@@ -133,4 +133,37 @@ mod tests{
         assert_eq!(summaries(&listing(&c,1).unwrap())[0]["name"],"datasheet.pdf");
         assert!(summaries(&listing(&c,1).unwrap())[0].get("asset").is_none());
     }
+    #[test]fn retry_attaches_existing_item_without_creating_cards(){
+        let mut c=crate::tests::fixture();
+        let data=b"%PDF-1.4 test document".to_vec();
+        let h=crate::data_packs::image_hash(&data);
+        let remote=Asset{sha256:h.clone(),name:"datasheet.pdf".into(),description:Some("Test document".into()),url:Some("https://example.com/data.pdf".into())};
+        enqueue(&c,1,1,None,0,&[FailedAsset{index:0,kind:1,asset:remote.clone(),reason:"download"}]).unwrap();
+        let rows=listing(&c,1).unwrap();
+        let dir=std::env::temp_dir().join(format!("homestore-item-retry-{}",crate::item_write::fresh_code().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage=media::ImageStore::Local(dir.canonicalize().unwrap());
+        let local=Asset{url:None,..remote};
+        let pack=||Pack{items:vec![Item{title:"Retry".into(),title_print:None,category_path:vec![],vendor:None,vendor_logo:None,properties:vec![],images:vec![],files:vec![local.clone()]}],catalog:vec![],assets:BTreeMap::from([(h.clone(),data.clone())])};
+        let count:i64=c.query_row("SELECT count(*) FROM item",[],|r|r.get(0)).unwrap();
+        {
+            let tx=c.transaction().unwrap();
+            let result=apply(&tx,1,rows.clone(),pack(),BTreeMap::from([(0,"download")]),&storage,"test",&Progress::new()).unwrap();
+            assert_eq!(result["remaining"],1);tx.commit().unwrap();
+        }
+        assert_eq!(listing(&c,1).unwrap().len(),1);
+        {
+            let tx=c.transaction().unwrap();
+            let result=apply(&tx,1,rows.clone(),pack(),BTreeMap::new(),&storage,"test",&Progress::new()).unwrap();
+            assert_eq!(result["completed"],1);tx.commit().unwrap();
+        }
+        assert_eq!(c.query_row("SELECT count(*) FROM item",[],|r|r.get::<_,i64>(0)).unwrap(),count);
+        assert!(listing(&c,1).unwrap().is_empty());
+        assert_eq!(c.query_row("SELECT description FROM item_file WHERE item_id=1",[],|r|r.get::<_,String>(0)).unwrap(),"Test document");
+        let tx=c.transaction().unwrap();
+        assert_eq!(apply(&tx,1,rows,pack(),BTreeMap::new(),&storage,"test",&Progress::new()).unwrap()["skipped"],1);tx.commit().unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM item_file WHERE item_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }
