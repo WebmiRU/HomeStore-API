@@ -1738,5 +1738,21 @@
   "item_packs.pending_retry": "Retry downloads",
   "item_packs.pending_limit": "Showing the first 128 attachments. Refresh after processing them.",
   "item_packs.pending_done": "Processed: {completed}. Download failed: {remaining}. Skipped: {skipped}.",
-  "item_packs.pending_invalid": "Select 1–128 attachments to retry."
+  "item_packs.pending_invalid": "Select 1–128 attachments to retry.",
+  "item_packs.elapsed": "Elapsed: {seconds} s",
+  "item_packs.overall_progress": "Overall import progress",
+  "item_packs.stages_completed": "Stages completed: {current} of {total}",
+  "item_packs.stage_waiting": "Archive uploaded. Waiting for server response",
+  "item_packs.stage_validating": "Validating downloaded attachments",
+  "item_packs.stage_categories": "Creating and matching categories",
+  "item_packs.stage_done": "Operation completed",
+  "item_packs.phase_resolving": "Resolving server address",
+  "item_packs.phase_connecting": "Connecting and waiting for server response",
+  "item_packs.phase_receiving": "Receiving file",
+  "item_packs.save_image": "Saving image",
+  "item_packs.save_file": "Saving document",
+  "item_packs.save_logo": "Saving logo",
+  "item_packs.upload_bytes": "Uploaded: {current} of {total}",
+  "item_packs.stage_count": "Processed: {current} of {total}",
+  "item_packs.progress_unavailable": "Server status is not available yet. Waiting for the operation response."
 }

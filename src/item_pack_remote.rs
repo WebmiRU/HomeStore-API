@@ -17,6 +17,12 @@ impl Progress{
     pub(crate) fn set(&self,stage:&str,current:usize,total:usize,name:Option<&str>){
         if let Ok(mut v)=self.0.lock(){if v["stage"]!="cancelling"&&v["stage"]!="committing"{*v=json!({"stage":stage,"current":current,"total":total,"name":name});}}
     }
+    pub(crate) fn detail(&self,kind:&str,name:&str){
+        if let Ok(mut v)=self.0.lock(){if v["stage"]=="saving"{v["detail_kind"]=json!(kind);v["detail_name"]=json!(name);}}
+    }
+    fn network(&self,phase:&str,host:&str,received:u64,total:Option<u64>){
+        if let Ok(mut v)=self.0.lock(){if v["stage"]=="downloading"{v["phase"]=json!(phase);v["host"]=json!(host);v["received_bytes"]=json!(received);v["total_bytes"]=json!(total);}}
+    }
     fn value(&self)->Value{self.0.lock().map(|v|v.clone()).unwrap_or(Value::Null)}
     pub(crate) fn check(&self)->Result<()>{
         if self.0.lock().map_err(|_|ApiError::Internal)?["stage"]=="cancelling"{return Err(bad("Import cancelled"))}Ok(())
@@ -83,15 +89,17 @@ pub(crate) fn url(raw:&str)->Result<reqwest::Url>{
     }
     Ok(u)
 }
-async fn fetch(raw:&str,limit:usize)->Result<Vec<u8>>{
+async fn fetch(raw:&str,limit:usize,p:&Progress)->Result<Vec<u8>>{
     let mut target=url(raw)?;
     for hop in 0..=4{
         let host=target.host_str().ok_or_else(||bad("Invalid remote URL"))?.to_owned();
+        p.network("resolving",&host,0,None);
         let addrs=tokio::net::lookup_host((host.as_str(),443)).await.map_err(|_|bad("Remote download failed"))?.collect::<Vec<_>>();
         if addrs.is_empty()||addrs.iter().any(|a|!public(a.ip())){return Err(bad("Unsafe remote URL"))}
         let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20))
             .resolve_to_addrs(&host,&addrs).build().map_err(|_|bad("Remote download failed"))?;
+        p.network("connecting",&host,0,None);
         let mut r=client.get(target.clone()).header("User-Agent","HomeStore/ItemPack").send().await.map_err(|_|bad("Remote download failed"))?;
         if r.status().is_redirection(){
             if hop==4{return Err(bad("Remote download failed"))}
@@ -103,10 +111,13 @@ async fn fetch(raw:&str,limit:usize)->Result<Vec<u8>>{
         let ct=r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok()).unwrap_or("");
         if ct.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("text/html")||s.trim().eq_ignore_ascii_case("application/xhtml+xml")){return Err(bad("Remote download failed"))}
         if r.content_length().is_some_and(|n|n>limit as u64){return Err(bad("Remote file too large"))}
+        let total=r.content_length();
         let mut bytes=Vec::new();
+        p.network("receiving",&host,0,total);
         while let Some(chunk)=r.chunk().await.map_err(|_|bad("Remote download failed"))?{
             if bytes.len().saturating_add(chunk.len())>limit{return Err(bad("Remote file too large"))}
             bytes.extend_from_slice(&chunk);
+            p.network("receiving",&host,bytes.len() as u64,total);
         }
         if bytes.is_empty(){return Err(bad("Remote download failed"))}
         return Ok(bytes)
@@ -152,7 +163,7 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
                 tokio::select!{
                     biased;
                     _=p.cancelled()=>return Err(bad("Import cancelled")),
-                    result=tokio::time::timeout(remaining,fetch(&u,limit))=>match result{Ok(v)=>v,Err(_)=>Err(bad("Remote download timeout"))},
+                    result=tokio::time::timeout(remaining,fetch(&u,limit,p))=>match result{Ok(v)=>v,Err(_)=>Err(bad("Remote download timeout"))},
                 }
             };
             let state=match result{
@@ -169,11 +180,14 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
             p.set("downloading",i+1,total,Some(&name));
         }
     }
+    p.set("validating",0,refs.len(),None);
+    let total_refs=refs.len();
     // Process in reverse index order so removal never shifts an unprocessed reference.
     refs.sort_by_key(|r|(r.index,r.kind,r.pos));
     let mut image_checks=BTreeMap::new();
-    for r in refs.into_iter().rev(){
+    for (i,r) in refs.into_iter().rev().enumerate(){
         p.check()?;
+        p.set("validating",i,total_refs,Some(&r.asset.name));
         let u=r.asset.url.as_ref().ok_or(ApiError::Internal)?;
         let result=if !sel.download_remote{Err("disabled")}else{match cache.get(u).ok_or(ApiError::Internal)?{
             Ok(h)=>{
@@ -196,7 +210,7 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
             }
         }
     }
-    p.check()?;Ok(warnings)
+    p.check()?;p.set("validating",total_refs,total_refs,None);Ok(warnings)
 }
 #[cfg(test)]
 mod tests{

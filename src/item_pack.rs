@@ -38,7 +38,7 @@ pub(crate) struct Asset{#[serde(default)]pub sha256:String,pub name:String,#[ser
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Item{
-    pub title:String,#[serde(default)]pub title_print:Option<String>,
+    pub title:String,#[serde(default,skip_serializing_if="Option::is_none")]pub title_print:Option<String>,
     #[serde(default)]pub category_path:Vec<String>,
     #[serde(default)]pub vendor:Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none")]pub vendor_logo:Option<Asset>,
@@ -214,7 +214,7 @@ pub(crate) fn source_item(detail:Value,categories:&BTreeMap<Vec<String>,i64>,cat
         if !crate::item_files::valid_key(&k){return Err(bad("Invalid file path"))}
         keys.entry(h.clone()).or_insert(k);files.push(Asset{sha256:h,name:n,description:d,url:None});
     }}
-    Ok(Item{title:p["title"].as_str().ok_or(ApiError::Internal)?.to_owned(),title_print:p["title_print"].as_str().filter(|s|!s.is_empty()).map(str::to_owned),category_path:cat,vendor,vendor_logo:None,properties:properties.into_iter().map(|(name,values)|Property{name,values}).collect(),images,files})
+    Ok(Item{title:p["title"].as_str().ok_or(ApiError::Internal)?.to_owned(),title_print:None,category_path:cat,vendor,vendor_logo:None,properties:properties.into_iter().map(|(name,values)|Property{name,values}).collect(),images,files})
 }
 fn export_source(c:&Connection,o:i64,p:&Export)->Result<Source>{
     p.check()?;let categories=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let catalog=data_packs::catalog_rows(c,o)?;
@@ -400,7 +400,7 @@ pub(crate) fn item_body(x:&Item,choice:&Choice,opt:&Options,categories:&BTreeMap
         }
         properties.push(json!({"property_id":id,"values":values}));
     }}
-    Ok(json!({"title":x.title,"title_print":x.title_print,"category_id":category,"vendor_id":vendor,"quantity":0,"properties":properties}))
+    Ok(json!({"title":x.title,"title_print":Value::Null,"category_id":category,"vendor_id":vendor,"quantity":0,"properties":properties}))
 }
 #[cfg(test)]
 pub(crate) fn apply(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<media::ImageStore>,agent:&str)->ApiResult{
@@ -409,8 +409,10 @@ pub(crate) fn apply(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<m
 fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<media::ImageStore>,agent:&str,progress:Option<&crate::item_pack_remote::Progress>,failures:&[crate::item_pack_remote::FailedAsset])->ApiResult{
     if let Some(p)=progress{p.check()?;p.set("catalog",0,0,None);}
     let plan=plan(&pack,sel,&data_packs::index(data_packs::sqlite_rows(c,o)?)?,&data_packs::catalog_rows(c,o)?)?;
+    if let Some(p)=progress{p.set("categories",0,0,None);}
     data_packs::import(c,o,plan.categories.clone(),agent)?;
     if let Some(p)=progress{p.check()?;}
+    if let Some(p)=progress{p.set("catalog",0,0,None);}
     data_packs::catalog_import(c,o,plan.catalog.clone(),agent)?;
     let cats=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let mut catalog=data_packs::catalog_rows(c,o)?;
     alias_catalog(&mut catalog,&plan.aliases)?;
@@ -427,6 +429,7 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
             if plan.options.images{if let Some(a)=&x.vendor_logo{
                 let missing:bool=c.query_row("SELECT logo_id IS NULL FROM vendor WHERE id=?1 AND user_id=?2",params![vid,o],|r|r.get(0))?;
                 if missing{
+                    if let Some(p)=progress{p.detail("logo",&a.name);}
                     let bytes=&pack.assets[&a.sha256];
                     let img=crate::image_write::persist_in(c,o,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,&a.name,bytes,crate::image_write::inspect(bytes)?)?;
                     crate::image_write::set_logo(c,o,vid,Some(img["id"].as_i64().ok_or(ApiError::Internal)?),agent)?;
@@ -436,13 +439,13 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
         let v=crate::item_write::save(c,o,None,item_body(x,choice,&plan.options,&cats,&catalog)?,agent)?;
         let id=v["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
         if plan.options.images{for a in &x.images{
-            if let Some(p)=progress{p.check()?;}
+            if let Some(p)=progress{p.check()?;p.detail("image",&a.name);}
             let bytes=&pack.assets[&a.sha256];
             let img=crate::image_write::persist_in(c,o,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,&a.name,bytes,crate::image_write::inspect(bytes)?)?;
             crate::image_write::attach_input_as(c,o,o,"item",id,&json!([{"id":img["id"],"alt":a.description}]),agent)?;
         }}
         if plan.options.files{for a in &x.files{
-            if let Some(p)=progress{p.check()?;}
+            if let Some(p)=progress{p.check()?;p.detail("file",&a.name);}
             let u=crate::item_files::prepare(a.name.clone(),pack.assets[&a.sha256].clone())?;
             let v=crate::item_files::persist(c,o,id,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,u,agent)?;
             let fid=v["data"]["id"].as_i64().ok_or(ApiError::Internal)?;
@@ -490,6 +493,7 @@ async fn import(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::R
         result=import_payload(m)=>result?,
     };
     let warnings=crate::item_pack_remote::prepare(&mut p,&s,&job.progress).await?;
+    job.progress.set("catalog",0,0,None);
     let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));let agent=auth::agent(&h);
     let progress=job.progress.clone();
     let summary=crate::item_pack_remote::warning_summary(&warnings);
@@ -674,6 +678,17 @@ mod tests{
         assert_eq!(saved_suggestions(&pack,&catalog,&saved).as_array().unwrap().len(),1);
         save_matches(&c,1,&vec![("vendor".into(),match_key(&pack.catalog[0]),None)]).unwrap();
         assert_eq!(saved_suggestions(&pack,&catalog,&saved_rows(&c,1).unwrap()).as_array().unwrap().len(),0);
+    }
+
+    #[test]fn exchange_uses_full_product_title_for_printing(){
+        let c=crate::tests::fixture();
+        c.execute("UPDATE item SET title='Transistor IRFZ44N',title_print='IRFZ44N' WHERE id=1",[]).unwrap();
+        let mut source=export_source(&c,1,&Export{ids:vec![1],options:Options{categories:false,properties:false,vendor:false,images:false,files:false}}).unwrap();
+        assert!(source.items[0].title_print.is_none());
+        assert!(serde_json::to_value(&source.items[0]).unwrap().get("title_print").is_none());
+        source.items[0].title_print=Some("IRFZ44N".into());
+        let body=item_body(&source.items[0],&Choice{index:0,category_path:vec![]},&Options::default(),&BTreeMap::new(),&BTreeMap::new()).unwrap();
+        assert_eq!(body["title"],"Transistor IRFZ44N");assert!(body["title_print"].is_null());
     }
 
 }

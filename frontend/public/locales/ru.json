@@ -1738,5 +1738,21 @@
   "item_packs.pending_retry": "Повторить загрузку",
   "item_packs.pending_limit": "Показаны первые 128 вложений. После обработки обновите список.",
   "item_packs.pending_done": "Обработано: {completed}. Не удалось загрузить: {remaining}. Пропущено: {skipped}.",
-  "item_packs.pending_invalid": "Выберите от 1 до 128 вложений для повторной загрузки."
+  "item_packs.pending_invalid": "Выберите от 1 до 128 вложений для повторной загрузки.",
+  "item_packs.elapsed": "Прошло: {seconds} с",
+  "item_packs.overall_progress": "Общий прогресс импорта",
+  "item_packs.stages_completed": "Завершено этапов: {current} из {total}",
+  "item_packs.stage_waiting": "Архив передан. Ожидание ответа сервера",
+  "item_packs.stage_validating": "Проверка загруженных вложений",
+  "item_packs.stage_categories": "Создание и сопоставление категорий",
+  "item_packs.stage_done": "Операция завершена",
+  "item_packs.phase_resolving": "Определение адреса сервера",
+  "item_packs.phase_connecting": "Соединение с сервером и ожидание ответа",
+  "item_packs.phase_receiving": "Получение файла",
+  "item_packs.save_image": "Сохранение изображения",
+  "item_packs.save_file": "Сохранение документа",
+  "item_packs.save_logo": "Сохранение логотипа",
+  "item_packs.upload_bytes": "Передано: {current} из {total}",
+  "item_packs.stage_count": "Обработано: {current} из {total}",
+  "item_packs.progress_unavailable": "Статус сервера пока недоступен. Операция продолжается; ожидается ответ."
 }

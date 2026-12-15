@@ -249,8 +249,10 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
     super::write_pg::catalog_lock(&tx,o,true).await?;
     let agent=auth::agent(&h);
     let plan=crate::item_pack::plan(&pack,sel,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog_pack_rows(&tx,o).await?)?;
+    job.progress.set("categories",0,0,None);
     pack_apply(&tx,o,plan.categories.clone(),&agent).await?;
     job.progress.check()?;
+    job.progress.set("catalog",0,0,None);
     catalog_pack_apply(&tx,o,plan.catalog.clone(),&agent).await?;
     let cats=crate::data_packs::index(pack_rows(&tx,o).await?)?;let mut catalog=catalog_pack_rows(&tx,o).await?;
     crate::item_pack::alias_catalog(&mut catalog,&plan.aliases)?;
@@ -268,6 +270,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
             if plan.options.images{if let Some(a)=&x.vendor_logo{
                 let missing:bool=tx.query_one("SELECT logo_id IS NULL FROM public.vendor WHERE id=$1 AND user_id=$2",&[&vid,&o]).await.map_err(file_sql_error)?.get(0);
                 if missing{
+                    job.progress.detail("logo",&a.name);
                     let img=super::media_pg::persist(&tx,o,s.storage.clone().ok_or(ApiError::Missing)?,a.name.clone(),pack.assets[&a.sha256].clone()).await?;
                     super::media_pg::logo(&tx,o,vid,Some(img["id"].as_i64().ok_or(ApiError::Internal)?),&agent).await?;
                 }
@@ -277,11 +280,13 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
         let id=result["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
         if plan.options.images{for a in &x.images{
             job.progress.check()?;
+            job.progress.detail("image",&a.name);
             let img=super::media_pg::persist(&tx,o,s.storage.clone().ok_or(ApiError::Missing)?,a.name.clone(),pack.assets[&a.sha256].clone()).await?;
             super::write_pg::attach_input_as(&tx,o,o,"item",id,&json!([{"id":img["id"],"alt":a.description}]),&agent).await?;
         }}
         if plan.options.files{for a in &x.files{
             job.progress.check()?;
+            job.progress.detail("file",&a.name);
             let u=crate::item_files::prepare(a.name.clone(),pack.assets[&a.sha256].clone())?;
             let(v,_)=file_persist(&tx,o,id,s.storage.clone().ok_or(ApiError::Missing)?,u,&agent).await?;
             let fid=v["id"].as_i64().ok_or(ApiError::Internal)?;

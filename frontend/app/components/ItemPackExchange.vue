@@ -2,6 +2,33 @@
   <main class="item-packs-page">
     <h3>{{t(mode==='import'?'item_packs.import':'item_packs.export')}}</h3>
     <p>{{t('item_packs.scope')}}</p>
+    <div v-if="busy || progress?.stage==='done'" class="progress-box" role="status" aria-live="polite">
+      <div class="pack-controls"><strong>{{stageLabel}}</strong><span v-if="busy">{{t('item_packs.elapsed',{seconds:elapsed})}}</span></div>
+      <template v-if="operation==='import'||operation==='retry'">
+        <progress :value="completedStages" :max="stageGroups.length" :aria-label="t('item_packs.overall_progress')"></progress>
+        <small>{{t('item_packs.stages_completed',{current:completedStages,total:stageGroups.length})}}</small>
+        <div class="stage-list">
+          <div v-for="(step,i) in stageGroups" :key="step" :class="{active:i===completedStages&&busy,finished:i<completedStages}">
+            <span aria-hidden="true">{{i<completedStages?'✓':i===completedStages&&busy?'●':'○'}}</span> {{stageText(step)}}
+          </div>
+        </div>
+      </template>
+      <template v-if="busy">
+        <span v-if="progress?.name" class="remote-source">{{progress.name}}</span>
+        <span v-if="progress?.detail_name" class="remote-source">{{detailText}}: {{progress.detail_name}}</span>
+        <span v-if="progress?.phase" class="remote-source">{{phaseText}} <span v-if="progress.host">— {{progress.host}}</span></span>
+        <template v-if="progress?.stage==='downloading'&&progress.phase==='receiving'">
+          <progress v-if="progress.total_bytes" :value="progress.received_bytes||0" :max="progress.total_bytes"></progress>
+          <progress v-else></progress>
+          <small>{{formatBytes(progress.received_bytes||0)}}<span v-if="progress.total_bytes"> / {{formatBytes(progress.total_bytes)}}</span></small>
+        </template>
+        <progress v-else-if="progress && progress.total>0" :value="progress.current" :max="progress.total"></progress>
+        <progress v-else></progress>
+        <small v-if="progress && progress.total>0">{{progress.stage==='uploading'?t('item_packs.upload_bytes',{current:formatBytes(progress.current),total:formatBytes(progress.total)}):t('item_packs.stage_count',{current:progress.current,total:progress.total})}}</small>
+        <small v-if="pollProblem" class="pack-warning">{{t('item_packs.progress_unavailable')}}</small>
+        <button v-if="mode==='import'&&serverReady" type="button" :disabled="!canCancel" @click="cancelImport">{{t('item_packs.cancel_import')}}</button>
+      </template>
+    </div>
     <section v-if="mode==='export'">
       <fieldset :disabled="busy || loading">
         <legend>{{t('item_packs.selection')}} ({{picked.size}})</legend>
@@ -98,7 +125,6 @@
               <small>{{t('item_packs.media_count',{images:rows[index]!.item.images.length,files:rows[index]!.item.files.length,properties:rows[index]!.item.properties.length})}}</small>
               <details class="item-preview">
                 <summary>{{t('item_packs.details')}}</summary>
-                <p v-if="rows[index]!.item.title_print">{{t('form.title_print')}}: {{rows[index]!.item.title_print}}</p>
                 <p v-if="rows[index]!.item.vendor">{{t('item_packs.vendor')}}: {{rows[index]!.item.vendor}}</p>
                 <p v-if="rows[index]!.item.vendor_logo">{{t('item_packs.vendor_logo')}}: {{rows[index]!.item.vendor_logo!.name}}</p>
                 <div v-for="prop in rows[index]!.item.properties" :key="prop.name"><strong>{{prop.name}}:</strong> {{prop.values.join('; ')}}</div>
@@ -145,14 +171,6 @@
         <small v-if="pendingAssets.length===128">{{t('item_packs.pending_limit')}}</small>
       </fieldset>
     </section>
-    <div v-if="busy" class="progress-box" role="status" aria-live="polite">
-      <strong>{{stageLabel}}</strong>
-      <progress v-if="progress && progress.total>0" :value="progress.current" :max="progress.total"></progress>
-      <progress v-else></progress>
-      <small v-if="progress && progress.total>0">{{progress.stage==='uploading'?Math.floor(100*progress.current/progress.total)+'%':progress.current+' / '+progress.total}}</small>
-      <span v-if="progress?.name" class="remote-source">{{progress.name}}</span>
-      <button v-if="mode==='import'&&serverReady" type="button" :disabled="!canCancel" @click="cancelImport">{{t('item_packs.cancel_import')}}</button>
-    </div>
     <details v-if="warnings.length" class="pack-warning" open>
       <summary>{{t('item_packs.remote_warnings',{count:warnings.length})}}</summary>
       <div v-for="(w,i) in warnings" :key="i">{{w.name}} — {{warningLabel(w.reason)}}</div>
@@ -168,7 +186,7 @@ import type { TranslationKey } from '~/i18n/ru'
 type Options = { categories:boolean;properties:boolean;vendor:boolean;images:boolean;files:boolean }
 type PackAsset = {name:string;description?:string|null;url?:string|null}
 type PackItem = {title:string;title_print?:string|null;vendor?:string|null;vendor_logo?:PackAsset|null;category_path:string[];images:PackAsset[];files:PackAsset[];properties:{name:string;values:string[]}[]}
-type Progress = {stage:string;current:number;total:number;name?:string|null}
+type Progress = {stage:string;current:number;total:number;name?:string|null;phase?:string;host?:string;received_bytes?:number;total_bytes?:number|null;detail_kind?:string;detail_name?:string}
 type Warning = {name:string;reason:string}
 type PendingAsset = {id:number;item_id:number|null;vendor_id:number|null;kind:string;title:string;name:string;reason:string}
 type CatalogDefinition = {kind:'vendor'|'property';name:string;detail?:string|null;unit?:string|null;dictionary?:string|null;group?:string|null}
@@ -219,18 +237,20 @@ async function dismissPending(id:number){
 async function retryPending(){
   if(busy.value||pendingLoading.value||!pendingSelected.value.length)return
   busy.value=true;error.value='';message.value='';warnings.value=[]
-  progress.value={stage:'reading',current:0,total:0}
+  beginOperation('retry')
+  let success=false
   const id=jobId();startPolling(id)
   try{
     const headers=authHeaders();headers.set('Content-Type','application/json');headers.set('x-homestore-pack-job',id)
     const response=await fetch('/api/item-packs/retry',{method:'POST',headers,body:JSON.stringify({ids:pendingSelected.value}),cache:'no-store'})
     const result=await response.json().catch(()=>({}))
     if(!response.ok)throw responseError(response.status,result)
+    success=true
     message.value=t('item_packs.pending_done',{completed:result.completed,remaining:result.remaining,skipped:result.skipped})
   }catch(e){
     if(e instanceof Error&&e.message===t('item_packs.import_cancelled'))message.value=e.message
     else error.value=err(e)
-  }finally{stopPolling();busy.value=false;progress.value=null;await loadPending()}
+  }finally{stopPolling();endOperation(success);busy.value=false;await loadPending()}
 }
 const catalogKey=(row:CatalogDefinition)=>JSON.stringify([row.kind,row.name])
 const catalogRows=computed(()=>{
@@ -260,6 +280,38 @@ function canonicalPath(path:string[],categories:string[][]){
   return out
 }
 const progress=ref<Progress|null>(null)
+const operation=ref<'preview'|'import'|'retry'|'export'>('preview')
+const stageGroups=computed(()=>operation.value==='retry'?['downloading','validating','saving','committing']:['uploading','reading','downloading','validating','catalog','saving','committing'])
+const completedStages=ref(0),elapsed=ref(0),pollProblem=ref(false)
+let startedAt=0
+let elapsedTimer:ReturnType<typeof setInterval>|null=null
+function beginOperation(kind:typeof operation.value){
+  operation.value=kind;completedStages.value=0;elapsed.value=0;pollProblem.value=false
+  startedAt=Date.now();if(elapsedTimer!==null)clearInterval(elapsedTimer)
+  elapsedTimer=setInterval(()=>{elapsed.value=Math.floor((Date.now()-startedAt)/1000)},500)
+  progress.value={stage:kind==='export'?'exporting':kind==='retry'?'reading':'uploading',current:0,total:0}
+}
+function endOperation(success:boolean){
+  if(elapsedTimer!==null){clearInterval(elapsedTimer);elapsedTimer=null}
+  if(success){completedStages.value=stageGroups.value.length;progress.value={stage:'done',current:1,total:1}}
+  else progress.value=null
+}
+function formatBytes(n:number){return n>=1048576?(n/1048576).toFixed(2)+' MiB':(n/1024).toFixed(1)+' KiB'}
+function stageText(stage:string){return t(({
+  uploading:'item_packs.stage_uploading',reading:'item_packs.stage_reading',waiting:'item_packs.stage_waiting',
+  downloading:'item_packs.stage_downloading',validating:'item_packs.stage_validating',
+  categories:'item_packs.stage_categories',catalog:'item_packs.stage_catalog',saving:'item_packs.stage_saving',
+  committing:'item_packs.stage_committing',cancelling:'item_packs.stage_cancelling',exporting:'item_packs.stage_exporting',done:'item_packs.stage_done'
+} as Record<string,TranslationKey>)[stage]||'form.loading')}
+function updateProgress(value:Progress){
+  if(progress.value?.stage==='cancelling')return
+  progress.value=value
+  const group=value.stage==='categories'?'catalog':value.stage==='waiting'?'reading':value.stage
+  const index=stageGroups.value.indexOf(group)
+  if(index>=0)completedStages.value=Math.max(completedStages.value,index)
+}
+const phaseText=computed(()=>t(({resolving:'item_packs.phase_resolving',connecting:'item_packs.phase_connecting',receiving:'item_packs.phase_receiving'} as Record<string,TranslationKey>)[progress.value?.phase||'']||'item_packs.stage_downloading'))
+const detailText=computed(()=>t(({image:'item_packs.save_image',file:'item_packs.save_file',logo:'item_packs.save_logo'} as Record<string,TranslationKey>)[progress.value?.detail_kind||'']||'item_packs.stage_saving'))
 let pollTimer:ReturnType<typeof setTimeout>|null=null
 let currentJob=''
 const serverReady=ref(false),cancelPending=ref(false)
@@ -289,12 +341,7 @@ const remoteAssets=computed(()=>{
   }
   return [...map].map(([url,name])=>({url,name}))
 })
-const stageLabel=computed(()=>t(({
-  uploading:'item_packs.stage_uploading',reading:'item_packs.stage_reading',cancelling:'item_packs.stage_cancelling',
-  downloading:'item_packs.stage_downloading',catalog:'item_packs.stage_catalog',
-  saving:'item_packs.stage_saving',committing:'item_packs.stage_committing',
-  exporting:'item_packs.stage_exporting'
-} as Record<string,TranslationKey>)[progress.value?.stage||'reading']||'form.loading'))
+const stageLabel=computed(()=>stageText(progress.value?.stage||'waiting'))
 const warningLabel=(reason:string)=>t(({
   disabled:'item_packs.remote_disabled',unsafe:'item_packs.remote_unsafe',too_large:'item_packs.error_too_large',
   checksum:'item_packs.remote_checksum',invalid_image:'item_packs.remote_invalid',invalid_file:'item_packs.remote_invalid',download:'item_packs.remote_failed'
@@ -314,14 +361,17 @@ function startPolling(id:string){
       const response=await fetch('/api/item-packs/progress/'+id,{headers:authHeaders(),cache:'no-store'})
       if(response.ok){
         const value:Progress|null=await response.json()
-        if(currentJob===id&&value){serverReady.value=true;if(progress.value?.stage!=='uploading'&&progress.value?.stage!=='cancelling')progress.value=value}
-      }
-    }catch{/* The import request remains authoritative. */}
+        if(currentJob===id&&value&&typeof value.stage==='string'){
+          serverReady.value=true;pollProblem.value=false
+          if(progress.value?.stage!=='uploading')updateProgress(value)
+        }else if(currentJob===id&&progress.value?.stage!=='uploading'&&!serverReady.value){pollProblem.value=true}
+      }else if(currentJob===id)pollProblem.value=true
+    }catch{if(currentJob===id)pollProblem.value=true}
     if(currentJob===id)pollTimer=setTimeout(poll,700)
   }
   void poll()
 }
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(()=>{stopPolling();if(elapsedTimer!==null)clearInterval(elapsedTimer)})
 function jobId(){return Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('')}
 const selectedCount=computed(()=>rows.value.filter(r=>r.selected).length)
 const existing=computed(()=>new Set((preview.value?.categories||[]).map(p=>JSON.stringify(p))))
@@ -390,8 +440,8 @@ function uploadRequest(path:'preview'|'import',body:File|FormData,id?:string):Pr
     if(id)xhr.setRequestHeader('x-homestore-pack-job',id)
     xhr.responseType='json'
     progress.value={stage:'uploading',current:0,total:0}
-    xhr.upload.onprogress=e=>{if(e.lengthComputable&&progress.value?.stage!=='cancelling')progress.value={stage:'uploading',current:e.loaded,total:e.total}}
-    xhr.upload.onload=()=>{if(progress.value?.stage!=='cancelling')progress.value={stage:'reading',current:0,total:0}}
+    xhr.upload.onprogress=e=>{if(e.lengthComputable&&progress.value?.stage==='uploading')updateProgress({stage:e.loaded>=e.total?'waiting':'uploading',current:e.loaded>=e.total?0:e.loaded,total:e.loaded>=e.total?0:e.total})}
+    xhr.upload.onload=()=>{if(progress.value?.stage==='uploading'||progress.value?.stage==='waiting')updateProgress({stage:'waiting',current:0,total:0})}
     xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve(xhr.response):reject(responseError(xhr.status,xhr.response))
     xhr.onerror=()=>reject(new Error(t('item_packs.network_error')))
     xhr.onabort=()=>reject(new Error(t('item_packs.network_error')))
@@ -416,17 +466,19 @@ async function request(path:string,body:BodyInit,type?:string){
 }
 async function exportPack(){
   if(!picked.value.size||busy.value)return
-  busy.value=true;error.value='';message.value='';progress.value={stage:'exporting',current:0,total:0}
+  busy.value=true;error.value='';message.value='';beginOperation('export')
+  let success=false
   try{
     const r=await request('export',JSON.stringify({ids:[...picked.value.keys()],options:exportOptions}),'application/json')
     const url=URL.createObjectURL(await r.blob()),a=document.createElement('a')
-    a.href=url;a.download='homestore-items.zip';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000)
-  }catch(e){error.value=err(e)}finally{busy.value=false}
+    a.href=url;a.download='homestore-items.zip';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000);success=true
+  }catch(e){error.value=err(e)}finally{endOperation(success);busy.value=false}
 }
 function choose(e:Event){file.value=(e.target as HTMLInputElement).files?.[0]||null;preview.value=null;rows.value=[];confirmed.value=false;error.value='';message.value='';warnings.value=[];progress.value=null}
 async function inspect(){
   if(!file.value||busy.value)return
   busy.value=true;error.value='';message.value='';preview.value=null;rows.value=[];confirmed.value=false
+  beginOperation('preview')
   try{
     const result:Preview=await uploadRequest('preview',file.value)
     preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:canonicalPath(item.category_path,result.categories)}))
@@ -435,7 +487,7 @@ async function inspect(){
     rememberMatches.value=true
     for(const k of Object.keys(groupDestination))delete groupDestination[k]
     Object.assign(importOptions,defaults());downloadRemote.value=true;skipUnavailable.value=false;warnings.value=[]
-  }catch(e){error.value=err(e)}finally{busy.value=false}
+  }catch(e){error.value=err(e)}finally{endOperation(false);busy.value=false}
 }
 function setGroupSelected(indices:number[],selected:boolean){for(const i of indices)if(rows.value[i])rows.value[i]!.selected=selected;confirmed.value=false}
 function pickPath(value:string,current:string[]):string[]|null{
@@ -474,18 +526,20 @@ async function apply(){
   body.append('archive',file.value)
   body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,remember_matches:rememberMatches.value,catalog_matches:catalogRows.value.flatMap(def=>catalogMatches[catalogKey(def)]?[{kind:def.kind,source:def.name,target:catalogMatches[catalogKey(def)]}]:[]),selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
   warnings.value=[]
+  beginOperation('import')
+  let success=false
   const id=jobId()
   startPolling(id)
   try{
     const result=await uploadRequest('import',body,id)
+    success=true
     message.value=t('item_packs.done',{count:result.created})
     warnings.value=result.warnings||[]
     preview.value=null;rows.value=[];confirmed.value=false;file.value=null
-    await loadPending()
   }catch(e){
     if(e instanceof Error&&e.message===t('item_packs.import_cancelled')){message.value=e.message;error.value='';confirmed.value=false}
     else error.value=err(e)
-  }finally{stopPolling();busy.value=false;progress.value=null}
+  }finally{stopPolling();endOperation(success);busy.value=false;if(success)await loadPending()}
 }
 </script>
 <style scoped>
@@ -508,7 +562,9 @@ button:not(:disabled):hover,button:focus-visible{background:var(--bg-hover);colo
 .pack-warning{color:var(--text-secondary,inherit);font-weight:500}
 small{opacity:.8}
 .pending-row{display:grid;gap:6px;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent);padding:10px 0;overflow-wrap:anywhere}
-.progress-box{display:grid;gap:8px;padding:12px;border:1px solid var(--border-strong);border-radius:8px}
+.progress-box{position:sticky;top:8px;z-index:10;display:grid;gap:8px;padding:12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-secondary,var(--bg));box-shadow:0 3px 12px #0002}
+.stage-list{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:.88rem}
+.stage-list>div{opacity:.65}.stage-list .active{opacity:1;font-weight:700}.stage-list .finished{opacity:1;color:var(--accent)}
 .progress-box progress{width:100%;height:14px;accent-color:var(--accent)}
 .remote-source{overflow-wrap:anywhere;white-space:normal}
 </style>
