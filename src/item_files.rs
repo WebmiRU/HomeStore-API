@@ -79,12 +79,17 @@ fn list(c:&Connection,actor:i64,item:i64)->ApiResult{
     let data=rows.map(|r|parse_json(r?)).collect::<Result<Vec<_>,_>>()?;
     Ok(json!({"data":data}))
 }
+fn audit(c:&Connection,actor:i64,owner:i64,item:i64,id:i64,action:&str,agent:&str)->Result<(),ApiError>{
+    let data=json!({"entity_type":"item","entity_id":item,"file_id":id});
+    c.execute("INSERT INTO audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,?5,'127.0.0.1',?6,CURRENT_TIMESTAMP)",params![actor,owner,item,action,data.to_string(),agent])?;
+    Ok(())
+}
 fn persist(c:&Connection,actor:i64,item:i64,storage:&media::ImageStore,u:Upload,agent:&str)->ApiResult{
     let owner=crate::access::authorize(c,actor,"item",item,"modify")?;
     storage.put(&u.key,&u.bytes,u.mime)?;
     let changed=c.execute("INSERT INTO item_file(item_id,path,sha256,mime,original_name,size) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(item_id,sha256) DO NOTHING",params![item,u.key,u.hash,u.mime,u.name,u.bytes.len() as i64])?;
     let id=c.query_row("SELECT id FROM item_file WHERE item_id=?1 AND sha256=?2",params![item,u.hash],|r|r.get(0))?;
-    if changed>0{writes::audit_as(c,"item",actor,owner,item,"file.attached",json!({"file_id":id}),agent)?;}
+    if changed>0{audit(c,actor,owner,item,id,"file.attached",agent)?;}
     Ok(json!({"data":row(c,item,id)?,"attached":changed>0}))
 }
 fn key(c:&Connection,actor:i64,item:i64,id:i64)->ApiResult{
@@ -116,7 +121,7 @@ async fn edit(auth::Scoped(a):auth::Scoped,Path((item,id)):Path<(i64,i64)>,h:Hea
     Ok(Json(writes::run(a,move|c,actor|{
         let owner=crate::access::authorize(c,actor,"item",item,"modify")?;
         if c.execute("UPDATE item_file SET description=?1,updated_at=CURRENT_TIMESTAMP WHERE item_id=?2 AND id=?3",params![d,item,id])?==0{return Err(ApiError::Missing)}
-        writes::audit_as(c,"item",actor,owner,item,"file.updated",json!({"file_id":id}),&agent)?;
+        audit(c,actor,owner,item,id,"file.updated",&agent)?;
         Ok(json!({"data":row(c,item,id)?}))
     }).await?))
 }
@@ -125,7 +130,7 @@ async fn remove(auth::Scoped(a):auth::Scoped,Path((item,id)):Path<(i64,i64)>,h:H
     writes::run(a,move|c,actor|{
         let owner=crate::access::authorize(c,actor,"item",item,"modify")?;
         if c.execute("DELETE FROM item_file WHERE item_id=?1 AND id=?2",params![item,id])?==0{return Err(ApiError::Missing)}
-        writes::audit_as(c,"item",actor,owner,item,"file.detached",json!({"file_id":id}),&agent)?;
+        audit(c,actor,owner,item,id,"file.detached",&agent)?;
         Ok(Value::Null)
     }).await?;
     Ok(StatusCode::NO_CONTENT)

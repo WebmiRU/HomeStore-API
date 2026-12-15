@@ -56,6 +56,7 @@ pub(crate) fn fixture() -> Connection {
       (8,'store000',1,NULL,1),(9,'blank000',1,NULL,NULL);
     "#).unwrap();
     crate::image_write::init(&c).unwrap();
+    c.execute_batch(include_str!("../../migrations/sqlite/023.sql")).unwrap();
     c
 }
 #[test]
@@ -269,4 +270,51 @@ async fn index_page_sizes_are_consistent(){
             assert!(v["data"].as_array().unwrap().len()<=expected as usize,"{path}");
         }
     }
+}
+
+#[tokio::test]
+async fn item_files_http_contract(){
+    use tower::ServiceExt;
+    use axum::{body::{Body,to_bytes},http::Request};
+    async fn request(app:&Router,method:&str,path:&str,ct:&str,body:Vec<u8>)->(u16,Vec<u8>){
+        let res=app.clone().oneshot(Request::builder().method(method).uri(path)
+            .header("host","127.0.0.1:8082").header("content-type",ct).body(Body::from(body)).unwrap()).await.unwrap();
+        let status=res.status().as_u16();
+        (status,to_bytes(res.into_body(),1024*1024).await.unwrap().to_vec())
+    }
+    let dir=std::env::temp_dir().join(format!("homestore-http-files-{}",crate::item_write::fresh_code().unwrap()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db=Arc::new(Mutex::new(fixture()));
+    let mut state=App{db:db.clone(),owner:1,port:8082,frontend:None,image_root:Some(dir.canonicalize().unwrap()),request_token:None,login_limit:Default::default()};
+    let app=router(state.clone());
+    let ct="multipart/form-data; boundary=hs-file-test";
+    let pdf=b"%PDF-1.4 fixture data";
+    let body=format!("--hs-file-test\r\nContent-Disposition: form-data; name=\"item\"\r\n\r\n{}\r\n--hs-file-test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"datasheet.pdf\"\r\nContent-Type: application/pdf\r\n\r\n{}\r\n--hs-file-test--\r\n",json!({"title":"Datasheet test","quantity":1}),std::str::from_utf8(pdf).unwrap());
+    let (status,b)=request(&app,"POST","/api/item/with-files",ct,body.into_bytes()).await;
+    assert_eq!(status,201,"{}",String::from_utf8_lossy(&b));
+    let created:Value=serde_json::from_slice(&b).unwrap();
+    let item=created["data"]["payload"]["id"].as_i64().unwrap();
+    let list=format!("/api/item/{item}/files");
+    let (status,b)=request(&app,"GET",&list,"application/json",Vec::new()).await;
+    assert_eq!(status,200);
+    let v:Value=serde_json::from_slice(&b).unwrap();
+    assert_eq!(v["data"].as_array().unwrap().len(),1);
+    let id=v["data"][0]["id"].as_i64().unwrap();
+    assert_eq!(v["data"][0]["original_name"],"datasheet.pdf");
+    let file=format!("{list}/{id}");
+    let (status,b)=request(&app,"GET",&file,"application/json",Vec::new()).await;
+    assert_eq!(status,200);assert_eq!(b,pdf);
+    let (status,b)=request(&app,"PATCH",&file,"application/json",json!({"description":"Test datasheet"}).to_string().into_bytes()).await;
+    assert_eq!(status,200);assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["data"]["description"],"Test datasheet");
+    state.owner=2;
+    let (status,_)=request(&router(state),"GET",&file,"application/json",Vec::new()).await;
+    assert_eq!(status,404);
+    let (status,b)=request(&app,"POST","/api/item","application/json",json!({"title":"Copy with files","copy_files_from":item}).to_string().into_bytes()).await;
+    assert_eq!(status,201,"{}",String::from_utf8_lossy(&b));
+    let copy=serde_json::from_slice::<Value>(&b).unwrap()["data"]["payload"]["id"].as_i64().unwrap();
+    let (status,_)=request(&app,"DELETE",&file,"application/json",Vec::new()).await;
+    assert_eq!(status,204);
+    let (status,b)=request(&app,"GET",&format!("/api/item/{copy}/files"),"application/json",Vec::new()).await;
+    assert_eq!(status,200);assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["data"][0]["description"],"Test datasheet");
+    std::fs::remove_dir_all(dir).unwrap();
 }
