@@ -7,6 +7,13 @@ from pypdf import PdfReader
 MAX_FILE = 20 * 1024 * 1024
 MAX_PACK = 64 * 1024 * 1024
 ALTERNATIVES = {
+    "2SA1015-GR-datasheet.pdf": [
+        "https://www.cieri.net/Documenti/Data%20Sheets/Transistors/2SA1015%20%28Toshiba%29.pdf",
+    ],
+    "2SC2570A-reference-datasheet.pdf": [
+        "https://www.renesas.com/en/document/dst/2sc2570ane02132-datasheet",
+        "https://datasheet4u.com/pdf-down/2/S/C/2SC2570A_NEC.pdf",
+    ],
     "2N2222A.jpg": [
         "https://cdn2.botland.store/92777-large_default/bipolar-transistor-npn-2n2222a-st-5pcs.jpg",
         "https://aragonelectronica.com/cdn/shop/products/imagen_2023-02-20_112153344.png?v=1676913715&width=1445",
@@ -40,14 +47,27 @@ def validate(data, name, image):
         if not data.startswith(b"%PDF-"):
             raise ValueError("not a PDF")
         reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted or not len(reader.pages):
-            raise ValueError("encrypted or empty PDF")
+        # Many public manufacturer PDFs are encrypted only to restrict editing.
+        # An empty user password is normal; preserve the original document bytes.
+        if reader.is_encrypted and reader.decrypt("") == 0:
+            raise ValueError("PDF requires a non-empty opening password")
+        if not len(reader.pages):
+            raise ValueError("PDF contains no pages")
+        for page in reader.pages:
+            _ = page.mediabox
+            contents = page.get_contents()
+            if contents is not None:
+                contents.get_data()
     return data, name
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", nargs="?", type=pathlib.Path)
     args = parser.parse_args()
+    try:
+        import cryptography
+    except ImportError:
+        parser.error('AES-encrypted public PDFs require cryptography. Run: py -m pip install "pypdf[crypto]" pillow')
     base = pathlib.Path(__file__).resolve().parent
     if args.archive is None:
         candidates = sorted(base.glob("HomeStore-transistors-combined-21-v2*.zip"))
@@ -122,7 +142,7 @@ def main():
                 a["sha256"] = h
                 a["name"] = final_name
                 a.pop("url")
-                if candidate and candidate!=url:
+                if name == "2N2222A.jpg" and candidate and candidate != url:
                     a["description"] = "Справочное изображение модели 2N2222A в корпусе TO-92; производитель экземпляра может отличаться."
                 rows.append([name,url,chosen,"OK",""])
                 ok = True
