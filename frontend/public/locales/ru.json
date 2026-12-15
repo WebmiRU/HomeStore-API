@@ -1681,5 +1681,20 @@
   "item_packs.confirm": "Создать новые карточки выбранных товаров (без изменения существующих)",
   "item_packs.path_prompt": "Введите цепочку категорий через /",
   "item_packs.done": "Создано товаров: {count}",
-  "item_packs.details": "Содержимое карточки"
+  "item_packs.details": "Содержимое карточки",
+  "item_packs.import_short": "Импорт",
+  "item_packs.export_short": "Экспорт",
+  "item_packs.catalog_renamed": "Несовместимых свойств: {count}. Для них будут использованы отдельные определения, существующие не изменятся.",
+  "item_packs.request_failed": "Не удалось выполнить операцию (HTTP {status}).",
+  "item_packs.network_error": "Не удалось связаться с HomeStore.",
+  "item_packs.error_selection_invalid": "Выберите от 1 до 1000 товаров.",
+  "item_packs.error_category_invalid": "Недопустимый путь категории.",
+  "item_packs.error_category_missing": "Конечная категория не существует. Разрешите создание категорий или выберите существующую.",
+  "item_packs.error_zip_invalid": "Неверная структура ZIP или JSON.",
+  "item_packs.error_too_large": "Превышен допустимый размер архива или файла.",
+  "item_packs.error_asset_invalid": "Некорректный файл или контрольная сумма вложения.",
+  "item_packs.error_storage_unavailable": "Файловое хранилище недоступно.",
+  "item_packs.error_catalog_invalid": "Некорректные определения справочников в архиве.",
+  "item_packs.error_property_invalid": "Некорректные свойства или значения.",
+  "item_packs.error_item_invalid": "Некорректные поля товара."
 }

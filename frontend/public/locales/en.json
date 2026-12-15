@@ -1681,5 +1681,20 @@
   "item_packs.confirm": "Create new cards for the selected products (do not change existing ones)",
   "item_packs.path_prompt": "Enter a category path separated by /",
   "item_packs.done": "Products created: {count}",
-  "item_packs.details": "Card contents"
+  "item_packs.details": "Card contents",
+  "item_packs.import_short": "Import",
+  "item_packs.export_short": "Export",
+  "item_packs.catalog_renamed": "Incompatible properties: {count}. Separate definitions will be used; existing definitions will not change.",
+  "item_packs.request_failed": "Operation failed (HTTP {status}).",
+  "item_packs.network_error": "Could not connect to HomeStore.",
+  "item_packs.error_selection_invalid": "Select 1–1000 products.",
+  "item_packs.error_category_invalid": "Invalid category path.",
+  "item_packs.error_category_missing": "The destination category does not exist. Allow category creation or select an existing category.",
+  "item_packs.error_zip_invalid": "Invalid ZIP or JSON structure.",
+  "item_packs.error_too_large": "The archive or file exceeds its size limit.",
+  "item_packs.error_asset_invalid": "Invalid attachment or checksum.",
+  "item_packs.error_storage_unavailable": "File storage is unavailable.",
+  "item_packs.error_catalog_invalid": "Invalid catalog definitions in the archive.",
+  "item_packs.error_property_invalid": "Invalid properties or values.",
+  "item_packs.error_item_invalid": "Invalid product fields."
 }

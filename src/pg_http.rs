@@ -204,7 +204,14 @@ async fn item_pack_export(State(s):State<PgState>,h:HeaderMap,Json(p):Json<crate
         let detail=super::catalog_pg::item_detail(&tx,o,id).await?;
         if detail["data"]["is_owner"]!=true{return Err(ApiError::Forbidden)}
         let rows=if p.options.files{tx.query("SELECT path,sha256,original_name,description FROM public.item_file WHERE item_id=$1 ORDER BY id",&[&id]).await.map_err(file_sql_error)?.into_iter().map(|r|(r.get(0),r.get(1),r.get(2),r.get(3))).collect()}else{Vec::new()};
-        items.push(source_item(detail,&cats,&catalog,&p.options,rows,&mut keys)?);
+        let mut item=source_item(detail,&cats,&catalog,&p.options,rows,&mut keys)?;
+        if p.options.vendor&&p.options.images{if let Some(v)=&item.vendor{
+            let vid=crate::data_packs::catalog_ref(&catalog,"vendor",&Some(v.clone()))?.ok_or(ApiError::Internal)?;
+            if let Some(r)=tx.query_opt("SELECT i.path,i.sha256,i.original_name FROM public.vendor v JOIN public.image i ON i.id=v.logo_id WHERE v.id=$1 AND v.user_id=$2",&[&vid,&o]).await.map_err(file_sql_error)?{
+                item.vendor_logo=Some(crate::item_pack::logo_asset(r.get(0),r.get(1),r.get(2),&mut keys)?);
+            }
+        }}
+        items.push(item);
     }
     let source=Source{items,keys,catalog:catalog.into_values().map(|(_,r)|r).collect()};
     tx.commit().await.map_err(file_sql_error)?;
@@ -224,10 +231,25 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
     let plan=crate::item_pack::plan(&pack,sel,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog_pack_rows(&tx,o).await?)?;
     pack_apply(&tx,o,plan.categories.clone(),&agent).await?;
     catalog_pack_apply(&tx,o,plan.catalog.clone(),&agent).await?;
-    let cats=crate::data_packs::index(pack_rows(&tx,o).await?)?;let catalog=catalog_pack_rows(&tx,o).await?;
+    let cats=crate::data_packs::index(pack_rows(&tx,o).await?)?;let mut catalog=catalog_pack_rows(&tx,o).await?;
+    crate::item_pack::alias_catalog(&mut catalog,&plan.aliases)?;
     let mut ids=Vec::new();
     for choice in &plan.choices{
         let x=&pack.items[choice.index];
+        if plan.options.vendor{if let Some(vendor)=&x.vendor{
+            let vid=crate::data_packs::catalog_ref(&catalog,"vendor",&Some(vendor.clone()))?.ok_or(ApiError::Internal)?;
+            if let Some(detail)=pack.catalog.iter().find(|r|r.kind=="vendor"&&r.name==*vendor).and_then(|r|r.detail.as_ref()){
+                let changed=tx.execute("UPDATE public.vendor SET description=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND user_id=$3 AND (description IS NULL OR trim(description)='')",&[&detail,&vid,&o]).await.map_err(file_sql_error)?;
+                if changed>0{super::write_pg::audit(&tx,"vendor",o,vid,"updated",json!({"source":"item-pack","changes":{"description":[Value::Null,detail]}}),&agent).await?;}
+            }
+            if plan.options.images{if let Some(a)=&x.vendor_logo{
+                let missing:bool=tx.query_one("SELECT logo_id IS NULL FROM public.vendor WHERE id=$1 AND user_id=$2",&[&vid,&o]).await.map_err(file_sql_error)?.get(0);
+                if missing{
+                    let img=super::media_pg::persist(&tx,o,s.storage.clone().ok_or(ApiError::Missing)?,a.name.clone(),pack.assets[&a.sha256].clone()).await?;
+                    super::media_pg::logo(&tx,o,vid,Some(img["id"].as_i64().ok_or(ApiError::Internal)?),&agent).await?;
+                }
+            }}
+        }}
         let result=super::item_pg::save(&tx,o,None,crate::item_pack::item_body(x,choice,&plan.options,&cats,&catalog)?,&agent).await?;
         let id=result["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
         if plan.options.images{for a in &x.images{

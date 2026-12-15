@@ -41,6 +41,7 @@ pub(crate) struct Item{
     pub title:String,#[serde(default)]pub title_print:Option<String>,
     #[serde(default)]pub category_path:Vec<String>,
     #[serde(default)]pub vendor:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]pub vendor_logo:Option<Asset>,
     #[serde(default)]pub properties:Vec<Property>,
     #[serde(default)]pub images:Vec<Asset>,
     #[serde(default)]pub files:Vec<Asset>,
@@ -71,6 +72,7 @@ fn validate(items:&[Item])->Result<BTreeSet<String>>{
         if x.properties.len()>1000||x.properties.iter().map(|p|&p.name).collect::<BTreeSet<_>>().len()!=x.properties.len(){return Err(bad("Invalid item properties"))}
         for p in &x.properties{if !name(&p.name,500)||p.values.len()>1000||p.values.iter().any(|v|v.chars().count()>1000||v.contains('\0')){return Err(bad("Invalid property values"))}}
         if x.images.len()>1000||x.files.len()>1000||x.images.iter().any(|a|!asset_ok(a,255))||x.files.iter().any(|a|!asset_ok(a,1000)){return Err(bad("Invalid media references"))}
+        if let Some(a)=&x.vendor_logo{if x.vendor.is_none()||!asset_ok(a,255){return Err(bad("Invalid manufacturer logo"))}keys.insert(a.sha256.clone());}
         for a in x.images.iter().chain(&x.files){keys.insert(a.sha256.clone());}
     }
     Ok(keys)
@@ -133,7 +135,7 @@ fn decode_inner(bytes:&[u8])->Result<Pack>{
     }
     if expected!=names{return Err(bad("Unexpected ZIP entries"))}
     let mut checked=BTreeSet::new();
-    for x in &items{for a in &x.images{if checked.insert(&a.sha256){crate::image_write::inspect(&assets[&a.sha256])?;}}}
+    for x in &items{for a in x.images.iter().chain(x.vendor_logo.iter()){if checked.insert(&a.sha256){crate::image_write::inspect(&assets[&a.sha256])?;}}}
     Ok(Pack{items,catalog,assets})
 }
 pub(crate) async fn decode(bytes:Bytes)->Result<Pack>{tokio::task::spawn_blocking(move||decode_inner(&bytes)).await.map_err(|_|ApiError::Internal)?}
@@ -190,7 +192,7 @@ pub(crate) fn source_item(detail:Value,categories:&BTreeMap<Vec<String>,i64>,cat
         if !crate::item_files::valid_key(&k){return Err(bad("Invalid file path"))}
         keys.entry(h.clone()).or_insert(k);files.push(Asset{sha256:h,name:n,description:d});
     }}
-    Ok(Item{title:p["title"].as_str().ok_or(ApiError::Internal)?.to_owned(),title_print:p["title_print"].as_str().filter(|s|!s.is_empty()).map(str::to_owned),category_path:cat,vendor,properties:properties.into_iter().map(|(name,values)|Property{name,values}).collect(),images,files})
+    Ok(Item{title:p["title"].as_str().ok_or(ApiError::Internal)?.to_owned(),title_print:p["title_print"].as_str().filter(|s|!s.is_empty()).map(str::to_owned),category_path:cat,vendor,vendor_logo:None,properties:properties.into_iter().map(|(name,values)|Property{name,values}).collect(),images,files})
 }
 fn export_source(c:&Connection,o:i64,p:&Export)->Result<Source>{
     p.check()?;let categories=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let catalog=data_packs::catalog_rows(c,o)?;
@@ -199,14 +201,70 @@ fn export_source(c:&Connection,o:i64,p:&Export)->Result<Source>{
         let d=crate::item_detail(c,o,id)?;
         let rows=if p.options.files{let mut stmt=c.prepare("SELECT path,sha256,original_name,description FROM item_file WHERE item_id=?1 ORDER BY id")?;
             let rows=stmt.query_map([id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;rows}else{Vec::new()};
-        items.push(source_item(d,&categories,&catalog,&p.options,rows,&mut keys)?);
+        let mut item=source_item(d,&categories,&catalog,&p.options,rows,&mut keys)?;
+        if p.options.vendor&&p.options.images{if let Some(v)=&item.vendor{
+            let vid=data_packs::catalog_ref(&catalog,"vendor",&Some(v.clone()))?.ok_or(ApiError::Internal)?;
+            use rusqlite::OptionalExtension;
+            let row=c.query_row("SELECT i.path,i.sha256,i.original_name FROM vendor v JOIN image i ON i.id=v.logo_id WHERE v.id=?1 AND v.user_id=?2",params![vid,o],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?))).optional()?;
+            if let Some((key,h,n))=row{item.vendor_logo=Some(logo_asset(key,h,n,&mut keys)?);}
+        }}
+        items.push(item);
     }
     Ok(Source{items,keys,catalog:catalog.into_values().map(|(_,r)|r).collect()})
 }
-pub(crate) fn preview(pack:&Pack,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Value{
-    json!({"items":pack.items,"categories":categories.keys().collect::<Vec<_>>(),"catalog":data_packs::catalog_plan(&pack.catalog,catalog)})
+pub(crate) fn logo_asset(key:String,h:String,n:Option<String>,keys:&mut BTreeMap<String,String>)->Result<Asset>{
+    if !key.starts_with("images/src/")||!media::original_key(&key)||!hash_ok(&h){return Err(bad("Invalid manufacturer logo"))}
+    keys.insert(h.clone(),key);
+    Ok(Asset{sha256:h,name:n.filter(|s|!s.is_empty()).unwrap_or_else(||"logo".into()),description:None})
 }
-pub(crate) struct Plan{pub choices:Vec<Choice>,pub categories:Vec<Vec<String>>,pub catalog:Vec<CatalogRow>,pub options:Options}
+// Names identify catalog records. Differences in labels/descriptions and group
+// membership do not invalidate a match. Never reinterpret numeric units or
+// property types: use a separate, stable definition for incompatible properties.
+pub(crate) fn reconcile(rows:&[CatalogRow],existing:&CatalogIndex)->Result<(Vec<CatalogRow>,BTreeMap<String,String>,Value)>{
+    let mut known=existing.clone();
+    let reserved=rows.iter().map(CatalogRow::key).collect::<BTreeSet<_>>();
+    let mut inserts=Vec::new();let mut aliases=BTreeMap::new();let mut entries=Vec::new();
+    let mut create=0;let mut matched=0;let mut renamed=0;
+    for original in rows{
+        let mut r=original.clone();
+        let k=r.key();
+        let compatible=|a:&CatalogRow,b:&CatalogRow|a.kind!="property"||(a.detail==b.detail&&a.unit==b.unit&&a.dictionary==b.dictionary);
+        let mut action="create";
+        if let Some((_,old))=known.get(&k){
+            if compatible(&r,old){action="match";}
+            else{
+                let base=r.name.chars().take(450).collect::<String>();
+                let mut found=false;
+                for i in 1..=10000{
+                    let suffix=if i==1{" [import]".to_owned()}else{format!(" [import {i}]")};
+                    r.name=format!("{base}{suffix}");
+                    let key=r.key();
+                    if reserved.contains(&key){continue}
+                    match known.get(&key){
+                        Some((_,old)) if compatible(&r,old)=>{action="match";found=true;break},
+                        Some(_)=>continue,
+                        None=>{found=true;break},
+                    }
+                }
+                if !found{return Err(bad("Cannot assign imported property"))}
+                aliases.insert(original.name.clone(),r.name.clone());renamed+=1;
+            }
+        }
+        if action=="create"{create+=1;known.insert(r.key(),(0,r.clone()));inserts.push(r.clone());}else{matched+=1;}
+        entries.push(json!({"path":k,"action":if r.name!=original.name{"rename"}else{action},"destination":r.name}));
+    }
+    Ok((inserts,aliases,json!({"total":rows.len(),"create":create,"match":matched,"conflict":0,"renamed":renamed,"entries":entries})))
+}
+pub(crate) fn alias_catalog(catalog:&mut CatalogIndex,aliases:&BTreeMap<String,String>)->Result<()>{
+    for(from,to)in aliases{
+        let entry=catalog.get(&vec!["property".into(),to.clone()]).ok_or(ApiError::Internal)?.clone();
+        catalog.insert(vec!["property".into(),from.clone()],entry);
+    }Ok(())
+}
+pub(crate) fn preview(pack:&Pack,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Value{
+    json!({"items":pack.items,"categories":categories.keys().collect::<Vec<_>>(),"catalog":reconcile(&pack.catalog,catalog).map(|(_,_,p)|p).unwrap_or_else(|_|data_packs::catalog_plan(&pack.catalog,catalog))})
+}
+pub(crate) struct Plan{pub choices:Vec<Choice>,pub categories:Vec<Vec<String>>,pub catalog:Vec<CatalogRow>,pub aliases:BTreeMap<String,String>,pub options:Options}
 pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Result<Plan>{
     let mut seen=BTreeSet::new();let mut paths=BTreeSet::new();
     if selection.selected.is_empty()||selection.selected.len()>pack.items.len(){return Err(bad("Select items to import"))}
@@ -219,8 +277,8 @@ pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>
     }
     let mut categories=paths.into_iter().collect::<Vec<_>>();categories.sort_by(|a,b|a.len().cmp(&b.len()).then_with(||a.cmp(b)));
     let defs=required(selection.selected.iter().map(|s|&pack.items[s.index]),&pack.catalog,&selection.options)?;
-    if data_packs::catalog_plan(&defs,catalog)["conflict"]!=0{return Err(bad("Catalog definitions conflict; deselect the conflicting data or resolve the catalog"))}
-    Ok(Plan{choices:selection.selected,categories,catalog:defs,options:selection.options})
+    let (defs,aliases,_)=reconcile(&defs,catalog)?;
+    Ok(Plan{choices:selection.selected,categories,catalog:defs,aliases,options:selection.options})
 }
 pub(crate) fn item_body(x:&Item,choice:&Choice,opt:&Options,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Result<Value>{
     let category=if choice.category_path.is_empty(){None}else{Some(*categories.get(&choice.category_path).ok_or(ApiError::Internal)?)};
@@ -243,10 +301,27 @@ pub(crate) fn apply(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<m
     let plan=plan(&pack,sel,&data_packs::index(data_packs::sqlite_rows(c,o)?)?,&data_packs::catalog_rows(c,o)?)?;
     data_packs::import(c,o,plan.categories.clone(),agent)?;
     data_packs::catalog_import(c,o,plan.catalog.clone(),agent)?;
-    let cats=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let catalog=data_packs::catalog_rows(c,o)?;
+    let cats=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let mut catalog=data_packs::catalog_rows(c,o)?;
+    alias_catalog(&mut catalog,&plan.aliases)?;
     let mut ids=Vec::new();
     for choice in &plan.choices{
-        let x=&pack.items[choice.index];let v=crate::item_write::save(c,o,None,item_body(x,choice,&plan.options,&cats,&catalog)?,agent)?;
+        let x=&pack.items[choice.index];
+        if plan.options.vendor{if let Some(vendor)=&x.vendor{
+            let vid=data_packs::catalog_ref(&catalog,"vendor",&Some(vendor.clone()))?.ok_or(ApiError::Internal)?;
+            if let Some(detail)=pack.catalog.iter().find(|r|r.kind=="vendor"&&r.name==*vendor).and_then(|r|r.detail.as_ref()){
+                let changed=c.execute("UPDATE vendor SET description=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND user_id=?3 AND (description IS NULL OR trim(description)='')",params![detail,vid,o])?;
+                if changed>0{writes::audit(c,"vendor",o,vid,"updated",json!({"source":"item-pack","changes":{"description":[Value::Null,detail]}}),agent)?;}
+            }
+            if plan.options.images{if let Some(a)=&x.vendor_logo{
+                let missing:bool=c.query_row("SELECT logo_id IS NULL FROM vendor WHERE id=?1 AND user_id=?2",params![vid,o],|r|r.get(0))?;
+                if missing{
+                    let bytes=&pack.assets[&a.sha256];
+                    let img=crate::image_write::persist_in(c,o,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,&a.name,bytes,crate::image_write::inspect(bytes)?)?;
+                    crate::image_write::set_logo(c,o,vid,Some(img["id"].as_i64().ok_or(ApiError::Internal)?),agent)?;
+                }
+            }}
+        }}
+        let v=crate::item_write::save(c,o,None,item_body(x,choice,&plan.options,&cats,&catalog)?,agent)?;
         let id=v["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
         if plan.options.images{for a in &x.images{
             let bytes=&pack.assets[&a.sha256];
@@ -298,7 +373,7 @@ mod tests{
     use super::*;
     #[test]fn archive_roundtrip_and_group_destination(){
         let mut c=crate::tests::fixture();
-        let x=Item{title:"BC547".into(),title_print:None,category_path:vec!["Electronics".into(),"Transistors".into()],vendor:None,properties:vec![],images:vec![],files:vec![]};
+        let x=Item{title:"BC547".into(),title_print:None,category_path:vec!["Electronics".into(),"Transistors".into()],vendor:None,vendor_logo:None,properties:vec![],images:vec![],files:vec![]};
         let source=Source{items:vec![x.clone(),Item{title:"BC557".into(),..x}],catalog:vec![],keys:BTreeMap::new()};
         let p=decode_inner(&encode(source,None).unwrap()).unwrap();assert_eq!(p.items.len(),2);
         let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Radio parts".into()]},Choice{index:1,category_path:vec!["Other".into()]}],create_categories:true};

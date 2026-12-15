@@ -4,7 +4,8 @@
       <h3 class="page-title">{{ t('items.list') }}</h3>
       <div class="page-header-actions">
         <MassLabelListButton :item-ids="selectedIds" :store-ids="[]" @done="clearSelection" />
-        <NuxtLink :to="{path:'/item-packs',query:selectedIds.length?{ids:selectedIds.join(',')}:{}}" class="btn-add">{{ t('item_packs.title') }}</NuxtLink>
+        <NuxtLink to="/item-import" class="btn-add btn-exchange">{{ t('item_packs.import_short') }}</NuxtLink>
+        <NuxtLink :to="{path:'/item-export',query:selectedIds.length?{ids:selectedIds.join(',')}:{}}" class="btn-add btn-exchange">{{ t('item_packs.export_short') }}</NuxtLink>
         <!--
           Фильтры свёрнуты, а кнопка живёт рядом с «Добавить».
           --
@@ -697,7 +698,14 @@ watch(
 }
 
 .btn-add:hover {
-  background: var(--accent);
+  background: var(--accent-bg);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.btn-exchange:hover, .btn-exchange:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--accent);
 }
 
 /*

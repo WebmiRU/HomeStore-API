@@ -183,7 +183,7 @@ async fn reorder(Scoped(a):Scoped,Path((k,id)):Path<(String,i64)>,h:HeaderMap,Js
         audit_as(c,actor,o,&k,id,"image.reordered",json!({"ids":order}),&agent)?;Ok(json!({"ids":order}))
     }).await?))
 }
-fn set_logo(c:&Connection,o:i64,id:i64,logo:Option<i64>,agent:&str)->ApiResult{
+pub(crate) fn set_logo(c:&Connection,o:i64,id:i64,logo:Option<i64>,agent:&str)->ApiResult{
     let before=c.query_row("SELECT logo_id FROM vendor WHERE id=?1 AND user_id=?2 AND deleted_at IS NULL",params![id,o],|r|r.get::<_,Option<i64>>(0)).optional()?.ok_or(ApiError::Missing)?;
     if let Some(img)=logo{if !visible(c,o,img)?{return Err(ApiError::Missing)}}
     c.execute("UPDATE vendor SET logo_id=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2 AND user_id=?3",params![logo,id,o])?;

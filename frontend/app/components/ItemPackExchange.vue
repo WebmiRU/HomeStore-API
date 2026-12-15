@@ -1,0 +1,280 @@
+<template>
+  <main class="item-packs-page">
+    <h3>{{t(mode==='import'?'item_packs.import':'item_packs.export')}}</h3>
+    <p>{{t('item_packs.scope')}}</p>
+    <section v-if="mode==='export'">
+      <fieldset :disabled="busy || loading">
+        <legend>{{t('item_packs.selection')}} ({{picked.size}})</legend>
+        <div class="pack-controls">
+          <button type="button" @click="selectPage(true)">{{t('item_packs.select_page')}}</button>
+          <button type="button" @click="picked=new Map()">{{t('item_packs.clear')}}</button>
+          <button type="button" :disabled="page<=1" @click="loadPage(page-1)">←</button>
+          <span>{{page}} / {{lastPage}}</span>
+          <button type="button" :disabled="page>=lastPage" @click="loadPage(page+1)">→</button>
+        </div>
+        <div class="export-items">
+          <label v-for="item in pageItems" :key="item.payload.id">
+            <input type="checkbox" :checked="picked.has(item.payload.id)" @change="toggle(item.payload.id,item.payload.title,$event)" />
+            {{item.payload.title}}
+          </label>
+        </div>
+        <details v-if="picked.size"><summary>{{t('item_packs.selection')}} ({{picked.size}})</summary>
+          <div v-for="[id,title] in picked" :key="id" class="pack-controls">
+            <span>{{title}}</span><button type="button" @click="unpick(id)">{{t('common.delete')}}</button>
+          </div>
+        </details>
+        <div class="pack-options">
+          <label v-for="opt in optionKeys" :key="opt"><input v-model="exportOptions[opt]" type="checkbox" /> {{optionLabel(opt)}}</label>
+        </div>
+        <button type="button" :disabled="!picked.size" @click="exportPack">{{t('packs.download')}}</button>
+      </fieldset>
+    </section>
+    <section v-else>
+      <fieldset :disabled="busy">
+        <legend>{{t('item_packs.archive')}}</legend>
+        <input type="file" accept=".zip,application/zip" @change="choose" />
+        <button type="button" :disabled="!file" @click="inspect">{{t('packs.preview')}}</button>
+      </fieldset>
+      <fieldset v-if="preview" :disabled="busy">
+        <legend>{{t('item_packs.selection')}} ({{selectedCount}} / {{rows.length}})</legend>
+        <div class="pack-options">
+          <label v-for="opt in importOptionKeys" :key="opt"><input v-model="importOptions[opt]" type="checkbox" /> {{optionLabel(opt)}}</label>
+          <label><input v-model="createCategories" type="checkbox" /> {{t('item_packs.create_categories')}}</label>
+        </div>
+        <p>{{t('item_packs.category_hint')}}</p>
+        <details v-if="preview.catalog.renamed" class="pack-warning">
+          <summary>{{t('item_packs.catalog_renamed',{count:preview.catalog.renamed})}}</summary>
+          <div v-for="entry in preview.catalog.entries.filter(e=>e.action==='rename')" :key="JSON.stringify(entry.path)">{{entry.path.join(' / ')}} → {{entry.destination}}</div>
+        </details>
+        <details v-if="preview.catalog.conflict" class="pack-warning">
+          <summary>{{t('item_packs.catalog_conflicts',{count:preview.catalog.conflict})}}</summary>
+          <div v-for="entry in preview.catalog.entries.filter(e=>e.action==='conflict')" :key="JSON.stringify(entry.path)">{{entry.path.join(' / ')}}</div>
+        </details>
+        <div class="pack-controls">
+          <button type="button" @click="rows.forEach(r=>r.selected=true)">{{t('item_packs.select_all')}}</button>
+          <button type="button" @click="rows.forEach(r=>r.selected=false)">{{t('item_packs.clear')}}</button>
+        </div>
+        <div class="category-tree">
+          <div v-for="group in groups" :key="group.key" class="category-group" :style="{marginInlineStart:Math.max(0,Math.min(group.path.length-1,8))*14+'px'}">
+            <div class="group-heading">
+              <strong>{{group.path.join(' / ') || t('item_packs.no_category')}}</strong>
+              <span>({{group.indices.length}})</span>
+              <button type="button" @click="setGroupSelected(group.indices,true)">{{t('item_packs.select_all')}}</button>
+              <button type="button" @click="setGroupSelected(group.indices,false)">{{t('item_packs.clear')}}</button>
+            </div>
+            <label class="mapping-label">{{t('item_packs.group_destination')}}
+              <select :value="groupDestination[group.key] ?? ''" @change="mapGroup(group,($event.target as HTMLSelectElement).value)">
+                <option value="">{{t('item_packs.choose_destination')}}</option>
+                <option value="source">{{t('item_packs.original_category')}}</option>
+                <option value="none">{{t('item_packs.no_category')}}</option>
+                <option v-for="p in preview.categories" :key="JSON.stringify(p)" :value="JSON.stringify(p)">{{'— '.repeat(Math.max(0,p.length-1))}}{{p.join(' / ')}}</option>
+                <option value="custom">{{t('item_packs.new_path')}}</option>
+              </select>
+            </label>
+            <div v-for="index in group.direct" :key="index" class="import-row">
+              <label><input v-model="rows[index]!.selected" type="checkbox" /> <strong>{{rows[index]!.item.title}}</strong></label>
+              <small>{{t('item_packs.media_count',{images:rows[index]!.item.images.length,files:rows[index]!.item.files.length,properties:rows[index]!.item.properties.length})}}</small>
+              <details class="item-preview">
+                <summary>{{t('item_packs.details')}}</summary>
+                <p v-if="rows[index]!.item.title_print">{{t('form.title_print')}}: {{rows[index]!.item.title_print}}</p>
+                <p v-if="rows[index]!.item.vendor">{{t('item_packs.vendor')}}: {{rows[index]!.item.vendor}}</p>
+                <div v-for="prop in rows[index]!.item.properties" :key="prop.name"><strong>{{prop.name}}:</strong> {{prop.values.join('; ')}}</div>
+                <div v-for="(asset,i) in rows[index]!.item.images" :key="'img'+i">{{t('item_packs.images')}}: {{asset.name}}<span v-if="asset.description"> — {{asset.description}}</span></div>
+                <div v-for="(asset,i) in rows[index]!.item.files" :key="'file'+i">{{t('item_packs.files')}}: {{asset.name}}<span v-if="asset.description"> — {{asset.description}}</span></div>
+              </details>
+              <label class="mapping-label">{{t('item_packs.destination')}}
+                <select :value="destinationValue(rows[index]!)" @change="mapItem(index,($event.target as HTMLSelectElement).value)">
+                  <option :value="JSON.stringify(rows[index]!.destination)">{{rows[index]!.destination.join(' / ') || t('item_packs.no_category')}}</option>
+                  <option value="source">{{t('item_packs.original_category')}}</option>
+                  <option value="none">{{t('item_packs.no_category')}}</option>
+                  <option v-for="p in preview.categories.filter(p=>JSON.stringify(p)!==JSON.stringify(rows[index]!.destination))" :key="JSON.stringify(p)" :value="JSON.stringify(p)">{{'— '.repeat(Math.max(0,p.length-1))}}{{p.join(' / ')}}</option>
+                  <option value="custom">{{t('item_packs.new_path')}}</option>
+                </select>
+              </label>
+              <small v-if="rows[index]!.destination.length && !existing.has(JSON.stringify(rows[index]!.destination))" class="pack-warning">{{t('item_packs.new_category')}}</small>
+            </div>
+          </div>
+        </div>
+        <label><input v-model="confirmed" type="checkbox" /> {{t('item_packs.confirm')}}</label>
+        <button type="button" :disabled="!confirmed || !selectedCount || missingDestination" @click="apply">{{t('packs.apply')}}</button>
+      </fieldset>
+    </section>
+    <p v-if="busy" role="status">{{t('form.loading')}}</p>
+    <p v-if="error" role="alert" class="pack-error">{{error}}</p>
+    <p v-if="message" role="status">{{message}}</p>
+    <NuxtLink to="/items">{{t('items.list')}}</NuxtLink>
+  </main>
+</template>
+<script setup lang="ts">
+import type { ItemResponse } from '~/repository/modules/item'
+import type { TranslationKey } from '~/i18n/ru'
+type Options = { categories:boolean;properties:boolean;vendor:boolean;images:boolean;files:boolean }
+type PackItem = {title:string;title_print?:string|null;vendor?:string|null;category_path:string[];images:{name:string;description?:string|null}[];files:{name:string;description?:string|null}[];properties:{name:string;values:string[]}[]}
+type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]}}
+type Row = {item:PackItem;selected:boolean;destination:string[]}
+type Group = {key:string;path:string[];indices:number[];direct:number[]}
+const props=defineProps<{mode:'import'|'export'}>()
+const {t}=useI18n()
+const {$api}=useNuxtApp()
+const route=useRoute()
+const defaults=():Options=>({categories:true,properties:true,vendor:true,images:true,files:true})
+const optionKeys=['categories','properties','vendor','images','files'] as const
+const importOptionKeys=['properties','vendor','images','files'] as const
+const optionLabel=(k:keyof Options)=>t(('item_packs.'+k) as TranslationKey)
+const exportOptions=reactive(defaults()),importOptions=reactive(defaults())
+const picked=ref(new Map<number,string>()),page=ref(1),lastPage=ref(1),pageItems=ref<ItemResponse[]>([])
+const loading=ref(false),busy=ref(false),error=ref(''),message=ref('')
+const file=shallowRef<File|null>(null),preview=shallowRef<Preview|null>(null),rows=ref<Row[]>([])
+const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<Record<string,string>>({})
+const selectedCount=computed(()=>rows.value.filter(r=>r.selected).length)
+const existing=computed(()=>new Set((preview.value?.categories||[]).map(p=>JSON.stringify(p))))
+const missingDestination=computed(()=>!createCategories.value&&rows.value.some(r=>r.selected&&r.destination.length&&!existing.value.has(JSON.stringify(r.destination))))
+const groups=computed(()=>{
+  const map=new Map<string,Group>()
+  rows.value.forEach((r,index)=>{
+    const source=r.item.category_path
+    const paths=source.length?source.map((_,i)=>source.slice(0,i+1)):[[]]
+    paths.forEach((path,i)=>{
+      const key=JSON.stringify(path)
+      const group=map.get(key)||{key,path,indices:[],direct:[]}
+      group.indices.push(index)
+      if(i===paths.length-1)group.direct.push(index)
+      map.set(key,group)
+    })
+  })
+  return [...map.values()].sort((a,b)=>{
+    for(let i=0;i<Math.min(a.path.length,b.path.length);i++){
+      const av=a.path[i]!,bv=b.path[i]!
+      if(av!==bv){const n=av.localeCompare(bv);return n || (av<bv?-1:1)}
+    }
+    return a.path.length-b.path.length
+  })
+})
+const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
+function errorKey(message:unknown){return typeof message==='string'?errors[message]:undefined}
+function err(e:unknown){
+  if(e instanceof Error && !('data' in e) && e.message.startsWith('HTTP '))return t('item_packs.request_failed',{status:e.message.slice(5)})
+  if(e instanceof TypeError)return t('item_packs.network_error')
+  if(e instanceof Error && !('data' in e))return e.message
+  return t('item_packs.network_error')
+}
+async function loadPage(n:number){
+  loading.value=true
+  try{
+    const r=await $api.item.list(n,null,null,null,50)
+    pageItems.value=r.data.filter(i=>i.is_owner!==false)
+    page.value=r.meta.current_page;lastPage.value=Math.max(1,r.meta.last_page)
+  }catch(e){error.value=err(e)}finally{loading.value=false}
+}
+function selectPage(on:boolean){
+  for(const item of pageItems.value){if(on)picked.value.set(item.payload.id,item.payload.title);else picked.value.delete(item.payload.id)}
+}
+function unpick(id:number){picked.value.delete(id)}
+function toggle(id:number,title:string,e:Event){if((e.target as HTMLInputElement).checked)picked.value.set(id,title);else unpick(id)}
+onMounted(async()=>{
+  if(props.mode!=='export')return
+  await loadPage(1)
+  const ids=String(route.query.ids||'').split(',').map(Number).filter(n=>Number.isSafeInteger(n)&&n>0)
+  for(const id of [...new Set(ids)].slice(0,1000)){
+    try{const item=await $api.item.get(id);if(item.is_owner!==false)picked.value.set(id,item.payload.title)}catch(e){error.value=err(e)}
+  }
+})
+async function request(path:string,body:BodyInit,type?:string){
+  const headers=new Headers()
+  const token=localStorage.getItem('home-store-token')
+  if(token)headers.set('Authorization','Bearer '+token)
+  if(type)headers.set('Content-Type',type)
+  const response=await fetch('/api/item-packs/'+path,{method:'POST',headers,body,cache:'no-store'})
+  if(!response.ok){
+    const v=await response.json().catch(()=>({}))
+    const key=errorKey(v.message)
+    const detail=key?t(key):t('item_packs.request_failed',{status:response.status})
+    // Keep diagnostics out of localized user-facing errors.
+    console.error('Item exchange:',response.status,v)
+    throw new Error(detail)
+  }
+  return response
+}
+async function exportPack(){
+  if(!picked.value.size||busy.value)return
+  busy.value=true;error.value='';message.value=''
+  try{
+    const r=await request('export',JSON.stringify({ids:[...picked.value.keys()],options:exportOptions}),'application/json')
+    const url=URL.createObjectURL(await r.blob()),a=document.createElement('a')
+    a.href=url;a.download='homestore-items.zip';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000)
+  }catch(e){error.value=err(e)}finally{busy.value=false}
+}
+function choose(e:Event){file.value=(e.target as HTMLInputElement).files?.[0]||null;preview.value=null;rows.value=[];confirmed.value=false;error.value='';message.value=''}
+async function inspect(){
+  if(!file.value||busy.value)return
+  busy.value=true;error.value='';message.value='';preview.value=null;rows.value=[];confirmed.value=false
+  try{
+    const result:Preview=await (await request('preview',file.value,'application/zip')).json()
+    preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:[...item.category_path]}))
+    for(const k of Object.keys(groupDestination))delete groupDestination[k]
+    Object.assign(importOptions,defaults())
+  }catch(e){error.value=err(e)}finally{busy.value=false}
+}
+function setGroupSelected(indices:number[],selected:boolean){for(const i of indices)if(rows.value[i])rows.value[i]!.selected=selected;confirmed.value=false}
+function pickPath(value:string,current:string[]):string[]|null{
+  if(value==='none')return []
+  if(value==='custom'){
+    const text=window.prompt(t('item_packs.path_prompt'),current.join(' / '))
+    if(text===null)return null
+    return text.split('/').map(s=>s.trim()).filter(Boolean)
+  }
+  if(value.startsWith('['))return JSON.parse(value)
+  return null
+}
+function mapGroup(g:Group,value:string){
+  if(!value)return
+  if(value==='source'){for(const i of g.indices)rows.value[i]!.destination=[...rows.value[i]!.item.category_path]}
+  else{
+    const p=pickPath(value,g.path)
+    if(p===null){groupDestination[g.key]='';return}
+    // Mapping a parent maps its entire subtree, retaining relative descendants.
+    // Mapping to no category flattens the group to uncategorized.
+    for(const i of g.indices){const r=rows.value[i]!;r.destination=p.length?[...p,...r.item.category_path.slice(g.path.length)]:[]}
+  }
+  groupDestination[g.key]='';confirmed.value=false
+}
+function destinationValue(row:Row){return JSON.stringify(row.destination)}
+function mapItem(index:number,value:string){
+  const r=rows.value[index]!
+  if(value==='source')r.destination=[...r.item.category_path]
+  else{const p=pickPath(value,r.destination);if(p!==null)r.destination=p}
+  confirmed.value=false
+}
+async function apply(){
+  if(!file.value||!preview.value||!confirmed.value||!selectedCount.value||missingDestination.value||busy.value)return
+  busy.value=true;error.value='';message.value=''
+  const body=new FormData()
+  body.append('archive',file.value)
+  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
+  try{
+    const result=await (await request('import',body)).json()
+    message.value=t('item_packs.done',{count:result.created})
+    preview.value=null;rows.value=[];confirmed.value=false;file.value=null
+  }catch(e){error.value=err(e)}finally{busy.value=false}
+}
+</script>
+<style scoped>
+.item-packs-page{max-width:1100px;display:grid;gap:12px}
+section,fieldset{border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;padding:12px;min-width:0}
+fieldset{display:grid;gap:12px;margin:8px 0}
+h3,h4,p{margin:0 0 8px}
+.pack-controls,.pack-options,.group-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pack-options label,.export-items label{display:flex;align-items:center;gap:6px}
+.export-items{max-height:300px;overflow:auto;display:grid;gap:6px;padding:4px}
+button,select{font:inherit;color:inherit;background:var(--bg-secondary,transparent);border:1px solid color-mix(in srgb,currentColor 40%,transparent);border-radius:5px;padding:6px 10px;max-width:100%}
+button:disabled{opacity:.5}
+button:not(:disabled){cursor:pointer}
+button:not(:disabled):hover,button:focus-visible{background:var(--bg-hover);color:var(--text);border-color:var(--accent)}
+.category-tree{display:grid;gap:10px}
+.category-group{border-left:2px solid color-mix(in srgb,currentColor 35%,transparent);padding:8px 0 8px 12px;min-width:0}
+.mapping-label{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.import-row{display:grid;gap:4px;padding:8px 0 8px 16px;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+.pack-error{color:#d33;white-space:pre-wrap}
+.pack-warning{color:var(--text-secondary,inherit);font-weight:500}
+small{opacity:.8}
+</style>

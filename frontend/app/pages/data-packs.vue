@@ -1,7 +1,7 @@
 <template>
   <div class="pack-page">
     <h3>{{ t('packs.title') }}</h3>
-    <p><NuxtLink to="/item-packs">{{t('item_packs.title')}}</NuxtLink></p>
+    <p><NuxtLink to="/item-import">{{t('item_packs.import')}}</NuxtLink> · <NuxtLink to="/item-export">{{t('item_packs.export')}}</NuxtLink></p>
     <p>{{ t('packs.scope') }}</p>
     <label>{{t('packs.kind')}} <select v-model="kind" :disabled="busy" @change="resetPlan">
       <option value="categories">{{t('packs.categories')}}</option>
