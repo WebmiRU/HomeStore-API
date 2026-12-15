@@ -127,6 +127,7 @@
       <progress v-else></progress>
       <small v-if="progress && progress.total>0">{{progress.stage==='uploading'?Math.floor(100*progress.current/progress.total)+'%':progress.current+' / '+progress.total}}</small>
       <span v-if="progress?.name" class="remote-source">{{progress.name}}</span>
+      <button v-if="mode==='import'&&serverReady" type="button" :disabled="!canCancel" @click="cancelImport">{{t('item_packs.cancel_import')}}</button>
     </div>
     <details v-if="warnings.length" class="pack-warning" open>
       <summary>{{t('item_packs.remote_warnings',{count:warnings.length})}}</summary>
@@ -194,6 +195,22 @@ function canonicalPath(path:string[],categories:string[][]){
 const progress=ref<Progress|null>(null)
 let pollTimer:ReturnType<typeof setTimeout>|null=null
 let currentJob=''
+const serverReady=ref(false),cancelPending=ref(false)
+const canCancel=computed(()=>busy.value&&serverReady.value&&!cancelPending.value&&progress.value?.stage!=='committing'&&progress.value?.stage!=='cancelling')
+async function cancelImport(){
+  if(!canCancel.value||!currentJob)return
+  const id=currentJob
+  cancelPending.value=true
+  try{
+    const response=await fetch('/api/item-packs/cancel/'+id,{method:'POST',headers:authHeaders(),cache:'no-store'})
+    if(currentJob!==id)return
+    if(!response.ok){cancelPending.value=false;return}
+    const result=await response.json()
+    if(currentJob!==id)return
+    if(result.accepted){progress.value={stage:'cancelling',current:0,total:0}}
+    else{progress.value={stage:'committing',current:0,total:0};cancelPending.value=false}
+  }catch{if(currentJob===id){cancelPending.value=false;error.value=t('item_packs.network_error')}}
+}
 const remoteAssets=computed(()=>{
   const map=new Map<string,string>()
   for(const row of rows.value){
@@ -206,7 +223,7 @@ const remoteAssets=computed(()=>{
   return [...map].map(([url,name])=>({url,name}))
 })
 const stageLabel=computed(()=>t(({
-  uploading:'item_packs.stage_uploading',reading:'item_packs.stage_reading',
+  uploading:'item_packs.stage_uploading',reading:'item_packs.stage_reading',cancelling:'item_packs.stage_cancelling',
   downloading:'item_packs.stage_downloading',catalog:'item_packs.stage_catalog',
   saving:'item_packs.stage_saving',committing:'item_packs.stage_committing',
   exporting:'item_packs.stage_exporting'
@@ -221,7 +238,7 @@ function authHeaders(){
   if(token)headers.set('Authorization','Bearer '+token)
   return headers
 }
-function stopPolling(){currentJob='';if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null}}
+function stopPolling(){currentJob='';serverReady.value=false;cancelPending.value=false;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null}}
 function startPolling(id:string){
   stopPolling();currentJob=id
   const poll=async()=>{
@@ -230,7 +247,7 @@ function startPolling(id:string){
       const response=await fetch('/api/item-packs/progress/'+id,{headers:authHeaders(),cache:'no-store'})
       if(response.ok){
         const value:Progress|null=await response.json()
-        if(currentJob===id&&value&&progress.value?.stage!=='uploading')progress.value=value
+        if(currentJob===id&&value){serverReady.value=true;if(progress.value?.stage!=='uploading'&&progress.value?.stage!=='cancelling')progress.value=value}
       }
     }catch{/* The import request remains authoritative. */}
     if(currentJob===id)pollTimer=setTimeout(poll,700)
@@ -263,7 +280,7 @@ const groups=computed(()=>{
     return a.path.length-b.path.length
   })
 })
-const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Ambiguous catalog match":"item_packs.match_ambiguous","Invalid catalog match":"item_packs.match_invalid","Catalog match target not found":"item_packs.match_invalid","Incompatible catalog match":"item_packs.match_incompatible","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
+const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Ambiguous catalog match":"item_packs.match_ambiguous","Import cancelled":"item_packs.import_cancelled","Invalid catalog match":"item_packs.match_invalid","Catalog match target not found":"item_packs.match_invalid","Incompatible catalog match":"item_packs.match_incompatible","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
 function errorKey(message:unknown){return typeof message==='string'?errors[message]:undefined}
 function err(e:unknown){
   if(e instanceof Error && !('data' in e) && e.message.startsWith('HTTP '))return t('item_packs.request_failed',{status:e.message.slice(5)})
@@ -395,7 +412,10 @@ async function apply(){
     message.value=t('item_packs.done',{count:result.created})
     warnings.value=result.warnings||[]
     preview.value=null;rows.value=[];confirmed.value=false;file.value=null
-  }catch(e){error.value=err(e)}finally{stopPolling();busy.value=false;progress.value=null}
+  }catch(e){
+    if(e instanceof Error&&e.message===t('item_packs.import_cancelled')){message.value=e.message;error.value='';confirmed.value=false}
+    else error.value=err(e)
+  }finally{stopPolling();busy.value=false;progress.value=null}
 }
 </script>
 <style scoped>

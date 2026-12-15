@@ -7,20 +7,38 @@ type Result<T>=std::result::Result<T,ApiError>;
 fn bad(s:&str)->ApiError{ApiError::Validation("pack".into(),s.into())}
 const MAX_REMOTE:usize=128;
 const MAX_JOBS:usize=4;
-type Jobs=BTreeMap<(i64,String),Progress>;
+type Jobs=BTreeMap<(i64,String),(Option<String>,Progress)>;
 static JOBS:OnceLock<Mutex<Jobs>>=OnceLock::new();
 fn jobs()->&'static Mutex<Jobs>{JOBS.get_or_init(||Mutex::new(BTreeMap::new()))}
 #[derive(Clone)]
-pub(crate) struct Progress(Arc<Mutex<Value>>);
+pub(crate) struct Progress(Arc<Mutex<Value>>,Arc<tokio::sync::Notify>);
 impl Progress{
+    fn new()->Self{Self(Arc::new(Mutex::new(json!({"stage":"reading","current":0,"total":0}))),Arc::new(tokio::sync::Notify::new()))}
     pub(crate) fn set(&self,stage:&str,current:usize,total:usize,name:Option<&str>){
-        if let Ok(mut v)=self.0.lock(){*v=json!({"stage":stage,"current":current,"total":total,"name":name});}
+        if let Ok(mut v)=self.0.lock(){if v["stage"]!="cancelling"&&v["stage"]!="committing"{*v=json!({"stage":stage,"current":current,"total":total,"name":name});}}
     }
     fn value(&self)->Value{self.0.lock().map(|v|v.clone()).unwrap_or(Value::Null)}
+    pub(crate) fn check(&self)->Result<()>{
+        if self.0.lock().map_err(|_|ApiError::Internal)?["stage"]=="cancelling"{return Err(bad("Import cancelled"))}Ok(())
+    }
+    fn cancel(&self)->Result<bool>{
+        let mut v=self.0.lock().map_err(|_|ApiError::Internal)?;
+        if v["stage"]=="committing"{return Ok(false)}
+        v["stage"]=json!("cancelling");
+        self.1.notify_one();Ok(true)
+    }
+    pub(crate) fn begin_commit(&self)->Result<()>{
+        let mut v=self.0.lock().map_err(|_|ApiError::Internal)?;
+        if v["stage"]=="cancelling"{return Err(bad("Import cancelled"))}
+        *v=json!({"stage":"committing","current":0,"total":0});Ok(())
+    }
+    async fn cancelled(&self){
+        loop{if self.check().is_err(){return}self.1.notified().await;}
+    }
 }
 pub(crate) struct Job{key:(i64,String),pub progress:Progress}
 impl Job{
-    pub(crate) fn start(owner:i64,h:&axum::http::HeaderMap)->Result<Self>{
+    pub(crate) fn start(owner:i64,credential:Option<String>,h:&axum::http::HeaderMap)->Result<Self>{
         let id=match h.get("x-homestore-pack-job"){
             Some(v)=>v.to_str().ok().filter(|s|(32..=128).contains(&s.len())&&s.bytes().all(|b|b.is_ascii_hexdigit())).ok_or_else(||bad("Invalid import job"))?.to_owned(),
             None=>crate::auth::random_token()?,
@@ -28,12 +46,25 @@ impl Job{
         let mut map=jobs().lock().map_err(|_|ApiError::Internal)?;
         if map.len()>=MAX_JOBS||map.keys().any(|(o,_)|*o==owner){return Err(bad("Another import is running"))}
         let key=(owner,id);
-        let progress=Progress(Arc::new(Mutex::new(json!({"stage":"reading","current":0,"total":0}))));
-        map.insert(key.clone(),progress.clone());Ok(Self{key,progress})
+        let progress=Progress::new();
+        map.insert(key.clone(),(credential,progress.clone()));Ok(Self{key,progress})
     }
 }
 impl Drop for Job{fn drop(&mut self){if let Ok(mut m)=jobs().lock(){m.remove(&self.key);}}}
-pub(crate) fn status(owner:i64,id:String)->Value{jobs().lock().ok().and_then(|m|m.get(&(owner,id)).map(Progress::value)).unwrap_or(Value::Null)}
+// Match the exact session that started this job, without waiting on the
+// database write lock. These endpoints can only inspect or cancel that job.
+fn find_job(single_owner:i64,id:&str,h:&axum::http::HeaderMap)->Result<Option<Progress>>{
+    let token=if single_owner>0{None}else{Some(crate::auth::token(h,false).ok_or(ApiError::Unauthorized)?)};
+    let map=jobs().lock().map_err(|_|ApiError::Internal)?;
+    Ok(map.iter().find(|((owner,key),(credential,_))|key==id&&if single_owner>0{*owner==single_owner&&credential.is_none()}else{credential==&token}).map(|(_,(_,p))|p.clone()))
+}
+pub(crate) fn status(single_owner:i64,id:String,h:&axum::http::HeaderMap)->Result<Value>{
+    Ok(find_job(single_owner,&id,h)?.map(|p|p.value()).unwrap_or(Value::Null))
+}
+pub(crate) fn cancel(single_owner:i64,id:String,h:&axum::http::HeaderMap)->Result<Value>{
+    let p=find_job(single_owner,&id,h)?.ok_or(ApiError::Missing)?;
+    Ok(json!({"accepted":p.cancel()?}))
+}
 fn public_v4(ip:Ipv4Addr)->bool{
     let [a,b,c,_]=ip.octets();
     !(a==0||a==10||a==127||a>=224||(a==100&&(64..=127).contains(&b))||(a==169&&b==254)||(a==172&&(16..=31).contains(&b))||(a==192&&(b==168||(b==0&&(c==0||c==2))||(b==88&&c==99)))||(a==198&&(b==18||b==19||(b==51&&c==100)))||(a==203&&b==0&&c==113))
@@ -85,6 +116,7 @@ async fn fetch(raw:&str,limit:usize)->Result<Vec<u8>>{
 #[derive(Clone,Debug)]
 struct Ref{index:usize,kind:u8,pos:usize,asset:Asset}
 pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<Vec<Value>>{
+    p.check()?;
     let mut refs=Vec::new();
     let mut seen=std::collections::BTreeSet::new();
     for choice in &sel.selected{
@@ -107,10 +139,17 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
     if sel.download_remote{
         let total=urls.len();
         for(i,(u,name))in urls.into_iter().enumerate(){
+            p.check()?;
             p.set("downloading",i,total,Some(&name));
             let remaining=Duration::from_secs(300).saturating_sub(started.elapsed()).min(Duration::from_secs(25));
             let limit=crate::item_files::MAX_FILE.min(MAX_BYTES.saturating_sub(bytes_used));
-            let result=if remaining.is_zero(){Err(bad("Remote download timeout"))}else{match tokio::time::timeout(remaining,fetch(&u,limit)).await{Ok(v)=>v,Err(_)=>Err(bad("Remote download timeout"))}};
+            let result=if remaining.is_zero(){Err(bad("Remote download timeout"))}else{
+                tokio::select!{
+                    biased;
+                    _=p.cancelled()=>return Err(bad("Import cancelled")),
+                    result=tokio::time::timeout(remaining,fetch(&u,limit))=>match result{Ok(v)=>v,Err(_)=>Err(bad("Remote download timeout"))},
+                }
+            };
             let state=match result{
                 Ok(data)=>{
                     let h=crate::data_packs::image_hash(&data);
@@ -129,6 +168,7 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
     refs.sort_by_key(|r|(r.index,r.kind,r.pos));
     let mut image_checks=BTreeMap::new();
     for r in refs.into_iter().rev(){
+        p.check()?;
         let u=r.asset.url.as_ref().ok_or(ApiError::Internal)?;
         let result=if !sel.download_remote{Err("disabled")}else{match cache.get(u).ok_or(ApiError::Internal)?{
             Ok(h)=>{
@@ -151,11 +191,24 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
             }
         }
     }
-    Ok(warnings)
+    p.check()?;Ok(warnings)
 }
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn cancellation_and_commit_are_mutually_exclusive(){
+        let p=Progress::new();
+        assert!(p.cancel().unwrap());assert!(p.check().is_err());assert!(p.begin_commit().is_err());
+        p.set("saving",1,2,None);assert_eq!(p.value()["stage"],"cancelling");
+        let p=Progress::new();
+        p.begin_commit().unwrap();assert!(!p.cancel().unwrap());assert!(p.check().is_ok());
+    }
+    #[tokio::test]async fn cancellation_wakes_pending_download(){
+        let p=Progress::new();let c=p.clone();
+        let task=tokio::spawn(async move{c.cancelled().await;});
+        p.cancel().unwrap();
+        tokio::time::timeout(Duration::from_secs(1),task).await.unwrap().unwrap();
+    }
     #[test]fn rejects_private_network_and_unsafe_urls(){
         for ip in ["127.0.0.1","10.0.0.1","169.254.169.254","192.168.1.1","100.64.0.1","::1","fc00::1","fe80::1","::ffff:127.0.0.1","2001:db8::1","2002:7f00:1::1"]{assert!(!public(ip.parse().unwrap()),"{ip}")}
         for ip in ["8.8.8.8","1.1.1.1","2606:4700:4700::1111"]{assert!(public(ip.parse().unwrap()),"{ip}")}

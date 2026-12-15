@@ -364,16 +364,17 @@ pub(crate) fn apply(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<m
     apply_progress(c,o,pack,sel,storage,agent,None)
 }
 fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<media::ImageStore>,agent:&str,progress:Option<&crate::item_pack_remote::Progress>)->ApiResult{
-    if let Some(p)=progress{p.set("catalog",0,0,None);}
+    if let Some(p)=progress{p.check()?;p.set("catalog",0,0,None);}
     let plan=plan(&pack,sel,&data_packs::index(data_packs::sqlite_rows(c,o)?)?,&data_packs::catalog_rows(c,o)?)?;
     data_packs::import(c,o,plan.categories.clone(),agent)?;
+    if let Some(p)=progress{p.check()?;}
     data_packs::catalog_import(c,o,plan.catalog.clone(),agent)?;
     let cats=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let mut catalog=data_packs::catalog_rows(c,o)?;
     alias_catalog(&mut catalog,&plan.aliases)?;
     let mut ids=Vec::new();
     for choice in &plan.choices{
         let x=&pack.items[choice.index];
-        if let Some(p)=progress{p.set("saving",ids.len(),plan.choices.len(),Some(&x.title));}
+        if let Some(p)=progress{p.check()?;p.set("saving",ids.len(),plan.choices.len(),Some(&x.title));}
         if plan.options.vendor{if let Some(vendor)=&x.vendor{
             let vid=data_packs::catalog_ref(&catalog,"vendor",&Some(vendor.clone()))?.ok_or(ApiError::Internal)?;
             if let Some(detail)=pack.catalog.iter().find(|r|r.kind=="vendor"&&r.name==*vendor).and_then(|r|r.detail.as_ref()){
@@ -392,11 +393,13 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
         let v=crate::item_write::save(c,o,None,item_body(x,choice,&plan.options,&cats,&catalog)?,agent)?;
         let id=v["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
         if plan.options.images{for a in &x.images{
+            if let Some(p)=progress{p.check()?;}
             let bytes=&pack.assets[&a.sha256];
             let img=crate::image_write::persist_in(c,o,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,&a.name,bytes,crate::image_write::inspect(bytes)?)?;
             crate::image_write::attach_input_as(c,o,o,"item",id,&json!([{"id":img["id"],"alt":a.description}]),agent)?;
         }}
         if plan.options.files{for a in &x.files{
+            if let Some(p)=progress{p.check()?;}
             let u=crate::item_files::prepare(a.name.clone(),pack.assets[&a.sha256].clone())?;
             let v=crate::item_files::persist(c,o,id,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,u,agent)?;
             let fid=v["data"]["id"].as_i64().ok_or(ApiError::Internal)?;
@@ -405,7 +408,7 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
         ids.push(id);
         if let Some(p)=progress{p.set("saving",ids.len(),plan.choices.len(),Some(&x.title));}
     }
-    if let Some(p)=progress{p.set("committing",0,0,None);}
+    if let Some(p)=progress{p.begin_commit()?;}
     Ok(json!({"created":ids.len(),"ids":ids}))
 }
 pub(crate) async fn import_payload(mut m:Multipart)->Result<(Pack,Selection)>{
@@ -430,7 +433,7 @@ async fn inspect(auth::Scoped(a):auth::Scoped,body:Bytes)->Result<Json<Value>>{
     a.read(move|c,o|Ok(preview(&p,&data_packs::index(data_packs::sqlite_rows(c,o)?)?,&data_packs::catalog_rows(c,o)?))).await
 }
 async fn import(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::Runtime>>,h:HeaderMap,m:Multipart)->Result<Json<Value>>{
-    let job=crate::item_pack_remote::Job::start(a.owner,&h)?;
+    let job=crate::item_pack_remote::Job::start(a.owner,a.request_token.clone(),&h)?;
     let(mut p,s)=import_payload(m).await?;
     let warnings=crate::item_pack_remote::prepare(&mut p,&s,&job.progress).await?;
     let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));let agent=auth::agent(&h);
@@ -438,12 +441,16 @@ async fn import(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::R
     let mut result=writes::run(a,move|c,o|apply_progress(c,o,p,s,storage,&agent,Some(&progress))).await?;
     result["warnings"]=json!(warnings);Ok(Json(result))
 }
-async fn progress(auth::Scoped(a):auth::Scoped,axum::extract::Path(id):axum::extract::Path<String>)->Result<Json<Value>>{
-    Ok(Json(crate::item_pack_remote::status(a.owner,id)))
+async fn progress(axum::extract::State(a):axum::extract::State<App>,h:HeaderMap,axum::extract::Path(id):axum::extract::Path<String>)->Result<Json<Value>>{
+    Ok(Json(crate::item_pack_remote::status(a.owner,id,&h)?))
+}
+async fn cancel(axum::extract::State(a):axum::extract::State<App>,h:HeaderMap,axum::extract::Path(id):axum::extract::Path<String>)->Result<Json<Value>>{
+    Ok(Json(crate::item_pack_remote::cancel(a.owner,id,&h)?))
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/item-packs/export",post(export))
         .route("/item-packs/progress/{id}",axum::routing::get(progress))
+        .route("/item-packs/cancel/{id}",post(cancel))
         .route("/item-packs/preview",post(inspect).layer(DefaultBodyLimit::max(MAX_BYTES)))
         .route("/item-packs/import",post(import).layer(DefaultBodyLimit::max(MAX_BYTES+MAX_JSON+1024*1024)))
 }

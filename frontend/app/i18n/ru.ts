@@ -1724,3 +1724,6 @@ export type TranslationKey =
   | "item_packs.match_ambiguous"
   | "item_packs.match_invalid"
   | "item_packs.match_incompatible"
+  | "item_packs.cancel_import"
+  | "item_packs.stage_cancelling"
+  | "item_packs.import_cancelled"

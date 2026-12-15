@@ -224,13 +224,17 @@ async fn item_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::
     tx.commit().await.map_err(file_sql_error)?;Ok(Json(result))
 }
 async fn item_pack_progress(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>>{
-    let(_c,o,_t)=s.scoped(&h).await?;Ok(Json(crate::item_pack_remote::status(o,id)))
+    Ok(Json(crate::item_pack_remote::status(s.owner,id,&h)?))
+}
+async fn item_pack_cancel(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>>{
+    Ok(Json(crate::item_pack_remote::cancel(s.owner,id,&h)?))
 }
 async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Result<Json<Value>>{
-    let(c,o,_)=s.scoped(&h).await?;drop(c);
-    let job=crate::item_pack_remote::Job::start(o,&h)?;
+    let(c,o,token)=s.scoped(&h).await?;drop(c);
+    let job=crate::item_pack_remote::Job::start(o,token,&h)?;
     let(mut pack,sel)=crate::item_pack::import_payload(m).await?;
     let warnings=crate::item_pack_remote::prepare(&mut pack,&sel,&job.progress).await?;
+    job.progress.check()?;
     job.progress.set("catalog",0,0,None);
     let(mut c,actor,t)=s.scoped(&h).await?;
     if actor!=o{return Err(ApiError::Unauthorized)}
@@ -239,12 +243,14 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
     let agent=auth::agent(&h);
     let plan=crate::item_pack::plan(&pack,sel,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog_pack_rows(&tx,o).await?)?;
     pack_apply(&tx,o,plan.categories.clone(),&agent).await?;
+    job.progress.check()?;
     catalog_pack_apply(&tx,o,plan.catalog.clone(),&agent).await?;
     let cats=crate::data_packs::index(pack_rows(&tx,o).await?)?;let mut catalog=catalog_pack_rows(&tx,o).await?;
     crate::item_pack::alias_catalog(&mut catalog,&plan.aliases)?;
     let mut ids=Vec::new();
     for choice in &plan.choices{
         let x=&pack.items[choice.index];
+        job.progress.check()?;
         job.progress.set("saving",ids.len(),plan.choices.len(),Some(&x.title));
         if plan.options.vendor{if let Some(vendor)=&x.vendor{
             let vid=crate::data_packs::catalog_ref(&catalog,"vendor",&Some(vendor.clone()))?.ok_or(ApiError::Internal)?;
@@ -263,10 +269,12 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
         let result=super::item_pg::save(&tx,o,None,crate::item_pack::item_body(x,choice,&plan.options,&cats,&catalog)?,&agent).await?;
         let id=result["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
         if plan.options.images{for a in &x.images{
+            job.progress.check()?;
             let img=super::media_pg::persist(&tx,o,s.storage.clone().ok_or(ApiError::Missing)?,a.name.clone(),pack.assets[&a.sha256].clone()).await?;
             super::write_pg::attach_input_as(&tx,o,o,"item",id,&json!([{"id":img["id"],"alt":a.description}]),&agent).await?;
         }}
         if plan.options.files{for a in &x.files{
+            job.progress.check()?;
             let u=crate::item_files::prepare(a.name.clone(),pack.assets[&a.sha256].clone())?;
             let(v,_)=file_persist(&tx,o,id,s.storage.clone().ok_or(ApiError::Missing)?,u,&agent).await?;
             let fid=v["id"].as_i64().ok_or(ApiError::Internal)?;
@@ -275,7 +283,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
         ids.push(id);
         job.progress.set("saving",ids.len(),plan.choices.len(),Some(&x.title));
     }
-    job.progress.set("committing",0,0,None);
+    job.progress.begin_commit()?;
     tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len(),"ids":ids,"warnings":warnings})))
 }
 
@@ -1190,6 +1198,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/item-packs/export",post(item_pack_export))
         .route("/item-packs/progress/{id}",get(item_pack_progress))
+        .route("/item-packs/cancel/{id}",post(item_pack_cancel))
         .route("/item-packs/preview",post(item_pack_preview).layer(DefaultBodyLimit::max(crate::item_pack::MAX_BYTES)))
         .route("/item-packs/import",post(item_pack_import).layer(DefaultBodyLimit::max(crate::item_pack::MAX_BYTES+5*1024*1024)))
         .route("/data-packs/categories",get(pack_export))
