@@ -70,7 +70,12 @@
   // выйдет: белый текст на сочной зелени даёт меньше четырёх к одному, а
   // приглушённый зелёный на тёмном фоне именно что «садится» — ради этого
   // всё и затевалось.
-  --accent-contrast: #0e1f14
+  --accent-contrast: #101510
+  --success-contrast: #101510
+  --button-filter-ink: #a4dedd
+  --button-filter-border: #55aaaa
+  --button-filter-bg: #203333
+  --button-filter-hover: #294242
   --accent-strong:   color-mix(in srgb, var(--accent-base) 15%, #fff)
   --accent-tint:     color-mix(in srgb, var(--accent-base) 16%, var(--bg-elevated))
 
@@ -122,6 +127,12 @@
   --scrim:           rgba(35, 38, 43, .62)
 
   // На светлом фоне «сильнее» — темнее, как у обычного текста.
+  --accent-contrast: #fff
+  --success-contrast: #fff
+  --button-filter-ink: #215e61
+  --button-filter-border: #397f80
+  --button-filter-bg: #e4f0ef
+  --button-filter-hover: #d3e8e6
   --accent-strong:   color-mix(in srgb, var(--accent-base) 82%, #000)
   --accent-tint:     color-mix(in srgb, var(--accent-base) 14%, var(--bg-elevated))
 
@@ -187,14 +198,14 @@
   --accent:          var(--accent-base)
   --accent-bg:       var(--accent-tint)
   --accent-hover-bg: color-mix(in srgb, var(--accent-base) 26%, var(--bg-elevated))
-  --accent-ink:      color-mix(in srgb, var(--accent-base) 70%, var(--text))
-  --accent-contrast: #fff
+  // Text on tinted buttons is different from text on a solid accent fill.
+  --accent-ink:      color-mix(in srgb, var(--accent-base) 30%, var(--text))
 
   // Ссылка идёт за акцентом, а не остаётся синей: выбрал цвет кнопок —
   // меняются и ссылки. Подмешиваем текстовый цвет, а не белый: на тёмной
   // теме это светлее, на светлой темнее, то есть «сильнее» в обоих случаях,
   // и оттенок акцента сохраняется в обоих.
-  --link:            color-mix(in srgb, var(--accent-base) 75%, var(--text))
+  --link:            color-mix(in srgb, var(--accent-base) 50%, var(--text))
   --link-hover:      color-mix(in srgb, var(--accent-base) 55%, var(--text))
 
 // Палитра серий графиков. Canvas не берёт токены сам, поэтому цвета живут

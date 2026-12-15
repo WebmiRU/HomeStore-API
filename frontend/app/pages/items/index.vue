@@ -689,6 +689,7 @@ watch(
 .btn-add {
   padding: 6px 16px;
   font-size: 14px;
+  font-weight: 600;
   background: var(--accent-bg);
   color: var(--accent-ink);
   border: 1px solid var(--accent);
@@ -697,15 +698,10 @@ watch(
   cursor: pointer;
 }
 
-.btn-add:hover {
-  background: var(--accent-bg);
+.btn-add:hover, .btn-add:focus-visible {
+  background: var(--accent-hover-bg);
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--accent);
-}
-.btn-exchange:hover, .btn-exchange:focus-visible {
-  background: var(--bg-hover);
-  color: var(--text);
-  border-color: var(--accent);
 }
 
 /*
@@ -720,7 +716,7 @@ watch(
  * кнопка раскрывает панель на этой же странице.
  */
 .btn-filters {
-  --funnel: #55aaaa;
+  --funnel: var(--button-filter-ink);
 
   display: inline-flex;
   align-items: center;
@@ -728,12 +724,12 @@ watch(
   padding: 6px 12px;
   background: transparent;
   color: var(--funnel);
-  border-color: color-mix(in srgb, var(--funnel) 45%, var(--bg));
+  border-color: var(--button-filter-border);
 }
 
-.btn-filters:hover {
-  background: color-mix(in srgb, var(--funnel) 14%, transparent);
-  color: var(--funnel);
+.btn-filters:hover, .btn-filters:focus-visible {
+  background: var(--button-filter-hover);
+  color: var(--button-filter-ink);
 }
 
 /*
@@ -741,8 +737,8 @@ watch(
  * список и не понимает, почему он такой: панель-то свёрнута.
  */
 .btn-filters--on {
-  background: color-mix(in srgb, var(--funnel) 22%, transparent);
-  border-color: var(--funnel);
+  background: var(--button-filter-bg);
+  border-color: var(--button-filter-border);
 }
 
 .btn-filters-icon {

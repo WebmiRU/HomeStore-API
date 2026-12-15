@@ -123,15 +123,22 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-family: inherit;
   background: var(--success);
-  color: var(--accent-ink);
+  color: var(--success-contrast);
+  font-weight: 600;
   border: 1px solid var(--success);
   border-radius: 4px;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.mass-btn:hover {
-  background: color-mix(in srgb, var(--success) 78%, var(--bg));
+.mass-btn:hover:not(:disabled),
+.mass-btn:focus-visible {
+  background: var(--success-hover);
+  color: var(--success-contrast);
+}
+.mass-btn:disabled {
+  opacity: .55;
+  cursor: default;
 }
 
 .mass-dropdown {

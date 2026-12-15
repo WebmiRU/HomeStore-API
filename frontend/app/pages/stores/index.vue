@@ -340,6 +340,7 @@ watch(() => [route.query.page, route.query.per_page], () => { selected.value = n
 
 .btn-add:hover {
   background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .loading,

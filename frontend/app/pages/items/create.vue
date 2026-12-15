@@ -700,6 +700,7 @@ onMounted(load)
 
 .btn-save:hover:not(:disabled) {
   background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .btn-save:disabled,

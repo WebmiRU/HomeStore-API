@@ -160,6 +160,7 @@ watch(
 
 .btn-add:hover {
   background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .loading,

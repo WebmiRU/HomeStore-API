@@ -426,6 +426,7 @@ dialog input{padding:8px}
 
 .btn-add:hover {
   background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .loading,

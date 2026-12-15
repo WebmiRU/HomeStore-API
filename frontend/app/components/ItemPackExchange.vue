@@ -760,7 +760,7 @@ button.primary-action:not(:disabled):hover{background:color-mix(in srgb,var(--ac
 .tree-target{overflow-wrap:anywhere;min-width:0}.group-row{background:color-mix(in srgb,currentColor 4%,transparent)}
 button.tree-toggle{padding:0 4px;border:0;background:transparent;font-size:1em;flex:none}.folder-symbol{color:var(--accent);flex:none}.count{opacity:.7;white-space:nowrap}
 .item-tree-row{font-size:.94em}
-button.quiet-action{border-color:transparent;background:transparent;color:var(--accent);padding:4px 8px}
+button.quiet-action{border-color:transparent;background:transparent;color:var(--accent-ink);padding:4px 8px}
 button.quiet-action:not(:disabled):hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--text,currentColor)}
 .edit-action{white-space:nowrap}
 .inline-editor{display:grid;gap:10px;padding:14px;background:color-mix(in srgb,var(--accent) 6%,transparent);border-inline-start:3px solid var(--accent)}
