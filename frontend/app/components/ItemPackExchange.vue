@@ -103,7 +103,15 @@
           <strong>{{t('item_packs.remote_title')}} · {{remoteAssets.length}}</strong>
           <label class="check-line"><input v-model="downloadRemote" :disabled="busy" type="checkbox" @change="confirmed=false" /> {{t('item_packs.remote_download')}}</label>
           <label class="check-line"><input v-model="skipUnavailable" type="checkbox" :disabled="busy||!downloadRemote" @change="confirmed=false" /> {{t('item_packs.remote_skip')}}</label>
-          <details><summary>{{t('item_packs.remote_sources')}}</summary><div v-for="asset in remoteAssets" :key="asset.url" class="remote-source">{{asset.name}} — {{asset.url}}</div></details>
+          <details class="remote-sources"><summary>{{t('item_packs.remote_sources')}}</summary>
+            <div class="remote-source-list">
+              <div class="remote-source-columns"><span>{{t('item_packs.source_file_name')}}</span><span>{{t('item_packs.source_address')}}</span></div>
+              <div v-for="asset in remoteAssets" :key="asset.url" class="remote-source-row">
+                <div class="remote-source-names"><strong v-for="name in asset.names" :key="name">{{name}}</strong></div>
+                <span class="remote-source-address">{{asset.url}}</span>
+              </div>
+            </div>
+          </details>
         </div>
         <div class="wizard-actions"><button type="button" :disabled="busy" @click="goStep(1)">← {{t('item_packs.back')}}</button><button class="primary-action" type="button" :disabled="busy||!selectedCount" @click="goStep(3)">{{t('item_packs.next')}} →</button></div>
       </div>
@@ -172,13 +180,13 @@
               <template v-for="def in visibleCatalog.filter(d=>d.kind===kind)" :key="catalogKey(def)">
                 <div class="catalog-row">
                   <span>{{def.name}}<small v-if="def.unit" class="muted"> · {{def.unit}}</small></span>
-                  <span>{{catalogDestination(def)}}</span>
+                  <span>{{catalogDestination(def)}}<small v-if="dictionaryConversion(def)" class="dictionary-conversion">{{t('item_packs.dictionary_conversion')}} · {{destinationDefinition(def)?.dictionary}}</small></span>
                   <span><small class="state-tag" :class="catalogState(def)">{{catalogStateLabel(def)}}</small></span>
                   <button class="quiet-action edit-action" type="button" :disabled="busy" @click="openCatalog(def)">{{t('item_packs.change')}}</button>
                 </div>
                 <div v-if="catalogEdit===catalogKey(def)" class="inline-editor">
                   <strong>{{def.name}}</strong>
-                  <div class="editor-controls"><input v-model="targetSearch" type="search" :placeholder="t('item_packs.search_mapping')" /><select v-model="catalogChoice" :aria-label="t('item_packs.local_record')"><option value="">{{t('item_packs.match_automatic')}} — {{automaticTarget(def)}}</option><option v-for="target in filteredTargets(def)" :key="target.name" :value="target.name">{{target.name}}{{target.unit?' ('+target.unit+')':''}}</option></select></div>
+                  <div class="editor-controls"><input v-model="targetSearch" type="search" :placeholder="t('item_packs.search_mapping')" /><select v-model="catalogChoice" :aria-label="t('item_packs.local_record')"><option value="">{{t('item_packs.match_automatic')}} — {{automaticTarget(def)}}</option><option v-for="target in filteredTargets(def)" :key="target.name" :value="target.name">{{target.name}}{{target.unit?' ('+target.unit+')':''}}{{target.dictionary?' — '+target.dictionary:''}}</option></select></div>
                   <div class="pack-controls"><button type="button" class="primary-action" :disabled="busy" @click="saveCatalog(def)">{{t('packs.apply')}}</button><button type="button" @click="catalogEdit=null">{{t('item_packs.close_editor')}}</button></div>
                 </div>
               </template>
@@ -369,10 +377,13 @@ const catalogRows=computed(()=>{
   }
   return (preview.value?.catalog_sources||[]).filter(r=>selected.has(catalogKey(r)))
 })
-const compatibleTargets=(row:CatalogDefinition)=>(preview.value?.catalog_targets||[]).filter(r=>r.kind===row.kind&&(row.kind==='vendor'||((r.detail??null)===(row.detail??null)&&(r.unit??null)===(row.unit??null)&&(r.dictionary??null)===(row.dictionary??null))))
+const textToDictionary=(row:CatalogDefinition,target:CatalogDefinition)=>row.kind==='property'&&target.kind==='property'&&row.detail==='string'&&!row.unit&&!row.dictionary&&target.detail==='dictionary'&&!target.unit&&!!target.dictionary
+const compatibleTargets=(row:CatalogDefinition)=>(preview.value?.catalog_targets||[]).filter(r=>r.kind===row.kind&&(row.kind==='vendor'||((r.detail??null)===(row.detail??null)&&(r.unit??null)===(row.unit??null)&&(r.dictionary??null)===(row.dictionary??null))||textToDictionary(row,r)))
 function catalogEntry(row:CatalogDefinition){return preview.value?.catalog.entries.find(e=>JSON.stringify(e.path)===catalogKey(row))}
 function automaticTarget(row:CatalogDefinition){return catalogEntry(row)?.destination||row.name}
 function catalogDestination(row:CatalogDefinition){return catalogMatches[catalogKey(row)]||automaticTarget(row)}
+function destinationDefinition(row:CatalogDefinition){return compatibleTargets(row).find(r=>r.name===catalogDestination(row))}
+function dictionaryConversion(row:CatalogDefinition){const target=destinationDefinition(row);return !!target&&textToDictionary(row,target)}
 function catalogState(row:CatalogDefinition):'match'|'create'|'attention'{
   if(catalogMatches[catalogKey(row)])return 'match'
   const action=catalogEntry(row)?.action
@@ -468,15 +479,15 @@ async function cancelImport(){
   }catch{if(currentJob===id){cancelPending.value=false;error.value=t('item_packs.network_error')}}
 }
 const remoteAssets=computed(()=>{
-  const map=new Map<string,string>()
+  const map=new Map<string,Set<string>>()
   for(const row of rows.value){
     if(!row.selected)continue
     const assets:PackAsset[]=[]
     if(importOptions.images){assets.push(...row.item.images);if(importOptions.vendor&&row.item.vendor_logo)assets.push(row.item.vendor_logo)}
     if(importOptions.files)assets.push(...row.item.files)
-    for(const a of assets){if(a.url)map.set(a.url,a.name)}
+    for(const a of assets){if(a.url){const names=map.get(a.url)||new Set<string>();names.add(a.name);map.set(a.url,names)}}
   }
-  return [...map].map(([url,name])=>({url,name}))
+  return [...map].map(([url,names])=>({url,names:[...names]}))
 })
 const stageLabel=computed(()=>stageText(progress.value?.stage||'waiting'))
 const warningLabel=(reason:string)=>t(({
@@ -534,7 +545,7 @@ const groups=computed(()=>{
     return a.path.length-b.path.length
   })
 })
-const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Ambiguous catalog match":"item_packs.match_ambiguous","Invalid retry selection":"item_packs.pending_invalid","Invalid queued asset":"item_packs.remote_invalid","Import cancelled":"item_packs.import_cancelled","Invalid catalog match":"item_packs.match_invalid","Catalog match target not found":"item_packs.match_invalid","Incompatible catalog match":"item_packs.match_incompatible","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
+const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid dictionary conversion value":"item_packs.error_property_invalid","Ambiguous dictionary conversion value":"item_packs.match_ambiguous","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Ambiguous catalog match":"item_packs.match_ambiguous","Invalid retry selection":"item_packs.pending_invalid","Invalid queued asset":"item_packs.remote_invalid","Import cancelled":"item_packs.import_cancelled","Invalid catalog match":"item_packs.match_invalid","Catalog match target not found":"item_packs.match_invalid","Incompatible catalog match":"item_packs.match_incompatible","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
 function errorKey(message:unknown){return typeof message==='string'?errors[message]:undefined}
 function err(e:unknown){
   if(e instanceof Error && !('data' in e) && e.message.startsWith('HTTP '))return t('item_packs.request_failed',{status:e.message.slice(5)})
@@ -706,6 +717,14 @@ small{opacity:.8}
 .stage-list>div{opacity:.65}.stage-list .active{opacity:1;font-weight:700}.stage-list .finished{opacity:1;color:var(--accent)}
 .progress-box progress{width:100%;height:14px;accent-color:var(--accent)}
 .remote-source{overflow-wrap:anywhere;white-space:normal}
+.remote-sources{min-width:0}
+.remote-source-list{margin-top:10px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:6px;overflow:hidden}
+.remote-source-columns,.remote-source-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px 18px;padding:10px 12px;align-items:start;overflow-wrap:anywhere}
+.remote-source-columns{font-size:.86em;background:color-mix(in srgb,currentColor 5%,transparent);color:var(--text-secondary,currentColor)}
+.remote-source-row+.remote-source-row{border-top:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+.remote-source-names{display:grid;gap:4px;min-width:0}
+.remote-source-address{font-size:.9em;color:var(--text-secondary,currentColor);min-width:0}
+.dictionary-conversion{display:block;color:var(--accent);margin-top:4px;overflow-wrap:anywhere}
 
 .import-wizard{border:0;padding:0;display:grid;gap:14px}
 .wizard-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:0 0 12px;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
@@ -764,6 +783,8 @@ button.quiet-action:not(:disabled):hover{border-color:var(--accent);background:c
 .notice{padding:12px;border-inline-start:3px solid currentColor;background:color-mix(in srgb,currentColor 5%,transparent)}
 .success-notice{border-color:var(--accent)}
 @media(max-width:680px){
+  .remote-source-columns{display:none}
+  .remote-source-row{grid-template-columns:minmax(0,1fr);gap:4px}
   .wizard-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
   .tree-columns,.catalog-columns{display:none}
   .tree-row,.catalog-row{grid-template-columns:minmax(0,1fr) auto;gap:6px}
