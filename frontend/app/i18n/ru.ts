@@ -1021,6 +1021,7 @@ export type TranslationKey =
   | "updates.install"
   | "updates.install_warning"
   | "updates.install_confirm"
+  | "updates.confirm_without_backup"
   | "updates.managed_deb"
   | "updates.managed_docker"
   | "updates.managed_flatpak"

@@ -238,8 +238,8 @@ fn prepare_after_backup(root:&Path,archive:&Path,expected_sha256:&str,version:&s
     let commit=update_download::verify_archive(&copy,version,os,exe,||Ok(()))?;
     let new=stage.path.join("new");io(fs::create_dir(&new))?;
     extract(&copy,&new,exe)?;
-    // A verified, recoverable backup must exist before publishing the pending
-    // journal or moving any live path. The local controller holds the lock.
+    // Record a verified backup receipt or the explicit no-backup decision
+    // before moving any live path. The local controller holds the lock.
     let receipt=backup()?;
     journal(&stage.path,version,os,exe,expected_sha256,&commit,receipt)?;
     let pending=root.join(PENDING);

@@ -138,22 +138,34 @@ fn restart(h:&Handoff,version:&str,commit:&str)->Result<u32>{
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+// Explicit refusal skips ALL data/config archives. Retaining replaced
+// program files for transactional recovery is independent of this choice.
+fn backup_or_skip(skip:bool,has_selection:bool,backup:impl FnOnce()->Result<Value>)->Result<Value>{
+    if skip{
+        if has_selection{return Err(bad("Противоречивый выбор резервного копирования"))}
+        return Ok(json!({"skipped":true,"reason":"user_confirmed"}))
+    }
+    backup()
+}
 pub(super) fn run(request:PathBuf)->Result<()>{
     let mut h:Handoff=serde_json::from_slice(&local_file(&request,32768)?).map_err(|_|bad("Некорректный запрос контроллера"))?;
     h.root=local_update_root(&h.root)?;
     update_policy::require(&h.root,true)?;
-    if h.port==0||!matches!(h.mode.as_str(),"console"|"background")||!valid_log(&h.log){return Err(bad("Некорректный запрос контроллера"))}
+    if h.port==0||!matches!(h.mode.as_str(),"console"|"background")||!valid_log(&h.log)||h.skip_backup&&h.selection.is_some(){return Err(bad("Некорректный запрос контроллера"))}
     let result=update_install::local_install(&h.root,&h.archive,&h.sha256,&h.version,true,||{
         check_config(&h)?;
-        set_status(&h,"backup",None)?;
-        let reused=match h.selection.as_ref(){Some(s)=>update_backup::try_reuse(&h.root,s)?,None=>None};
-        let receipt=match reused{
-            Some(receipt)=>{println!("Using verified pre-update archive");receipt},
-            None=>{
-                let include_images=h.requires_images||h.selection.as_ref().map_or(!h.skip_backup,|s|s.include_images);
-                offline_update_backup_at(&h.root,h.selection.as_ref().map(|s|&s.context),include_images)?
+        let receipt=backup_or_skip(h.skip_backup,h.selection.is_some(),||{
+            set_status(&h,"backup",None)?;
+            let reused=match h.selection.as_ref(){Some(s)=>update_backup::try_reuse(&h.root,s)?,None=>None};
+            match reused{
+                Some(receipt)=>{println!("Using verified pre-update archive");Ok(receipt)},
+                None=>{
+                    let include_images=h.requires_images||h.selection.as_ref().map_or(true,|s|s.include_images);
+                    offline_update_backup_at(&h.root,h.selection.as_ref().map(|s|&s.context),include_images)
+                }
             }
-        };
+        })?;
+        if h.skip_backup{println!("User confirmed update without data backup");}
         set_status(&h,"installing",None)?;
         Ok(receipt)
     });
@@ -190,4 +202,18 @@ pub(super) fn run(request:PathBuf)->Result<()>{
     };
     set_status_pid(&h,"complete",None,Some(pid))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod backup_choice_tests{
+    use super::*;
+    #[test]fn explicit_skip_never_calls_backup(){
+        let receipt=backup_or_skip(true,false,||panic!("Backup must not run after explicit refusal")).unwrap();
+        assert_eq!(receipt["skipped"],true);assert_eq!(receipt["reason"],"user_confirmed");
+        assert!(backup_or_skip(true,true,||panic!("Conflicting selection must be rejected")).is_err());
+    }
+    #[test]fn normal_update_runs_backup_and_preserves_errors(){
+        assert_eq!(backup_or_skip(false,false,||Ok(json!({"name":"archive.zip"}))).unwrap()["name"],"archive.zip");
+        assert!(backup_or_skip(false,true,||Err(ApiError::Internal)).is_err());
+    }
 }

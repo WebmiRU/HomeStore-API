@@ -15,7 +15,7 @@
         <StorageLocationFields :location="location" :profiles="settings.config.s3" />
         <button type="button" class="btn-confirm" @click="create">{{ t('system.create') }}</button>
       </template>
-      <p v-else-if="!enabled" class="backup-warning">{{ t(requiresImages?'updates.backup_skip_full':'updates.backup_skip_hint') }}</p>
+      <p v-else-if="!enabled" class="backup-warning">{{ t('updates.backup_skip_hint') }}</p>
     </fieldset>
     <div v-if="job && enabled" role="status" aria-live="polite">
       <div v-if="!ready" class="backup-progress">
@@ -41,7 +41,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { TranslationKey } from '~/i18n/ru'
 import { systemJSON,jsonBody,type BackupJob,type BackupOptions,type SettingsResponse,type StorageLocation } from '~/utils/systemApi'
-const props=defineProps<{version:string;disabled?:boolean;requiresImages?:boolean;metadata?:{target_schema_sqlite:number;target_schema_postgres:number}|null;currentSqlite?:number;currentPostgres?:number}>()
+const props=defineProps<{version:string;disabled?:boolean;requiresImages?:boolean;metadata?:{target_schema_sqlite:number;target_schema_postgres:number;sensitive_changes?:{since:string|null;config:boolean|null;storage:boolean|null;user_data:boolean|null}|null}|null;currentSqlite?:number;currentPostgres?:number;currentVersion?:string}>()
 const emit=defineEmits<{(event:'ready',value:boolean,id:string|null):void}>()
 const {t}=useI18n()
 const settings=ref<SettingsResponse|null>(null),job=ref<BackupJob|null>(null)
@@ -55,6 +55,10 @@ const schemaTransition=computed(()=>{
   const target=pg?props.metadata.target_schema_postgres:props.metadata.target_schema_sqlite
   if(typeof current!=='number')return null
   return {engine:pg?'PostgreSQL':'SQLite',current,target,changed:current!==target}
+})
+const recommended=computed(()=>{
+  const p=props.metadata?.sensitive_changes
+  return !schemaTransition.value||schemaTransition.value.changed||!props.currentVersion||!p||p.since!==props.currentVersion||p.config!==false||p.storage!==false||p.user_data!==false
 })
 const stages=['prepare','database','images','config','archive','publish'] as const
 const active=computed(()=>!!job.value&&['queued','running','cancelling'].includes(job.value.status))
@@ -76,6 +80,7 @@ async function load(){
     const all=await systemJSON<BackupJob[]>('backups/jobs')
     lease.value=await systemJSON<typeof lease.value>('update/prepare')
     job.value=all.find(j=>j.id===lease.value?.id&&j.update?.version===props.version)??null
+    enabled.value=!!job.value||recommended.value
     if(job.value)schedule()
   }catch(e){settings.value=null;error.value=e instanceof Error?e.message:t('system.error')}
   finally{busy.value=false}

@@ -104,7 +104,11 @@ jobs:
       - if: github.ref == 'refs/heads/rust-backend' && runner.os == 'Windows'
         name: Test full offline update with two real versions on Windows
         timeout-minutes: 15
-        run: python -u scripts/smoke-update.py build/portable/HomeStore.exe
+        run: |
+          python -u scripts/smoke-update.py build/portable/HomeStore.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -u scripts/smoke-update.py build/portable/HomeStore.exe --skip-backup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - if: github.ref == 'refs/heads/rust-backend' && runner.os == 'Linux'
         name: Test full offline update with two real versions on Linux
         timeout-minutes: 15
@@ -121,7 +125,7 @@ jobs:
           systemd-run --user --scope --quiet env \
             -u INVOCATION_ID -u NOTIFY_SOCKET -u JOURNAL_STREAM \
             -u SYSTEMD_EXEC_PID -u LISTEN_FDS \
-            bash -c 'cat /proc/self/cgroup; exec python -u scripts/smoke-update.py build/portable/homestore'
+            bash -c 'cat /proc/self/cgroup; python -u scripts/smoke-update.py build/portable/homestore && exec python -u scripts/smoke-update.py build/portable/homestore --skip-backup'
   frontend:
     runs-on: ubuntu-latest
     steps:

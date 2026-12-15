@@ -61,7 +61,7 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def run(binary):
+def run(binary, skip_backup=False):
     with tempfile.TemporaryDirectory(prefix="homestore-update-smoke-") as tmp:
         root = Path(tmp)
         old_version, version, good, bad = candidate(binary, root / "packages")
@@ -206,24 +206,26 @@ def run(binary):
                 return result.hexdigest()
 
             source = fingerprint()
-            job = request("/api/system/backups/jobs", {"include_images": True,
-                "include_config": True, "include_db_credentials": False, "include_s3_credentials": False})
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                job = next(j for j in request("/api/system/backups/jobs") if j["id"] == job["id"])
-                if job["status"] not in ("queued", "running", "cancelling"):
-                    break
-                time.sleep(.2)
-            assert job["status"] == "completed", job
-            assert fingerprint() == source, "Source changed while creating the archive"
-            preview = install / "data/backups" / job["name"]
-            assert preview.is_file()
-            receipt = job["receipt"]
-            receipt.update({"source_fingerprint": source, "sha256": digest(preview)})
-            selection = {"context": {"version": version, "location": {
-                "type": "local", "path": "data/backups", "s3_id": ""}},
-                "receipt": receipt, "include_images": True, "include_config": True,
-                "name": job["name"]}
+            selection = None
+            if not skip_backup:
+                job = request("/api/system/backups/jobs", {"include_images": True,
+                    "include_config": True, "include_db_credentials": False, "include_s3_credentials": False})
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    job = next(j for j in request("/api/system/backups/jobs") if j["id"] == job["id"])
+                    if job["status"] not in ("queued", "running", "cancelling"):
+                        break
+                    time.sleep(.2)
+                assert job["status"] == "completed", job
+                assert fingerprint() == source, "Source changed while creating the archive"
+                preview = install / "data/backups" / job["name"]
+                assert preview.is_file()
+                receipt = job["receipt"]
+                receipt.update({"source_fingerprint": source, "sha256": digest(preview)})
+                selection = {"context": {"version": version, "location": {
+                    "type": "local", "path": "data/backups", "s3_id": ""}},
+                    "receipt": receipt, "include_images": True, "include_config": True,
+                    "name": job["name"]}
             backup_count = len(list((install / "data/backups").glob("*.zip")))
             status = install / ".homestore-update-status.json"
             request_file = root / "handoff.json"
@@ -231,7 +233,7 @@ def run(binary):
                 "root": str(install), "archive": str(good), "sha256": digest(good),
                 "version": version, "config_sha256": digest(install / "config.json"),
                 "port": port, "mode": "console", "log": ".homestore-update-smoke.log",
-                "selection": selection, "skip_backup": False, "requires_images": False,
+                "selection": selection, "skip_backup": skip_backup, "requires_images": skip_backup,
             }), encoding="utf-8")
             if os.name != "nt":
                 # A supervised process must refuse handoff even if it is
@@ -268,22 +270,26 @@ def run(binary):
             assert digest(retained[0] / "old" / executable.name) == old_hash
             journal = json.loads((retained[0] / "journal.json").read_text(encoding="utf-8"))
             assert journal["version"] == version
-            if unchanged:
-                assert journal["backup"]["reused"] is True, journal
+            if skip_backup:
+                assert journal["backup"] == {"skipped": True, "reason": "user_confirmed"}, journal
                 assert len(list((install / "data/backups").glob("*.zip"))) == backup_count
             else:
-                assert journal["backup"]["reused"] is False, journal
-            backup = install / "data/backups" / journal["backup"]["name"]
-            assert backup.is_file()
-            with zipfile.ZipFile(backup) as z:
-                assert z.testzip() is None
-                manifest = json.loads(z.read("manifest.json"))
-                assert manifest["format"] == "homestore-backup-v1"
+                if unchanged:
+                    assert journal["backup"]["reused"] is True, journal
+                    assert len(list((install / "data/backups").glob("*.zip"))) == backup_count
+                else:
+                    assert journal["backup"]["reused"] is False, journal
+                backup = install / "data/backups" / journal["backup"]["name"]
+                assert backup.is_file()
+                with zipfile.ZipFile(backup) as z:
+                    assert z.testzip() is None
+                    manifest = json.loads(z.read("manifest.json"))
+                    assert manifest["format"] == "homestore-backup-v1"
             payload = request("/api/code/search?q=0123456789012")["data"]["payload"]
             assert payload["id"] == item_id
             assert request("/api/item/" + str(item_id))["data"]
             assert locale.read_text(encoding="utf-8") == '{"setup.title":"Custom user locale"}'
-            print("Real update smoke passed: live lock, invalid SHA, backup, rollback, external handoff, automatic restart and preserved inventory.", flush=True)
+            print(f"Real update smoke passed (skip_backup={skip_backup}): live lock, invalid SHA, backup decision, rollback, external handoff, automatic restart and preserved inventory.", flush=True)
         finally:
             if handoff_proc is not None and handoff_proc.poll() is None:
                 handoff_proc.kill()
@@ -318,4 +324,6 @@ if __name__ == "__main__":
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    run(parser.parse_args().binary.resolve())
+    parser.add_argument("--skip-backup", action="store_true", help="Exercise explicit refusal, including a sensitive update")
+    args = parser.parse_args()
+    run(args.binary.resolve(), args.skip_backup)

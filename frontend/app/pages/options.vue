@@ -73,7 +73,7 @@
               <strong>SQLite {{ downloadJob.metadata.target_schema_sqlite }} · PostgreSQL {{ downloadJob.metadata.target_schema_postgres }}</strong>
             </div>
             <p v-if="requiresImages" class="update-warning">⚠ {{ t('updates.sensitive_unknown') }}</p>
-            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :requires-images="requiresImages" :metadata="downloadJob.metadata" :current-sqlite="updatePreferences?.current_schema_sqlite" :current-postgres="updatePreferences?.current_schema_postgres" :disabled="installing" @ready="setBackupReady" />
+            <UpdateBackupPanel :key="downloadJob.version" :version="downloadJob.version" :requires-images="requiresImages" :metadata="downloadJob.metadata" :current-sqlite="updatePreferences?.current_schema_sqlite" :current-postgres="updatePreferences?.current_schema_postgres" :current-version="installedVersion" :disabled="installing" @ready="setBackupReady" />
             <p class="update-warning">⚠ {{ t('updates.install_warning') }}</p>
             <div class="update-actions">
               <label class="update-confirm"><input v-model="installConfirmed" type="checkbox" /> {{ t('updates.install_confirm') }}</label>
@@ -434,10 +434,12 @@ async function pollRestart(){
 async function installUpdate(){
   const job=downloadJob.value
   if(!job||job.status!=='ready'||!installInfo.value?.available||!backupReady.value||!installConfirmed.value||installing.value)return
+  const skipBackup=preparedBackupId.value===null
+  if(skipBackup&&!window.confirm(t('updates.confirm_without_backup')))return
   expectedVersion=job.version;installConfirmed.value=false;installing.value=true;installError.value=false
   try{
     const response=await fetch('/api/system/update/install',{method:'POST',headers:installHeaders(true),cache:'no-store',
-      body:JSON.stringify({version:job.version,confirm:'install',backup_id:preparedBackupId.value,skip_backup:preparedBackupId.value===null}),signal:AbortSignal.timeout(30000)})
+      body:JSON.stringify({version:job.version,confirm:'install',backup_id:preparedBackupId.value,skip_backup:skipBackup}),signal:AbortSignal.timeout(30000)})
     if(!response.ok){
       installing.value=false;installError.value=true
       await refreshInstallInfo().catch(()=>{})
