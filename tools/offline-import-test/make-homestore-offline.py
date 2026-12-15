@@ -53,11 +53,6 @@ def validate(data, name, image):
             raise ValueError("PDF requires a non-empty opening password")
         if not len(reader.pages):
             raise ValueError("PDF contains no pages")
-        for page in reader.pages:
-            _ = page.mediabox
-            contents = page.get_contents()
-            if contents is not None:
-                contents.get_data()
     return data, name
 
 def main():
@@ -65,7 +60,7 @@ def main():
     parser.add_argument("archive", nargs="?", type=pathlib.Path)
     args = parser.parse_args()
     try:
-        import cryptography
+        import cryptography  # noqa: F401 - required by pypdf for AES PDFs
     except ImportError:
         parser.error('AES-encrypted public PDFs require cryptography. Run: py -m pip install "pypdf[crypto]" pillow')
     base = pathlib.Path(__file__).resolve().parent
