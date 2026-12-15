@@ -94,6 +94,7 @@ mod users;
 mod access;
 mod data_packs;
 mod item_pack;
+mod item_pack_remote;
 mod trash;
 #[cfg(all(windows,feature="desktop"))]
 mod desktop;

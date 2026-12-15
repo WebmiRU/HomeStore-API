@@ -223,8 +223,17 @@ async fn item_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::
     let result=crate::item_pack::preview(&pack,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog_pack_rows(&tx,o).await?);
     tx.commit().await.map_err(file_sql_error)?;Ok(Json(result))
 }
+async fn item_pack_progress(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>>{
+    let(_c,o,_t)=s.scoped(&h).await?;Ok(Json(crate::item_pack_remote::status(o,id)))
+}
 async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Result<Json<Value>>{
-    let(mut c,o,t)=s.scoped(&h).await?;let(pack,sel)=crate::item_pack::import_payload(m).await?;
+    let(c,o,_)=s.scoped(&h).await?;drop(c);
+    let job=crate::item_pack_remote::Job::start(o,&h)?;
+    let(mut pack,sel)=crate::item_pack::import_payload(m).await?;
+    let warnings=crate::item_pack_remote::prepare(&mut pack,&sel,&job.progress).await?;
+    job.progress.set("catalog",0,0,None);
+    let(mut c,actor,t)=s.scoped(&h).await?;
+    if actor!=o{return Err(ApiError::Unauthorized)}
     let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
     super::write_pg::catalog_lock(&tx,o,true).await?;
     let agent=auth::agent(&h);
@@ -236,6 +245,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
     let mut ids=Vec::new();
     for choice in &plan.choices{
         let x=&pack.items[choice.index];
+        job.progress.set("saving",ids.len(),plan.choices.len(),Some(&x.title));
         if plan.options.vendor{if let Some(vendor)=&x.vendor{
             let vid=crate::data_packs::catalog_ref(&catalog,"vendor",&Some(vendor.clone()))?.ok_or(ApiError::Internal)?;
             if let Some(detail)=pack.catalog.iter().find(|r|r.kind=="vendor"&&r.name==*vendor).and_then(|r|r.detail.as_ref()){
@@ -263,8 +273,10 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
             tx.execute("UPDATE public.item_file SET description=$1 WHERE id=$2 AND item_id=$3",&[&a.description,&fid,&id]).await.map_err(file_sql_error)?;
         }}
         ids.push(id);
+        job.progress.set("saving",ids.len(),plan.choices.len(),Some(&x.title));
     }
-    tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len(),"ids":ids})))
+    job.progress.set("committing",0,0,None);
+    tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len(),"ids":ids,"warnings":warnings})))
 }
 
 async fn pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::Rows>{
@@ -1177,6 +1189,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
         .route("/item-packs/export",post(item_pack_export))
+        .route("/item-packs/progress/{id}",get(item_pack_progress))
         .route("/item-packs/preview",post(item_pack_preview).layer(DefaultBodyLimit::max(crate::item_pack::MAX_BYTES)))
         .route("/item-packs/import",post(item_pack_import).layer(DefaultBodyLimit::max(crate::item_pack::MAX_BYTES+5*1024*1024)))
         .route("/data-packs/categories",get(pack_export))
