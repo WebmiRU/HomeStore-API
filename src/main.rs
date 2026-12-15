@@ -93,6 +93,7 @@ mod pg;
 mod users;
 mod access;
 mod data_packs;
+mod item_pack;
 mod trash;
 #[cfg(all(windows,feature="desktop"))]
 mod desktop;
@@ -583,6 +584,7 @@ fn router_network(app:App,lan:Option<std::net::Ipv4Addr>)->Router{
         .merge(users::routes())
         .merge(access::routes())
         .merge(data_packs::routes())
+        .merge(item_pack::routes())
         .merge(trash::routes())
         .merge(label_pdf::routes())
         .merge(auth::routes())

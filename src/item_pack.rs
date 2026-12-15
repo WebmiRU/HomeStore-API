@@ -1,0 +1,311 @@
+//! Portable product cards, not backups. No original IDs, stock, history or permissions.
+use crate::{ApiError,ApiResult,App,auth,media,writes,data_packs::{self,CatalogRow,CatalogIndex}};
+use axum::{Router,Json,Extension,body::Bytes,extract::{DefaultBodyLimit,Multipart},http::HeaderMap,response::{Response,IntoResponse},routing::post};
+use rusqlite::{Connection,params};
+use serde::{Deserialize,Serialize};
+use serde_json::{json,Value};
+use std::{collections::{BTreeMap,BTreeSet},io::{Cursor,Read,Write}};
+use zip::{ZipArchive,ZipWriter,write::SimpleFileOptions,CompressionMethod};
+type Result<T>=std::result::Result<T,ApiError>;
+pub(crate) const MAX_BYTES:usize=64*1024*1024;
+const MAX_JSON:usize=4*1024*1024;
+const MAX_ITEMS:usize=1000;
+const FORMAT:&str="homestore-item-pack-v1";
+fn bad(s:&str)->ApiError{ApiError::Validation("pack".into(),s.into())}
+fn yes()->bool{true}
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Options{
+    #[serde(default="yes")] pub categories:bool,
+    #[serde(default="yes")] pub properties:bool,
+    #[serde(default="yes")] pub vendor:bool,
+    #[serde(default="yes")] pub images:bool,
+    #[serde(default="yes")] pub files:bool,
+}
+impl Default for Options{fn default()->Self{Self{categories:true,properties:true,vendor:true,images:true,files:true}}}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Export{pub ids:Vec<i64>,pub options:Options}
+impl Export{pub fn check(&self)->Result<()>{
+    if self.ids.is_empty()||self.ids.len()>MAX_ITEMS||self.ids.iter().any(|id|*id<=0)||self.ids.iter().collect::<BTreeSet<_>>().len()!=self.ids.len(){return Err(bad("Select 1–1000 distinct items"))}Ok(())
+}}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Property{pub name:String,pub values:Vec<String>}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Asset{pub sha256:String,pub name:String,#[serde(default)]pub description:Option<String>}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Item{
+    pub title:String,#[serde(default)]pub title_print:Option<String>,
+    #[serde(default)]pub category_path:Vec<String>,
+    #[serde(default)]pub vendor:Option<String>,
+    #[serde(default)]pub properties:Vec<Property>,
+    #[serde(default)]pub images:Vec<Asset>,
+    #[serde(default)]pub files:Vec<Asset>,
+}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest{format:String,items:Vec<String>,#[serde(default)]catalog:Vec<CatalogRow>}
+pub(crate) struct Pack{pub items:Vec<Item>,pub catalog:Vec<CatalogRow>,pub assets:BTreeMap<String,Vec<u8>>}
+#[derive(Serialize,Deserialize)]
+pub(crate) struct Source{pub items:Vec<Item>,pub catalog:Vec<CatalogRow>,pub keys:BTreeMap<String,String>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Choice{pub index:usize,pub category_path:Vec<String>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Selection{pub options:Options,pub selected:Vec<Choice>,pub create_categories:bool}
+fn name(s:&str,max:usize)->bool{!s.is_empty()&&s.trim()==s&&s.chars().count()<=max&&!s.chars().any(char::is_control)}
+fn path_ok(p:&[String])->bool{p.len()<=32&&p.iter().all(|s|name(s,500))}
+fn hash_ok(h:&str)->bool{h.len()==64&&h.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
+fn hash(data:&[u8])->String{data_packs::image_hash(data)}
+fn asset_path(h:&str)->String{format!("assets/{h}.bin")}
+fn asset_ok(a:&Asset,max:usize)->bool{hash_ok(&a.sha256)&&name(&a.name,255)&&!a.name.contains(['/', '\\'])&&a.name!="."&&a.name!=".."&&a.description.as_ref().is_none_or(|s|s.chars().count()<=max&&!s.contains('\0'))}
+fn validate(items:&[Item])->Result<BTreeSet<String>>{
+    if items.is_empty()||items.len()>MAX_ITEMS{return Err(bad("Pack must contain 1–1000 items"))}
+    let mut keys=BTreeSet::new();
+    for x in items{
+        if !name(&x.title,500)||x.title_print.as_ref().is_some_and(|s|!name(s,500))||!path_ok(&x.category_path)||x.vendor.as_ref().is_some_and(|s|!name(s,500)){return Err(bad("Invalid item fields"))}
+        if x.properties.len()>1000||x.properties.iter().map(|p|&p.name).collect::<BTreeSet<_>>().len()!=x.properties.len(){return Err(bad("Invalid item properties"))}
+        for p in &x.properties{if !name(&p.name,500)||p.values.len()>1000||p.values.iter().any(|v|v.chars().count()>1000||v.contains('\0')){return Err(bad("Invalid property values"))}}
+        if x.images.len()>1000||x.files.len()>1000||x.images.iter().any(|a|!asset_ok(a,255))||x.files.iter().any(|a|!asset_ok(a,1000)){return Err(bad("Invalid media references"))}
+        for a in x.images.iter().chain(&x.files){keys.insert(a.sha256.clone());}
+    }
+    Ok(keys)
+}
+fn required<'a>(items:impl Iterator<Item=&'a Item>,rows:&[CatalogRow],opt:&Options)->Result<Vec<CatalogRow>>{
+    let map=rows.iter().map(|r|(r.key(),r)).collect::<BTreeMap<_,_>>();
+    let mut keys=BTreeSet::new();
+    for x in items{
+        if opt.vendor{if let Some(v)=&x.vendor{keys.insert(vec!["vendor".into(),v.clone()]);}}
+        if opt.properties{for p in &x.properties{
+            let k=vec!["property".into(),p.name.clone()];let r=map.get(&k).ok_or_else(||bad("Missing property definition"))?;
+            if let Some(dict)=&r.dictionary{for value in &p.values{keys.insert(vec!["dictionary_value".into(),dict.clone(),value.clone()]);}}
+            keys.insert(k);
+        }}
+    }
+    loop{
+        let mut next=keys.clone();
+        for k in &keys{
+            let r=map.get(k).ok_or_else(||bad("Missing catalog definition"))?;
+            for(kind,v)in [("property_group",&r.group),("unit",&r.unit),("dictionary",&r.dictionary)]{if let Some(v)=v{next.insert(vec![kind.into(),v.clone()]);}}
+        }
+        if next==keys{break}keys=next;
+    }
+    data_packs::catalog_validate(keys.into_iter().map(|k|map[&k].clone()).collect())
+}
+fn entry(z:&mut ZipArchive<Cursor<&[u8]>>,p:&str,limit:usize)->Result<Vec<u8>>{
+    let e=z.by_name(p).map_err(|_|bad("Missing ZIP entry"))?;
+    if !e.is_file()||e.size()>limit as u64{return Err(bad("ZIP entry too large"))}
+    let mut data=Vec::new();e.take(limit as u64+1).read_to_end(&mut data).map_err(|_|bad("Unreadable ZIP entry"))?;
+    if data.len()>limit{return Err(bad("ZIP entry too large"))}Ok(data)
+}
+fn decode_inner(bytes:&[u8])->Result<Pack>{
+    if bytes.len()>MAX_BYTES{return Err(bad("ZIP exceeds 64 MiB"))}
+    let mut z=ZipArchive::new(Cursor::new(bytes)).map_err(|_|bad("Invalid ZIP"))?;
+    if z.len()>10000{return Err(bad("Too many ZIP entries"))}
+    let mut names=BTreeSet::new();let mut size=0u64;
+    for i in 0..z.len(){
+        let e=z.by_index(i).map_err(|_|bad("Invalid ZIP entry"))?;
+        if !e.is_file()||e.unix_mode().is_some_and(|m|m&0o170000==0o120000)||!names.insert(e.name().to_owned()){return Err(bad("Invalid or duplicate ZIP entry"))}
+        size=size.saturating_add(e.size());if size>MAX_BYTES as u64{return Err(bad("Uncompressed ZIP exceeds 64 MiB"))}
+    }
+    let m:Manifest=serde_json::from_slice(&entry(&mut z,"manifest.json",MAX_JSON)?).map_err(|_|bad("Invalid item pack manifest"))?;
+    if m.format!=FORMAT||m.items.is_empty()||m.items.len()>MAX_ITEMS{return Err(bad("Unsupported item pack"))}
+    let mut expected=BTreeSet::from(["manifest.json".to_owned()]);let mut items=Vec::new();
+    for p in m.items{
+        let valid=p.strip_prefix("items/").and_then(|s|s.strip_suffix(".json")).is_some_and(|s|!s.is_empty()&&s.len()<=100&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_')));
+        if !valid||!expected.insert(p.clone()){return Err(bad("Invalid item JSON path"))}
+        items.push(serde_json::from_slice::<Item>(&entry(&mut z,&p,MAX_JSON)?).map_err(|_|bad("Invalid item JSON"))?);
+    }
+    let hashes=validate(&items)?;
+    let catalog=data_packs::catalog_validate(m.catalog)?;
+    required(items.iter(),&catalog,&Options::default())?;
+    let mut assets=BTreeMap::new();let mut actual_size=0usize;
+    for h in hashes{
+        let p=asset_path(&h);expected.insert(p.clone());
+        let data=entry(&mut z,&p,crate::item_files::MAX_FILE)?;
+        actual_size=actual_size.saturating_add(data.len());
+        if actual_size>MAX_BYTES||data.is_empty()||hash(&data)!=h{return Err(bad("Asset checksum or size mismatch"))}
+        assets.insert(h,data);
+    }
+    if expected!=names{return Err(bad("Unexpected ZIP entries"))}
+    let mut checked=BTreeSet::new();
+    for x in &items{for a in &x.images{if checked.insert(&a.sha256){crate::image_write::inspect(&assets[&a.sha256])?;}}}
+    Ok(Pack{items,catalog,assets})
+}
+pub(crate) async fn decode(bytes:Bytes)->Result<Pack>{tokio::task::spawn_blocking(move||decode_inner(&bytes)).await.map_err(|_|ApiError::Internal)?}
+fn add(z:&mut ZipWriter<Cursor<Vec<u8>>>,name:&str,data:&[u8],size:&mut usize)->Result<()>{
+    *size=size.saturating_add(data.len());if *size>MAX_BYTES{return Err(bad("Pack exceeds 64 MiB"))}
+    z.start_file(name,SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).unix_permissions(0o600)).map_err(|_|ApiError::Internal)?;
+    z.write_all(data).map_err(|_|ApiError::Internal)
+}
+fn jb<T:Serialize>(v:&T)->Result<Vec<u8>>{
+    let b=serde_json::to_vec_pretty(v).map_err(|_|ApiError::Internal)?;
+    if b.len()>MAX_JSON{return Err(bad("JSON entry too large"))}Ok(b)
+}
+fn encode(source:Source,storage:Option<media::ImageStore>)->Result<Vec<u8>>{
+    let hashes=validate(&source.items)?;
+    let catalog=required(source.items.iter(),&source.catalog,&Options::default())?;
+    let names=(1..=source.items.len()).map(|i|format!("items/{i:06}.json")).collect::<Vec<_>>();
+    let m=Manifest{format:FORMAT.into(),items:names.clone(),catalog};
+    let mut z=ZipWriter::new(Cursor::new(Vec::new()));let mut size=0;
+    add(&mut z,"manifest.json",&jb(&m)?,&mut size)?;
+    for(p,x)in names.iter().zip(&source.items){add(&mut z,p,&jb(x)?,&mut size)?;}
+    for h in hashes{
+        let key=source.keys.get(&h).ok_or(ApiError::Internal)?;
+        let b=storage.as_ref().ok_or_else(||bad("File storage unavailable"))?.read(key)?;
+        if b.is_empty()||b.len()>crate::item_files::MAX_FILE||hash(&b)!=h{return Err(bad("Asset checksum or size mismatch"))}
+        add(&mut z,&asset_path(&h),&b,&mut size)?;
+    }
+    let bytes=z.finish().map_err(|_|ApiError::Internal)?.into_inner();
+    if bytes.len()>MAX_BYTES{return Err(bad("ZIP exceeds 64 MiB"))}Ok(bytes)
+}
+pub(crate) fn download(source:Source,storage:Option<media::ImageStore>)->Result<Response>{
+    Ok(([("content-type","application/zip"),("content-disposition","attachment; filename=homestore-items.zip"),("cache-control","no-store")],encode(source,storage)?).into_response())
+}
+pub(crate) fn source_item(detail:Value,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex,opt:&Options,file_rows:Vec<(String,String,String,Option<String>)>,keys:&mut BTreeMap<String,String>)->Result<Item>{
+    let v=&detail["data"];let p=&v["payload"];
+    if v["is_owner"]!=true{return Err(ApiError::Forbidden)}
+    let cat=if opt.categories{if let Some(id)=p["category_id"].as_i64(){categories.iter().find(|(_,n)|**n==id).ok_or_else(||bad("Item category unavailable"))?.0.clone()}else{Vec::new()}}else{Vec::new()};
+    let vendor=if opt.vendor{if let Some(id)=p["vendor_id"].as_i64(){Some(catalog.values().find(|(n,r)|*n==id&&r.kind=="vendor").ok_or_else(||bad("Item vendor unavailable"))?.1.name.clone())}else{None}}else{None};
+    let mut properties:BTreeMap<String,Vec<String>>=BTreeMap::new();
+    if opt.properties{for r in v["properties"].as_array().ok_or(ApiError::Internal)?{
+        let id=r["property_id"].as_i64().ok_or(ApiError::Internal)?;
+        let def=&catalog.values().find(|(n,r)|*n==id&&r.kind=="property").ok_or_else(||bad("Property unavailable"))?.1;
+        let val=if def.dictionary.is_some(){r["dictionary_value"]["title"].as_str()}else{r["value"].as_str()};
+        if let Some(val)=val{properties.entry(def.name.clone()).or_default().push(val.to_owned());}else if !r["dictionary_value_id"].is_null(){return Err(bad("Dictionary value unavailable"))}
+    }}
+    let mut images=Vec::new();let mut files=Vec::new();
+    if opt.images{for r in v["images"].as_array().ok_or(ApiError::Internal)?{
+        let h=r["sha256"].as_str().ok_or(ApiError::Internal)?.to_owned();
+        let k=r["url"].as_str().and_then(|s|s.strip_prefix("/files/")).ok_or(ApiError::Internal)?.to_owned();
+        if !k.starts_with("images/src/")||!media::original_key(&k){return Err(bad("Invalid image path"))}
+        keys.insert(h.clone(),k);
+        images.push(Asset{sha256:h,name:r["original_name"].as_str().filter(|s|!s.is_empty()).unwrap_or("image").to_owned(),description:crate::image_write::alt(&r["alt"])?});
+    }}
+    if opt.files{for(k,h,n,d)in file_rows{
+        if !crate::item_files::valid_key(&k){return Err(bad("Invalid file path"))}
+        keys.entry(h.clone()).or_insert(k);files.push(Asset{sha256:h,name:n,description:d});
+    }}
+    Ok(Item{title:p["title"].as_str().ok_or(ApiError::Internal)?.to_owned(),title_print:p["title_print"].as_str().filter(|s|!s.is_empty()).map(str::to_owned),category_path:cat,vendor,properties:properties.into_iter().map(|(name,values)|Property{name,values}).collect(),images,files})
+}
+fn export_source(c:&Connection,o:i64,p:&Export)->Result<Source>{
+    p.check()?;let categories=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let catalog=data_packs::catalog_rows(c,o)?;
+    let mut items=Vec::new();let mut keys=BTreeMap::new();
+    for &id in &p.ids{
+        let d=crate::item_detail(c,o,id)?;
+        let rows=if p.options.files{let mut stmt=c.prepare("SELECT path,sha256,original_name,description FROM item_file WHERE item_id=?1 ORDER BY id")?;
+            let rows=stmt.query_map([id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;rows}else{Vec::new()};
+        items.push(source_item(d,&categories,&catalog,&p.options,rows,&mut keys)?);
+    }
+    Ok(Source{items,keys,catalog:catalog.into_values().map(|(_,r)|r).collect()})
+}
+pub(crate) fn preview(pack:&Pack,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Value{
+    json!({"items":pack.items,"categories":categories.keys().collect::<Vec<_>>(),"catalog":data_packs::catalog_plan(&pack.catalog,catalog)})
+}
+pub(crate) struct Plan{pub choices:Vec<Choice>,pub categories:Vec<Vec<String>>,pub catalog:Vec<CatalogRow>,pub options:Options}
+pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Result<Plan>{
+    let mut seen=BTreeSet::new();let mut paths=BTreeSet::new();
+    if selection.selected.is_empty()||selection.selected.len()>pack.items.len(){return Err(bad("Select items to import"))}
+    for choice in &selection.selected{
+        if choice.index>=pack.items.len()||!seen.insert(choice.index){return Err(bad("Invalid or duplicate item selection"))}
+        let p=&choice.category_path;
+        if !path_ok(p){return Err(bad("Invalid destination category"))}
+        if !p.is_empty()&&!selection.create_categories&&!existing.contains_key(p){return Err(bad("Destination category does not exist"))}
+        for n in 1..=p.len(){paths.insert(p[..n].to_vec());}
+    }
+    let mut categories=paths.into_iter().collect::<Vec<_>>();categories.sort_by(|a,b|a.len().cmp(&b.len()).then_with(||a.cmp(b)));
+    let defs=required(selection.selected.iter().map(|s|&pack.items[s.index]),&pack.catalog,&selection.options)?;
+    if data_packs::catalog_plan(&defs,catalog)["conflict"]!=0{return Err(bad("Catalog definitions conflict; deselect the conflicting data or resolve the catalog"))}
+    Ok(Plan{choices:selection.selected,categories,catalog:defs,options:selection.options})
+}
+pub(crate) fn item_body(x:&Item,choice:&Choice,opt:&Options,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Result<Value>{
+    let category=if choice.category_path.is_empty(){None}else{Some(*categories.get(&choice.category_path).ok_or(ApiError::Internal)?)};
+    let vendor=if opt.vendor{data_packs::catalog_ref(catalog,"vendor",&x.vendor)?}else{None};
+    let mut properties=Vec::new();
+    if opt.properties{for p in &x.properties{
+        let(id,r)=catalog.get(&vec!["property".into(),p.name.clone()]).ok_or(ApiError::Internal)?;
+        let mut values=Vec::new();
+        for v in &p.values{
+            if let Some(dict)=&r.dictionary{
+                let(did,_)=catalog.get(&vec!["dictionary_value".into(),dict.clone(),v.clone()]).ok_or(ApiError::Internal)?;
+                values.push(json!({"dictionary_value_id":did}));
+            }else{values.push(json!({"value":v}));}
+        }
+        properties.push(json!({"property_id":id,"values":values}));
+    }}
+    Ok(json!({"title":x.title,"title_print":x.title_print,"category_id":category,"vendor_id":vendor,"quantity":0,"properties":properties}))
+}
+pub(crate) fn apply(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<media::ImageStore>,agent:&str)->ApiResult{
+    let plan=plan(&pack,sel,&data_packs::index(data_packs::sqlite_rows(c,o)?)?,&data_packs::catalog_rows(c,o)?)?;
+    data_packs::import(c,o,plan.categories.clone(),agent)?;
+    data_packs::catalog_import(c,o,plan.catalog.clone(),agent)?;
+    let cats=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let catalog=data_packs::catalog_rows(c,o)?;
+    let mut ids=Vec::new();
+    for choice in &plan.choices{
+        let x=&pack.items[choice.index];let v=crate::item_write::save(c,o,None,item_body(x,choice,&plan.options,&cats,&catalog)?,agent)?;
+        let id=v["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
+        if plan.options.images{for a in &x.images{
+            let bytes=&pack.assets[&a.sha256];
+            let img=crate::image_write::persist_in(c,o,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,&a.name,bytes,crate::image_write::inspect(bytes)?)?;
+            crate::image_write::attach_input_as(c,o,o,"item",id,&json!([{"id":img["id"],"alt":a.description}]),agent)?;
+        }}
+        if plan.options.files{for a in &x.files{
+            let u=crate::item_files::prepare(a.name.clone(),pack.assets[&a.sha256].clone())?;
+            let v=crate::item_files::persist(c,o,id,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,u,agent)?;
+            let fid=v["data"]["id"].as_i64().ok_or(ApiError::Internal)?;
+            c.execute("UPDATE item_file SET description=?1 WHERE id=?2 AND item_id=?3",params![a.description,fid,id])?;
+        }}
+        ids.push(id);
+    }
+    Ok(json!({"created":ids.len(),"ids":ids}))
+}
+pub(crate) async fn import_payload(mut m:Multipart)->Result<(Pack,Selection)>{
+    let mut bytes=None;let mut selection=None;
+    while let Some(field)=m.next_field().await.map_err(|_|bad("Invalid import request"))?{
+        match field.name(){
+            Some("archive") if bytes.is_none()=>{bytes=Some(field.bytes().await.map_err(|_|bad("Invalid archive upload"))?);},
+            Some("selection") if selection.is_none()=>{let b=field.bytes().await.map_err(|_|bad("Invalid selection"))?;if b.len()>MAX_JSON{return Err(bad("Selection too large"))}selection=Some(serde_json::from_slice::<Selection>(&b).map_err(|_|bad("Invalid selection"))?);},
+            _=>return Err(bad("Unexpected import field")),
+        }
+    }
+    Ok((decode(bytes.ok_or_else(||bad("Missing archive"))?).await?,selection.ok_or_else(||bad("Missing selection"))?))
+}
+async fn export(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::Runtime>>,Json(p):Json<Export>)->Result<Response>{
+    let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));
+    let Json(v)=a.read(move|c,o|Ok(json!(export_source(c,o,&p)?))).await?;
+    let source=serde_json::from_value(v).map_err(|_|ApiError::Internal)?;
+    tokio::task::spawn_blocking(move||download(source,storage)).await.map_err(|_|ApiError::Internal)?
+}
+async fn inspect(auth::Scoped(a):auth::Scoped,body:Bytes)->Result<Json<Value>>{
+    let p=decode(body).await?;
+    a.read(move|c,o|Ok(preview(&p,&data_packs::index(data_packs::sqlite_rows(c,o)?)?,&data_packs::catalog_rows(c,o)?))).await
+}
+async fn import(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::Runtime>>,h:HeaderMap,m:Multipart)->Result<Json<Value>>{
+    let(p,s)=import_payload(m).await?;let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|apply(c,o,p,s,storage,&agent)).await?))
+}
+pub(crate) fn routes()->Router<App>{
+    Router::new().route("/item-packs/export",post(export))
+        .route("/item-packs/preview",post(inspect).layer(DefaultBodyLimit::max(MAX_BYTES)))
+        .route("/item-packs/import",post(import).layer(DefaultBodyLimit::max(MAX_BYTES+MAX_JSON+1024*1024)))
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn archive_roundtrip_and_group_destination(){
+        let mut c=crate::tests::fixture();
+        let x=Item{title:"BC547".into(),title_print:None,category_path:vec!["Electronics".into(),"Transistors".into()],vendor:None,properties:vec![],images:vec![],files:vec![]};
+        let source=Source{items:vec![x.clone(),Item{title:"BC557".into(),..x}],catalog:vec![],keys:BTreeMap::new()};
+        let p=decode_inner(&encode(source,None).unwrap()).unwrap();assert_eq!(p.items.len(),2);
+        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Radio parts".into()]},Choice{index:1,category_path:vec!["Other".into()]}],create_categories:true};
+        let tx=c.transaction().unwrap();
+        let result=apply(&tx,1,p,sel,None,"test").unwrap();assert_eq!(result["created"],2);tx.commit().unwrap();
+        assert_eq!(c.query_row("SELECT c.title FROM item i JOIN category c ON c.id=i.category_id WHERE i.title='BC547'",[],|r|r.get::<_,String>(0)).unwrap(),"Radio parts");
+        assert_eq!(c.query_row("SELECT quantity FROM item WHERE title='BC547'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert!(decode_inner(b"not zip").is_err());
+    }
+}

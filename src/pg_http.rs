@@ -193,6 +193,58 @@ async fn catalog_pack_apply(tx:&Transaction<'_>,o:i64,rows:Vec<crate::data_packs
     }
     Ok(plan)
 }
+// Portable item ZIP exchange; same validated format and plan as SQLite.
+async fn item_pack_export(State(s):State<PgState>,h:HeaderMap,Json(p):Json<crate::item_pack::Export>)->Result<Response>{
+    use crate::item_pack::{source_item,Source};
+    p.check()?;
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let cats=crate::data_packs::index(pack_rows(&tx,o).await?)?;let catalog=catalog_pack_rows(&tx,o).await?;
+    let mut items=Vec::new();let mut keys=std::collections::BTreeMap::new();
+    for id in p.ids{
+        let detail=super::catalog_pg::item_detail(&tx,o,id).await?;
+        if detail["data"]["is_owner"]!=true{return Err(ApiError::Forbidden)}
+        let rows=if p.options.files{tx.query("SELECT path,sha256,original_name,description FROM public.item_file WHERE item_id=$1 ORDER BY id",&[&id]).await.map_err(file_sql_error)?.into_iter().map(|r|(r.get(0),r.get(1),r.get(2),r.get(3))).collect()}else{Vec::new()};
+        items.push(source_item(detail,&cats,&catalog,&p.options,rows,&mut keys)?);
+    }
+    let source=Source{items,keys,catalog:catalog.into_values().map(|(_,r)|r).collect()};
+    tx.commit().await.map_err(file_sql_error)?;
+    tokio::task::spawn_blocking(move||crate::item_pack::download(source,s.storage)).await.map_err(|_|ApiError::Internal)?
+}
+async fn item_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let pack=crate::item_pack::decode(body).await?;
+    let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let result=crate::item_pack::preview(&pack,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog_pack_rows(&tx,o).await?);
+    tx.commit().await.map_err(file_sql_error)?;Ok(Json(result))
+}
+async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let(pack,sel)=crate::item_pack::import_payload(m).await?;
+    let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::write_pg::catalog_lock(&tx,o,true).await?;
+    let agent=auth::agent(&h);
+    let plan=crate::item_pack::plan(&pack,sel,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog_pack_rows(&tx,o).await?)?;
+    pack_apply(&tx,o,plan.categories.clone(),&agent).await?;
+    catalog_pack_apply(&tx,o,plan.catalog.clone(),&agent).await?;
+    let cats=crate::data_packs::index(pack_rows(&tx,o).await?)?;let catalog=catalog_pack_rows(&tx,o).await?;
+    let mut ids=Vec::new();
+    for choice in &plan.choices{
+        let x=&pack.items[choice.index];
+        let result=super::item_pg::save(&tx,o,None,crate::item_pack::item_body(x,choice,&plan.options,&cats,&catalog)?,&agent).await?;
+        let id=result["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
+        if plan.options.images{for a in &x.images{
+            let img=super::media_pg::persist(&tx,o,s.storage.clone().ok_or(ApiError::Missing)?,a.name.clone(),pack.assets[&a.sha256].clone()).await?;
+            super::write_pg::attach_input_as(&tx,o,o,"item",id,&json!([{"id":img["id"],"alt":a.description}]),&agent).await?;
+        }}
+        if plan.options.files{for a in &x.files{
+            let u=crate::item_files::prepare(a.name.clone(),pack.assets[&a.sha256].clone())?;
+            let(v,_)=file_persist(&tx,o,id,s.storage.clone().ok_or(ApiError::Missing)?,u,&agent).await?;
+            let fid=v["id"].as_i64().ok_or(ApiError::Internal)?;
+            tx.execute("UPDATE public.item_file SET description=$1 WHERE id=$2 AND item_id=$3",&[&a.description,&fid,&id]).await.map_err(file_sql_error)?;
+        }}
+        ids.push(id);
+    }
+    tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len(),"ids":ids})))
+}
+
 async fn pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::Rows>{
     Ok(tx.query("SELECT id,parent_id,title FROM public.category WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id",&[&o]).await.map_err(|_|ApiError::Internal)?.into_iter().map(|r|(r.get(0),r.get(1),r.get(2))).collect())
 }
@@ -1102,6 +1154,9 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user/{id}/blocked",axum::routing::put(block_user))
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
+        .route("/item-packs/export",post(item_pack_export))
+        .route("/item-packs/preview",post(item_pack_preview).layer(DefaultBodyLimit::max(crate::item_pack::MAX_BYTES)))
+        .route("/item-packs/import",post(item_pack_import).layer(DefaultBodyLimit::max(crate::item_pack::MAX_BYTES+5*1024*1024)))
         .route("/data-packs/categories",get(pack_export))
         .route("/data-packs/demo/{kind}",get(demo_pack))
         .route("/data-packs/bundle",get(bundle_pack_export))

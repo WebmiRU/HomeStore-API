@@ -84,7 +84,7 @@ fn audit(c:&Connection,actor:i64,owner:i64,item:i64,id:i64,action:&str,agent:&st
     c.execute("INSERT INTO audit_log(actor_id,owner_id,item_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?2,?3,?4,?5,'127.0.0.1',?6,CURRENT_TIMESTAMP)",params![actor,owner,item,action,data.to_string(),agent])?;
     Ok(())
 }
-fn persist(c:&Connection,actor:i64,item:i64,storage:&media::ImageStore,u:Upload,agent:&str)->ApiResult{
+pub(crate) fn persist(c:&Connection,actor:i64,item:i64,storage:&media::ImageStore,u:Upload,agent:&str)->ApiResult{
     let owner=crate::access::authorize(c,actor,"item",item,"modify")?;
     storage.put(&u.key,&u.bytes,u.mime)?;
     let changed=c.execute("INSERT INTO item_file(item_id,path,sha256,mime,original_name,size) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(item_id,sha256) DO NOTHING",params![item,u.key,u.hash,u.mime,u.name,u.bytes.len() as i64])?;

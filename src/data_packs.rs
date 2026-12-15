@@ -93,7 +93,7 @@ pub(crate) fn sqlite_rows(c:&Connection,o:i64)->Result<Rows>{
     let rows=q.query_map([o],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
-fn import(c:&Connection,o:i64,paths:Paths,agent:&str)->ApiResult{
+pub(crate) fn import(c:&Connection,o:i64,paths:Paths,agent:&str)->ApiResult{
     let mut existing=index(sqlite_rows(c,o)?)?;
     let plan=preview(&paths,&existing);
     for path in paths{
@@ -147,7 +147,7 @@ impl CatalogRow{
 fn valid_name(s:&str,limit:usize)->bool{
     !s.is_empty()&&s.trim()==s&&s.chars().count()<=limit&&!s.chars().any(char::is_control)
 }
-fn catalog_validate(mut rows:Vec<CatalogRow>)->Result<Vec<CatalogRow>>{
+pub(crate) fn catalog_validate(mut rows:Vec<CatalogRow>)->Result<Vec<CatalogRow>>{
     if rows.len()>MAX_ROWS{return Err(bad("Too many catalog entries"))}
     for x in &rows{
         if !CATALOG_KINDS.contains(&x.kind.as_str())||!valid_name(&x.name,if x.kind=="unit"{16}else{500}){return Err(bad("Invalid catalog name or kind"))}
@@ -231,12 +231,12 @@ pub(crate) fn catalog_plan(rows:&[CatalogRow],existing:&CatalogIndex)->Value{
 pub(crate) fn catalog_ref(index:&CatalogIndex,kind:&str,name:&Option<String>)->Result<Option<i64>>{
     name.as_ref().map(|name|index.get(&vec![kind.into(),name.clone()]).map(|(id,_)|*id).ok_or_else(||bad("Missing catalog dependency"))).transpose()
 }
-fn catalog_rows(c:&Connection,o:i64)->Result<CatalogIndex>{
+pub(crate) fn catalog_rows(c:&Connection,o:i64)->Result<CatalogIndex>{
     let mut stmt=c.prepare(&catalog_sql(false))?;
     let rows=stmt.query_map([o],|r|Ok((r.get(0)?,CatalogRow{kind:r.get(1)?,name:r.get(2)?,detail:r.get(3)?,group:r.get(4)?,unit:r.get(5)?,dictionary:r.get(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     catalog_index(rows)
 }
-fn catalog_import(c:&Connection,o:i64,rows:Vec<CatalogRow>,agent:&str)->ApiResult{
+pub(crate) fn catalog_import(c:&Connection,o:i64,rows:Vec<CatalogRow>,agent:&str)->ApiResult{
     let mut existing=catalog_rows(c,o)?;let plan=catalog_plan(&rows,&existing);
     if plan["conflict"]!=0{return Err(bad("Catalog conflicts: existing records would change"))}
     for x in rows{
