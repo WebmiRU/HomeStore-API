@@ -439,6 +439,7 @@ function beginOperation(kind:typeof operation.value){
   startedAt=Date.now();if(elapsedTimer!==null)clearInterval(elapsedTimer)
   elapsedTimer=setInterval(()=>{elapsed.value=Math.floor((Date.now()-startedAt)/1000)},500)
   progress.value={stage:kind==='export'?'exporting':kind==='retry'?'reading':'uploading',current:0,total:0}
+  nextTick(()=>document.querySelector('.item-packs-page .progress-box')?.scrollIntoView({block:'start'}))
 }
 function endOperation(success:boolean){
   if(elapsedTimer!==null){clearInterval(elapsedTimer);elapsedTimer=null}
@@ -576,6 +577,19 @@ onMounted(async()=>{
   }
 })
 function responseError(status:number,v:any):Error{
+  const raw=v?.errors?.pack_remote?.[0]
+  if(typeof raw==='string'){
+    try{
+      const asset=JSON.parse(raw)
+      if(typeof asset.name==='string'&&typeof asset.url==='string'&&typeof asset.detail==='string'){
+        const details:Record<string,TranslationKey>={dns:'item_packs.remote_dns',connect:'item_packs.remote_connect',timeout:'item_packs.remote_timeout',transfer:'item_packs.remote_transfer',html:'item_packs.remote_html',empty:'item_packs.remote_empty',redirect:'item_packs.remote_redirect',unsafe:'item_packs.remote_unsafe',too_large:'item_packs.error_too_large',checksum:'item_packs.remote_checksum',invalid_image:'item_packs.remote_invalid',invalid_file:'item_packs.remote_invalid'}
+        const http=/^http:(\d{3})$/.exec(asset.detail)
+        const key=details[asset.detail]
+        const reason=http?t('item_packs.remote_http',{status:http[1]!}):key?t(key):t('item_packs.remote_failed')
+        return new Error([t('item_packs.remote_failed'),asset.name,asset.url,reason].join('\n'))
+      }
+    }catch{/* Fall back to the standard error for malformed responses. */}
+  }
   const key=errorKey(v?.message)
   console.error('Item exchange:',status,v)
   return new Error(key?t(key):t('item_packs.request_failed',{status}))
@@ -690,7 +704,7 @@ async function apply(){
   }catch(e){
     if(e instanceof Error&&e.message===t('item_packs.import_cancelled')){message.value=e.message;error.value='';confirmed.value=false}
     else error.value=err(e)
-  }finally{stopPolling();endOperation(success);busy.value=false;if(success)await loadPending()}
+  }finally{stopPolling();endOperation(success);busy.value=false;if(success)await loadPending();else if(error.value)nextTick(()=>document.querySelector('.item-packs-page .pack-error[role="alert"]')?.scrollIntoView({block:'start'}))}
 }
 </script>
 <style scoped>
@@ -709,11 +723,11 @@ button:not(:disabled):hover,button:focus-visible{background:var(--bg-hover);colo
 .category-group{border-left:2px solid color-mix(in srgb,currentColor 35%,transparent);padding:8px 0 8px 12px;min-width:0}
 .mapping-label{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .import-row{display:grid;gap:4px;padding:8px 0 8px 16px;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent)}
-.pack-error{color:#d33;white-space:pre-wrap}
+.pack-error{color:#d33;white-space:pre-wrap;overflow-wrap:anywhere;scroll-margin-top:16px}
 .pack-warning{color:var(--text-secondary,inherit);font-weight:500}
 small{opacity:.8}
 .pending-row{display:grid;gap:6px;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent);padding:10px 0;overflow-wrap:anywhere}
-.progress-box{position:sticky;top:8px;z-index:10;display:grid;gap:8px;padding:12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-secondary,var(--bg));box-shadow:0 3px 12px #0002}
+.progress-box{display:grid;min-width:0;scroll-margin-top:16px;gap:8px;padding:12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-secondary,var(--bg));box-shadow:0 3px 12px #0002}
 .stage-list{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:.88rem}
 .stage-list>div{opacity:.65}.stage-list .active{opacity:1;font-weight:700}.stage-list .finished{opacity:1;color:var(--accent)}
 .progress-box progress{width:100%;height:14px;accent-color:var(--accent)}
