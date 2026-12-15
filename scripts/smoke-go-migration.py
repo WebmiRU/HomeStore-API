@@ -126,7 +126,7 @@ def run(binary):
                 proc.terminate()
                 proc.wait(timeout=20)
         with closing(sqlite3.connect(destination / "data/database.sqlite")) as db:
-            assert db.execute("SELECT max(version) FROM migrations").fetchone()[0] == 24
+            assert db.execute("SELECT max(version) FROM migrations").fetchone()[0] == 25
             assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name IN (\'homestore_go_migrations\',\'rust_image_upload\')").fetchone()
             assert db.execute("PRAGMA foreign_key_check").fetchone() is None
         assert all(digest(p) == expected for p, expected in originals.items()), "Source changed"

@@ -15,11 +15,11 @@ pub(crate) const MAX_TABLE:usize=64*1024*1024;
 const MAX_IMAGE:usize=20*1024*1024;
 #[path="backup_stream.rs"] mod stream;
 use stream::{write_table,scan_table};
-const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file","inventory","inventory_entry","inventory_event","item_file","import_catalog_match"];
+const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file","inventory","inventory_entry","inventory_event","item_file","import_catalog_match","import_pending_asset"];
 pub(crate) const INVENTORY_TABLES:&[&str]=&["inventory","inventory_entry","inventory_event"];
 pub(crate) fn compatible_tables(source:&BTreeSet<&str>,dest:&BTreeSet<&str>)->bool{
     let mut dest=dest.clone();
-    for t in ["item_file","import_catalog_match"]{if !source.contains(t){dest.remove(t);}}
+    for t in ["item_file","import_catalog_match","import_pending_asset"]{if !source.contains(t){dest.remove(t);}}
     if source==&dest{return true}
     let added=INVENTORY_TABLES.iter().copied().collect::<BTreeSet<_>>();
     added.is_subset(&dest)&&added.is_disjoint(source)&&source==&dest.difference(&added).copied().collect::<BTreeSet<_>>()

@@ -95,6 +95,7 @@ mod access;
 mod data_packs;
 mod item_pack;
 mod item_pack_remote;
+mod item_pack_pending;
 mod trash;
 #[cfg(all(windows,feature="desktop"))]
 mod desktop;

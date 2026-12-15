@@ -287,6 +287,11 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
             let fid=v["id"].as_i64().ok_or(ApiError::Internal)?;
             tx.execute("UPDATE public.item_file SET description=$1 WHERE id=$2 AND item_id=$3",&[&a.description,&fid,&id]).await.map_err(file_sql_error)?;
         }}
+        let vendor=crate::data_packs::catalog_ref(&catalog,"vendor",&if plan.options.vendor{x.vendor.clone()}else{None})?;
+        for(i,v,kind,asset,key,reason)in crate::item_pack_pending::entries(id,vendor,choice.index,&warnings)?{
+            if let Some(v)=v{if tx.query_one("SELECT logo_id IS NOT NULL FROM public.vendor WHERE id=$1 AND user_id=$2",&[&v,&o]).await.map_err(file_sql_error)?.get::<_,bool>(0){continue}}
+            tx.execute("INSERT INTO public.import_pending_asset(user_id,item_id,vendor_id,kind,asset,source_key,reason) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",&[&o,&i,&v,&kind,&asset,&key,&reason]).await.map_err(file_sql_error)?;
+        }
         ids.push(id);
         job.progress.set("saving",ids.len(),plan.choices.len(),Some(&x.title));
     }
@@ -298,7 +303,71 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
         }
     }
     job.progress.begin_commit()?;
-    tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len(),"ids":ids,"warnings":warnings})))
+    tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len(),"ids":ids,"warnings":crate::item_pack_remote::warning_summary(&warnings)})))
+}
+
+
+const PENDING_SQL:&str="SELECT p.id,p.item_id,p.vendor_id,p.kind,p.asset,p.reason,COALESCE(i.title,v.title) FROM public.import_pending_asset p LEFT JOIN public.item i ON i.id=p.item_id AND i.user_id=p.user_id AND i.deleted_at IS NULL LEFT JOIN public.vendor v ON v.id=p.vendor_id AND v.user_id=p.user_id AND v.deleted_at IS NULL WHERE p.user_id=$1 AND (i.id IS NOT NULL OR v.id IS NOT NULL)";
+fn pending_row(r:tokio_postgres::Row)->Result<crate::item_pack_pending::Pending>{
+    crate::item_pack_pending::parse_row(r.get(0),r.get(1),r.get(2),r.get(3),r.get(4),r.get(5),r.get(6))
+}
+async fn pending_one(tx:&Transaction<'_>,o:i64,id:i64)->Result<Option<crate::item_pack_pending::Pending>>{
+    tx.query_opt(&format!("{PENDING_SQL} AND p.id=$2"),&[&o,&id]).await.map_err(file_sql_error)?.map(pending_row).transpose()
+}
+async fn item_pack_pending(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let rows=tx.query(&format!("{PENDING_SQL} ORDER BY p.id LIMIT {}",crate::item_pack_pending::LIMIT),&[&o]).await.map_err(file_sql_error)?.into_iter().map(pending_row).collect::<Result<Vec<_>>>()?;
+    tx.commit().await.map_err(file_sql_error)?;Ok(Json(crate::item_pack_pending::summaries(&rows)))
+}
+async fn item_pack_dismiss(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    tx.execute("DELETE FROM public.import_pending_asset WHERE user_id=$1 AND id=$2",&[&o,&id]).await.map_err(file_sql_error)?;
+    tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"ok":true})))
+}
+async fn item_pack_retry(State(s):State<PgState>,h:HeaderMap,Json(req):Json<crate::item_pack_pending::Retry>)->Result<Json<Value>>{
+    use crate::item_pack_pending as pending;
+    req.check()?;
+    let storage=s.storage.clone().ok_or(ApiError::Missing)?;
+    let(mut c,o,t)=s.scoped(&h).await?;
+    let job=crate::item_pack_remote::Job::start(o,t.clone(),&h)?;
+    let tx=read(&mut c.client,o,t.as_deref()).await?;
+    let mut rows=Vec::new();for id in req.ids{rows.push(pending_one(&tx,o,id).await?.ok_or(ApiError::Missing)?);}
+    tx.commit().await.map_err(file_sql_error)?;drop(c);
+    let(pack,failed)=pending::download(&rows,&job.progress).await?;
+    let(mut c,actor,t)=s.scoped(&h).await?;if actor!=o{return Err(ApiError::Unauthorized)}
+    let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    super::write_pg::catalog_lock(&tx,o,true).await?;
+    let agent=auth::agent(&h);let mut completed=0;let mut remaining=0;let mut skipped=0;
+    for(index,r)in rows.iter().enumerate(){
+        job.progress.check()?;job.progress.set("saving",index,rows.len(),Some(&r.asset.name));
+        let Some(current)=pending_one(&tx,o,r.id).await?else{skipped+=1;continue};
+        if current.item_id!=r.item_id||current.vendor_id!=r.vendor_id||current.kind!=r.kind||current.asset.url!=r.asset.url||current.asset.sha256!=r.asset.sha256{skipped+=1;continue}
+        let already=if let Some(v)=r.vendor_id{tx.query_one("SELECT logo_id IS NOT NULL FROM public.vendor WHERE id=$1 AND user_id=$2",&[&v,&o]).await.map_err(file_sql_error)?.get::<_,bool>(0)}else{false};
+        if !already{
+            if let Some(reason)=failed.get(&index){tx.execute("UPDATE public.import_pending_asset SET reason=$1 WHERE user_id=$2 AND id=$3",&[reason,&o,&r.id]).await.map_err(file_sql_error)?;remaining+=1;continue}
+            let(a,b)=pending::downloaded(&pack,index,&r.kind)?;
+            match r.kind.as_str(){
+                "file"=>{
+                    let id=r.item_id.ok_or(ApiError::Internal)?;
+                    let(v,attached)=file_persist(&tx,o,id,storage.clone(),crate::item_files::prepare(a.name.clone(),b.to_vec())?,&agent).await?;
+                    if attached{tx.execute("UPDATE public.item_file SET description=$1 WHERE id=$2 AND item_id=$3",&[&a.description,&v["id"].as_i64().ok_or(ApiError::Internal)?,&id]).await.map_err(file_sql_error)?;}
+                },
+                "image"=>{
+                    let id=r.item_id.ok_or(ApiError::Internal)?;
+                    let img=super::media_pg::persist(&tx,o,storage.clone(),a.name.clone(),b.to_vec()).await?;
+                    super::write_pg::attach_input_as(&tx,o,o,"item",id,&json!([{"id":img["id"],"alt":a.description}]),&agent).await?;
+                },
+                "vendor_logo"=>{
+                    let id=r.vendor_id.ok_or(ApiError::Internal)?;
+                    let img=super::media_pg::persist(&tx,o,storage.clone(),a.name.clone(),b.to_vec()).await?;
+                    super::media_pg::logo(&tx,o,id,Some(img["id"].as_i64().ok_or(ApiError::Internal)?),&agent).await?;
+                },_=>return Err(ApiError::Internal),
+            }
+        }
+        tx.execute("DELETE FROM public.import_pending_asset WHERE user_id=$1 AND id=$2",&[&o,&r.id]).await.map_err(file_sql_error)?;completed+=1;
+    }
+    job.progress.begin_commit()?;tx.commit().await.map_err(file_sql_error)?;
+    Ok(Json(json!({"completed":completed,"remaining":remaining,"skipped":skipped})))
 }
 
 async fn pack_rows(tx:&Transaction<'_>,o:i64)->Result<crate::data_packs::Rows>{
@@ -1210,6 +1279,9 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/user/{id}/blocked",axum::routing::put(block_user))
         .route("/user/{id}/avatar",post(user_avatar).layer(DefaultBodyLimit::max(21*1024*1024)))
         .route("/audit-log",get(audit_list)).route("/audit-log/stats",get(audit_stats)).route("/audit-log/partial-summary",get(audit_partial)).route("/audit-log/balance",get(audit_balance))
+        .route("/item-packs/pending",get(item_pack_pending))
+        .route("/item-packs/pending/{id}",axum::routing::delete(item_pack_dismiss))
+        .route("/item-packs/retry",post(item_pack_retry))
         .route("/item-packs/export",post(item_pack_export))
         .route("/item-packs/progress/{id}",get(item_pack_progress))
         .route("/item-packs/cancel/{id}",post(item_pack_cancel))

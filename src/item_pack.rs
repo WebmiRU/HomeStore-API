@@ -66,7 +66,7 @@ fn path_ok(p:&[String])->bool{p.len()<=32&&p.iter().all(|s|name(s,500))}
 fn hash_ok(h:&str)->bool{h.len()==64&&h.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn hash(data:&[u8])->String{data_packs::image_hash(data)}
 fn asset_path(h:&str)->String{format!("assets/{h}.bin")}
-fn asset_ok(a:&Asset,max:usize)->bool{(if let Some(u)=&a.url{(a.sha256.is_empty()||hash_ok(&a.sha256))&&crate::item_pack_remote::url(u).is_ok()}else{hash_ok(&a.sha256)})&&name(&a.name,255)&&!a.name.contains(['/', '\\'])&&a.name!="."&&a.name!=".."&&a.description.as_ref().is_none_or(|s|s.chars().count()<=max&&!s.contains('\0'))}
+pub(crate) fn asset_ok(a:&Asset,max:usize)->bool{(if let Some(u)=&a.url{(a.sha256.is_empty()||hash_ok(&a.sha256))&&crate::item_pack_remote::url(u).is_ok()}else{hash_ok(&a.sha256)})&&name(&a.name,255)&&!a.name.contains(['/', '\\'])&&a.name!="."&&a.name!=".."&&a.description.as_ref().is_none_or(|s|s.chars().count()<=max&&!s.contains('\0'))}
 fn validate(items:&[Item])->Result<BTreeSet<String>>{
     if items.is_empty()||items.len()>MAX_ITEMS{return Err(bad("Pack must contain 1–1000 items"))}
     let mut keys=BTreeSet::new();
@@ -402,9 +402,9 @@ pub(crate) fn item_body(x:&Item,choice:&Choice,opt:&Options,categories:&BTreeMap
 }
 #[cfg(test)]
 pub(crate) fn apply(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<media::ImageStore>,agent:&str)->ApiResult{
-    apply_progress(c,o,pack,sel,storage,agent,None)
+    apply_progress(c,o,pack,sel,storage,agent,None,&[])
 }
-fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<media::ImageStore>,agent:&str,progress:Option<&crate::item_pack_remote::Progress>)->ApiResult{
+fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<media::ImageStore>,agent:&str,progress:Option<&crate::item_pack_remote::Progress>,failures:&[crate::item_pack_remote::FailedAsset])->ApiResult{
     if let Some(p)=progress{p.check()?;p.set("catalog",0,0,None);}
     let plan=plan(&pack,sel,&data_packs::index(data_packs::sqlite_rows(c,o)?)?,&data_packs::catalog_rows(c,o)?)?;
     data_packs::import(c,o,plan.categories.clone(),agent)?;
@@ -446,6 +446,8 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
             let fid=v["data"]["id"].as_i64().ok_or(ApiError::Internal)?;
             c.execute("UPDATE item_file SET description=?1 WHERE id=?2 AND item_id=?3",params![a.description,fid,id])?;
         }}
+        let vendor=data_packs::catalog_ref(&catalog,"vendor",&if plan.options.vendor{x.vendor.clone()}else{None})?;
+        crate::item_pack_pending::enqueue(c,o,id,vendor,choice.index,failures)?;
         ids.push(id);
         if let Some(p)=progress{p.set("saving",ids.len(),plan.choices.len(),Some(&x.title));}
     }
@@ -488,8 +490,9 @@ async fn import(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::R
     let warnings=crate::item_pack_remote::prepare(&mut p,&s,&job.progress).await?;
     let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));let agent=auth::agent(&h);
     let progress=job.progress.clone();
-    let mut result=writes::run(a,move|c,o|apply_progress(c,o,p,s,storage,&agent,Some(&progress))).await?;
-    result["warnings"]=json!(warnings);Ok(Json(result))
+    let summary=crate::item_pack_remote::warning_summary(&warnings);
+    let mut result=writes::run(a,move|c,o|apply_progress(c,o,p,s,storage,&agent,Some(&progress),&warnings)).await?;
+    result["warnings"]=summary;Ok(Json(result))
 }
 async fn progress(axum::extract::State(a):axum::extract::State<App>,h:HeaderMap,axum::extract::Path(id):axum::extract::Path<String>)->Result<Json<Value>>{
     Ok(Json(crate::item_pack_remote::status(a.owner,id,&h)?))
@@ -498,7 +501,7 @@ async fn cancel(axum::extract::State(a):axum::extract::State<App>,h:HeaderMap,ax
     Ok(Json(crate::item_pack_remote::cancel(a.owner,id,&h)?))
 }
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/item-packs/export",post(export))
+    Router::new().merge(crate::item_pack_pending::routes()).route("/item-packs/export",post(export))
         .route("/item-packs/progress/{id}",axum::routing::get(progress))
         .route("/item-packs/cancel/{id}",post(cancel))
         .route("/item-packs/preview",post(inspect).layer(DefaultBodyLimit::max(MAX_BYTES)))

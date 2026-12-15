@@ -115,7 +115,12 @@ async fn fetch(raw:&str,limit:usize)->Result<Vec<u8>>{
 }
 #[derive(Clone,Debug)]
 struct Ref{index:usize,kind:u8,pos:usize,asset:Asset}
-pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<Vec<Value>>{
+#[derive(Clone,Debug)]
+pub(crate) struct FailedAsset{pub index:usize,pub kind:u8,pub asset:Asset,pub reason:&'static str}
+pub(crate) fn warning_summary(rows:&[FailedAsset])->Value{
+    json!(rows.iter().map(|r|json!({"name":r.asset.name,"reason":r.reason})).collect::<Vec<_>>())
+}
+pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<Vec<FailedAsset>>{
     p.check()?;
     let mut refs=Vec::new();
     let mut seen=std::collections::BTreeSet::new();
@@ -186,7 +191,7 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
             }
             Err(reason)=>{
                 if sel.download_remote&&!sel.skip_unavailable{return Err(bad(match reason{"unsafe"=>"Unsafe remote URL","too_large"=>"Remote file too large","checksum"=>"Remote checksum mismatch","invalid_image"|"invalid_file"=>"Invalid remote file",_=>"Remote download failed"}))}
-                warnings.push(json!({"name":r.asset.name,"reason":reason}));
+                warnings.push(FailedAsset{index:r.index,kind:r.kind,asset:r.asset,reason});
                 match r.kind{0=>{item.images.remove(r.pos);},1=>{item.files.remove(r.pos);},_=>{item.vendor_logo=None;}}
             }
         }
