@@ -1,10 +1,10 @@
 name: Rust backend
 on:
   push:
-    branches: [rust-backend]
+    branches: [master]
     tags: ['v*']
   pull_request:
-    branches: [rust-backend]
+    branches: [master]
   workflow_dispatch:
 jobs:
   test:
@@ -103,7 +103,7 @@ jobs:
             build/releases/*.zip.sha256
             build/releases/*.zip.manifest.json
           if-no-files-found: error
-      - if: github.ref == 'refs/heads/rust-backend' && runner.os == 'Windows'
+      - if: github.ref == 'refs/heads/master' && runner.os == 'Windows'
         name: Test full offline update with two real versions on Windows
         timeout-minutes: 15
         run: |
@@ -111,7 +111,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -u scripts/smoke-update.py build/portable/HomeStore.exe --skip-backup
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - if: github.ref == 'refs/heads/rust-backend' && runner.os == 'Linux'
+      - if: github.ref == 'refs/heads/master' && runner.os == 'Linux'
         name: Test full offline update with two real versions on Linux
         timeout-minutes: 15
         shell: bash
@@ -200,7 +200,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           python -c 'import sys; sys.path.insert(0,"scripts"); from release_version import resolve_version; import os; assert "v"+resolve_version()[0] == os.environ["TAG"] and "-dev" not in resolve_version()[0]'
-          git merge-base --is-ancestor HEAD origin/rust-backend
+          git merge-base --is-ancestor HEAD origin/master
       - uses: actions/download-artifact@v4
         with:
           pattern: HomeStore-*
