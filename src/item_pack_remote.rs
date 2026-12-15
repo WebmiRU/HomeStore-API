@@ -89,40 +89,68 @@ pub(crate) fn url(raw:&str)->Result<reqwest::Url>{
     }
     Ok(u)
 }
+fn request_failure(e:reqwest::Error,fallback:&str)->ApiError{
+    if e.is_timeout(){bad("timeout")}else{bad(fallback)}
+}
+fn detail(e:&ApiError)->String{
+    match e{
+        ApiError::Validation(_,s) if s=="Unsafe remote URL"||s=="Invalid remote URL"=>"unsafe".into(),
+        ApiError::Validation(_,s) if s=="Remote file too large"=>"too_large".into(),
+        ApiError::Validation(_,s) if s=="Remote download timeout"=>"timeout".into(),
+        ApiError::Validation(_,s) if matches!(s.as_str(),"dns"|"connect"|"timeout"|"transfer"|"html"|"empty"|"redirect")||s.starts_with("http:")=>s.clone(),
+        _=>"download".into(),
+    }
+}
+fn retryable(code:&str)->bool{
+    matches!(code,"dns"|"connect"|"timeout"|"transfer"|"http:408"|"http:500"|"http:502"|"http:503"|"http:504")
+}
+fn asset_error(asset:&Asset,code:&str)->ApiError{
+    ApiError::Validation("pack_remote".into(),json!({"name":asset.name,"url":asset.url,"detail":code}).to_string())
+}
+async fn fetch_with_retry(raw:&str,limit:usize,p:&Progress)->Result<Vec<u8>>{
+    match fetch(raw,limit,p).await{
+        Err(e) if retryable(&detail(&e))=>{
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            p.check()?;
+            fetch(raw,limit,p).await
+        }
+        result=>result,
+    }
+}
 async fn fetch(raw:&str,limit:usize,p:&Progress)->Result<Vec<u8>>{
     let mut target=url(raw)?;
     for hop in 0..=4{
         let host=target.host_str().ok_or_else(||bad("Invalid remote URL"))?.to_owned();
         p.network("resolving",&host,0,None);
-        let addrs=tokio::net::lookup_host((host.as_str(),443)).await.map_err(|_|bad("Remote download failed"))?.collect::<Vec<_>>();
-        if addrs.is_empty()||addrs.iter().any(|a|!public(a.ip())){return Err(bad("Unsafe remote URL"))}
+        let addrs=tokio::time::timeout(Duration::from_secs(8),tokio::net::lookup_host((host.as_str(),443))).await.map_err(|_|bad("timeout"))?.map_err(|_|bad("dns"))?.collect::<Vec<_>>();
+        if addrs.is_empty(){return Err(bad("dns"))}if addrs.iter().any(|a|!public(a.ip())){return Err(bad("Unsafe remote URL"))}
         let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20))
-            .resolve_to_addrs(&host,&addrs).build().map_err(|_|bad("Remote download failed"))?;
+            .resolve_to_addrs(&host,&addrs).build().map_err(|_|bad("connect"))?;
         p.network("connecting",&host,0,None);
-        let mut r=client.get(target.clone()).header("User-Agent","HomeStore/ItemPack").send().await.map_err(|_|bad("Remote download failed"))?;
+        let mut r=client.get(target.clone()).header("User-Agent","HomeStore/ItemPack").send().await.map_err(|e|request_failure(e,"connect"))?;
         if r.status().is_redirection(){
-            if hop==4{return Err(bad("Remote download failed"))}
-            let location=r.headers().get(reqwest::header::LOCATION).and_then(|v|v.to_str().ok()).ok_or_else(||bad("Remote download failed"))?;
-            target=url(target.join(location).map_err(|_|bad("Invalid remote URL"))?.as_str())?;
+            if hop==4{return Err(bad("redirect"))}
+            let location=r.headers().get(reqwest::header::LOCATION).and_then(|v|v.to_str().ok()).ok_or_else(||bad("redirect"))?;
+            target=url(target.join(location).map_err(|_|bad("redirect"))?.as_str())?;
             continue
         }
-        if !r.status().is_success(){return Err(bad("Remote download failed"))}
+        if !r.status().is_success(){return Err(bad(&format!("http:{}",r.status().as_u16())))}
         let ct=r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok()).unwrap_or("");
-        if ct.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("text/html")||s.trim().eq_ignore_ascii_case("application/xhtml+xml")){return Err(bad("Remote download failed"))}
+        if ct.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("text/html")||s.trim().eq_ignore_ascii_case("application/xhtml+xml")){return Err(bad("html"))}
         if r.content_length().is_some_and(|n|n>limit as u64){return Err(bad("Remote file too large"))}
         let total=r.content_length();
         let mut bytes=Vec::new();
         p.network("receiving",&host,0,total);
-        while let Some(chunk)=r.chunk().await.map_err(|_|bad("Remote download failed"))?{
+        while let Some(chunk)=r.chunk().await.map_err(|e|request_failure(e,"transfer"))?{
             if bytes.len().saturating_add(chunk.len())>limit{return Err(bad("Remote file too large"))}
             bytes.extend_from_slice(&chunk);
             p.network("receiving",&host,bytes.len() as u64,total);
         }
-        if bytes.is_empty(){return Err(bad("Remote download failed"))}
+        if bytes.is_empty(){return Err(bad("empty"))}
         return Ok(bytes)
     }
-    Err(bad("Remote download failed"))
+    Err(bad("redirect"))
 }
 #[derive(Clone,Debug)]
 struct Ref{index:usize,kind:u8,pos:usize,asset:Asset}
@@ -149,7 +177,7 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
     for r in &refs{let u=r.asset.url.as_ref().ok_or(ApiError::Internal)?;urls.entry(u.clone()).or_insert_with(||r.asset.name.clone());}
     if sel.download_remote&&urls.len()>MAX_REMOTE{return Err(bad("Too many remote files"))}
     let mut warnings=Vec::new();
-    let mut cache=BTreeMap::<String,std::result::Result<String,&'static str>>::new();
+    let mut cache=BTreeMap::<String,std::result::Result<String,(&'static str,String)>>::new();
     let mut bytes_used=pack.assets.values().map(Vec::len).sum::<usize>();
     let started=Instant::now();
     if sel.download_remote{
@@ -157,13 +185,13 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
         for(i,(u,name))in urls.into_iter().enumerate(){
             p.check()?;
             p.set("downloading",i,total,Some(&name));
-            let remaining=Duration::from_secs(300).saturating_sub(started.elapsed()).min(Duration::from_secs(25));
+            let remaining=Duration::from_secs(300).saturating_sub(started.elapsed()).min(Duration::from_secs(60));
             let limit=crate::item_files::MAX_FILE.min(MAX_BYTES.saturating_sub(bytes_used));
             let result=if remaining.is_zero(){Err(bad("Remote download timeout"))}else{
                 tokio::select!{
                     biased;
                     _=p.cancelled()=>return Err(bad("Import cancelled")),
-                    result=tokio::time::timeout(remaining,fetch(&u,limit,p))=>match result{Ok(v)=>v,Err(_)=>Err(bad("Remote download timeout"))},
+                    result=tokio::time::timeout(remaining,fetch_with_retry(&u,limit,p))=>match result{Ok(v)=>v,Err(_)=>Err(bad("Remote download timeout"))},
                 }
             };
             let state=match result{
@@ -172,9 +200,11 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
                     if !pack.assets.contains_key(&h){bytes_used+=data.len();pack.assets.insert(h.clone(),data);}
                     Ok(h)
                 },
-                Err(ApiError::Validation(_,s)) if s=="Unsafe remote URL"=>Err("unsafe"),
-                Err(ApiError::Validation(_,s)) if s=="Remote file too large"=>Err("too_large"),
-                Err(_)=>Err("download"),
+                Err(e)=>{
+                    let code=detail(&e);
+                    let reason=match code.as_str(){"unsafe"=>"unsafe","too_large"=>"too_large",_=>"download"};
+                    Err((reason,code))
+                },
             };
             cache.insert(u,state);
             p.set("downloading",i+1,total,Some(&name));
@@ -189,13 +219,13 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
         p.check()?;
         p.set("validating",i,total_refs,Some(&r.asset.name));
         let u=r.asset.url.as_ref().ok_or(ApiError::Internal)?;
-        let result=if !sel.download_remote{Err("disabled")}else{match cache.get(u).ok_or(ApiError::Internal)?{
+        let result=if !sel.download_remote{Err(("disabled","disabled".to_owned()))}else{match cache.get(u).ok_or(ApiError::Internal)?{
             Ok(h)=>{
-                if !r.asset.sha256.is_empty()&&r.asset.sha256!=*h{Err("checksum")}
-                else if r.kind!=1&&! *image_checks.entry(h.clone()).or_insert_with(||crate::image_write::inspect(&pack.assets[h]).is_ok()){Err("invalid_image")}
-                else if r.kind==1&&r.asset.name.to_ascii_lowercase().ends_with(".pdf")&&!pack.assets[h].starts_with(b"%PDF-"){Err("invalid_file")}
+                if !r.asset.sha256.is_empty()&&r.asset.sha256!=*h{Err(("checksum","checksum".to_owned()))}
+                else if r.kind!=1&&! *image_checks.entry(h.clone()).or_insert_with(||crate::image_write::inspect(&pack.assets[h]).is_ok()){Err(("invalid_image","invalid_image".to_owned()))}
+                else if r.kind==1&&r.asset.name.to_ascii_lowercase().ends_with(".pdf")&&!pack.assets[h].starts_with(b"%PDF-"){Err(("invalid_file","invalid_file".to_owned()))}
                 else{Ok(h.clone())}
-            },Err(reason)=>Err(*reason),
+            },Err((reason,code))=>Err((*reason,code.clone())),
         }};
         let item=&mut pack.items[r.index];
         match result{
@@ -203,8 +233,8 @@ pub(crate) async fn prepare(pack:&mut Pack,sel:&Selection,p:&Progress)->Result<V
                 let a=match r.kind{0=>&mut item.images[r.pos],1=>&mut item.files[r.pos],_=>item.vendor_logo.as_mut().ok_or(ApiError::Internal)?};
                 a.sha256=h;a.url=None;
             }
-            Err(reason)=>{
-                if sel.download_remote&&!sel.skip_unavailable{return Err(bad(match reason{"unsafe"=>"Unsafe remote URL","too_large"=>"Remote file too large","checksum"=>"Remote checksum mismatch","invalid_image"|"invalid_file"=>"Invalid remote file",_=>"Remote download failed"}))}
+            Err((reason,code))=>{
+                if sel.download_remote&&!sel.skip_unavailable{return Err(asset_error(&r.asset,&code))}
                 warnings.push(FailedAsset{index:r.index,kind:r.kind,asset:r.asset,reason});
                 match r.kind{0=>{item.images.remove(r.pos);},1=>{item.files.remove(r.pos);},_=>{item.vendor_logo=None;}}
             }
@@ -258,6 +288,18 @@ mod tests{
             // Production writes::run propagates this error and drops its transaction.
         }
         assert_eq!(c.query_row("SELECT count(*) FROM sample",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+    #[test]fn remote_error_details_and_retry_policy(){
+        let a:Asset=serde_json::from_value(json!({"name":"datasheet.pdf","url":"https://example.com/a.pdf"})).unwrap();
+        let err=asset_error(&a,&detail(&bad("http:503")));
+        let ApiError::Validation(field,message)=err else{panic!("expected validation error")};
+        let payload:Value=serde_json::from_str(&message).unwrap();
+        assert_eq!(field,"pack_remote");
+        assert_eq!(payload,json!({"name":"datasheet.pdf","url":"https://example.com/a.pdf","detail":"http:503"}));
+        for code in ["dns","connect","timeout","transfer","http:503"]{assert!(retryable(code))}
+        for code in ["http:403","http:404","unsafe","too_large","html"]{assert!(!retryable(code))}
+        assert_eq!(detail(&bad("Unsafe remote URL")),"unsafe");
+        assert_eq!(detail(&bad("Remote file too large")),"too_large");
     }
     #[test]fn rejects_private_network_and_unsafe_urls(){
         for ip in ["127.0.0.1","10.0.0.1","169.254.169.254","192.168.1.1","100.64.0.1","::1","fc00::1","fe80::1","::ffff:127.0.0.1","2001:db8::1","2002:7f00:1::1"]{assert!(!public(ip.parse().unwrap()),"{ip}")}
