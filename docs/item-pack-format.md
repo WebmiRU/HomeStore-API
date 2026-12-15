@@ -40,3 +40,19 @@ API: POST /api/item-packs/export with {"ids":[1],"options":{"categories":true,"p
 Indices refer to manifest.items order. Preview exposes source paths and current destination category paths; import revalidates the archive and selection. Existing catalog rows are reused by name. Differences in descriptions and grouping do not block import. Incompatible property types, units or dictionaries are assigned a separate property (stable [import] suffix), without changing existing definitions. Missing catalog rows are created. Missing manufacturer description and logo may be filled; existing nonempty fields are preserved. New category paths are created only when allowed. Existing product cards are not updated in v1.
 
 Optional item field `vendor_logo` uses the same media record format as images. When both manufacturer and images are selected, the referenced logo is exported and imported (only if the destination manufacturer has no logo). Manufacturer description is `detail` in the vendor catalog row.
+
+
+## Shared catalogs and external assets
+
+New exporters write manifest.catalog_file = "data/catalog.json" and put the shared array of catalog records there. Readers also accept the legacy inline manifest.catalog field; use either, not both. Categories remain name paths, and identical category paths are reused. manifest.vendor_logos is an optional object keyed by manufacturer name, with one asset record per manufacturer. A product can still have an explicit vendor_logo record.
+
+An external asset can replace the embedded binary:
+    {"name":"IRFZ44N.jpg","url":"https://example.com/IRFZ44N.jpg","description":"Product photograph"}
+
+Optionally provide sha256 if the source hash is known; it will be verified after download. If url is present, do not include a corresponding assets entry. Files without url require sha256 and embedded bytes. External sources are fetched only during confirmed import, never during preview; all sources must be public HTTPS endpoints on port 443, with no credentials, and each redirect is validated. Downloaded files are persisted as ordinary local/S3 originals, not hotlinked. Export of imported media embeds the actual stored bytes. Repeated URLs within a single operation are fetched once; identical bytes share storage. Limits: 128 unique external URLs, 20 MiB per file, 64 MiB total binary bytes, 25 seconds per URL and 5 minutes total network time.
+
+Import selection adds download_remote (default false for direct API callers; the UI explicitly offers it) and skip_unavailable (default false). If download_remote is false, external refs are skipped; if skip_unavailable is true, unavailable external refs are skipped and returned in warnings. Otherwise download failures stop the import before writing cards.
+
+Catalog matching also compares manufacturer and property names case-insensitively with normalized whitespace when there is a unique matching record. Unit symbols remain case-sensitive. Ambiguous names are not automatically merged. True type/unit/dictionary incompatibilities are kept separate rather than reinterpreting values.
+
+Progress: send a random hexadecimal x-homestore-pack-job header with the import (32–128 chars) and poll GET /api/item-packs/progress/{id} using the same account. Stages: reading, downloading, catalog, saving, committing; current/total count completed files or cards, not an estimated time. The import response remains authoritative for completion.

@@ -42,6 +42,16 @@
           <label><input v-model="createCategories" type="checkbox" /> {{t('item_packs.create_categories')}}</label>
         </div>
         <p>{{t('item_packs.category_hint')}}</p>
+        <fieldset v-if="remoteAssets.length">
+          <legend>{{t('item_packs.remote_title')}} ({{remoteAssets.length}})</legend>
+          <label><input v-model="downloadRemote" type="checkbox" @change="confirmed=false" /> {{t('item_packs.remote_download')}}</label>
+          <label><input v-model="skipUnavailable" type="checkbox" :disabled="!downloadRemote" @change="confirmed=false" /> {{t('item_packs.remote_skip')}}</label>
+          <p>{{t('item_packs.remote_hint')}}</p>
+          <details>
+            <summary>{{t('item_packs.remote_sources')}}</summary>
+            <div v-for="asset in remoteAssets" :key="asset.url" class="remote-source">{{asset.name}} — {{asset.url}}</div>
+          </details>
+        </fieldset>
         <details v-if="preview.catalog.renamed" class="pack-warning">
           <summary>{{t('item_packs.catalog_renamed',{count:preview.catalog.renamed})}}</summary>
           <div v-for="entry in preview.catalog.entries.filter(e=>e.action==='rename')" :key="JSON.stringify(entry.path)">{{entry.path.join(' / ')}} → {{entry.destination}}</div>
@@ -100,7 +110,17 @@
         <button type="button" :disabled="!confirmed || !selectedCount || missingDestination" @click="apply">{{t('packs.apply')}}</button>
       </fieldset>
     </section>
-    <p v-if="busy" role="status">{{t('form.loading')}}</p>
+    <div v-if="busy" class="progress-box" role="status" aria-live="polite">
+      <strong>{{stageLabel}}</strong>
+      <progress v-if="progress && progress.total>0" :value="progress.current" :max="progress.total"></progress>
+      <progress v-else></progress>
+      <small v-if="progress && progress.total>0">{{progress.stage==='uploading'?Math.floor(100*progress.current/progress.total)+'%':progress.current+' / '+progress.total}}</small>
+      <span v-if="progress?.name" class="remote-source">{{progress.name}}</span>
+    </div>
+    <details v-if="warnings.length" class="pack-warning" open>
+      <summary>{{t('item_packs.remote_warnings',{count:warnings.length})}}</summary>
+      <div v-for="(w,i) in warnings" :key="i">{{w.name}} — {{warningLabel(w.reason)}}</div>
+    </details>
     <p v-if="error" role="alert" class="pack-error">{{error}}</p>
     <p v-if="message" role="status">{{message}}</p>
     <NuxtLink to="/items">{{t('items.list')}}</NuxtLink>
@@ -110,7 +130,10 @@
 import type { ItemResponse } from '~/repository/modules/item'
 import type { TranslationKey } from '~/i18n/ru'
 type Options = { categories:boolean;properties:boolean;vendor:boolean;images:boolean;files:boolean }
-type PackItem = {title:string;title_print?:string|null;vendor?:string|null;vendor_logo?:{name:string}|null;category_path:string[];images:{name:string;description?:string|null}[];files:{name:string;description?:string|null}[];properties:{name:string;values:string[]}[]}
+type PackAsset = {name:string;description?:string|null;url?:string|null}
+type PackItem = {title:string;title_print?:string|null;vendor?:string|null;vendor_logo?:PackAsset|null;category_path:string[];images:PackAsset[];files:PackAsset[];properties:{name:string;values:string[]}[]}
+type Progress = {stage:string;current:number;total:number;name?:string|null}
+type Warning = {name:string;reason:string}
 type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]}}
 type Row = {item:PackItem;selected:boolean;destination:string[]}
 type Group = {key:string;path:string[];indices:number[];direct:number[]}
@@ -127,6 +150,55 @@ const picked=ref(new Map<number,string>()),page=ref(1),lastPage=ref(1),pageItems
 const loading=ref(false),busy=ref(false),error=ref(''),message=ref('')
 const file=shallowRef<File|null>(null),preview=shallowRef<Preview|null>(null),rows=ref<Row[]>([])
 const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<Record<string,string>>({})
+const downloadRemote=ref(true),skipUnavailable=ref(false),warnings=ref<Warning[]>([])
+const progress=ref<Progress|null>(null)
+let pollTimer:ReturnType<typeof setTimeout>|null=null
+let currentJob=''
+const remoteAssets=computed(()=>{
+  const map=new Map<string,string>()
+  for(const row of rows.value){
+    if(!row.selected)continue
+    const assets:PackAsset[]=[]
+    if(importOptions.images){assets.push(...row.item.images);if(importOptions.vendor&&row.item.vendor_logo)assets.push(row.item.vendor_logo)}
+    if(importOptions.files)assets.push(...row.item.files)
+    for(const a of assets){if(a.url)map.set(a.url,a.name)}
+  }
+  return [...map].map(([url,name])=>({url,name}))
+})
+const stageLabel=computed(()=>t(({
+  uploading:'item_packs.stage_uploading',reading:'item_packs.stage_reading',
+  downloading:'item_packs.stage_downloading',catalog:'item_packs.stage_catalog',
+  saving:'item_packs.stage_saving',committing:'item_packs.stage_committing',
+  exporting:'item_packs.stage_exporting'
+} as Record<string,TranslationKey>)[progress.value?.stage||'reading']||'form.loading'))
+const warningLabel=(reason:string)=>t(({
+  disabled:'item_packs.remote_disabled',unsafe:'item_packs.remote_unsafe',too_large:'item_packs.error_too_large',
+  checksum:'item_packs.remote_checksum',invalid_image:'item_packs.remote_invalid',invalid_file:'item_packs.remote_invalid',download:'item_packs.remote_failed'
+} as Record<string,TranslationKey>)[reason]||'item_packs.remote_failed')
+function authHeaders(){
+  const headers=new Headers()
+  const token=localStorage.getItem('home-store-token')
+  if(token)headers.set('Authorization','Bearer '+token)
+  return headers
+}
+function stopPolling(){currentJob='';if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null}}
+function startPolling(id:string){
+  stopPolling();currentJob=id
+  const poll=async()=>{
+    if(currentJob!==id)return
+    try{
+      const response=await fetch('/api/item-packs/progress/'+id,{headers:authHeaders(),cache:'no-store'})
+      if(response.ok){
+        const value:Progress|null=await response.json()
+        if(currentJob===id&&value&&progress.value?.stage!=='uploading')progress.value=value
+      }
+    }catch{/* The import request remains authoritative. */}
+    if(currentJob===id)pollTimer=setTimeout(poll,700)
+  }
+  void poll()
+}
+onBeforeUnmount(stopPolling)
+function jobId(){return Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('')}
 const selectedCount=computed(()=>rows.value.filter(r=>r.selected).length)
 const existing=computed(()=>new Set((preview.value?.categories||[]).map(p=>JSON.stringify(p))))
 const missingDestination=computed(()=>!createCategories.value&&rows.value.some(r=>r.selected&&r.destination.length&&!existing.value.has(JSON.stringify(r.destination))))
@@ -151,7 +223,7 @@ const groups=computed(()=>{
     return a.path.length-b.path.length
   })
 })
-const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
+const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
 function errorKey(message:unknown){return typeof message==='string'?errors[message]:undefined}
 function err(e:unknown){
   if(e instanceof Error && !('data' in e) && e.message.startsWith('HTTP '))return t('item_packs.request_failed',{status:e.message.slice(5)})
@@ -180,6 +252,28 @@ onMounted(async()=>{
     try{const item=await $api.item.get(id);if(item.is_owner!==false)picked.value.set(id,item.payload.title)}catch(e){error.value=err(e)}
   }
 })
+function responseError(status:number,v:any):Error{
+  const key=errorKey(v?.message)
+  console.error('Item exchange:',status,v)
+  return new Error(key?t(key):t('item_packs.request_failed',{status}))
+}
+function uploadRequest(path:'preview'|'import',body:File|FormData,id?:string):Promise<any>{
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest()
+    xhr.open('POST','/api/item-packs/'+path)
+    authHeaders().forEach((value,key)=>xhr.setRequestHeader(key,value))
+    if(path==='preview')xhr.setRequestHeader('Content-Type','application/zip')
+    if(id)xhr.setRequestHeader('x-homestore-pack-job',id)
+    xhr.responseType='json'
+    progress.value={stage:'uploading',current:0,total:0}
+    xhr.upload.onprogress=e=>{if(e.lengthComputable)progress.value={stage:'uploading',current:e.loaded,total:e.total}}
+    xhr.upload.onload=()=>{progress.value={stage:'reading',current:0,total:0}}
+    xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve(xhr.response):reject(responseError(xhr.status,xhr.response))
+    xhr.onerror=()=>reject(new Error(t('item_packs.network_error')))
+    xhr.onabort=()=>reject(new Error(t('item_packs.network_error')))
+    xhr.send(body)
+  })
+}
 async function request(path:string,body:BodyInit,type?:string){
   const headers=new Headers()
   const token=localStorage.getItem('home-store-token')
@@ -198,22 +292,22 @@ async function request(path:string,body:BodyInit,type?:string){
 }
 async function exportPack(){
   if(!picked.value.size||busy.value)return
-  busy.value=true;error.value='';message.value=''
+  busy.value=true;error.value='';message.value='';progress.value={stage:'exporting',current:0,total:0}
   try{
     const r=await request('export',JSON.stringify({ids:[...picked.value.keys()],options:exportOptions}),'application/json')
     const url=URL.createObjectURL(await r.blob()),a=document.createElement('a')
     a.href=url;a.download='homestore-items.zip';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000)
   }catch(e){error.value=err(e)}finally{busy.value=false}
 }
-function choose(e:Event){file.value=(e.target as HTMLInputElement).files?.[0]||null;preview.value=null;rows.value=[];confirmed.value=false;error.value='';message.value=''}
+function choose(e:Event){file.value=(e.target as HTMLInputElement).files?.[0]||null;preview.value=null;rows.value=[];confirmed.value=false;error.value='';message.value='';warnings.value=[];progress.value=null}
 async function inspect(){
   if(!file.value||busy.value)return
   busy.value=true;error.value='';message.value='';preview.value=null;rows.value=[];confirmed.value=false
   try{
-    const result:Preview=await (await request('preview',file.value,'application/zip')).json()
+    const result:Preview=await uploadRequest('preview',file.value)
     preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:[...item.category_path]}))
     for(const k of Object.keys(groupDestination))delete groupDestination[k]
-    Object.assign(importOptions,defaults())
+    Object.assign(importOptions,defaults());downloadRemote.value=true;skipUnavailable.value=false;warnings.value=[]
   }catch(e){error.value=err(e)}finally{busy.value=false}
 }
 function setGroupSelected(indices:number[],selected:boolean){for(const i of indices)if(rows.value[i])rows.value[i]!.selected=selected;confirmed.value=false}
@@ -251,12 +345,16 @@ async function apply(){
   busy.value=true;error.value='';message.value=''
   const body=new FormData()
   body.append('archive',file.value)
-  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
+  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
+  warnings.value=[]
+  const id=jobId()
+  startPolling(id)
   try{
-    const result=await (await request('import',body)).json()
+    const result=await uploadRequest('import',body,id)
     message.value=t('item_packs.done',{count:result.created})
+    warnings.value=result.warnings||[]
     preview.value=null;rows.value=[];confirmed.value=false;file.value=null
-  }catch(e){error.value=err(e)}finally{busy.value=false}
+  }catch(e){error.value=err(e)}finally{stopPolling();busy.value=false;progress.value=null}
 }
 </script>
 <style scoped>
@@ -278,4 +376,7 @@ button:not(:disabled):hover,button:focus-visible{background:var(--bg-hover);colo
 .pack-error{color:#d33;white-space:pre-wrap}
 .pack-warning{color:var(--text-secondary,inherit);font-weight:500}
 small{opacity:.8}
+.progress-box{display:grid;gap:8px;padding:12px;border:1px solid var(--border-strong);border-radius:8px}
+.progress-box progress{width:100%;height:14px;accent-color:var(--accent)}
+.remote-source{overflow-wrap:anywhere;white-space:normal}
 </style>

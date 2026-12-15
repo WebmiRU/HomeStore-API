@@ -414,7 +414,7 @@ async fn import(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::R
     result["warnings"]=json!(warnings);Ok(Json(result))
 }
 async fn progress(auth::Scoped(a):auth::Scoped,axum::extract::Path(id):axum::extract::Path<String>)->Result<Json<Value>>{
-    a.read(move|_,o|Ok(crate::item_pack_remote::status(o,id))).await
+    Ok(Json(crate::item_pack_remote::status(a.owner,id)))
 }
 pub(crate) fn routes()->Router<App>{
     Router::new().route("/item-packs/export",post(export))
@@ -523,6 +523,26 @@ mod tests{
         assert!(c.query_row("SELECT logo_id FROM vendor WHERE id=99",[],|r|r.get::<_,Option<i64>>(0)).unwrap().is_some());
         assert_eq!(c.query_row("SELECT count(*) FROM category WHERE user_id=1 AND title='MOSFET'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]fn external_references_and_shared_catalog_roundtrip_without_network(){
+        let x:Item=serde_json::from_value(json!({"title":"Remote test","vendor":"Acme","images":[{"name":"part.jpg","url":"https://example.com/part.jpg"}],"vendor_logo":{"name":"logo.png","url":"https://example.com/logo.png"}})).unwrap();
+        let defs:Vec<CatalogRow>=serde_json::from_value(json!([{"kind":"vendor","name":"Acme"}])).unwrap();
+        let source=Source{items:vec![x.clone(),Item{title:"Second".into(),..x}],catalog:defs,keys:BTreeMap::new()};
+        let bytes=encode(source,None).unwrap();
+        let mut zip=ZipArchive::new(Cursor::new(&bytes[..])).unwrap();
+        assert_eq!(zip.len(),4);
+        assert!(zip.by_name("data/catalog.json").is_ok());
+        let p=decode_inner(&bytes).unwrap();
+        assert!(p.assets.is_empty());
+        assert_eq!(p.items[0].images[0].url.as_deref(),Some("https://example.com/part.jpg"));
+        assert_eq!(p.items[1].vendor_logo.as_ref().unwrap().url.as_deref(),Some("https://example.com/logo.png"));
+        let c=crate::tests::fixture();
+        let mut defs=p.catalog.clone();defs[0].name="ACME".into();
+        let existing=BTreeMap::from([(vec!["vendor".into(),"Acme".into()],(100,p.catalog[0].clone()))]);
+        let (new,aliases,_)=reconcile(&defs,&existing).unwrap();
+        assert!(new.is_empty());assert_eq!(aliases[&vec!["vendor".into(),"ACME".into()]],vec!["vendor","Acme"]);
+        drop(c);
     }
 
 }
