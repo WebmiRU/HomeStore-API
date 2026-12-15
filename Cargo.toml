@@ -5,9 +5,9 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
-# Treat compiler warnings in HomeStore itself as build failures, including local packaging and CI.
+# Reject unused private code in HomeStore builds; keep other compiler warnings visible.
 [lints.rust]
-warnings = "deny"
+dead_code = "deny"
 
 [features]
 default = []

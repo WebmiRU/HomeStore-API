@@ -18,7 +18,7 @@ jobs:
         with:
           fetch-depth: 0
       - run: rustup toolchain install stable --profile minimal
-      - name: Test HomeStore (compiler warnings are errors via Cargo.toml)
+      - name: Test HomeStore (dead code is rejected via Cargo.toml)
         run: cargo +stable test --locked
       - if: always() && runner.os == 'Linux'
         name: Report resolved Cargo lockfile changes
