@@ -1,7 +1,9 @@
 <template>
   <main class="item-packs-page">
     <h3>{{t(mode==='import'?'item_packs.import':'item_packs.export')}}</h3>
-    <p>{{t('item_packs.scope')}}</p>
+    <p class="muted">{{t('item_packs.scope')}}</p>
+    <p v-if="error" role="alert" class="pack-error notice">{{error}}</p>
+    <p v-if="message" role="status" class="notice success-notice">{{message}}</p>
     <div v-if="busy || progress?.stage==='done'" class="progress-box" role="status" aria-live="polite">
       <div class="pack-controls"><strong>{{stageLabel}}</strong><span v-if="busy">{{t('item_packs.elapsed',{seconds:elapsed})}}</span></div>
       <template v-if="operation==='import'||operation==='retry'">
@@ -56,102 +58,150 @@
         <button type="button" :disabled="!picked.size" @click="exportPack">{{t('packs.download')}}</button>
       </fieldset>
     </section>
-    <section v-else>
-      <fieldset :disabled="busy">
-        <legend>{{t('item_packs.archive')}}</legend>
-        <input type="file" accept=".zip,application/zip" @change="choose" />
-        <button type="button" :disabled="!file" @click="inspect">{{t('packs.preview')}}</button>
-      </fieldset>
-      <fieldset v-if="preview" :disabled="busy">
-        <legend>{{t('item_packs.selection')}} ({{selectedCount}} / {{rows.length}})</legend>
-        <div class="pack-options">
-          <label v-for="opt in importOptionKeys" :key="opt"><input v-model="importOptions[opt]" type="checkbox" /> {{optionLabel(opt)}}</label>
-          <label><input v-model="createCategories" type="checkbox" /> {{t('item_packs.create_categories')}}</label>
+    <section v-else class="import-wizard">
+      <nav class="wizard-steps" :aria-label="t('item_packs.wizard_title')">
+        <button v-for="(step,i) in wizardSteps" :key="step" type="button" :disabled="busy || i+1>wizardReach" :aria-current="wizardStep===i+1?'step':undefined" :class="{current:wizardStep===i+1,passed:wizardStep>i+1}" @click="goStep(i+1)">
+          <span class="step-number">{{wizardStep>i+1?'✓':i+1}}</span><span>{{t(step)}}</span>
+        </button>
+      </nav>
+      <div v-if="wizardStep===1" class="wizard-content">
+        <h4>{{t('item_packs.step_archive')}}</h4>
+        <p class="muted">{{t('item_packs.archive_hint')}}</p>
+        <label class="upload-zone">
+          <span class="upload-symbol" aria-hidden="true">↑</span>
+          <strong>{{file?.name||t('item_packs.choose_archive')}}</strong>
+          <small>{{file?formatBytes(file.size):t('item_packs.archive')}}</small>
+          <input :key="fileInputKey" type="file" accept=".zip,application/zip" :disabled="busy" @change="choose" />
+        </label>
+        <div class="wizard-actions"><span></span><button class="primary-action" type="button" :disabled="busy||!file" @click="inspect">{{t('item_packs.read_archive')}} →</button></div>
+      </div>
+      <div v-else-if="wizardStep===2 && preview" class="wizard-content">
+        <h4>{{t('item_packs.step_contents')}}</h4>
+        <p class="muted">{{t('item_packs.contents_hint')}}</p>
+        <div class="section-heading">
+          <strong>{{t('item_packs.selection')}} — {{selectedCount}} / {{rows.length}}</strong>
+          <div class="pack-controls"><button class="quiet-action" type="button" :disabled="busy" @click="setAll(true)">{{t('item_packs.select_all')}}</button><button class="quiet-action" type="button" :disabled="busy" @click="setAll(false)">{{t('item_packs.clear')}}</button></div>
         </div>
-        <p>{{t('item_packs.category_hint')}}</p>
-        <fieldset v-if="remoteAssets.length">
-          <legend>{{t('item_packs.remote_title')}} ({{remoteAssets.length}})</legend>
-          <label><input v-model="downloadRemote" type="checkbox" @change="confirmed=false" /> {{t('item_packs.remote_download')}}</label>
-          <label><input v-model="skipUnavailable" type="checkbox" :disabled="!downloadRemote" @change="confirmed=false" /> {{t('item_packs.remote_skip')}}</label>
-          <p>{{t('item_packs.remote_hint')}}</p>
-          <details>
-            <summary>{{t('item_packs.remote_sources')}}</summary>
-            <div v-for="asset in remoteAssets" :key="asset.url" class="remote-source">{{asset.name}} — {{asset.url}}</div>
-          </details>
-        </fieldset>
-        <details v-if="catalogRows.length">
-          <summary>{{t('item_packs.match_catalog')}}</summary>
-          <p>{{t('item_packs.match_catalog_hint')}}</p>
-          <label><input v-model="rememberMatches" type="checkbox" @change="confirmed=false" /> {{t('item_packs.remember_matches')}}</label>
-          <div v-for="def in catalogRows" :key="catalogKey(def)" class="mapping-label">
-            <label>{{def.kind==='vendor'?t('item_packs.vendor'):t('item_packs.properties')}}: {{def.name}}<span v-if="def.unit"> ({{def.unit}})</span></label>
-            <select v-model="catalogMatches[catalogKey(def)]" @change="confirmed=false">
-              <option :value="undefined">{{t('item_packs.match_automatic')}} — {{automaticTarget(def)}}</option>
-              <option v-for="target in compatibleTargets(def)" :key="target.name" :value="target.name">{{target.name}}<span v-if="target.unit"> ({{target.unit}})</span></option>
-            </select>
-          </div>
-        </details>
-        <details v-if="preview.catalog.renamed" class="pack-warning">
-          <summary>{{t('item_packs.catalog_renamed',{count:preview.catalog.renamed})}}</summary>
-          <div v-for="entry in preview.catalog.entries.filter(e=>e.action==='rename')" :key="JSON.stringify(entry.path)">{{entry.path.join(' / ')}} → {{entry.destination}}</div>
-        </details>
-        <details v-if="preview.catalog.conflict" class="pack-warning">
-          <summary>{{t('item_packs.catalog_conflicts',{count:preview.catalog.conflict})}}</summary>
-          <div v-for="entry in preview.catalog.entries.filter(e=>e.action==='conflict')" :key="JSON.stringify(entry.path)">{{entry.path.join(' / ')}}</div>
-        </details>
-        <div class="pack-controls">
-          <button type="button" @click="rows.forEach(r=>r.selected=true)">{{t('item_packs.select_all')}}</button>
-          <button type="button" @click="rows.forEach(r=>r.selected=false)">{{t('item_packs.clear')}}</button>
-        </div>
-        <div class="category-tree">
-          <div v-for="group in groups" :key="group.key" class="category-group" :style="{marginInlineStart:Math.max(0,Math.min(group.path.length-1,8))*14+'px'}">
-            <div class="group-heading">
-              <strong>{{group.path.join(' / ') || t('item_packs.no_category')}}</strong>
-              <span>({{group.indices.length}})</span>
-              <button type="button" @click="setGroupSelected(group.indices,true)">{{t('item_packs.select_all')}}</button>
-              <button type="button" @click="setGroupSelected(group.indices,false)">{{t('item_packs.clear')}}</button>
-            </div>
-            <label class="mapping-label">{{t('item_packs.group_destination')}}
-              <select :value="groupDestination[group.key] ?? ''" @change="mapGroup(group,($event.target as HTMLSelectElement).value)">
-                <option value="">{{t('item_packs.choose_destination')}}</option>
-                <option value="source">{{t('item_packs.original_category')}}</option>
-                <option value="none">{{t('item_packs.no_category')}}</option>
-                <option v-for="p in preview.categories" :key="JSON.stringify(p)" :value="JSON.stringify(p)">{{'— '.repeat(Math.max(0,p.length-1))}}{{p.join(' / ')}}</option>
-                <option value="custom">{{t('item_packs.new_path')}}</option>
-              </select>
-            </label>
-            <div v-for="index in group.direct" :key="index" class="import-row">
-              <label><input v-model="rows[index]!.selected" type="checkbox" /> <strong>{{rows[index]!.item.title}}</strong></label>
-              <small>{{t('item_packs.media_count',{images:rows[index]!.item.images.length,files:rows[index]!.item.files.length,properties:rows[index]!.item.properties.length})}}</small>
-              <details class="item-preview">
-                <summary>{{t('item_packs.details')}}</summary>
-                <p v-if="rows[index]!.item.vendor">{{t('item_packs.vendor')}}: {{rows[index]!.item.vendor}}</p>
-                <p v-if="rows[index]!.item.vendor_logo">{{t('item_packs.vendor_logo')}}: {{rows[index]!.item.vendor_logo!.name}}</p>
-                <div v-for="prop in rows[index]!.item.properties" :key="prop.name"><strong>{{prop.name}}:</strong> {{prop.values.join('; ')}}</div>
-                <div v-for="(asset,i) in rows[index]!.item.images" :key="'img'+i">{{t('item_packs.images')}}: {{asset.name}}<span v-if="asset.description"> — {{asset.description}}</span></div>
-                <div v-for="(asset,i) in rows[index]!.item.files" :key="'file'+i">{{t('item_packs.files')}}: {{asset.name}}<span v-if="asset.description"> — {{asset.description}}</span></div>
-              </details>
-              <label class="mapping-label">{{t('item_packs.destination')}}
-                <select :value="destinationValue(rows[index]!)" @change="mapItem(index,($event.target as HTMLSelectElement).value)">
-                  <option :value="JSON.stringify(rows[index]!.destination)">{{rows[index]!.destination.join(' / ') || t('item_packs.no_category')}}</option>
-                  <option value="source">{{t('item_packs.original_category')}}</option>
-                  <option value="none">{{t('item_packs.no_category')}}</option>
-                  <option v-for="p in preview.categories.filter(p=>JSON.stringify(p)!==JSON.stringify(rows[index]!.destination))" :key="JSON.stringify(p)" :value="JSON.stringify(p)">{{'— '.repeat(Math.max(0,p.length-1))}}{{p.join(' / ')}}</option>
-                  <option value="custom">{{t('item_packs.new_path')}}</option>
-                </select>
-              </label>
-              <small v-if="rows[index]!.destination.length && !existing.has(JSON.stringify(rows[index]!.destination))" class="pack-warning">{{t('item_packs.new_category')}}</small>
-            </div>
+        <div class="product-list">
+          <div v-for="(row,index) in rows" :key="index" class="product-row">
+            <label class="product-title"><input v-model="row.selected" type="checkbox" :disabled="busy" @change="confirmed=false" /><span><strong>{{row.item.title}}</strong><small class="muted">{{row.item.category_path.join(' / ')||t('item_packs.no_category')}}</small></span></label>
+            <small class="muted">{{t('item_packs.media_count',{images:row.item.images.length,files:row.item.files.length,properties:row.item.properties.length})}}</small>
+            <details class="product-details"><summary>{{t('item_packs.details')}}</summary>
+              <p v-if="row.item.vendor">{{t('item_packs.vendor')}}: {{row.item.vendor}}</p>
+              <p v-if="row.item.vendor_logo">{{t('item_packs.vendor_logo')}}: {{row.item.vendor_logo.name}}</p>
+              <div v-for="prop in row.item.properties" :key="prop.name" class="property-line"><span>{{prop.name}}</span><strong>{{prop.values.join('; ')}}</strong></div>
+              <div v-for="(asset,i) in row.item.images" :key="'img'+i">{{t('item_packs.images')}}: {{asset.name}}</div>
+              <div v-for="(asset,i) in row.item.files" :key="'file'+i">{{t('item_packs.files')}}: {{asset.name}}</div>
+            </details>
           </div>
         </div>
-        <label><input v-model="confirmed" type="checkbox" /> {{t('item_packs.confirm')}}</label>
-        <button type="button" :disabled="!confirmed || !selectedCount || missingDestination" @click="apply">{{t('packs.apply')}}</button>
-      </fieldset>
+        <h4>{{t('item_packs.include_data')}}</h4>
+        <div class="option-grid">
+          <label v-for="opt in importOptionKeys" :key="opt"><input v-model="importOptions[opt]" :disabled="busy" type="checkbox" @change="confirmed=false" /><span>{{optionLabel(opt)}}</span></label>
+        </div>
+        <div v-if="remoteAssets.length" class="subpanel">
+          <strong>{{t('item_packs.remote_title')}} · {{remoteAssets.length}}</strong>
+          <label class="check-line"><input v-model="downloadRemote" :disabled="busy" type="checkbox" @change="confirmed=false" /> {{t('item_packs.remote_download')}}</label>
+          <label class="check-line"><input v-model="skipUnavailable" type="checkbox" :disabled="busy||!downloadRemote" @change="confirmed=false" /> {{t('item_packs.remote_skip')}}</label>
+          <details><summary>{{t('item_packs.remote_sources')}}</summary><div v-for="asset in remoteAssets" :key="asset.url" class="remote-source">{{asset.name}} — {{asset.url}}</div></details>
+        </div>
+        <div class="wizard-actions"><button type="button" :disabled="busy" @click="goStep(1)">← {{t('item_packs.back')}}</button><button class="primary-action" type="button" :disabled="busy||!selectedCount" @click="goStep(3)">{{t('item_packs.next')}} →</button></div>
+      </div>
+      <div v-else-if="wizardStep===3 && preview" class="wizard-content">
+        <h4>{{t('item_packs.step_mapping')}}</h4>
+        <p class="muted">{{t('item_packs.mapping_intro')}}</p>
+        <div class="mapping-section">
+          <div class="section-heading"><h4>{{t('item_packs.categories')}}</h4><label class="check-line"><input v-model="createCategories" :disabled="busy" type="checkbox" @change="confirmed=false" /> {{t('item_packs.create_categories')}}</label></div>
+          <p class="muted">{{t('item_packs.category_hint')}}</p>
+          <div class="category-tree">
+            <div class="tree-columns"><span>{{t('item_packs.source')}}</span><span>{{t('item_packs.destination')}}</span><span></span></div>
+            <template v-for="group in visibleGroups" :key="group.key">
+              <div class="tree-row group-row">
+                <div class="tree-source" :style="{paddingInlineStart:Math.max(0,Math.min(group.path.length-1,12))*16+'px'}">
+                  <button class="tree-toggle" type="button" :aria-expanded="!collapsedGroups.has(group.key)" :aria-label="group.path.at(-1)||t('item_packs.no_category')" @click="toggleGroup(group.key)">{{collapsedGroups.has(group.key)?'▸':'▾'}}</button>
+                  <span class="folder-symbol" aria-hidden="true">▰</span><strong>{{group.path.at(-1)||t('item_packs.no_category')}}</strong><small class="count">{{group.indices.filter(i=>rows[i]?.selected).length}}</small>
+                </div>
+                <span class="tree-target"><span v-if="groupTarget(group)===null" class="muted">{{t('item_packs.various_categories')}}</span><span v-else>{{pathLabel(groupTarget(group)!)}}</span></span>
+                <button class="quiet-action edit-action" type="button" :disabled="busy" @click="openCategory(group)">{{t('item_packs.change')}}</button>
+              </div>
+              <div v-if="categoryEdit?.key===group.key" class="inline-editor">
+                <strong>{{t('item_packs.group_destination')}} — {{group.path.at(-1)||t('item_packs.no_category')}}</strong>
+                <div class="editor-controls"><input v-model="categorySearch" type="search" :placeholder="t('item_packs.search_category')" /><select v-model="categoryChoice" :aria-label="t('item_packs.destination')"><option value="source">{{t('item_packs.original_category')}}</option><option value="none">{{t('item_packs.no_category')}}</option><option value="custom">{{t('item_packs.new_path')}}</option><option v-for="path in categoryCandidates" :key="JSON.stringify(path)" :value="JSON.stringify(path)">{{path.join(' / ')}}</option></select></div>
+                <input v-if="categoryChoice==='custom'" v-model="categoryCustom" :placeholder="t('item_packs.path_prompt')" />
+                <div class="pack-controls"><button type="button" :disabled="!validCategoryChoice||busy" class="primary-action" @click="saveCategory">{{t('packs.apply')}}</button><button type="button" @click="closeCategory">{{t('item_packs.close_editor')}}</button></div>
+              </div>
+              <template v-if="!collapsedGroups.has(group.key)">
+                <template v-for="index in group.direct.filter(i=>rows[i]?.selected)" :key="index">
+                  <div class="tree-row item-tree-row">
+                    <div class="tree-source" :style="{paddingInlineStart:Math.min(group.path.length,12)*16+24+'px'}"><span aria-hidden="true">·</span><span>{{rows[index]!.item.title}}</span></div>
+                    <div class="tree-target">{{pathLabel(rows[index]!.destination)}} <small v-if="rows[index]!.destination.length&&!existing.has(JSON.stringify(rows[index]!.destination))" class="state-tag new">{{t('item_packs.mapping_create')}}</small></div>
+                    <button class="quiet-action edit-action" type="button" :disabled="busy" @click="openCategory(index)">{{t('item_packs.change')}}</button>
+                  </div>
+                  <div v-if="categoryEdit?.key==='item:'+index" class="inline-editor">
+                    <strong>{{rows[index]!.item.title}}</strong>
+                    <div class="editor-controls"><input v-model="categorySearch" type="search" :placeholder="t('item_packs.search_category')" /><select v-model="categoryChoice" :aria-label="t('item_packs.destination')"><option value="source">{{t('item_packs.original_category')}}</option><option value="none">{{t('item_packs.no_category')}}</option><option value="custom">{{t('item_packs.new_path')}}</option><option v-for="path in categoryCandidates" :key="JSON.stringify(path)" :value="JSON.stringify(path)">{{path.join(' / ')}}</option></select></div>
+                    <input v-if="categoryChoice==='custom'" v-model="categoryCustom" :placeholder="t('item_packs.path_prompt')" />
+                    <div class="pack-controls"><button type="button" :disabled="!validCategoryChoice||busy" class="primary-action" @click="saveCategory">{{t('packs.apply')}}</button><button type="button" @click="closeCategory">{{t('item_packs.close_editor')}}</button></div>
+                  </div>
+                </template>
+              </template>
+            </template>
+          </div>
+          <p v-if="missingDestination" class="pack-error">{{t('item_packs.error_category_missing')}}</p>
+        </div>
+        <div v-if="catalogRows.length" class="mapping-section">
+          <div class="section-heading"><h4>{{t('item_packs.match_catalog')}}</h4><label class="check-line"><input v-model="rememberMatches" :disabled="busy" type="checkbox" @change="confirmed=false" /> {{t('item_packs.remember_matches')}}</label></div>
+          <p class="muted">{{t('item_packs.match_catalog_hint')}}</p>
+          <div class="mapping-totals">
+            <span class="state-tag match">{{t('item_packs.mapping_existing')}}: {{catalogTotals.match}}</span>
+            <span class="state-tag new">{{t('item_packs.mapping_create')}}: {{catalogTotals.create}}</span>
+            <span v-if="catalogTotals.attention" class="state-tag attention">{{t('item_packs.mapping_attention')}}: {{catalogTotals.attention}}</span>
+          </div>
+          <div class="filter-row">
+            <button type="button" :class="{filterActive:catalogFilter==='attention'}" @click="catalogFilter='attention'">{{t('item_packs.mapping_attention')}} ({{catalogTotals.attention}})</button>
+            <button type="button" :class="{filterActive:catalogFilter==='create'}" @click="catalogFilter='create'">{{t('item_packs.mapping_create')}} ({{catalogTotals.create}})</button>
+            <button type="button" :class="{filterActive:catalogFilter==='all'}" @click="catalogFilter='all'">{{t('item_packs.mapping_all')}} ({{catalogRows.length}})</button>
+            <input v-model="catalogSearch" type="search" :placeholder="t('item_packs.search_mapping')" />
+          </div>
+          <p v-if="!visibleCatalog.length" class="empty-note">{{catalogFilter==='attention'&&!catalogSearch?t('item_packs.no_attention'):t('item_packs.no_matches')}}</p>
+          <template v-for="kind in (['vendor','property'] as const)" :key="kind">
+            <div v-if="visibleCatalog.some(d=>d.kind===kind)" class="catalog-table">
+              <h5>{{kind==='vendor'?t('item_packs.vendor'):t('item_packs.properties')}}</h5>
+              <div class="catalog-columns"><span>{{t('item_packs.source')}}</span><span>{{t('item_packs.local_record')}}</span><span>{{t('item_packs.mapping_status')}}</span><span></span></div>
+              <template v-for="def in visibleCatalog.filter(d=>d.kind===kind)" :key="catalogKey(def)">
+                <div class="catalog-row">
+                  <span>{{def.name}}<small v-if="def.unit" class="muted"> · {{def.unit}}</small></span>
+                  <span>{{catalogDestination(def)}}</span>
+                  <span><small class="state-tag" :class="catalogState(def)">{{catalogStateLabel(def)}}</small></span>
+                  <button class="quiet-action edit-action" type="button" :disabled="busy" @click="openCatalog(def)">{{t('item_packs.change')}}</button>
+                </div>
+                <div v-if="catalogEdit===catalogKey(def)" class="inline-editor">
+                  <strong>{{def.name}}</strong>
+                  <div class="editor-controls"><input v-model="targetSearch" type="search" :placeholder="t('item_packs.search_mapping')" /><select v-model="catalogChoice" :aria-label="t('item_packs.local_record')"><option value="">{{t('item_packs.match_automatic')}} — {{automaticTarget(def)}}</option><option v-for="target in filteredTargets(def)" :key="target.name" :value="target.name">{{target.name}}{{target.unit?' ('+target.unit+')':''}}</option></select></div>
+                  <div class="pack-controls"><button type="button" class="primary-action" :disabled="busy" @click="saveCatalog(def)">{{t('packs.apply')}}</button><button type="button" @click="catalogEdit=null">{{t('item_packs.close_editor')}}</button></div>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+        <div class="wizard-actions"><button type="button" :disabled="busy" @click="goStep(2)">← {{t('item_packs.back')}}</button><button class="primary-action" type="button" :disabled="busy||missingDestination||!selectedCount" @click="goStep(4)">{{t('item_packs.next')}} →</button></div>
+      </div>
+      <div v-else-if="wizardStep===4 && preview" class="wizard-content">
+        <h4>{{t('item_packs.step_review')}}</h4>
+        <p class="muted">{{t('item_packs.review_hint')}}</p>
+        <div class="review-stats"><div><strong>{{selectedCount}}</strong><span>{{t('item_packs.review_items')}}</span></div><div><strong>{{destinationCount}}</strong><span>{{t('item_packs.review_categories')}}</span></div><div><strong>{{downloadRemote?remoteAssets.length:0}}</strong><span>{{t('item_packs.review_downloads')}}</span></div></div>
+        <div class="review-row"><span>{{t('item_packs.include_data')}}</span><strong>{{importOptionKeys.filter(k=>importOptions[k]).map(optionLabel).join(', ')||'—'}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(2)">{{t('item_packs.change')}}</button></div>
+        <div class="review-row"><span>{{t('item_packs.match_catalog')}}</span><strong>{{t('item_packs.mapping_existing')}}: {{catalogTotals.match}} · {{t('item_packs.mapping_create')}}: {{catalogTotals.create}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(3)">{{t('item_packs.change')}}</button></div>
+        <p v-if="catalogTotals.attention" class="pack-warning">{{t('item_packs.review_attention',{count:catalogTotals.attention})}}</p>
+        <p v-if="remoteAssets.length" class="muted">{{!downloadRemote?t('item_packs.remote_disabled'):skipUnavailable?t('item_packs.remote_skip'):t('item_packs.stop_on_failure')}}</p>
+        <label class="confirm-line"><input v-model="confirmed" :disabled="busy" type="checkbox" /> {{t('item_packs.confirm')}}</label>
+        <div class="wizard-actions"><button type="button" :disabled="busy" @click="goStep(3)">← {{t('item_packs.back')}}</button><button class="primary-action" type="button" :disabled="busy||!confirmed||!selectedCount||missingDestination||unresolvedCatalog" @click="apply">{{t('item_packs.start_import')}} ({{selectedCount}})</button></div>
+      </div>
     </section>
-<section v-if="mode==='import'">
+    <details v-if="mode==='import'&&pendingAssets.length" class="retry-panel">
+      <summary>{{t('item_packs.retry_title')}} ({{pendingAssets.length}})</summary>
       <fieldset :disabled="busy || pendingLoading">
-        <legend>{{t('item_packs.pending_title')}} ({{pendingAssets.length}})</legend>
-        <p>{{t('item_packs.pending_hint')}}</p>
+        <p class="muted">{{t('item_packs.retry_explanation')}}</p>
         <div class="pack-controls">
           <button type="button" @click="loadPending">{{t('item_packs.pending_refresh')}}</button>
           <button v-if="pendingAssets.length" type="button" @click="pendingSelected=pendingAssets.map(a=>a.id)">{{t('item_packs.select_all')}}</button>
@@ -170,13 +220,11 @@
         <button type="button" :disabled="!pendingSelected.length" @click="retryPending">{{t('item_packs.pending_retry')}} ({{pendingSelected.length}})</button>
         <small v-if="pendingAssets.length===128">{{t('item_packs.pending_limit')}}</small>
       </fieldset>
-    </section>
+    </details>
     <details v-if="warnings.length" class="pack-warning" open>
       <summary>{{t('item_packs.remote_warnings',{count:warnings.length})}}</summary>
       <div v-for="(w,i) in warnings" :key="i">{{w.name}} — {{warningLabel(w.reason)}}</div>
     </details>
-    <p v-if="error" role="alert" class="pack-error">{{error}}</p>
-    <p v-if="message" role="status">{{message}}</p>
     <NuxtLink to="/items">{{t('items.list')}}</NuxtLink>
   </main>
 </template>
@@ -206,6 +254,61 @@ const picked=ref(new Map<number,string>()),page=ref(1),lastPage=ref(1),pageItems
 const loading=ref(false),busy=ref(false),error=ref(''),message=ref('')
 const file=shallowRef<File|null>(null),preview=shallowRef<Preview|null>(null),rows=ref<Row[]>([])
 const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<Record<string,string>>({})
+const wizardSteps=['item_packs.step_archive','item_packs.step_contents','item_packs.step_mapping','item_packs.step_review'] as const
+const wizardStep=ref(1),wizardReach=ref(1),fileInputKey=ref(0)
+const collapsedGroups=ref(new Set<string>())
+const categoryEdit=ref<{key:string;group?:Group;index?:number}|null>(null)
+const categorySearch=ref(''),categoryChoice=ref('source'),categoryCustom=ref('')
+const catalogEdit=ref<string|null>(null),catalogChoice=ref(''),targetSearch=ref('')
+const catalogFilter=ref<'attention'|'create'|'all'>('attention'),catalogSearch=ref('')
+function goStep(step:number){
+  if(busy.value||step<1||step>4||step>1&&!preview.value||step>2&&!selectedCount.value||step===4&&missingDestination.value)return
+  wizardStep.value=step;wizardReach.value=Math.max(wizardReach.value,step);confirmed.value=false
+  closeCategory();catalogEdit.value=null
+}
+function setAll(on:boolean){rows.value.forEach(r=>r.selected=on);confirmed.value=false}
+function pathLabel(path:string[]){return path.join(' / ')||t('item_packs.no_category')}
+function groupTarget(group:Group):string[]|null{
+  const targets=group.indices.filter(i=>rows.value[i]?.selected).map(i=>{
+    const row=rows.value[i]!
+    const suffix=row.item.category_path.slice(group.path.length)
+    const path=row.destination
+    if(!path.length)return []
+    return suffix.length&&JSON.stringify(path.slice(-suffix.length))===JSON.stringify(suffix)?path.slice(0,-suffix.length):path
+  })
+  if(!targets.length)return group.path
+  return targets.every(p=>JSON.stringify(p)===JSON.stringify(targets[0]))?targets[0]!:null
+}
+function toggleGroup(key:string){
+  const next=new Set(collapsedGroups.value)
+  if(next.has(key))next.delete(key);else next.add(key)
+  collapsedGroups.value=next
+}
+const visibleGroups=computed(()=>groups.value.filter(g=>g.indices.some(i=>rows.value[i]?.selected)&&!g.path.slice(0,-1).some((_,i)=>collapsedGroups.value.has(JSON.stringify(g.path.slice(0,i+1))))))
+const categoryCandidates=computed(()=>{
+  const q=categorySearch.value.trim().toLowerCase()
+  const paths=preview.value?.categories||[]
+  return paths.filter(path=>JSON.stringify(path)===categoryChoice.value||path.join(' / ').toLowerCase().includes(q))
+})
+const validCategoryChoice=computed(()=>categoryChoice.value!=='custom'||categoryCustom.value.split('/').some(s=>s.trim()))
+function openCategory(target:Group|number){
+  const index=typeof target==='number'?target:undefined
+  const group=typeof target==='number'?undefined:target
+  const current=index!==undefined?rows.value[index]!.destination:groupTarget(group!)||group!.path
+  categoryEdit.value={key:index!==undefined?'item:'+index:group!.key,group,index}
+  categorySearch.value='';categoryCustom.value=current.join(' / ')
+  categoryChoice.value=!current.length?'none':existing.value.has(JSON.stringify(current))?JSON.stringify(current):'custom'
+  catalogEdit.value=null
+}
+function closeCategory(){categoryEdit.value=null}
+function saveCategory(){
+  const target=categoryEdit.value
+  if(!target||!validCategoryChoice.value)return
+  const value=categoryChoice.value==='custom'?JSON.stringify(categoryCustom.value.split('/').map(s=>s.trim()).filter(Boolean)):categoryChoice.value
+  if(target.group)mapGroup(target.group,value);else if(target.index!==undefined)mapItem(target.index,value)
+  closeCategory()
+}
+const destinationCount=computed(()=>new Set(rows.value.filter(r=>r.selected&&r.destination.length).map(r=>JSON.stringify(r.destination))).size)
 const downloadRemote=ref(true),skipUnavailable=ref(false),warnings=ref<Warning[]>([])
 const catalogMatches=reactive<Record<string,string>>({})
 const rememberMatches=ref(true)
@@ -263,9 +366,39 @@ const catalogRows=computed(()=>{
   return (preview.value?.catalog_sources||[]).filter(r=>selected.has(catalogKey(r)))
 })
 const compatibleTargets=(row:CatalogDefinition)=>(preview.value?.catalog_targets||[]).filter(r=>r.kind===row.kind&&(row.kind==='vendor'||((r.detail??null)===(row.detail??null)&&(r.unit??null)===(row.unit??null)&&(r.dictionary??null)===(row.dictionary??null))))
-function automaticTarget(row:CatalogDefinition){
-  const entry=preview.value?.catalog.entries.find(e=>JSON.stringify(e.path)===catalogKey(row))
-  return entry?.destination||row.name
+function catalogEntry(row:CatalogDefinition){return preview.value?.catalog.entries.find(e=>JSON.stringify(e.path)===catalogKey(row))}
+function automaticTarget(row:CatalogDefinition){return catalogEntry(row)?.destination||row.name}
+function catalogDestination(row:CatalogDefinition){return catalogMatches[catalogKey(row)]||automaticTarget(row)}
+function catalogState(row:CatalogDefinition):'match'|'create'|'attention'{
+  if(catalogMatches[catalogKey(row)])return 'match'
+  const action=catalogEntry(row)?.action
+  if(action==='rename'||action==='conflict'||action===undefined)return 'attention'
+  return action==='create'?'create':'match'
+}
+function catalogStateLabel(row:CatalogDefinition){
+  return t(catalogState(row)==='match'?'item_packs.mapping_existing':catalogState(row)==='create'?'item_packs.mapping_create':'item_packs.mapping_attention')
+}
+const unresolvedCatalog=computed(()=>catalogRows.value.some(r=>!catalogMatches[catalogKey(r)]&&(catalogEntry(r)?.action==='conflict'||!catalogEntry(r))))
+const catalogTotals=computed(()=>{
+  const counts={match:0,create:0,attention:0}
+  for(const row of catalogRows.value)counts[catalogState(row)]++
+  return counts
+})
+const visibleCatalog=computed(()=>{
+  const q=catalogSearch.value.trim().toLowerCase()
+  return catalogRows.value.filter(r=>(catalogFilter.value==='all'||catalogState(r)===catalogFilter.value)&&[r.name,catalogDestination(r),r.unit||''].join(' ').toLowerCase().includes(q))
+})
+function openCatalog(row:CatalogDefinition){
+  catalogEdit.value=catalogKey(row);catalogChoice.value=catalogMatches[catalogKey(row)]||'';targetSearch.value='';closeCategory()
+}
+function filteredTargets(row:CatalogDefinition){
+  const q=targetSearch.value.trim().toLowerCase()
+  return compatibleTargets(row).filter(r=>r.name===catalogChoice.value||r.name.toLowerCase().includes(q))
+}
+function saveCatalog(row:CatalogDefinition){
+  const key=catalogKey(row)
+  if(catalogChoice.value)catalogMatches[key]=catalogChoice.value;else delete catalogMatches[key]
+  catalogEdit.value=null;confirmed.value=false
 }
 function canonicalPath(path:string[],categories:string[][]){
   const normalized=(s:string)=>s.trim().replace(/\s+/gu,' ').toLowerCase()
@@ -474,7 +607,7 @@ async function exportPack(){
     a.href=url;a.download='homestore-items.zip';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000);success=true
   }catch(e){error.value=err(e)}finally{endOperation(success);busy.value=false}
 }
-function choose(e:Event){file.value=(e.target as HTMLInputElement).files?.[0]||null;preview.value=null;rows.value=[];confirmed.value=false;error.value='';message.value='';warnings.value=[];progress.value=null}
+function choose(e:Event){file.value=(e.target as HTMLInputElement).files?.[0]||null;preview.value=null;rows.value=[];wizardStep.value=1;wizardReach.value=1;confirmed.value=false;error.value='';message.value='';warnings.value=[];progress.value=null}
 async function inspect(){
   if(!file.value||busy.value)return
   busy.value=true;error.value='';message.value='';preview.value=null;rows.value=[];confirmed.value=false
@@ -487,6 +620,7 @@ async function inspect(){
     rememberMatches.value=true
     for(const k of Object.keys(groupDestination))delete groupDestination[k]
     Object.assign(importOptions,defaults());downloadRemote.value=true;skipUnavailable.value=false;warnings.value=[]
+    wizardStep.value=2;wizardReach.value=2;collapsedGroups.value=new Set();catalogFilter.value='attention';catalogSearch.value='';closeCategory();catalogEdit.value=null
   }catch(e){error.value=err(e)}finally{endOperation(false);busy.value=false}
 }
 function setGroupSelected(indices:number[],selected:boolean){for(const i of indices)if(rows.value[i])rows.value[i]!.selected=selected;confirmed.value=false}
@@ -520,7 +654,7 @@ function mapItem(index:number,value:string){
   confirmed.value=false
 }
 async function apply(){
-  if(!file.value||!preview.value||!confirmed.value||!selectedCount.value||missingDestination.value||busy.value)return
+  if(!file.value||!preview.value||!confirmed.value||!selectedCount.value||missingDestination.value||unresolvedCatalog.value||busy.value)return
   busy.value=true;error.value='';message.value=''
   const body=new FormData()
   body.append('archive',file.value)
@@ -535,7 +669,7 @@ async function apply(){
     success=true
     message.value=t('item_packs.done',{count:result.created})
     warnings.value=result.warnings||[]
-    preview.value=null;rows.value=[];confirmed.value=false;file.value=null
+    preview.value=null;rows.value=[];confirmed.value=false;file.value=null;wizardStep.value=1;wizardReach.value=1;fileInputKey.value++
   }catch(e){
     if(e instanceof Error&&e.message===t('item_packs.import_cancelled')){message.value=e.message;error.value='';confirmed.value=false}
     else error.value=err(e)
@@ -567,4 +701,72 @@ small{opacity:.8}
 .stage-list>div{opacity:.65}.stage-list .active{opacity:1;font-weight:700}.stage-list .finished{opacity:1;color:var(--accent)}
 .progress-box progress{width:100%;height:14px;accent-color:var(--accent)}
 .remote-source{overflow-wrap:anywhere;white-space:normal}
+
+.import-wizard{border:0;padding:0;display:grid;gap:14px}
+.wizard-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:0 0 12px;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.wizard-steps button{display:flex;align-items:center;text-align:start;gap:8px;min-width:0;border-color:transparent;background:transparent;padding:10px 8px;line-height:1.2}
+.wizard-steps button.current{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.step-number{display:grid;place-items:center;flex:none;width:26px;height:26px;border:1px solid currentColor;border-radius:50%;font-weight:600}
+.wizard-steps .current .step-number,.wizard-steps .passed .step-number{color:var(--accent)}
+.wizard-content{display:grid;gap:16px;min-width:0;padding:4px 0}
+.wizard-content h4,.mapping-section h4{margin:0;font-size:1.12em}.muted{color:var(--text-secondary,currentColor);opacity:.8}.wizard-content p{margin:0}
+.upload-zone{display:grid;justify-items:center;gap:8px;padding:30px 16px;border:1px dashed color-mix(in srgb,currentColor 38%,transparent);border-radius:8px;text-align:center;overflow-wrap:anywhere;cursor:pointer}
+.upload-symbol{font-size:2em;color:var(--accent)}
+.upload-zone input{max-width:100%;margin-top:8px}
+.wizard-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+button.primary-action{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--text,currentColor);border-color:var(--accent);font-weight:600;padding:9px 18px}
+button.primary-action:not(:disabled):hover{background:color-mix(in srgb,var(--accent) 30%,transparent);color:var(--text,currentColor)}
+.section-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.product-list{display:grid;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);max-height:420px;overflow:auto}
+.product-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:12px 4px;border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+.product-title,.check-line,.confirm-line{display:flex;align-items:center;gap:8px}
+.product-title span{display:grid;gap:4px;overflow-wrap:anywhere}
+.product-details{grid-column:1/-1;padding-inline-start:28px}.product-details summary,summary{cursor:pointer}
+.property-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:4px 0}
+.option-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+.option-grid label{display:flex;align-items:center;gap:8px;padding:12px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:6px}
+.subpanel,.mapping-section{display:grid;gap:12px;padding:16px 0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.mapping-section:first-of-type{border-top:0}
+.tree-columns,.tree-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 8px}
+.tree-columns,.catalog-columns{font-size:.86em;opacity:.72;border-bottom:1px solid color-mix(in srgb,currentColor 25%,transparent)}
+.category-tree{gap:0;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:6px;overflow:hidden}
+.tree-row,.catalog-row{border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent)}
+.tree-source{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
+.tree-target{overflow-wrap:anywhere;min-width:0}.group-row{background:color-mix(in srgb,currentColor 4%,transparent)}
+button.tree-toggle{padding:0 4px;border:0;background:transparent;font-size:1em;flex:none}.folder-symbol{color:var(--accent);flex:none}.count{opacity:.7;white-space:nowrap}
+.item-tree-row{font-size:.94em}
+button.quiet-action{border-color:transparent;background:transparent;color:var(--accent);padding:4px 8px}
+button.quiet-action:not(:disabled):hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--text,currentColor)}
+.edit-action{white-space:nowrap}
+.inline-editor{display:grid;gap:10px;padding:14px;background:color-mix(in srgb,var(--accent) 6%,transparent);border-inline-start:3px solid var(--accent)}
+.editor-controls{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr);gap:8px}
+.editor-controls select,.editor-controls input,.inline-editor>input,.filter-row input{min-width:0;width:100%;box-sizing:border-box;font:inherit;color:inherit;background:var(--bg-secondary,var(--bg,transparent));border:1px solid color-mix(in srgb,currentColor 32%,transparent);border-radius:5px;padding:8px}
+.mapping-totals,.filter-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.filter-row input{flex:1;min-width:160px;width:auto}
+.filter-row .filterActive{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.state-tag{display:inline-block;font-size:.85em;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:4px;padding:3px 7px;line-height:1.3}
+.state-tag.match{color:var(--accent)}.state-tag.new{color:inherit}.state-tag.attention{color:#d39a45}
+.catalog-table{border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:6px;overflow:hidden}
+.catalog-table h5{margin:0;padding:10px 12px;background:color-mix(in srgb,currentColor 5%,transparent);font-size:1em}
+.catalog-columns,.catalog-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(100px,.55fr) auto;gap:10px;align-items:center;padding:10px 12px;overflow-wrap:anywhere}
+.empty-note{padding:16px;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:6px}
+.review-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.review-stats>div{display:grid;gap:5px;padding:16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:6px}
+.review-stats strong{font-size:1.8em;color:var(--accent);line-height:1}
+.review-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:12px;align-items:center;border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent);padding:10px 0}
+.confirm-line{padding:14px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:6px}
+.retry-panel{border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);padding:12px 0}.retry-panel fieldset{border:0;padding:0}
+.notice{padding:12px;border-inline-start:3px solid currentColor;background:color-mix(in srgb,currentColor 5%,transparent)}
+.success-notice{border-color:var(--accent)}
+@media(max-width:680px){
+  .wizard-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tree-columns,.catalog-columns{display:none}
+  .tree-row,.catalog-row{grid-template-columns:minmax(0,1fr) auto;gap:6px}
+  .tree-source,.catalog-row>span:first-child{grid-column:1/-1}
+  .catalog-row>span:nth-child(3){grid-column:1}
+  .catalog-row>button{grid-column:2;grid-row:2/4}
+  .editor-controls,.review-row,.product-row{grid-template-columns:minmax(0,1fr)}
+  .review-stats{gap:5px}.review-stats>div{padding:10px}
+  .wizard-actions button{padding:8px}
+}
 </style>
