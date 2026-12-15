@@ -305,10 +305,10 @@ fn reconcile_inner(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases,pre
             }
         }
         let incompatible=r.kind=="property"&&r.name!=original.name&&candidate.is_some_and(|(_,old)|!compatible(&r,old));
+        let dictionary_conversion=candidate.is_some_and(|(_,old)|text_to_dictionary(original,old));
         if r.key()!=k{aliases.insert(k.clone(),r.key());}
         if action=="create"{create+=1;known.insert(r.key(),(0,r.clone()));inserts.push(r.clone());}else{matched+=1;}
-        entries.push(json!({"path":k,"action":if incompatible{"rename"}else{action},"destination":r.name,
-            "dictionary_conversion":candidate.is_some_and(|(_,old)|text_to_dictionary(original,old))}));
+        entries.push(json!({"path":k,"action":if incompatible{"rename"}else{action},"destination":r.name,"dictionary_conversion":dictionary_conversion}));
     }
     Ok((inserts,aliases,json!({"total":rows.len(),"create":create,"match":matched,"conflict":conflict,"renamed":renamed,"entries":entries})))
 }

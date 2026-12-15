@@ -386,6 +386,7 @@ function destinationDefinition(row:CatalogDefinition){return compatibleTargets(r
 function dictionaryConversion(row:CatalogDefinition){const target=destinationDefinition(row);return !!target&&textToDictionary(row,target)}
 function catalogState(row:CatalogDefinition):'match'|'create'|'attention'{
   if(catalogMatches[catalogKey(row)])return 'match'
+  if(dictionaryConversion(row))return 'attention'
   const action=catalogEntry(row)?.action
   if(action==='rename'||action==='conflict'||action===undefined)return 'attention'
   return action==='create'?'create':'match'
