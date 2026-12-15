@@ -1680,5 +1680,6 @@
   "item_packs.new_category": "Будет создана новая категория",
   "item_packs.confirm": "Создать новые карточки выбранных товаров (без изменения существующих)",
   "item_packs.path_prompt": "Введите цепочку категорий через /",
-  "item_packs.done": "Создано товаров: {count}"
+  "item_packs.done": "Создано товаров: {count}",
+  "item_packs.details": "Содержимое карточки"
 }

@@ -1681,3 +1681,4 @@ export type TranslationKey =
   | "item_packs.confirm"
   | "item_packs.path_prompt"
   | "item_packs.done"
+  | "item_packs.details"

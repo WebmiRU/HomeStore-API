@@ -1680,5 +1680,6 @@
   "item_packs.new_category": "A new category will be created",
   "item_packs.confirm": "Create new cards for the selected products (do not change existing ones)",
   "item_packs.path_prompt": "Enter a category path separated by /",
-  "item_packs.done": "Products created: {count}"
+  "item_packs.done": "Products created: {count}",
+  "item_packs.details": "Card contents"
 }

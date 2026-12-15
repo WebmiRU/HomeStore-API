@@ -308,4 +308,49 @@ mod tests{
         assert_eq!(c.query_row("SELECT quantity FROM item WHERE title='BC547'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
         assert!(decode_inner(b"not zip").is_err());
     }
+    #[test]fn selected_media_and_properties_roundtrip_without_stock_or_original_codes(){
+        let mut c=crate::tests::fixture();
+        let dir=std::env::temp_dir().join(format!("homestore-item-pack-{}",crate::item_write::fresh_code().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage=media::ImageStore::Local(dir.canonicalize().unwrap());
+        let img=br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M1 1L15 15"/></svg>"#;
+        let img_row=crate::image_write::persist_in(&c,1,&storage,"component.svg",img,crate::image_write::inspect(img).unwrap()).unwrap();
+        crate::image_write::attach_input_as(&c,1,1,"item",1,&json!([{"id":img_row["id"],"alt":"Component"}]),"test").unwrap();
+        let pdf=b"%PDF-1.4 fixture document";
+        let upload=crate::item_files::prepare("datasheet.pdf".into(),pdf.to_vec()).unwrap();
+        let file=crate::item_files::persist(&c,1,1,&storage,upload,"test").unwrap();
+        c.execute("UPDATE item_file SET description='Datasheet' WHERE id=?1",[file["data"]["id"].as_i64().unwrap()]).unwrap();
+        let source=export_source(&c,1,&Export{ids:vec![1],options:Options::default()}).unwrap();
+        let bytes=encode(source,Some(storage.clone())).unwrap();
+        let pack=decode_inner(&bytes).unwrap();
+        assert_eq!(pack.items[0].images.len(),1);
+        assert_eq!(pack.items[0].files.len(),1);
+        assert_eq!(pack.items[0].properties[0].values,vec!["10".to_owned()]);
+        assert_eq!(pack.assets[&hash(pdf)],pdf);
+        assert_eq!(pack.assets[&hash(img)],img);
+        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Imported".into()]}],create_categories:true};
+        let tx=c.transaction().unwrap();
+        let result=apply(&tx,1,pack,sel,Some(storage.clone()),"test").unwrap();
+        let id=result["ids"][0].as_i64().unwrap();
+        tx.commit().unwrap();
+        assert_ne!(id,1);
+        assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=?1",[id],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),12);
+        assert_eq!(c.query_row("SELECT count(*) FROM image_m2m_item WHERE item_id=?1",[id],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(c.query_row("SELECT description FROM item_file WHERE item_id=?1",[id],|r|r.get::<_,String>(0)).unwrap(),"Datasheet");
+        assert_eq!(c.query_row("SELECT count(*) FROM item_property WHERE item_id=?1",[id],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(c.query_row("SELECT count(*) FROM code a JOIN code b ON a.code=b.code WHERE a.item_id=?1 AND b.item_id=1",[id],|r|r.get::<_,i64>(0)).unwrap(),0);
+        let mut opt=Options::default();opt.files=false;opt.images=false;opt.properties=false;opt.vendor=false;opt.categories=false;
+        let source=export_source(&c,1,&Export{ids:vec![1],options:opt.clone()}).unwrap();
+        let pack=decode_inner(&encode(source,None).unwrap()).unwrap();
+        assert!(pack.assets.is_empty()&&pack.catalog.is_empty());
+        assert!(pack.items[0].category_path.is_empty()&&pack.items[0].properties.is_empty());
+        let pack=decode_inner(&bytes).unwrap();
+        let tx=c.transaction().unwrap();
+        let skipped=apply(&tx,1,pack,Selection{options:opt,selected:vec![Choice{index:0,category_path:vec![]}],create_categories:false},None,"test").unwrap()["ids"][0].as_i64().unwrap();
+        tx.commit().unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM item_file WHERE item_id=?1",[skipped],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(c.query_row("SELECT count(*) FROM image_m2m_item WHERE item_id=?1",[skipped],|r|r.get::<_,i64>(0)).unwrap(),0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

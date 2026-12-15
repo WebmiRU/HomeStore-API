@@ -44,13 +44,16 @@
           <label><input v-model="createCategories" type="checkbox" /> {{t('item_packs.create_categories')}}</label>
         </div>
         <p>{{t('item_packs.category_hint')}}</p>
-        <p v-if="preview.catalog.conflict" class="pack-warning">{{t('item_packs.catalog_conflicts',{count:preview.catalog.conflict})}}</p>
+        <details v-if="preview.catalog.conflict" class="pack-warning">
+          <summary>{{t('item_packs.catalog_conflicts',{count:preview.catalog.conflict})}}</summary>
+          <div v-for="entry in preview.catalog.entries.filter(e=>e.action==='conflict')" :key="JSON.stringify(entry.path)">{{entry.path.join(' / ')}}</div>
+        </details>
         <div class="pack-controls">
           <button type="button" @click="rows.forEach(r=>r.selected=true)">{{t('item_packs.select_all')}}</button>
           <button type="button" @click="rows.forEach(r=>r.selected=false)">{{t('item_packs.clear')}}</button>
         </div>
         <div class="category-tree">
-          <div v-for="group in groups" :key="group.key" class="category-group" :style="{marginInlineStart:Math.min(group.path.length-1,8)*14+'px'}">
+          <div v-for="group in groups" :key="group.key" class="category-group" :style="{marginInlineStart:Math.max(0,Math.min(group.path.length-1,8))*14+'px'}">
             <div class="group-heading">
               <strong>{{group.path.join(' / ') || t('item_packs.no_category')}}</strong>
               <span>({{group.indices.length}})</span>
@@ -69,6 +72,14 @@
             <div v-for="index in group.direct" :key="index" class="import-row">
               <label><input v-model="rows[index]!.selected" type="checkbox" /> <strong>{{rows[index]!.item.title}}</strong></label>
               <small>{{t('item_packs.media_count',{images:rows[index]!.item.images.length,files:rows[index]!.item.files.length,properties:rows[index]!.item.properties.length})}}</small>
+              <details class="item-preview">
+                <summary>{{t('item_packs.details')}}</summary>
+                <p v-if="rows[index]!.item.title_print">{{t('form.title_print')}}: {{rows[index]!.item.title_print}}</p>
+                <p v-if="rows[index]!.item.vendor">{{t('item_packs.vendor')}}: {{rows[index]!.item.vendor}}</p>
+                <div v-for="prop in rows[index]!.item.properties" :key="prop.name"><strong>{{prop.name}}:</strong> {{prop.values.join('; ')}}</div>
+                <div v-for="(asset,i) in rows[index]!.item.images" :key="'img'+i">{{t('item_packs.images')}}: {{asset.name}}<span v-if="asset.description"> — {{asset.description}}</span></div>
+                <div v-for="(asset,i) in rows[index]!.item.files" :key="'file'+i">{{t('item_packs.files')}}: {{asset.name}}<span v-if="asset.description"> — {{asset.description}}</span></div>
+              </details>
               <label class="mapping-label">{{t('item_packs.destination')}}
                 <select :value="destinationValue(rows[index]!)" @change="mapItem(index,($event.target as HTMLSelectElement).value)">
                   <option :value="JSON.stringify(rows[index]!.destination)">{{rows[index]!.destination.join(' / ') || t('item_packs.no_category')}}</option>
@@ -96,8 +107,8 @@
 import type { ItemResponse } from '~/repository/modules/item'
 import type { TranslationKey } from '~/i18n/ru'
 type Options = { categories:boolean;properties:boolean;vendor:boolean;images:boolean;files:boolean }
-type PackItem = {title:string;category_path:string[];images:unknown[];files:unknown[];properties:unknown[]}
-type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number}}
+type PackItem = {title:string;title_print?:string|null;vendor?:string|null;category_path:string[];images:{name:string;description?:string|null}[];files:{name:string;description?:string|null}[];properties:{name:string;values:string[]}[]}
+type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;entries:{path:string[];action:string}[]}}
 type Row = {item:PackItem;selected:boolean;destination:string[]}
 type Group = {key:string;path:string[];indices:number[];direct:number[]}
 const {t}=useI18n()
@@ -128,7 +139,13 @@ const groups=computed(()=>{
       map.set(key,group)
     })
   })
-  return [...map.values()].sort((a,b)=>a.path.join('\u0000').localeCompare(b.path.join('\u0000')))
+  return [...map.values()].sort((a,b)=>{
+    for(let i=0;i<Math.min(a.path.length,b.path.length);i++){
+      const av=a.path[i]!,bv=b.path[i]!
+      if(av!==bv){const n=av.localeCompare(bv);return n || (av<bv?-1:1)}
+    }
+    return a.path.length-b.path.length
+  })
 })
 function err(e:unknown){return e instanceof Error?e.message:String(e)}
 async function loadPage(n:number){
