@@ -57,7 +57,10 @@ pub(crate) struct Source{pub items:Vec<Item>,pub catalog:Vec<CatalogRow>,pub key
 pub(crate) struct Choice{pub index:usize,pub category_path:Vec<String>}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Selection{pub options:Options,pub selected:Vec<Choice>,pub create_categories:bool,#[serde(default)]pub download_remote:bool,#[serde(default)]pub skip_unavailable:bool}
+pub(crate) struct CatalogMatch{kind:String,source:String,target:String}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Selection{pub options:Options,pub selected:Vec<Choice>,pub create_categories:bool,#[serde(default)]pub download_remote:bool,#[serde(default)]pub skip_unavailable:bool,#[serde(default)]pub catalog_matches:Vec<CatalogMatch>}
 fn name(s:&str,max:usize)->bool{!s.is_empty()&&s.trim()==s&&s.chars().count()<=max&&!s.chars().any(char::is_control)}
 fn path_ok(p:&[String])->bool{p.len()<=32&&p.iter().all(|s|name(s,500))}
 fn hash_ok(h:&str)->bool{h.len()==64&&h.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
@@ -242,6 +245,10 @@ pub(crate) fn logo_asset(key:String,h:String,n:Option<String>,keys:&mut BTreeMap
 fn normalized(s:&str)->String{s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()}
 type Aliases=BTreeMap<Vec<String>,Vec<String>>;
 pub(crate) fn reconcile(rows:&[CatalogRow],existing:&CatalogIndex)->Result<(Vec<CatalogRow>,Aliases,Value)>{
+    reconcile_with(rows,existing,&BTreeMap::new())
+}
+fn compatible(a:&CatalogRow,b:&CatalogRow)->bool{a.kind==b.kind&&(a.kind!="property"||(a.detail==b.detail&&a.unit==b.unit&&a.dictionary==b.dictionary))}
+fn reconcile_with(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases)->Result<(Vec<CatalogRow>,Aliases,Value)>{
     let mut known=existing.clone();
     let reserved=rows.iter().map(CatalogRow::key).collect::<BTreeSet<_>>();
     let mut inserts=Vec::new();let mut aliases=BTreeMap::new();let mut entries=Vec::new();
@@ -249,14 +256,21 @@ pub(crate) fn reconcile(rows:&[CatalogRow],existing:&CatalogIndex)->Result<(Vec<
     for original in rows{
         let mut r=original.clone();
         let k=r.key();
-        let compatible=|a:&CatalogRow,b:&CatalogRow|a.kind!="property"||(a.detail==b.detail&&a.unit==b.unit&&a.dictionary==b.dictionary);
+        if let Some(target)=manual.get(&k){
+            let (_,old)=existing.get(target).ok_or_else(||bad("Catalog match target not found"))?;
+            if !compatible(&r,old){return Err(bad("Incompatible catalog match"))}
+            if target!=&k{aliases.insert(k.clone(),target.clone());}
+            matched+=1;
+            entries.push(json!({"path":k,"action":"match","destination":old.name}));
+            continue
+        }
         let mut action="create";
-        let candidate=known.get(&k).or_else(||{
-            if !matches!(r.kind.as_str(),"vendor"|"property"){return None}
+        let candidate=if let Some(exact)=known.get(&k){Some(exact)}else if matches!(r.kind.as_str(),"vendor"|"property"){
             let mut candidates=known.values().filter(|(_,old)|old.kind==r.kind&&normalized(&old.name)==normalized(&r.name));
-            let first=candidates.next()?;
-            if candidates.next().is_some(){None}else{Some(first)}
-        });
+            let first=candidates.next();
+            if candidates.next().is_some(){return Err(bad("Ambiguous catalog match"))}
+            first
+        }else{None};
         if let Some((_,old))=candidate{
             if compatible(&r,old){action="match";r.name=old.name.clone();}
             else{
@@ -290,7 +304,10 @@ pub(crate) fn alias_catalog(catalog:&mut CatalogIndex,aliases:&Aliases)->Result<
     catalog.extend(resolved);Ok(())
 }
 pub(crate) fn preview(pack:&Pack,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Value{
-    json!({"items":pack.items,"categories":categories.keys().collect::<Vec<_>>(),"catalog":reconcile(&pack.catalog,catalog).map(|(_,_,p)|p).unwrap_or_else(|_|data_packs::catalog_plan(&pack.catalog,catalog))})
+    json!({"items":pack.items,"categories":categories.keys().collect::<Vec<_>>(),
+        "catalog":reconcile(&pack.catalog,catalog).map(|(_,_,p)|p).unwrap_or_else(|_|data_packs::catalog_plan(&pack.catalog,catalog)),
+        "catalog_sources":pack.catalog.iter().filter(|r|matches!(r.kind.as_str(),"vendor"|"property")).collect::<Vec<_>>(),
+        "catalog_targets":catalog.values().map(|(_,r)|r).filter(|r|matches!(r.kind.as_str(),"vendor"|"property")).collect::<Vec<_>>()})
 }
 pub(crate) struct Plan{pub choices:Vec<Choice>,pub categories:Vec<Vec<String>>,pub catalog:Vec<CatalogRow>,pub aliases:Aliases,pub options:Options}
 pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Result<Plan>{
@@ -314,7 +331,15 @@ pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>
     }
     let mut categories=paths.into_iter().collect::<Vec<_>>();categories.sort_by(|a,b|a.len().cmp(&b.len()).then_with(||a.cmp(b)));
     let defs=required(choices.iter().map(|s|&pack.items[s.index]),&pack.catalog,&selection.options)?;
-    let (defs,aliases,_)=reconcile(&defs,catalog)?;
+    let mut manual=BTreeMap::new();
+    if selection.catalog_matches.len()>2000{return Err(bad("Too many catalog matches"))}
+    for m in selection.catalog_matches{
+        if !matches!(m.kind.as_str(),"vendor"|"property")||!name(&m.source,500)||!name(&m.target,500){return Err(bad("Invalid catalog match"))}
+        let key=vec![m.kind.clone(),m.source];
+        if !defs.iter().any(|r|r.key()==key){continue}
+        if manual.insert(key,vec![m.kind,m.target]).is_some(){return Err(bad("Invalid catalog match"))}
+    }
+    let (defs,aliases,_)=reconcile_with(&defs,catalog,&manual)?;
     Ok(Plan{choices,categories,catalog:defs,aliases,options:selection.options})
 }
 pub(crate) fn item_body(x:&Item,choice:&Choice,opt:&Options,categories:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Result<Value>{
@@ -430,7 +455,7 @@ mod tests{
         let x=Item{title:"BC547".into(),title_print:None,category_path:vec!["Electronics".into(),"Transistors".into()],vendor:None,vendor_logo:None,properties:vec![],images:vec![],files:vec![]};
         let source=Source{items:vec![x.clone(),Item{title:"BC557".into(),..x}],catalog:vec![],keys:BTreeMap::new()};
         let p=decode_inner(&encode(source,None).unwrap()).unwrap();assert_eq!(p.items.len(),2);
-        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Radio parts".into()]},Choice{index:1,category_path:vec!["Other".into()]}],create_categories:true,download_remote:false,skip_unavailable:false};
+        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Radio parts".into()]},Choice{index:1,category_path:vec!["Other".into()]}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![]};
         let tx=c.transaction().unwrap();
         let result=apply(&tx,1,p,sel,None,"test").unwrap();assert_eq!(result["created"],2);tx.commit().unwrap();
         assert_eq!(c.query_row("SELECT c.title FROM item i JOIN category c ON c.id=i.category_id WHERE i.title='BC547'",[],|r|r.get::<_,String>(0)).unwrap(),"Radio parts");
@@ -457,7 +482,7 @@ mod tests{
         assert_eq!(pack.items[0].properties[0].values,vec!["10".to_owned()]);
         assert_eq!(pack.assets[&hash(pdf)],pdf);
         assert_eq!(pack.assets[&hash(img)],img);
-        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Imported".into()]}],create_categories:true,download_remote:false,skip_unavailable:false};
+        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Imported".into()]}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![]};
         let tx=c.transaction().unwrap();
         let result=apply(&tx,1,pack,sel,Some(storage.clone()),"test").unwrap();
         let id=result["ids"][0].as_i64().unwrap();
@@ -476,7 +501,7 @@ mod tests{
         assert!(pack.items[0].category_path.is_empty()&&pack.items[0].properties.is_empty());
         let pack=decode_inner(&bytes).unwrap();
         let tx=c.transaction().unwrap();
-        let skipped=apply(&tx,1,pack,Selection{options:opt,selected:vec![Choice{index:0,category_path:vec![]}],create_categories:false,download_remote:false,skip_unavailable:false},None,"test").unwrap()["ids"][0].as_i64().unwrap();
+        let skipped=apply(&tx,1,pack,Selection{options:opt,selected:vec![Choice{index:0,category_path:vec![]}],create_categories:false,download_remote:false,skip_unavailable:false,catalog_matches:vec![]},None,"test").unwrap()["ids"][0].as_i64().unwrap();
         tx.commit().unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM item_file WHERE item_id=?1",[skipped],|r|r.get::<_,i64>(0)).unwrap(),0);
         assert_eq!(c.query_row("SELECT count(*) FROM image_m2m_item WHERE item_id=?1",[skipped],|r|r.get::<_,i64>(0)).unwrap(),0);
@@ -499,7 +524,7 @@ mod tests{
             {"kind":"property","name":"Объём","detail":"int","unit":"В"}
         ])).unwrap();
         let make_pack=||Pack{items:vec![item.clone()],catalog:defs.clone(),assets:BTreeMap::from([(h.clone(),img.to_vec())])};
-        let make_sel=||Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:item.category_path.clone()}],create_categories:true,download_remote:false,skip_unavailable:false};
+        let make_sel=||Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:item.category_path.clone()}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![]};
         let initial=data_packs::catalog_rows(&c,1).unwrap();
         let preview=preview(&make_pack(),&data_packs::index(data_packs::sqlite_rows(&c,1).unwrap()).unwrap(),&initial);
         assert_eq!(preview["catalog"]["conflict"],0);
@@ -543,6 +568,27 @@ mod tests{
         let (new,aliases,_)=reconcile(&defs,&existing).unwrap();
         assert!(new.is_empty());assert_eq!(aliases[&vec!["vendor".into(),"ACME".into()]],vec!["vendor","Acme"]);
         drop(c);
+    }
+
+    #[test]fn explicit_manufacturer_and_property_mapping_reuses_existing_rows(){
+        let rows:Vec<CatalogRow>=serde_json::from_value(json!([
+            {"kind":"vendor","name":"International Rectifier"},
+            {"kind":"property","name":"VDS","detail":"int","unit":"V"}
+        ])).unwrap();
+        let target:Vec<CatalogRow>=serde_json::from_value(json!([
+            {"kind":"vendor","name":"IR"},
+            {"kind":"property","name":"Drain voltage","detail":"int","unit":"V"},
+            {"kind":"property","name":"Current","detail":"int","unit":"A"}
+        ])).unwrap();
+        let existing:CatalogIndex=target.into_iter().enumerate().map(|(i,r)|(r.key(),(i as i64+1,r))).collect();
+        let manual=Aliases::from([
+            (vec!["vendor".into(),"International Rectifier".into()],vec!["vendor".into(),"IR".into()]),
+            (vec!["property".into(),"VDS".into()],vec!["property".into(),"Drain voltage".into()])
+        ]);
+        let(new,aliases,_)=reconcile_with(&rows,&existing,&manual).unwrap();
+        assert!(new.is_empty());assert_eq!(aliases,manual);
+        let mut incompatible=manual;incompatible.insert(vec!["property".into(),"VDS".into()],vec!["property".into(),"Current".into()]);
+        assert!(reconcile_with(&rows,&existing,&incompatible).is_err());
     }
 
 }

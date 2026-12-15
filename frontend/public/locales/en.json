@@ -1717,5 +1717,11 @@
   "item_packs.stage_catalog": "Matching catalog entries and categories",
   "item_packs.stage_saving": "Saving cards and attachments",
   "item_packs.stage_committing": "Committing transaction",
-  "item_packs.stage_exporting": "Preparing ZIP"
+  "item_packs.stage_exporting": "Preparing ZIP",
+  "item_packs.match_catalog": "Match manufacturers and properties",
+  "item_packs.match_catalog_hint": "Automatic matching reuses matching entries. For different names, explicitly choose an existing manufacturer or a property with a compatible type, unit and dictionary.",
+  "item_packs.match_automatic": "Automatic",
+  "item_packs.match_ambiguous": "Multiple similar catalog records were found. Choose the correct record in catalog matching.",
+  "item_packs.match_invalid": "The selected catalog record is no longer available or invalid.",
+  "item_packs.match_incompatible": "The selected property's type, unit or dictionary is incompatible."
 }

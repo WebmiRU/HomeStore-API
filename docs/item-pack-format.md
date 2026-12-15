@@ -56,3 +56,5 @@ Import selection adds download_remote (default false for direct API callers; the
 Catalog matching also compares manufacturer and property names case-insensitively with normalized whitespace when there is a unique matching record. Unit symbols remain case-sensitive. Ambiguous names are not automatically merged. True type/unit/dictionary incompatibilities are kept separate rather than reinterpreting values.
 
 Progress: send a random hexadecimal x-homestore-pack-job header with the import (32–128 chars) and poll GET /api/item-packs/progress/{id} using the same account. Stages: reading, downloading, catalog, saving, committing; current/total count completed files or cards, not an estimated time. The import response remains authoritative for completion.
+
+The import selection can also include `catalog_matches`: an array of `{ "kind": "vendor" | "property", "source": "archive name", "target": "existing local name" }`. The target must already exist and have compatible type, unit and dictionary for properties. These per-import mappings never overwrite existing definitions. Ambiguous automatic matches require an explicit choice.

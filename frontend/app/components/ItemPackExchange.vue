@@ -52,6 +52,17 @@
             <div v-for="asset in remoteAssets" :key="asset.url" class="remote-source">{{asset.name}} — {{asset.url}}</div>
           </details>
         </fieldset>
+        <details v-if="catalogRows.length">
+          <summary>{{t('item_packs.match_catalog')}}</summary>
+          <p>{{t('item_packs.match_catalog_hint')}}</p>
+          <div v-for="def in catalogRows" :key="catalogKey(def)" class="mapping-label">
+            <label>{{def.kind==='vendor'?t('item_packs.vendor'):t('item_packs.properties')}}: {{def.name}}<span v-if="def.unit"> ({{def.unit}})</span></label>
+            <select v-model="catalogMatches[catalogKey(def)]" @change="confirmed=false">
+              <option :value="undefined">{{t('item_packs.match_automatic')}} — {{automaticTarget(def)}}</option>
+              <option v-for="target in compatibleTargets(def)" :key="target.name" :value="target.name">{{target.name}}<span v-if="target.unit"> ({{target.unit}})</span></option>
+            </select>
+          </div>
+        </details>
         <details v-if="preview.catalog.renamed" class="pack-warning">
           <summary>{{t('item_packs.catalog_renamed',{count:preview.catalog.renamed})}}</summary>
           <div v-for="entry in preview.catalog.entries.filter(e=>e.action==='rename')" :key="JSON.stringify(entry.path)">{{entry.path.join(' / ')}} → {{entry.destination}}</div>
@@ -134,7 +145,8 @@ type PackAsset = {name:string;description?:string|null;url?:string|null}
 type PackItem = {title:string;title_print?:string|null;vendor?:string|null;vendor_logo?:PackAsset|null;category_path:string[];images:PackAsset[];files:PackAsset[];properties:{name:string;values:string[]}[]}
 type Progress = {stage:string;current:number;total:number;name?:string|null}
 type Warning = {name:string;reason:string}
-type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]}}
+type CatalogDefinition = {kind:'vendor'|'property';name:string;detail?:string|null;unit?:string|null;dictionary?:string|null;group?:string|null}
+type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]};catalog_sources?:CatalogDefinition[];catalog_targets?:CatalogDefinition[]}
 type Row = {item:PackItem;selected:boolean;destination:string[]}
 type Group = {key:string;path:string[];indices:number[];direct:number[]}
 const props=defineProps<{mode:'import'|'export'}>()
@@ -151,6 +163,34 @@ const loading=ref(false),busy=ref(false),error=ref(''),message=ref('')
 const file=shallowRef<File|null>(null),preview=shallowRef<Preview|null>(null),rows=ref<Row[]>([])
 const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<Record<string,string>>({})
 const downloadRemote=ref(true),skipUnavailable=ref(false),warnings=ref<Warning[]>([])
+const catalogMatches=reactive<Record<string,string>>({})
+const catalogKey=(row:CatalogDefinition)=>JSON.stringify([row.kind,row.name])
+const catalogRows=computed(()=>{
+  const selected=new Set<string>()
+  for(const row of rows.value){
+    if(!row.selected)continue
+    if(importOptions.vendor&&row.item.vendor)selected.add(JSON.stringify(['vendor',row.item.vendor]))
+    if(importOptions.properties)for(const p of row.item.properties)selected.add(JSON.stringify(['property',p.name]))
+  }
+  return (preview.value?.catalog_sources||[]).filter(r=>selected.has(catalogKey(r)))
+})
+const compatibleTargets=(row:CatalogDefinition)=>(preview.value?.catalog_targets||[]).filter(r=>r.kind===row.kind&&(row.kind==='vendor'||((r.detail??null)===(row.detail??null)&&(r.unit??null)===(row.unit??null)&&(r.dictionary??null)===(row.dictionary??null))))
+function automaticTarget(row:CatalogDefinition){
+  const entry=preview.value?.catalog.entries.find(e=>JSON.stringify(e.path)===catalogKey(row))
+  return entry?.destination||row.name
+}
+function canonicalPath(path:string[],categories:string[][]){
+  const normalized=(s:string)=>s.trim().replace(/\s+/gu,' ').toLowerCase()
+  let out:string[]=[]
+  for(const part of path){
+    const p=[...out,part]
+    const exact=categories.find(c=>JSON.stringify(c)===JSON.stringify(p))
+    if(exact){out=[...exact];continue}
+    const matches=categories.filter(c=>c.length===p.length&&JSON.stringify(c.slice(0,-1))===JSON.stringify(out)&&normalized(c[c.length-1]!)===normalized(part))
+    out=matches.length===1?[...matches[0]!]:p
+  }
+  return out
+}
 const progress=ref<Progress|null>(null)
 let pollTimer:ReturnType<typeof setTimeout>|null=null
 let currentJob=''
@@ -223,7 +263,7 @@ const groups=computed(()=>{
     return a.path.length-b.path.length
   })
 })
-const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
+const errors:Record<string,TranslationKey>={"Select 1–1000 distinct items":"item_packs.error_selection_invalid","Pack must contain 1–1000 items":"item_packs.error_selection_invalid","Select items to import":"item_packs.error_selection_invalid","Invalid or duplicate item selection":"item_packs.error_selection_invalid","Invalid destination category":"item_packs.error_category_invalid","Destination category does not exist":"item_packs.error_category_missing","Invalid ZIP":"item_packs.error_zip_invalid","Invalid item pack manifest":"item_packs.error_zip_invalid","Unsupported item pack":"item_packs.error_zip_invalid","Invalid item JSON":"item_packs.error_zip_invalid","Invalid item JSON path":"item_packs.error_zip_invalid","Unexpected ZIP entries":"item_packs.error_zip_invalid","Invalid or duplicate ZIP entry":"item_packs.error_zip_invalid","ZIP exceeds 64 MiB":"item_packs.error_too_large","Uncompressed ZIP exceeds 64 MiB":"item_packs.error_too_large","Pack exceeds 64 MiB":"item_packs.error_too_large","ZIP entry too large":"item_packs.error_too_large","JSON entry too large":"item_packs.error_too_large","Asset checksum or size mismatch":"item_packs.error_asset_invalid","Invalid media references":"item_packs.error_asset_invalid","File storage unavailable":"item_packs.error_storage_unavailable","Missing catalog definition":"item_packs.error_catalog_invalid","Missing property definition":"item_packs.error_catalog_invalid","Invalid catalog fields":"item_packs.error_catalog_invalid","Invalid catalog name or kind":"item_packs.error_catalog_invalid","Missing catalog dependency":"item_packs.error_catalog_invalid","Duplicate catalog key":"item_packs.error_catalog_invalid","Invalid property values":"item_packs.error_property_invalid","Invalid typed value":"item_packs.error_property_invalid","Invalid property value":"item_packs.error_property_invalid","Invalid item fields":"item_packs.error_item_invalid","Invalid item properties":"item_packs.error_property_invalid","Cannot assign imported property":"item_packs.error_catalog_invalid","Invalid remote URL":"item_packs.remote_unsafe","Unsafe remote URL":"item_packs.remote_unsafe","Remote download failed":"item_packs.remote_failed","Remote download timeout":"item_packs.remote_failed","Remote file too large":"item_packs.error_too_large","Remote checksum mismatch":"item_packs.remote_checksum","Invalid remote file":"item_packs.remote_invalid","Too many remote files":"item_packs.remote_limit","Another import is running":"item_packs.import_busy","Invalid catalog file":"item_packs.error_catalog_invalid","Ambiguous catalog match":"item_packs.match_ambiguous","Invalid catalog match":"item_packs.match_invalid","Catalog match target not found":"item_packs.match_invalid","Incompatible catalog match":"item_packs.match_incompatible","Catalog definitions conflict; deselect the conflicting data or resolve the catalog":"item_packs.error_catalog_invalid"} as Record<string,TranslationKey>
 function errorKey(message:unknown){return typeof message==='string'?errors[message]:undefined}
 function err(e:unknown){
   if(e instanceof Error && !('data' in e) && e.message.startsWith('HTTP '))return t('item_packs.request_failed',{status:e.message.slice(5)})
@@ -305,7 +345,8 @@ async function inspect(){
   busy.value=true;error.value='';message.value='';preview.value=null;rows.value=[];confirmed.value=false
   try{
     const result:Preview=await uploadRequest('preview',file.value)
-    preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:[...item.category_path]}))
+    preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:canonicalPath(item.category_path,result.categories)}))
+    for(const k of Object.keys(catalogMatches))delete catalogMatches[k]
     for(const k of Object.keys(groupDestination))delete groupDestination[k]
     Object.assign(importOptions,defaults());downloadRemote.value=true;skipUnavailable.value=false;warnings.value=[]
   }catch(e){error.value=err(e)}finally{busy.value=false}
@@ -323,21 +364,21 @@ function pickPath(value:string,current:string[]):string[]|null{
 }
 function mapGroup(g:Group,value:string){
   if(!value)return
-  if(value==='source'){for(const i of g.indices)rows.value[i]!.destination=[...rows.value[i]!.item.category_path]}
+  if(value==='source'){for(const i of g.indices)rows.value[i]!.destination=canonicalPath(rows.value[i]!.item.category_path,preview.value?.categories||[])}
   else{
     const p=pickPath(value,g.path)
     if(p===null){groupDestination[g.key]='';return}
     // Mapping a parent maps its entire subtree, retaining relative descendants.
     // Mapping to no category flattens the group to uncategorized.
-    for(const i of g.indices){const r=rows.value[i]!;r.destination=p.length?[...p,...r.item.category_path.slice(g.path.length)]:[]}
+    for(const i of g.indices){const r=rows.value[i]!;r.destination=p.length?canonicalPath([...p,...r.item.category_path.slice(g.path.length)],preview.value?.categories||[]):[]}
   }
   groupDestination[g.key]='';confirmed.value=false
 }
 function destinationValue(row:Row){return JSON.stringify(row.destination)}
 function mapItem(index:number,value:string){
   const r=rows.value[index]!
-  if(value==='source')r.destination=[...r.item.category_path]
-  else{const p=pickPath(value,r.destination);if(p!==null)r.destination=p}
+  if(value==='source')r.destination=canonicalPath(r.item.category_path,preview.value?.categories||[])
+  else{const p=pickPath(value,r.destination);if(p!==null)r.destination=canonicalPath(p,preview.value?.categories||[])}
   confirmed.value=false
 }
 async function apply(){
@@ -345,7 +386,7 @@ async function apply(){
   busy.value=true;error.value='';message.value=''
   const body=new FormData()
   body.append('archive',file.value)
-  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
+  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,catalog_matches:catalogRows.value.flatMap(def=>catalogMatches[catalogKey(def)]?[{kind:def.kind,source:def.name,target:catalogMatches[catalogKey(def)]}]:[]),selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
   warnings.value=[]
   const id=jobId()
   startPolling(id)
