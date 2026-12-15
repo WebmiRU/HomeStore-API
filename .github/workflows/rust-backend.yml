@@ -108,7 +108,20 @@ jobs:
       - if: github.ref == 'refs/heads/rust-backend' && runner.os == 'Linux'
         name: Test full offline update with two real versions on Linux
         timeout-minutes: 15
-        run: python -u scripts/smoke-update.py build/portable/homestore
+        shell: bash
+        run: |
+          # The hosted runner itself can be a systemd service. Exercise the
+          # actual portable updater in an ordinary unprivileged user scope,
+          # not by adding a production policy bypass.
+          uid="$(id -u)"
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@${uid}.service"
+          export XDG_RUNTIME_DIR="/run/user/${uid}"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+          systemd-run --user --scope --quiet env \
+            -u INVOCATION_ID -u NOTIFY_SOCKET -u JOURNAL_STREAM \
+            -u SYSTEMD_EXEC_PID -u LISTEN_FDS \
+            bash -c 'cat /proc/self/cgroup; exec python -u scripts/smoke-update.py build/portable/homestore'
   frontend:
     runs-on: ubuntu-latest
     steps:

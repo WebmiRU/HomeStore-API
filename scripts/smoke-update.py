@@ -233,11 +233,21 @@ def run(binary):
                 "port": port, "mode": "console", "log": ".homestore-update-smoke.log",
                 "selection": selection, "skip_backup": False, "requires_images": False,
             }), encoding="utf-8")
+            if os.name != "nt":
+                # A supervised process must refuse handoff even if it is
+                # otherwise an eligible, user-owned portable distribution.
+                blocked = subprocess.run([str(controller), "--update-handoff", str(request_file)],
+                    cwd=root, env=dict(os.environ, INVOCATION_ID="smoke-supervised"),
+                    capture_output=True, timeout=15)
+                diagnostic = (blocked.stdout + blocked.stderr).decode("utf-8", errors="replace")
+                assert blocked.returncode != 0 and "(service)" in diagnostic, diagnostic
+                assert digest(executable) == old_hash
+                assert not status.exists()
             with (root / "controller.log").open("wb") as out:
                 handoff_proc = subprocess.Popen([str(controller), "--update-handoff", str(request_file)],
                                                cwd=root, stdout=out, stderr=subprocess.STDOUT)
             time.sleep(.5)
-            assert handoff_proc.poll() is None
+            assert handoff_proc.poll() is None, (root / "controller.log").read_text(encoding="utf-8", errors="replace")
             assert digest(executable) == old_hash
             stop()
             unchanged = fingerprint() == source
