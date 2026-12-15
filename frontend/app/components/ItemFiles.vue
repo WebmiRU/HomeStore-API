@@ -19,7 +19,7 @@
         <strong>{{ file.original_name }}</strong>
         <small>{{ sizeText(file.size) }}</small>
         <template v-if="editing === file.id">
-          <input v-model="draft" maxlength="1000" :placeholder="t('files.description')" :disabled="busy" />
+          <input v-model="draft" maxlength="1000" :placeholder="t('files.description')" :disabled="busy" @keydown.enter.prevent="saveDescription(file)" />
           <div class="file-actions">
             <button type="button" :disabled="busy" @click="saveDescription(file)">{{ t('form.save') }}</button>
             <button type="button" :disabled="busy" @click="editing = null">{{ t('form.cancel') }}</button>
@@ -36,9 +36,10 @@
     </div>
     <dialog ref="viewer" class="file-viewer" @close="closePreview">
       <div class="file-actions">
+        <a v-if="previewUrl" :href="previewUrl" target="_blank" rel="noopener noreferrer">{{ t('files.open_tab') }}</a>
         <button type="button" @click="viewer?.close()">{{ t('files.close') }}</button>
       </div>
-      <iframe v-if="previewUrl" :src="previewUrl" :title="t('files.preview')" sandbox="allow-scripts allow-same-origin"></iframe>
+      <iframe v-if="previewUrl" :src="previewUrl" :title="t('files.preview')" sandbox="allow-scripts"></iframe>
     </dialog>
   </div>
 </template>

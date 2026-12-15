@@ -6,6 +6,8 @@ use serde_json::{json,Value};
 use sha2::{Digest,Sha256};
 
 pub(crate) const MAX_FILE:usize=20*1024*1024;
+pub(crate) const MAX_CREATE_BYTES:usize=64*1024*1024;
+pub(crate) const MAX_CREATE_FILES:usize=32;
 fn bad(s:&'static str)->ApiError{ApiError::Bad(s)}
 pub(crate) fn valid_key(key:&str)->bool{
     key.strip_prefix("documents/").and_then(|n|n.strip_suffix(".bin")).is_some_and(|h|h.len()==64&&h.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))
@@ -31,6 +33,31 @@ pub(crate) async fn multipart(mut m:Multipart)->Result<Upload,ApiError>{
         result=Some(prepare(name,data)?);
     }
     result.ok_or_else(||bad("Файл не выбран"))
+}
+pub(crate) async fn create_payload(mut m:Multipart)->Result<(Value,Vec<Upload>),ApiError>{
+    let mut body=None;
+    let mut uploads=Vec::new();
+    let mut total=0usize;
+    while let Some(field)=m.next_field().await.map_err(|_|bad("Ошибка загрузки файлов"))?{
+        match field.name(){
+            Some("item")=>{
+                if body.is_some(){return Err(bad("Повторные данные товара"))}
+                let b=field.bytes().await.map_err(|_|bad("Ошибка чтения данных товара"))?;
+                if b.len()>1024*1024{return Err(bad("Данные товара слишком велики"))}
+                body=Some(serde_json::from_slice::<Value>(&b).map_err(|_|bad("Некорректные данные товара"))?);
+            },
+            Some("file")=>{
+                if uploads.len()>=MAX_CREATE_FILES{return Err(bad("Не более 32 файлов за одну операцию"))}
+                let name=field.file_name().unwrap_or("").to_owned();
+                let b=field.bytes().await.map_err(|_|bad("Ошибка загрузки файла"))?.to_vec();
+                total=total.saturating_add(b.len());
+                if total>MAX_CREATE_BYTES{return Err(bad("Общий размер файлов превышает 64 МиБ"))}
+                uploads.push(prepare(name,b)?);
+            },
+            _=>return Err(bad("Неизвестное поле загрузки")),
+        }
+    }
+    Ok((body.ok_or_else(||bad("Данные товара не переданы"))?,uploads))
 }
 pub(crate) fn description(v:&Value)->Result<Option<String>,ApiError>{
     if v.is_null(){return Ok(None)}
@@ -103,8 +130,23 @@ async fn remove(auth::Scoped(a):auth::Scoped,Path((item,id)):Path<(i64,i64)>,h:H
     }).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+async fn create_with_files(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::Runtime>>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>),ApiError>{
+    let (body,uploads)=create_payload(m).await?;
+    let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));
+    let agent=auth::agent(&h);
+    let result=writes::run(a,move|c,actor|{
+        let result=crate::item_write::save(c,actor,None,body,&agent)?;
+        let item=result["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
+        for u in uploads{
+            persist(c,actor,item,storage.as_ref().ok_or(ApiError::Missing)?,u,&agent)?;
+        }
+        Ok(result)
+    }).await?;
+    Ok((StatusCode::CREATED,Json(result)))
+}
 pub(crate) fn routes()->Router<App>{
     Router::new()
+        .route("/item/with-files",axum::routing::post(create_with_files).layer(DefaultBodyLimit::max(MAX_CREATE_BYTES+2*1024*1024)))
         .route("/item/{item}/files",get(listing).post(upload).layer(DefaultBodyLimit::max(MAX_FILE+1024*1024)))
         .route("/item/{item}/files/{id}",get(download).patch(edit).delete(remove))
 }

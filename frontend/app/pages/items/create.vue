@@ -128,6 +128,27 @@
         <ImagesTable v-model="images" entity="item" />
       </section>
 
+      <section v-if="activeTab === 'files'" class="tab-section">
+        <label v-if="copyFrom" class="field">
+          <span>
+            <input v-model="copyAttachments" type="checkbox" :disabled="saving" />
+            {{ t('files.copy_source') }}
+          </span>
+        </label>
+        <div class="field">
+          <label class="field-label">{{ t('files.add') }}
+            <input type="file" multiple :disabled="saving" @change="pickFiles" />
+          </label>
+          <p class="field-hint">{{ t('files.create_limit') }}</p>
+          <div class="file-draft-drop" @dragover.prevent @drop.prevent="dropFiles">{{ t('files.drop') }}</div>
+          <div v-for="(file, index) in pendingFiles" :key="index" class="file-draft-row">
+            <span>{{ file.name }} ({{ (file.size / 1048576).toFixed(2) }} MiB)</span>
+            <button type="button" class="btn-reset-code" :disabled="saving" @click="pendingFiles.splice(index, 1)">{{ t('common.delete') }}</button>
+          </div>
+          <p v-if="fileDraftError" role="alert" class="error">{{ fileDraftError }}</p>
+        </div>
+      </section>
+
       <section v-if="activeTab === 'labels'" class="tab-section">
         <LabelMembership kind="item" v-model="labelListIds" :readonly="sharedTarget" :disabled="saving" />
       </section>
@@ -232,6 +253,7 @@ const tabs = computed(() => [
   { key: 'main', label: t('items.main_tab') },
   { key: 'properties', label: t('form.properties_tab') },
   { key: 'images', label: t('images.title') },
+  { key: 'files', label: t('files.title') },
   { key: 'labels', label: t('label_lists.membership_tab') },
 ])
 
@@ -253,6 +275,31 @@ const saving = ref(false)
 const images = ref<ImageResponse[]>([])
 const labelListIds = ref<number[]>([])
 const copyFrom = typeof route.query.copy_from === 'string' ? Number(route.query.copy_from) : null
+const copyAttachments = ref(true)
+const pendingFiles = ref<File[]>([])
+const fileDraftError = ref('')
+function addFiles(files: File[]) {
+  if (saving.value) return
+  fileDraftError.value = ''
+  const rejected: string[] = []
+  for (const file of files) {
+    const total = pendingFiles.value.reduce((sum, f) => sum + f.size, 0)
+    if (!file.size || file.size > 20 * 1024 * 1024 || total + file.size > 64 * 1024 * 1024 || pendingFiles.value.length >= 32) {
+      rejected.push(file.name)
+      continue
+    }
+    pendingFiles.value.push(file)
+  }
+  if (rejected.length) fileDraftError.value = t('files.create_limit') + ': ' + rejected.join(', ')
+}
+function pickFiles(event: Event) {
+  const input = event.target as HTMLInputElement
+  addFiles(Array.from(input.files || []))
+  input.value = ''
+}
+function dropFiles(event: DragEvent) {
+  addFiles(Array.from(event.dataTransfer?.files || []))
+}
 
 const form = reactive({
   title: copyTitle,
@@ -470,7 +517,7 @@ function itemPayload() {
     properties: properties.value,
     partial_properties: partialProperties.value,
     images: imagesPayload(),
-    ...(copyFrom && Number.isSafeInteger(copyFrom) && copyFrom > 0 ? { copy_files_from: copyFrom } : {}),
+    ...(copyAttachments.value && copyFrom && Number.isSafeInteger(copyFrom) && copyFrom > 0 ? { copy_files_from: copyFrom } : {}),
     ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
   }
 }
@@ -491,7 +538,7 @@ async function save() {
   if (saving.value || catalogBusy.value) return
   saving.value = true
   try {
-    const created = await $api.item.create(itemPayload())
+    const created = await $api.item.create(itemPayload(), pendingFiles.value)
     $notify.add(t('form.created', { title: t('items.one') }), { type: 'success' })
     // Коллизии по кодам предупреждаем до перехода: после перехода на карточку
     // уведомление ещё висит, а если человек уйдёт дальше — предупреждение о
@@ -509,7 +556,7 @@ async function saveAndCopy() {
   if (saving.value || catalogBusy.value) return
   saving.value = true
   try {
-    const created = await $api.item.create(itemPayload())
+    const created = await $api.item.create(itemPayload(), pendingFiles.value)
     $notify.add(t('form.created', { title: t('items.one') }), { type: 'success' })
     notifyCodeConflicts(created)
     // The newly mounted form starts empty; the backend assigns a fresh UUID.
@@ -538,6 +585,8 @@ onMounted(load)
 </script>
 
 <style scoped>
+.file-draft-drop{padding:18px;border:1px dashed currentColor;border-radius:8px;text-align:center}
+.file-draft-row{display:flex;align-items:center;justify-content:space-between;gap:12px;overflow-wrap:anywhere;padding:6px 0}
 .page-title {
   margin: 0 0 20px;
   font-size: 18px;

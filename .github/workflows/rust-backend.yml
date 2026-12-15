@@ -3,6 +3,8 @@ on:
   push:
     branches: [rust-backend]
     tags: ['v*']
+  pull_request:
+    branches: [rust-backend]
   workflow_dispatch:
 jobs:
   test:

@@ -1,6 +1,6 @@
 {
   "_name": "English",
-  "access_page.hint": "Rights are granted on warehouses and spread along the chain to the related storage, items, their images and codes. “View” shows the whole “tree” of the warehouse, “Edit” and “Delete” allow changes and deletion (both include viewing).",
+  "access_page.hint": "Rights are granted on warehouses and spread along the chain to the related storage, items, their images, files and codes. “View” shows the whole “tree” of the warehouse, “Edit” and “Delete” allow changes and deletion (both include viewing).",
   "access_rights.access": "Access",
   "access_rights.catalog": "Owner reference data (read)",
   "access_rights.catalog_reset": "Categories, vendors or properties incompatible with the selected storage were cleared.",
@@ -1643,5 +1643,14 @@
   "files.close": "Close",
   "files.confirm_delete": "Remove attachment?",
   "files.duplicates": "Already attached",
-  "files.error": "File operation failed"
+  "files.error": "File operation failed",
+  "files.copy_source": "Copy attachments from the source item",
+  "files.create_limit": "Up to 32 files, 20 MiB each and 64 MiB total",
+  "files.open_tab": "Open in new tab",
+  "audit.file_attached": "File attached",
+  "audit.file_detached": "File removed",
+  "audit.file_updated": "File description updated",
+  "audit_actions.file.attached": "File attached",
+  "audit_actions.file.detached": "File removed",
+  "audit_actions.file.updated": "File description updated"
 }

@@ -582,19 +582,36 @@ async fn files_list(State(s):State<PgState>,h:HeaderMap,Path(item):Path<i64>)->R
     let data=tx.query(&format!("{FILE_ROW} ORDER BY id"),&[&item]).await.map_err(file_sql_error)?.into_iter().map(|r|crate::parse_json(r.get::<_,String>(0))).collect::<Result<Vec<_>>>()?;
     tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"data":data})))
 }
-async fn files_upload(State(s):State<PgState>,h:HeaderMap,Path(item):Path<i64>,m:Multipart)->Result<(StatusCode,Json<Value>)>{
-    let storage=s.storage.clone().ok_or(ApiError::Missing)?;
-    let(mut c,actor,t)=s.scoped(&h).await?;let u=crate::item_files::multipart(m).await?;
-    let tx=c.client.transaction().await.map_err(file_sql_error)?;session::check_actor(&tx,actor,t.as_deref()).await?;
-    let owner=file_owner(&tx,actor,item).await?;
+async fn file_persist(tx:&Transaction<'_>,actor:i64,item:i64,storage:crate::media::ImageStore,u:crate::item_files::Upload,agent:&str)->Result<(Value,bool)>{
+    let owner=file_owner(tx,actor,item).await?;
     let crate::item_files::Upload{name,bytes,hash,key,mime}=u;
     let size=bytes.len() as i64;let k=key.clone();
     tokio::task::spawn_blocking(move||storage.put(&k,&bytes,mime)).await.map_err(|_|ApiError::Internal)??;
     let changed=tx.execute("INSERT INTO public.item_file(item_id,path,sha256,mime,original_name,size) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(item_id,sha256) DO NOTHING",&[&item,&key,&hash,&mime,&name,&size]).await.map_err(file_sql_error)?;
     let id:i64=tx.query_one("SELECT id FROM public.item_file WHERE item_id=$1 AND sha256=$2",&[&item,&hash]).await.map_err(file_sql_error)?.get(0);
-    if changed>0{super::media_pg::audit_as(&tx,actor,owner,"item",item,"file.attached",json!({"file_id":id}),&auth::agent(&h)).await?;}
-    let v=file_row(&tx,item,id).await?;tx.commit().await.map_err(file_sql_error)?;
-    Ok((if changed>0{StatusCode::CREATED}else{StatusCode::OK},Json(json!({"data":v,"attached":changed>0}))))
+    if changed>0{super::media_pg::audit_as(tx,actor,owner,"item",item,"file.attached",json!({"file_id":id}),agent).await?;}
+    Ok((file_row(tx,item,id).await?,changed>0))
+}
+async fn files_upload(State(s):State<PgState>,h:HeaderMap,Path(item):Path<i64>,m:Multipart)->Result<(StatusCode,Json<Value>)>{
+    let storage=s.storage.clone().ok_or(ApiError::Missing)?;
+    let(mut c,actor,t)=s.scoped(&h).await?;let u=crate::item_files::multipart(m).await?;
+    let tx=c.client.transaction().await.map_err(file_sql_error)?;session::check_actor(&tx,actor,t.as_deref()).await?;
+    let (v,attached)=file_persist(&tx,actor,item,storage,u,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(file_sql_error)?;
+    Ok((if attached{StatusCode::CREATED}else{StatusCode::OK},Json(json!({"data":v,"attached":attached}))))
+}
+async fn create_item_with_files(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Result<(StatusCode,Json<Value>)>{
+    let(mut c,actor,t)=s.scoped(&h).await?;
+    let (body,uploads)=crate::item_files::create_payload(m).await?;
+    let tx=c.client.transaction().await.map_err(file_sql_error)?;session::check_actor(&tx,actor,t.as_deref()).await?;
+    let agent=auth::agent(&h);
+    let result=super::item_pg::save(&tx,actor,None,body,&agent).await?;
+    let item=result["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
+    for u in uploads{
+        file_persist(&tx,actor,item,s.storage.clone().ok_or(ApiError::Missing)?,u,&agent).await?;
+    }
+    tx.commit().await.map_err(file_sql_error)?;
+    Ok((StatusCode::CREATED,Json(result)))
 }
 async fn files_download(State(s):State<PgState>,h:HeaderMap,Path((item,id)):Path<(i64,i64)>)->Result<Response>{
     let storage=s.storage.clone().ok_or(ApiError::Missing)?;
@@ -1059,6 +1076,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/store/series",post(create_store_series))
         .route("/inventory",get(inventory_history).post(inventory_action)).route("/inventory/preview/{kind}/{id}",get(inventory_preview)).route("/inventory/session/{key}",get(inventory_session)).route("/inventory/{id}/resolve",post(inventory_resolve)).route("/inventory/{id}",get(inventory_detail).delete(inventory_remove))
         .route("/store/{id}/contents",get(store_contents)).route("/store/{id}/contents/items",get(store_items)).route("/warehouse/{id}/contents",get(warehouse_contents))
+        .route("/item/with-files",post(create_item_with_files).layer(DefaultBodyLimit::max(crate::item_files::MAX_CREATE_BYTES+2*1024*1024)))
         .route("/item/{item}/files",get(files_list).post(files_upload).layer(DefaultBodyLimit::max(crate::item_files::MAX_FILE+1024*1024)))
         .route("/item/{item}/files/{id}",get(files_download).patch(files_edit).delete(files_remove))
         .route("/image",post(upload).layer(DefaultBodyLimit::max(21*1024*1024)))

@@ -198,7 +198,14 @@ class ItemModule extends FetchFactory<any> {
     return ((result as any)?.data ?? result) as ItemResponse
   }
 
-  async create(data: ItemData): Promise<ItemResponse> {
+  async create(data: ItemData, files: File[] = []): Promise<ItemResponse> {
+    if (files.length) {
+      const body = new FormData()
+      body.append('item', JSON.stringify(data))
+      for (const file of files) body.append('file', file)
+      const result = await this.call('POST', this.baseUrl + '/with-files', body)
+      return ((result as any)?.data ?? result) as ItemResponse
+    }
     const result = await this.call('POST', this.baseUrl, data)
     return ((result as any)?.data ?? result) as ItemResponse
   }
