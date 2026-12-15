@@ -32,7 +32,7 @@ impl Progress{
         if v["stage"]=="cancelling"{return Err(bad("Import cancelled"))}
         *v=json!({"stage":"committing","current":0,"total":0});Ok(())
     }
-    async fn cancelled(&self){
+    pub(crate) async fn cancelled(&self){
         loop{if self.check().is_err(){return}self.1.notified().await;}
     }
 }
@@ -208,6 +208,37 @@ mod tests{
         let task=tokio::spawn(async move{c.cancelled().await;});
         p.cancel().unwrap();
         tokio::time::timeout(Duration::from_secs(1),task).await.unwrap().unwrap();
+    }
+    #[test]fn progress_and_cancellation_are_scoped_to_the_starting_session(){
+        let id="ab".repeat(24);
+        let token="12".repeat(64);
+        let mut h=axum::http::HeaderMap::new();
+        h.insert("x-homestore-pack-job",id.parse().unwrap());
+        h.insert("authorization",format!("Bearer {token}").parse().unwrap());
+        let job=Job::start(987654321,Some(token),&h).unwrap();
+        assert_eq!(status(0,id.clone(),&h).unwrap()["stage"],"reading");
+        let mut other=h.clone();
+        other.insert("authorization",format!("Bearer {}","34".repeat(64)).parse().unwrap());
+        assert!(status(0,id.clone(),&other).unwrap().is_null());
+        assert!(cancel(0,id.clone(),&other).is_err());
+        assert!(cancel(987654321,id.clone(),&h).is_err());
+        assert_eq!(cancel(0,id.clone(),&h).unwrap()["accepted"],true);
+        assert!(job.progress.check().is_err());
+        drop(job);
+        assert!(status(0,id,&h).unwrap().is_null());
+    }
+    #[test]fn cancelled_commit_gate_rolls_back_sqlite_transaction(){
+        let mut c=rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE sample(id INTEGER PRIMARY KEY);").unwrap();
+        let p=Progress::new();
+        {
+            let tx=c.transaction().unwrap();
+            tx.execute("INSERT INTO sample VALUES(1)",[]).unwrap();
+            p.cancel().unwrap();
+            assert!(p.begin_commit().is_err());
+            // Production writes::run propagates this error and drops its transaction.
+        }
+        assert_eq!(c.query_row("SELECT count(*) FROM sample",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
     #[test]fn rejects_private_network_and_unsafe_urls(){
         for ip in ["127.0.0.1","10.0.0.1","169.254.169.254","192.168.1.1","100.64.0.1","::1","fc00::1","fe80::1","::ffff:127.0.0.1","2001:db8::1","2002:7f00:1::1"]{assert!(!public(ip.parse().unwrap()),"{ip}")}

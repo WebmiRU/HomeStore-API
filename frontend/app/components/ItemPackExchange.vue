@@ -196,7 +196,7 @@ const progress=ref<Progress|null>(null)
 let pollTimer:ReturnType<typeof setTimeout>|null=null
 let currentJob=''
 const serverReady=ref(false),cancelPending=ref(false)
-const canCancel=computed(()=>busy.value&&serverReady.value&&!cancelPending.value&&progress.value?.stage!=='committing'&&progress.value?.stage!=='cancelling')
+const canCancel=computed(()=>busy.value&&serverReady.value&&!cancelPending.value&&progress.value?.stage!=='uploading'&&progress.value?.stage!=='committing'&&progress.value?.stage!=='cancelling')
 async function cancelImport(){
   if(!canCancel.value||!currentJob)return
   const id=currentJob
@@ -323,8 +323,8 @@ function uploadRequest(path:'preview'|'import',body:File|FormData,id?:string):Pr
     if(id)xhr.setRequestHeader('x-homestore-pack-job',id)
     xhr.responseType='json'
     progress.value={stage:'uploading',current:0,total:0}
-    xhr.upload.onprogress=e=>{if(e.lengthComputable)progress.value={stage:'uploading',current:e.loaded,total:e.total}}
-    xhr.upload.onload=()=>{progress.value={stage:'reading',current:0,total:0}}
+    xhr.upload.onprogress=e=>{if(e.lengthComputable&&progress.value?.stage!=='cancelling')progress.value={stage:'uploading',current:e.loaded,total:e.total}}
+    xhr.upload.onload=()=>{if(progress.value?.stage!=='cancelling')progress.value={stage:'reading',current:0,total:0}}
     xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve(xhr.response):reject(responseError(xhr.status,xhr.response))
     xhr.onerror=()=>reject(new Error(t('item_packs.network_error')))
     xhr.onabort=()=>reject(new Error(t('item_packs.network_error')))

@@ -434,7 +434,11 @@ async fn inspect(auth::Scoped(a):auth::Scoped,body:Bytes)->Result<Json<Value>>{
 }
 async fn import(auth::Scoped(a):auth::Scoped,r:Option<Extension<crate::system::Runtime>>,h:HeaderMap,m:Multipart)->Result<Json<Value>>{
     let job=crate::item_pack_remote::Job::start(a.owner,a.request_token.clone(),&h)?;
-    let(mut p,s)=import_payload(m).await?;
+    let(mut p,s)=tokio::select!{
+        biased;
+        _=job.progress.cancelled()=>return Err(bad("Import cancelled")),
+        result=import_payload(m)=>result?,
+    };
     let warnings=crate::item_pack_remote::prepare(&mut p,&s,&job.progress).await?;
     let storage=media::ImageStore::resolve(&a,r.as_ref().map(|r|&r.0));let agent=auth::agent(&h);
     let progress=job.progress.clone();

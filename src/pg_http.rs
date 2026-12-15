@@ -232,7 +232,11 @@ async fn item_pack_cancel(State(s):State<PgState>,h:HeaderMap,Path(id):Path<Stri
 async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Result<Json<Value>>{
     let(c,o,token)=s.scoped(&h).await?;drop(c);
     let job=crate::item_pack_remote::Job::start(o,token,&h)?;
-    let(mut pack,sel)=crate::item_pack::import_payload(m).await?;
+    let(mut pack,sel)=tokio::select!{
+        biased;
+        _=job.progress.cancelled()=>return Err(ApiError::Validation("pack".into(),"Import cancelled".into())),
+        result=crate::item_pack::import_payload(m)=>result?,
+    };
     let warnings=crate::item_pack_remote::prepare(&mut pack,&sel,&job.progress).await?;
     job.progress.check()?;
     job.progress.set("catalog",0,0,None);
