@@ -1,0 +1,14 @@
+CREATE TABLE IF NOT EXISTS item_file (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    size INTEGER NOT NULL CHECK(size > 0 AND size <= 20971520),
+    description TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(item_id, sha256)
+);
+CREATE INDEX IF NOT EXISTS item_file_sha256_idx ON item_file(sha256);

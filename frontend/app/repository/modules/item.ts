@@ -79,6 +79,7 @@ export type ItemPartialPropertyResponse = {
 
 export type ItemData = Partial<ItemPayload> & {
   label_list_ids?: number[]
+  copy_files_from?: number
   expected_stock?: { quantity: number | null; codes: string[]; release_code_on_writeoff: boolean }
   codes?: string[]
   category_id?: number | null

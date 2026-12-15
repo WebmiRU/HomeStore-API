@@ -17,6 +17,9 @@ pub(crate) fn valid_filename(s:&str)->bool{
     let Some((hash,ext))=s.split_once('.')else{return false};
     hash.len()==64&&hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))&&!ext.is_empty()&&ext.len()<=10&&ext.bytes().all(|b|b.is_ascii_alphanumeric())
 }
+pub(crate) fn original_key(s:&str)->bool{
+    s.strip_prefix("images/src/").is_some_and(valid_filename)||crate::item_files::valid_key(s)
+}
 pub(crate) fn image_mime(s:&str)->bool{
     matches!(s,"image/jpeg"|"image/png"|"image/gif"|"image/webp"|"image/avif"|"image/svg+xml"|"image/bmp"|"image/x-icon"|"image/vnd.microsoft.icon")
 }
@@ -30,7 +33,7 @@ impl ImageStore{
         match self{Self::Local(root)=>root,Self::Remote{cache,..}=>cache}
     }
     pub(crate) fn read(&self,key:&str)->Result<Vec<u8>,ApiError>{
-        if !key.strip_prefix("images/src/").is_some_and(valid_filename){return Err(ApiError::Missing)}
+        if !original_key(key){return Err(ApiError::Missing)}
         match self{
             Self::Remote{profile,..}=>crate::s3::S3::new(profile)?.get_original(key),
             Self::Local(root)=>{
@@ -46,7 +49,7 @@ impl ImageStore{
         }
     }
     pub(crate) fn put(&self,key:&str,data:&[u8],mime:&str)->Result<(),ApiError>{
-        if !key.strip_prefix("images/src/").is_some_and(valid_filename){return Err(ApiError::Missing)}
+        if !original_key(key){return Err(ApiError::Missing)}
         match self{
             Self::Local(root)=>crate::image_write::store_file(root,key,data),
             Self::Remote{profile,..}=>crate::s3::S3::new(profile)?.put_original(key,data,mime),

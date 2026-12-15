@@ -3,7 +3,7 @@
   "sensitive_changes": {
     "since": "0.9.3",
     "config": true,
-    "storage": false,
-    "user_data": false
+    "storage": true,
+    "user_data": true
   }
 }

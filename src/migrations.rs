@@ -2,7 +2,7 @@
 //! to unversioned imported databases.
 use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
 use std::io;
-pub(crate) const VERSION:i64=22;
+pub(crate) const VERSION:i64=23;
 const SQL:&[&str]=&[
     include_str!("../migrations/sqlite/001.sql"),
     include_str!("../migrations/sqlite/002.sql"),
@@ -176,6 +176,14 @@ pub(crate) fn apply(c:&mut Connection)->Result<()>{
         if version(&tx)?==21{
             tx.execute_batch(include_str!("../migrations/sqlite/022.sql"))?;
             tx.execute("INSERT INTO migrations(version) VALUES(22)",[])?;
+        }
+        tx.commit()?;
+    }
+    if v<23{
+        let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)?==22{
+            tx.execute_batch(include_str!("../migrations/sqlite/023.sql"))?;
+            tx.execute("INSERT INTO migrations(version) VALUES(23)",[])?;
         }
         tx.commit()?;
     }

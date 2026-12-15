@@ -9,6 +9,7 @@ import CodeModule from '~/repository/modules/code'
 import DictionaryModule from '~/repository/modules/dictionary'
 import ImageModule from '~/repository/modules/image'
 import ItemModule from '~/repository/modules/item'
+import ItemFileModule from '~/repository/modules/itemFile'
 import LabelListModule from '~/repository/modules/labelList'
 import LabelPresetModule from '~/repository/modules/labelPreset'
 import VendorModule from '~/repository/modules/vendor'
@@ -31,6 +32,7 @@ interface IApiInstance {
   code: CodeModule
   dictionary: DictionaryModule
   item: ItemModule
+  itemFile: ItemFileModule
   image: ImageModule
   labelList: LabelListModule
   labelPreset: LabelPresetModule
@@ -103,6 +105,7 @@ export default defineNuxtPlugin(() => {
     code: new CodeModule(apiFetcher),
     dictionary: new DictionaryModule(apiFetcher),
     item: new ItemModule(apiFetcher),
+    itemFile: new ItemFileModule(apiFetcher),
     image: new ImageModule(apiFetcher),
     labelList: new LabelListModule(apiFetcher),
     labelPreset: new LabelPresetModule(apiFetcher),

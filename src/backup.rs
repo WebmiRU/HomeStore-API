@@ -15,12 +15,14 @@ pub(crate) const MAX_TABLE:usize=64*1024*1024;
 const MAX_IMAGE:usize=20*1024*1024;
 #[path="backup_stream.rs"] mod stream;
 use stream::{write_table,scan_table};
-const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file","inventory","inventory_entry","inventory_event"];
+const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file","inventory","inventory_entry","inventory_event","item_file"];
 pub(crate) const INVENTORY_TABLES:&[&str]=&["inventory","inventory_entry","inventory_event"];
 pub(crate) fn compatible_tables(source:&BTreeSet<&str>,dest:&BTreeSet<&str>)->bool{
-    if source==dest{return true}
+    let mut dest=dest.clone();
+    if !source.contains("item_file"){dest.remove("item_file");}
+    if source==&dest{return true}
     let added=INVENTORY_TABLES.iter().copied().collect::<BTreeSet<_>>();
-    added.is_subset(dest)&&added.is_disjoint(source)&&source==&dest.difference(&added).copied().collect::<BTreeSet<_>>()
+    added.is_subset(&dest)&&added.is_disjoint(source)&&source==&dest.difference(&added).copied().collect::<BTreeSet<_>>()
 }
 const IGNORE:&[&str]=&["migrations","image_upload","homestore_go_migrations","rust_image_upload","users","password_reset_tokens","sessions","cache","cache_locks","jobs","job_batches","failed_jobs"];
 #[derive(Clone,Debug,Deserialize,Serialize)]
@@ -126,7 +128,7 @@ pub(crate) fn begin_pg_archive<W:Write+Seek>(tables:Vec<TransferTable>,out:W,now
             if t.name=="user_token"{revoke(&v,&mut row,now)?;}
             v.rows.push(row);
         }
-        if t.name=="image"&&m.options.include_images{originals=keys(&v)?}
+        if matches!(t.name.as_str(),"image"|"item_file")&&m.options.include_images{originals.extend(keys(&v,t.name=="item_file")?); }
         let encoded=json_bytes(&v)?;
         if encoded.len()>MAX_TABLE||size.saturating_add(encoded.len())>MAX_DATA{return Err(bad("Превышен лимит логических данных (256 МБ) или таблицы (64 МБ)"))}
         add(&mut z,&format!("data/{}.json",t.name),&encoded,&mut size)?;
@@ -154,7 +156,7 @@ impl<'a,'r,W:Write+Seek> PgArchiveWriter<'a,'r,W>{
     fn append(&mut self,bytes:&[u8])->Result<()>{
         self.table_size=self.table_size.saturating_add(bytes.len());
         self.pending.size=self.pending.size.saturating_add(bytes.len());
-        let limit=if self.table.as_ref().is_some_and(|(n,_)|n=="image"){MAX_TABLE}else{1_000_000_000};
+        let limit=if self.table.as_ref().is_some_and(|(n,_)|matches!(n.as_str(),"image"|"item_file")){MAX_TABLE}else{1_000_000_000};
         if self.table_size>limit||self.pending.size>MAX_ARCHIVE{return Err(bad("Превышен лимит таблицы или архива"))}
         io(self.pending.zip.write_all(bytes))
     }
@@ -173,7 +175,7 @@ impl<'a,'r,W:Write+Seek> PgArchiveWriter<'a,'r,W>{
                 if name=="user_token"{revoke(meta,&mut row,&self.pending.manifest.created)?;}
                 let encoded=json_bytes(&row)?;
                 if encoded.len()>16*1024*1024-1024{return Err(bad("Строка таблицы слишком велика"))}
-                if name=="image"&&self.pending.manifest.options.include_images{meta.rows.push(row);}
+                if matches!(name.as_str(),"image"|"item_file")&&self.pending.manifest.options.include_images{meta.rows.push(row);}
                 if self.count>0{self.append(b",")?;}self.append(&encoded)?;
                 self.count+=1;
                 if self.count%4096==0{(self.report)("database",self.pending.manifest.tables.len(),self.total)?;}
@@ -182,7 +184,7 @@ impl<'a,'r,W:Write+Seek> PgArchiveWriter<'a,'r,W>{
                 if sequence<0||sequence==i64::MAX||self.table.is_none(){return Err(bad("Некорректная последовательность ID"))}
                 self.append(b"]}")?;
                 let (name,meta)=self.table.take().ok_or(ApiError::Internal)?;
-                if name=="image"&&self.pending.manifest.options.include_images{self.pending.originals=keys(&meta)?;}
+                if matches!(name.as_str(),"image"|"item_file")&&self.pending.manifest.options.include_images{self.pending.originals.extend(keys(&meta,name=="item_file")?);}
                 self.pending.manifest.sequences.insert(name.clone(),sequence);
                 self.pending.manifest.tables.push(name);
                 (self.report)("database",self.pending.manifest.tables.len(),self.total)?;
@@ -196,16 +198,19 @@ impl<'a,'r,W:Write+Seek> PgArchiveWriter<'a,'r,W>{
         Ok(self.pending)
     }
 }
-fn keys(t:&Table)->Result<BTreeMap<String,String>>{
+fn keys(t:&Table,documents:bool)->Result<BTreeMap<String,String>>{
     let p=t.columns.iter().position(|x|x=="path").ok_or_else(||bad("Нет пути изображения"))?;
     let h=t.columns.iter().position(|x|x=="sha256").ok_or_else(||bad("Нет хеша изображения"))?;
     let mut out=BTreeMap::new();
     for row in &t.rows{
         if let Some(path)=row[p].as_ref().filter(|s|!s.is_empty()){
             let hash=row[h].as_ref().ok_or_else(||bad("Нет хеша изображения"))?;
-            let filename=path.strip_prefix("images/src/").filter(|n|media::valid_filename(n)).ok_or_else(||bad("Недопустимый путь изображения"))?;
-            if !filename.starts_with(&format!("{hash}.")){return Err(bad("Некорректный хеш изображения"))}
-            if out.insert(path.clone(),hash.clone()).is_some(){return Err(bad("Повторяющийся путь изображения"))}
+            let filename=if documents{
+                if !crate::item_files::valid_key(path){return Err(bad("Недопустимый путь вложения"))}
+                path.strip_prefix("documents/").ok_or(ApiError::Internal)?
+            }else{path.strip_prefix("images/src/").filter(|n|media::valid_filename(n)).ok_or_else(||bad("Недопустимый путь изображения"))?};
+            if !filename.starts_with(&format!("{hash}.")){return Err(bad("Некорректный хеш файла"))}
+            if out.insert(path.clone(),hash.clone()).is_some()&&!documents{return Err(bad("Повторяющийся путь изображения"))}
         }
     }Ok(out)
 }
@@ -285,9 +290,9 @@ pub(crate) fn begin_archive<W:Write+Seek>(c:&Connection,mut opt:Options,out:W,re
     for(i,t)in m.tables.iter().enumerate(){
         // Images' metadata is bounded separately; large ordinary tables
         // (especially movements/audit) go directly to the ZIP row by row.
-        if t=="image"{
+        if matches!(t.as_str(),"image"|"item_file"){
             let v=read_table(c,t,&now)?;
-            if m.options.include_images{originals=keys(&v)?}
+            if m.options.include_images{originals.extend(keys(&v,t=="item_file")?);}
             let encoded=json_bytes(&v)?;
             if encoded.len()>MAX_TABLE{return Err(bad("Метаданные изображений слишком велики"))}
             add(&mut z,&format!("data/{t}.json"),&encoded,&mut size)?;
@@ -347,7 +352,7 @@ fn validate<R:Read+Seek>(z:&mut ZipArchive<R>,materialize:bool)->Result<Archive>
     for t in &m.tables{
         if !TABLES.contains(&t.as_str())||tables.contains_key(t){return Err(bad("Неизвестная или повторная таблица"))}
         let n=format!("data/{t}.json");expected.insert(n.clone());
-        let v:Table=if materialize||t=="image"{
+        let v:Table=if materialize||matches!(t.as_str(),"image"|"item_file"){
             let bytes=entry(z,&n,MAX_TABLE)?;
             data_size=data_size.saturating_add(bytes.len());
             if materialize&&data_size>MAX_DATA{return Err(bad("Логические данные превышают 256 МБ для переноса в PostgreSQL"))}
@@ -363,7 +368,8 @@ fn validate<R:Read+Seek>(z:&mut ZipArchive<R>,materialize:bool)->Result<Archive>
     if m.sequences.iter().any(|(t,n)|!tables.contains_key(t)||*n<0||*n==i64::MAX){return Err(bad("Некорректная последовательность ID"))}
     let mut originals=BTreeMap::new();
     if m.options.include_images{
-        originals=keys(&tables["image"])?;
+        originals=keys(&tables["image"],false)?;
+        if let Some(t)=tables.get("item_file"){originals.extend(keys(t,true)?);}
         if originals.len()!=m.image_count{return Err(bad("Количество изображений не совпадает"))}
         for(k,h)in &originals{expected.insert(k.clone());check_image(&entry(z,k,MAX_IMAGE)?,h)?;}
     }else if m.image_count!=0{return Err(bad("Некорректное количество изображений"))}
@@ -411,12 +417,13 @@ pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::Imag
     if !found{return Err(bad("В архиве отсутствует действующий администратор"))}
     if !archive.originals.is_empty(){
         let images=Originals::open(storage)?;
-        let metadata=&archive.tables["image"];
-        let path=metadata.columns.iter().position(|s|s=="path").ok_or(ApiError::Internal)?;
-        let mime=metadata.columns.iter().position(|s|s=="mime").ok_or(ApiError::Internal)?;
         for(k,h)in &archive.originals{
             let bytes=entry(&mut z,k,MAX_IMAGE)?;check_image(&bytes,h)?;
-            let ty=metadata.rows.iter().find(|r|r[path].as_deref()==Some(k.as_str())).and_then(|r|r[mime].as_deref()).filter(|s|media::image_mime(s)).ok_or_else(||bad("Некорректный MIME оригинала"))?;
+            let document=crate::item_files::valid_key(k);
+            let metadata=&archive.tables[if document{"item_file"}else{"image"}];
+            let path=metadata.columns.iter().position(|s|s=="path").ok_or(ApiError::Internal)?;
+            let mime=metadata.columns.iter().position(|s|s=="mime").ok_or(ApiError::Internal)?;
+            let ty=metadata.rows.iter().find(|r|r[path].as_deref()==Some(k.as_str())).and_then(|r|r[mime].as_deref()).filter(|s|if document{crate::item_files::mime_allowed(s)}else{media::image_mime(s)}).ok_or_else(||bad("Некорректный MIME оригинала"))?;
             images.put(k,&bytes,ty)?;
         }
     }
@@ -499,8 +506,9 @@ pub(crate) fn restore_with_storage<R:Read+Seek>(c:&mut Connection,storage:Option
         let images=Originals::open(storage)?;
         for(k,h)in &archive.originals{
             let bytes=entry(&mut z,k,MAX_IMAGE)?;check_image(&bytes,h)?;
-            let mime:String=tx.query_row("SELECT mime FROM image WHERE path=?1",[k],|r|r.get(0))?;
-            if !media::image_mime(&mime){return Err(bad("Некорректный MIME оригинала"))}
+            let document=crate::item_files::valid_key(k);
+            let mime:String=tx.query_row(if document{"SELECT mime FROM item_file WHERE path=?1 LIMIT 1"}else{"SELECT mime FROM image WHERE path=?1"},[k],|r|r.get(0))?;
+            if !(if document{crate::item_files::mime_allowed(&mime)}else{media::image_mime(&mime)}){return Err(bad("Некорректный MIME оригинала"))}
             images.put(k,&bytes,&mime)?;
         }
     }

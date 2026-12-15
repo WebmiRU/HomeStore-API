@@ -118,7 +118,7 @@ impl S3{
             request=request.header("content-type",mime).body(body);
         }
         // Keep image requests bounded independently of large archive transfers.
-        if key.is_some_and(|k|k.starts_with("images/src/")){request=request.timeout(Duration::from_secs(30));}
+        if key.is_some_and(|k|k.starts_with("images/src/")||k.starts_with("documents/")){request=request.timeout(Duration::from_secs(30));}
         let response=request.send().map_err(|_|bad("Не удалось подключиться к S3"))?;
         if response.status().is_success(){return Ok(response)}
         if response.status()==reqwest::StatusCode::NOT_FOUND{return Err(ApiError::Missing)}
@@ -233,7 +233,9 @@ impl S3{
     }
 }
 fn original_hash(key:&str)->Result<&str>{
-    let filename=key.strip_prefix("images/src/").filter(|f|crate::media::valid_filename(f)).ok_or_else(||bad("Некорректный ключ изображения S3"))?;
+    let filename=key.strip_prefix("images/src/").filter(|f|crate::media::valid_filename(f))
+        .or_else(||key.strip_prefix("documents/").filter(|_|crate::item_files::valid_key(key)))
+        .ok_or_else(||bad("Некорректный ключ файла S3"))?;
     Ok(&filename[..64])
 }
 struct HashWriter<'a>(&'a mut Sha256);

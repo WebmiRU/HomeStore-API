@@ -470,6 +470,7 @@ function itemPayload() {
     properties: properties.value,
     partial_properties: partialProperties.value,
     images: imagesPayload(),
+    ...(copyFrom && Number.isSafeInteger(copyFrom) && copyFrom > 0 ? { copy_files_from: copyFrom } : {}),
     ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
   }
 }

@@ -143,3 +143,26 @@ fn backup_refuses_broken_source_foreign_keys_without_mutating_data(){
     create(&c,None,serde_json::json!({}),archive_options(false),&mut valid).unwrap();
     validate_archive(Cursor::new(valid.into_inner())).unwrap();
 }
+
+#[test]
+fn shared_attachment_original_is_included_once_and_restored(){
+    let mut c=new_db();
+    let dir=std::env::temp_dir().join(format!("homestore-backup-files-{}",crate::item_write::fresh_code().unwrap()));
+    fs::create_dir_all(&dir).unwrap();let root=dir.canonicalize().unwrap();
+    let b=b"%PDF-1.4 document";
+    let u=crate::item_files::prepare("datasheet.pdf".into(),b.to_vec()).unwrap();
+    image_write::store_file(&root,&u.key,b).unwrap();
+    c.execute_batch("INSERT INTO item(id,user_id,title) VALUES(100,1,'A'),(101,1,'B')").unwrap();
+    for item in [100,101]{
+        c.execute("INSERT INTO item_file(item_id,path,sha256,mime,original_name,size) VALUES(?1,?2,?3,?4,?5,?6)",rusqlite::params![item,u.key,u.hash,u.mime,u.name,b.len() as i64]).unwrap();
+    }
+    let mut out=Cursor::new(Vec::new());
+    let m=create(&c,Some(&root),serde_json::json!({}),archive_options(true),&mut out).unwrap();
+    assert_eq!(m.image_count,1);
+    fs::remove_file(root.join(&u.key)).unwrap();
+    c.execute("DELETE FROM item_file",[]).unwrap();
+    restore(&mut c,Some(&root),Cursor::new(out.get_ref()),1,false).unwrap();
+    assert_eq!(fs::read(root.join(&u.key)).unwrap(),b);
+    assert_eq!(c.query_row("SELECT count(*) FROM item_file",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    fs::remove_dir_all(root).unwrap();
+}

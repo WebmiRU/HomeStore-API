@@ -181,6 +181,12 @@ pub(super) async fn save(c:&Transaction<'_>,actor:i64,id:Option<i64>,body:Value,
     else if !next.is_empty(){quantity=Some(next_q);}
     c.execute("UPDATE public.item SET quantity=$1,release_code_on_writeoff=$2,partial_writeoff=$3 WHERE id=$4 AND user_id=$5",&[&quantity,&release,&!next.is_empty(),&item_id,&o]).await.map_err(err)?;
     if let Some(v)=map.get("images"){write_pg::attach_input_as(c,actor,o,"item",item_id,v,agent).await?;}
+    if let Some(v)=map.get("copy_files_from"){
+        if id.is_some(){return Err(ApiError::Bad("File copy requires item creation"))}
+        let source=v.as_i64().filter(|n|*n>0).ok_or(ApiError::Bad("Invalid source item"))?;
+        super::access_pg::authorize(c,actor,"item",source,"view").await?;
+        c.execute("INSERT INTO public.item_file(item_id,path,sha256,mime,original_name,size,description) SELECT $1,path,sha256,mime,original_name,size,description FROM public.item_file WHERE item_id=$2",&[&item_id,&source]).await.map_err(err)?;
+    }
     if let Some(v)=map.get("label_list_ids"){if id.is_some(){return Err(ApiError::Bad("Label list IDs require item creation"))}super::labels_pg::attach_created(c,actor,o,"item",item_id,v).await?;}
     let after=catalog_pg::payload(c,o,"item",item_id).await?;
     let data=if id.is_some(){
