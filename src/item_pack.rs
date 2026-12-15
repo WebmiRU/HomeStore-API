@@ -247,9 +247,6 @@ fn normalized(s:&str)->String{s.split_whitespace().collect::<Vec<_>>().join(" ")
 type Aliases=BTreeMap<Vec<String>,Vec<String>>;
 pub(crate) type SavedMatches=BTreeMap<(String,String),i64>;
 pub(crate) type MatchChanges=Vec<(String,String,Option<i64>)>;
-pub(crate) fn reconcile(rows:&[CatalogRow],existing:&CatalogIndex)->Result<(Vec<CatalogRow>,Aliases,Value)>{
-    reconcile_with(rows,existing,&BTreeMap::new())
-}
 fn text_to_dictionary(a:&CatalogRow,b:&CatalogRow)->bool{
     a.kind=="property"&&b.kind=="property"&&a.detail.as_deref()==Some("string")&&a.unit.is_none()&&a.dictionary.is_none()
         &&b.detail.as_deref()==Some("dictionary")&&b.unit.is_none()&&b.dictionary.is_some()
@@ -718,7 +715,7 @@ mod tests{
         let c=crate::tests::fixture();
         let mut defs=p.catalog.clone();defs[0].name="ACME".into();
         let existing=BTreeMap::from([(vec!["vendor".into(),"Acme".into()],(100,p.catalog[0].clone()))]);
-        let (new,aliases,_)=reconcile(&defs,&existing).unwrap();
+        let (new,aliases,_)=reconcile_with(&defs,&existing,&BTreeMap::new()).unwrap();
         assert!(new.is_empty());assert_eq!(aliases[&vec!["vendor".into(),"ACME".into()]],vec!["vendor","Acme"]);
         drop(c);
     }

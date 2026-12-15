@@ -5,6 +5,10 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+# Treat compiler warnings in HomeStore itself as build failures, including local packaging and CI.
+[lints.rust]
+warnings = "deny"
+
 [features]
 default = []
 desktop = ["dep:windows-sys"]
