@@ -263,6 +263,7 @@
             class="btn-copy"
             >{{ t('form.clone') }}</NuxtLink
           >
+          <NuxtLink v-if="itemEntity?.is_owner !== false" :to="{path:'/item-packs',query:{ids:String(id)}}" class="btn-copy">{{t('item_packs.export')}}</NuxtLink>
           <NuxtLink :to="returnTo" replace class="btn-cancel" @click="guardReturn">{{ t('form.cancel') }}</NuxtLink>
           <button v-if="itemEntity?.rights?.includes('delete')" type="button" class="btn-delete-item" :disabled="saving || deleting" @click="deleteCurrentItem"><img src="/img/icon/delete.svg" alt="" /> {{ t('common.delete') }}</button>
         </div>

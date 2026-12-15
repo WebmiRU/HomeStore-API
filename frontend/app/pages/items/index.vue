@@ -4,6 +4,7 @@
       <h3 class="page-title">{{ t('items.list') }}</h3>
       <div class="page-header-actions">
         <MassLabelListButton :item-ids="selectedIds" :store-ids="[]" @done="clearSelection" />
+        <NuxtLink :to="{path:'/item-packs',query:selectedIds.length?{ids:selectedIds.join(',')}:{}}" class="btn-add">{{ t('item_packs.title') }}</NuxtLink>
         <!--
           Фильтры свёрнуты, а кнопка живёт рядом с «Добавить».
           --
