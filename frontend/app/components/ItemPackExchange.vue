@@ -55,6 +55,7 @@
         <details v-if="catalogRows.length">
           <summary>{{t('item_packs.match_catalog')}}</summary>
           <p>{{t('item_packs.match_catalog_hint')}}</p>
+          <label><input v-model="rememberMatches" type="checkbox" @change="confirmed=false" /> {{t('item_packs.remember_matches')}}</label>
           <div v-for="def in catalogRows" :key="catalogKey(def)" class="mapping-label">
             <label>{{def.kind==='vendor'?t('item_packs.vendor'):t('item_packs.properties')}}: {{def.name}}<span v-if="def.unit"> ({{def.unit}})</span></label>
             <select v-model="catalogMatches[catalogKey(def)]" @change="confirmed=false">
@@ -147,7 +148,7 @@ type PackItem = {title:string;title_print?:string|null;vendor?:string|null;vendo
 type Progress = {stage:string;current:number;total:number;name?:string|null}
 type Warning = {name:string;reason:string}
 type CatalogDefinition = {kind:'vendor'|'property';name:string;detail?:string|null;unit?:string|null;dictionary?:string|null;group?:string|null}
-type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]};catalog_sources?:CatalogDefinition[];catalog_targets?:CatalogDefinition[]}
+type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]};catalog_sources?:CatalogDefinition[];catalog_targets?:CatalogDefinition[];saved_matches?:{kind:string;source:string;target:string}[]}
 type Row = {item:PackItem;selected:boolean;destination:string[]}
 type Group = {key:string;path:string[];indices:number[];direct:number[]}
 const props=defineProps<{mode:'import'|'export'}>()
@@ -165,6 +166,7 @@ const file=shallowRef<File|null>(null),preview=shallowRef<Preview|null>(null),ro
 const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<Record<string,string>>({})
 const downloadRemote=ref(true),skipUnavailable=ref(false),warnings=ref<Warning[]>([])
 const catalogMatches=reactive<Record<string,string>>({})
+const rememberMatches=ref(true)
 const catalogKey=(row:CatalogDefinition)=>JSON.stringify([row.kind,row.name])
 const catalogRows=computed(()=>{
   const selected=new Set<string>()
@@ -364,6 +366,8 @@ async function inspect(){
     const result:Preview=await uploadRequest('preview',file.value)
     preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:canonicalPath(item.category_path,result.categories)}))
     for(const k of Object.keys(catalogMatches))delete catalogMatches[k]
+    for(const m of result.saved_matches||[])catalogMatches[JSON.stringify([m.kind,m.source])]=m.target
+    rememberMatches.value=true
     for(const k of Object.keys(groupDestination))delete groupDestination[k]
     Object.assign(importOptions,defaults());downloadRemote.value=true;skipUnavailable.value=false;warnings.value=[]
   }catch(e){error.value=err(e)}finally{busy.value=false}
@@ -403,7 +407,7 @@ async function apply(){
   busy.value=true;error.value='';message.value=''
   const body=new FormData()
   body.append('archive',file.value)
-  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,catalog_matches:catalogRows.value.flatMap(def=>catalogMatches[catalogKey(def)]?[{kind:def.kind,source:def.name,target:catalogMatches[catalogKey(def)]}]:[]),selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
+  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,remember_matches:rememberMatches.value,catalog_matches:catalogRows.value.flatMap(def=>catalogMatches[catalogKey(def)]?[{kind:def.kind,source:def.name,target:catalogMatches[catalogKey(def)]}]:[]),selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
   warnings.value=[]
   const id=jobId()
   startPolling(id)

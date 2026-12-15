@@ -1726,5 +1726,6 @@
   "item_packs.match_incompatible": "Тип, единица измерения или словарь выбранного свойства несовместимы.",
   "item_packs.cancel_import": "Отменить импорт",
   "item_packs.stage_cancelling": "Отмена импорта",
-  "item_packs.import_cancelled": "Импорт отменён. Изменения в базе данных не сохранены."
+  "item_packs.import_cancelled": "Импорт отменён. Изменения в базе данных не сохранены.",
+  "item_packs.remember_matches": "Запоминать сопоставления для следующих импортов"
 }

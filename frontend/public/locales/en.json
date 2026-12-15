@@ -1726,5 +1726,6 @@
   "item_packs.match_incompatible": "The selected property's type, unit or dictionary is incompatible.",
   "item_packs.cancel_import": "Cancel import",
   "item_packs.stage_cancelling": "Cancelling import",
-  "item_packs.import_cancelled": "Import cancelled. Database changes were not saved."
+  "item_packs.import_cancelled": "Import cancelled. Database changes were not saved.",
+  "item_packs.remember_matches": "Remember mappings for future imports"
 }

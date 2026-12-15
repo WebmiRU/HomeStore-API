@@ -1727,3 +1727,4 @@ export type TranslationKey =
   | "item_packs.cancel_import"
   | "item_packs.stage_cancelling"
   | "item_packs.import_cancelled"
+  | "item_packs.remember_matches"

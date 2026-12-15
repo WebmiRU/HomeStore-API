@@ -220,7 +220,10 @@ async fn item_pack_export(State(s):State<PgState>,h:HeaderMap,Json(p):Json<crate
 async fn item_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::Bytes)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let pack=crate::item_pack::decode(body).await?;
     let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let result=crate::item_pack::preview(&pack,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog_pack_rows(&tx,o).await?);
+    let catalog=catalog_pack_rows(&tx,o).await?;
+    let mut result=crate::item_pack::preview(&pack,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog);
+    let saved:crate::item_pack::SavedMatches=tx.query("SELECT kind,source_key,target_id FROM public.import_catalog_match WHERE user_id=$1",&[&o]).await.map_err(file_sql_error)?.into_iter().map(|r|((r.get(0),r.get(1)),r.get(2))).collect();
+    result["saved_matches"]=crate::item_pack::saved_suggestions(&pack,&catalog,&saved);
     tx.commit().await.map_err(file_sql_error)?;Ok(Json(result))
 }
 async fn item_pack_progress(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>>{
@@ -286,6 +289,13 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
         }}
         ids.push(id);
         job.progress.set("saving",ids.len(),plan.choices.len(),Some(&x.title));
+    }
+    for(kind,key,target)in &plan.match_changes{
+        if let Some(id)=target{
+            tx.execute("INSERT INTO public.import_catalog_match(user_id,kind,source_key,target_id) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,kind,source_key) DO UPDATE SET target_id=excluded.target_id",&[&o,kind,key,id]).await.map_err(file_sql_error)?;
+        }else{
+            tx.execute("DELETE FROM public.import_catalog_match WHERE user_id=$1 AND kind=$2 AND source_key=$3",&[&o,kind,key]).await.map_err(file_sql_error)?;
+        }
     }
     job.progress.begin_commit()?;
     tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len(),"ids":ids,"warnings":warnings})))

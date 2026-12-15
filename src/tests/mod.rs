@@ -57,6 +57,7 @@ pub(crate) fn fixture() -> Connection {
     "#).unwrap();
     crate::image_write::init(&c).unwrap();
     c.execute_batch(include_str!("../../migrations/sqlite/023.sql")).unwrap();
+    c.execute_batch(include_str!("../../migrations/sqlite/024.sql")).unwrap();
     c
 }
 #[test]
