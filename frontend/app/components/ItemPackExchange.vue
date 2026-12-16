@@ -419,12 +419,13 @@ const catalogRows=computed(()=>{
   return (preview.value?.catalog_sources||[]).filter(r=>selected.has(catalogKey(r)))
 })
 const textToDictionary=(row:CatalogDefinition,target:CatalogDefinition)=>row.kind==='property'&&target.kind==='property'&&row.detail==='string'&&!row.unit&&!row.dictionary&&target.detail==='dictionary'&&!target.unit&&!!target.dictionary
-const compatibleTargets=(row:CatalogDefinition)=>(preview.value?.catalog_targets||[]).filter(r=>r.kind===row.kind&&(row.kind==='vendor'||((r.detail??null)===(row.detail??null)&&(r.unit??null)===(row.unit??null)&&(r.dictionary??null)===(row.dictionary??null))||textToDictionary(row,r)))
+const dictionaryRemap=(row:CatalogDefinition,target:CatalogDefinition)=>row.kind==='property'&&target.kind==='property'&&row.name.trim().replace(/\s+/gu,' ').toLowerCase()===target.name.trim().replace(/\s+/gu,' ').toLowerCase()&&row.detail==='dictionary'&&target.detail==='dictionary'&&!row.unit&&!target.unit&&!!row.dictionary&&!!target.dictionary&&row.dictionary!==target.dictionary
+const compatibleTargets=(row:CatalogDefinition)=>(preview.value?.catalog_targets||[]).filter(r=>r.kind===row.kind&&(row.kind==='vendor'||((r.detail??null)===(row.detail??null)&&(r.unit??null)===(row.unit??null)&&(r.dictionary??null)===(row.dictionary??null))||textToDictionary(row,r)||dictionaryRemap(row,r)))
 function catalogEntry(row:CatalogDefinition){return preview.value?.catalog.entries.find(e=>JSON.stringify(e.path)===catalogKey(row))}
 function automaticTarget(row:CatalogDefinition){return catalogEntry(row)?.destination||row.name}
 function catalogDestination(row:CatalogDefinition){return catalogMatches[catalogKey(row)]||automaticTarget(row)}
 function destinationDefinition(row:CatalogDefinition){return compatibleTargets(row).find(r=>r.name===catalogDestination(row))}
-function dictionaryConversion(row:CatalogDefinition){const target=destinationDefinition(row);return !!target&&textToDictionary(row,target)}
+function dictionaryConversion(row:CatalogDefinition){const target=destinationDefinition(row);return !!target&&(textToDictionary(row,target)||dictionaryRemap(row,target))}
 function catalogState(row:CatalogDefinition):'match'|'create'|'attention'{
   if(catalogMatches[catalogKey(row)])return 'match'
   if(dictionaryConversion(row))return 'attention'

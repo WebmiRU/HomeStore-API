@@ -251,7 +251,15 @@ fn text_to_dictionary(a:&CatalogRow,b:&CatalogRow)->bool{
     a.kind=="property"&&b.kind=="property"&&a.detail.as_deref()==Some("string")&&a.unit.is_none()&&a.dictionary.is_none()
         &&b.detail.as_deref()==Some("dictionary")&&b.unit.is_none()&&b.dictionary.is_some()
 }
-fn compatible(a:&CatalogRow,b:&CatalogRow)->bool{a.kind==b.kind&&(a.kind!="property"||(a.detail==b.detail&&a.unit==b.unit&&a.dictionary==b.dictionary)||text_to_dictionary(a,b))}
+// A matching property name identifies the domain, even if its dictionary
+// has a different title on the importing installation.
+fn dictionary_remap(a:&CatalogRow,b:&CatalogRow)->bool{
+    a.kind=="property"&&b.kind=="property"&&normalized(&a.name)==normalized(&b.name)&&
+        a.detail.as_deref()==Some("dictionary")&&b.detail.as_deref()==Some("dictionary")&&
+        a.unit.is_none()&&b.unit.is_none()&&a.dictionary.is_some()&&b.dictionary.is_some()&&a.dictionary!=b.dictionary
+}
+fn dictionary_conversion(a:&CatalogRow,b:&CatalogRow)->bool{text_to_dictionary(a,b)||dictionary_remap(a,b)}
+fn compatible(a:&CatalogRow,b:&CatalogRow)->bool{a.kind==b.kind&&(a.kind!="property"||(a.detail==b.detail&&a.unit==b.unit&&a.dictionary==b.dictionary)||dictionary_conversion(a,b))}
 fn reconcile_with(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases)->Result<(Vec<CatalogRow>,Aliases,Value)>{
     reconcile_inner(rows,existing,manual,false)
 }
@@ -268,7 +276,7 @@ fn reconcile_inner(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases,pre
             if !compatible(&r,old){return Err(bad("Incompatible catalog match"))}
             if target!=&k{aliases.insert(k.clone(),target.clone());}
             matched+=1;
-            entries.push(json!({"path":k,"action":"match","destination":old.name,"dictionary_conversion":text_to_dictionary(&r,old)}));
+            entries.push(json!({"path":k,"action":"match","destination":old.name,"dictionary_conversion":dictionary_conversion(&r,old)}));
             continue
         }
         let mut action="create";
@@ -302,7 +310,7 @@ fn reconcile_inner(rows:&[CatalogRow],existing:&CatalogIndex,manual:&Aliases,pre
             }
         }
         let incompatible=r.kind=="property"&&r.name!=original.name&&candidate.is_some_and(|(_,old)|!compatible(&r,old));
-        let dictionary_conversion=candidate.is_some_and(|(_,old)|text_to_dictionary(original,old));
+        let dictionary_conversion=candidate.is_some_and(|(_,old)|dictionary_conversion(original,old));
         if r.key()!=k{aliases.insert(k.clone(),r.key());}
         if action=="create"{create+=1;known.insert(r.key(),(0,r.clone()));inserts.push(r.clone());}else{matched+=1;}
         entries.push(json!({"path":k,"action":if incompatible{"rename"}else{action},"destination":r.name,"dictionary_conversion":dictionary_conversion}));
@@ -574,15 +582,27 @@ pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>
 // Prepare all required dictionary entries before either engine writes product cards.
 fn promote_dictionary_values(pack:&Pack,choices:&[Choice],defs:&[CatalogRow],catalog:&CatalogIndex,inserts:&mut Vec<CatalogRow>,aliases:&mut Aliases)->Result<()>{
     let mut targets=BTreeMap::new();
+    let mut used_dictionaries=BTreeSet::new();
+    let mut remapped_dictionaries=BTreeSet::new();
     for r in defs.iter().filter(|r|r.kind=="property"){
         let key=r.key();
         let target=aliases.get(&key).unwrap_or(&key);
         let definition=catalog.get(target).map(|(_,r)|r).or_else(||inserts.iter().find(|r|r.key()==*target));
-        if let Some(t)=definition.filter(|t|text_to_dictionary(r,t)){
-            if let Some(d)=&t.dictionary{targets.insert(r.name.clone(),d.clone());}
+        if let Some(t)=definition{
+            if let Some(d)=&t.dictionary{used_dictionaries.insert(d.clone());}
+            if dictionary_conversion(r,t){
+                if let Some(d)=&t.dictionary{targets.insert(r.name.clone(),d.clone());}
+                if dictionary_remap(r,t){if let Some(d)=&r.dictionary{remapped_dictionaries.insert(d.clone());}}
+            }
         }
     }
     if targets.is_empty(){return Ok(())}
+    // Do not create the source dictionary or its values if all selected
+    // properties using it are mapped to existing local dictionaries.
+    inserts.retain(|r|{
+        let dict=match r.kind.as_str(){"dictionary"=>Some(&r.name),"dictionary_value"=>r.dictionary.as_ref(),_=>None};
+        !dict.is_some_and(|d|remapped_dictionaries.contains(d)&&!used_dictionaries.contains(d))
+    });
     let mut known=BTreeSet::new();
     let mut by_normal=BTreeMap::<(String,String),BTreeSet<Vec<String>>>::new();
     for r in catalog.values().map(|(_,r)|r).chain(inserts.iter()).filter(|r|r.kind=="dictionary_value"){
@@ -944,6 +964,35 @@ mod tests{
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+
+    #[test]fn imported_package_dictionary_with_different_title_reuses_local_property(){
+        let mut c=crate::tests::fixture();
+        c.execute("INSERT INTO dictionary(id,user_id,title) VALUES(99,1,'Корпус электронных компонентов')",[]).unwrap();
+        c.execute("INSERT INTO dictionary_value(id,dictionary_id,title) VALUES(99,99,'TO-92')",[]).unwrap();
+        c.execute("INSERT INTO property(id,user_id,title,type,dictionary_id) VALUES(99,1,'Корпус','dictionary',99)",[]).unwrap();
+        c.execute("INSERT INTO property(id,user_id,title,type) VALUES(100,1,'Корпус [import]','string')",[]).unwrap();
+        let defs:Vec<CatalogRow>=serde_json::from_value(json!([
+            {"kind":"dictionary","name":"Корпуса"},
+            {"kind":"dictionary_value","name":"to-92","dictionary":"Корпуса"},
+            {"kind":"dictionary_value","name":"TO-247","dictionary":"Корпуса"},
+            {"kind":"property","name":"Корпус","detail":"dictionary","dictionary":"Корпуса"}
+        ])).unwrap();
+        let pack=Pack{items:vec![
+            serde_json::from_value(json!({"title":"BJT test","properties":[{"name":"Корпус","values":["to-92"]}]})).unwrap(),
+            serde_json::from_value(json!({"title":"MOSFET test","properties":[{"name":"Корпус","values":["TO-247"]}]})).unwrap()
+        ],catalog:defs,assets:BTreeMap::new()};
+        let preview=preview(&pack,&BTreeMap::new(),&data_packs::catalog_rows(&c,1).unwrap());
+        assert_eq!(preview["catalog"]["renamed"],0);
+        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec![]},Choice{index:1,category_path:vec![]}],create_categories:false,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::new(),conflict_values:BTreeMap::new()};
+        let tx=c.transaction().unwrap();
+        let result=apply(&tx,1,pack,sel,None,"test").unwrap();
+        let id=result["ids"][0].as_i64().unwrap();
+        assert_eq!(tx.query_row("SELECT dictionary_value_id FROM item_property WHERE item_id=?1 AND property_id=99",[id],|r|r.get::<_,i64>(0)).unwrap(),99);
+        tx.commit().unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM property WHERE title LIKE 'Корпус%'",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(c.query_row("SELECT count(*) FROM dictionary WHERE title='Корпуса'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(c.query_row("SELECT count(*) FROM dictionary_value WHERE dictionary_id=99",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    }
     #[test]fn imported_text_package_reuses_local_dictionary_and_creates_only_missing_values(){
         let mut c=crate::tests::fixture();
         c.execute("INSERT INTO dictionary(id,user_id,title) VALUES(99,1,'Корпус электронных компонентов')",[]).unwrap();
