@@ -369,7 +369,7 @@ pub(crate) fn duplicate_score(a:&str,b:&str)->u32{
     if a.is_empty()||b.is_empty(){return 0}
     if a==b{return 100}
     let a=grams(&a);let b=grams(&b);
-    (200*a.intersection(&b).count()/(a.len()+b.len())) as u32
+    ((200*a.intersection(&b).count()/(a.len()+b.len())) as u32).min(99)
 }
 pub(crate) fn duplicate_shortlists(pack:&Pack,titles:Vec<(i64,String)>)->Vec<Vec<(i64,u32)>>{
     // Build an inverted index once, not a quadratic edit-distance matrix.
@@ -383,7 +383,7 @@ pub(crate) fn duplicate_shortlists(pack:&Pack,titles:Vec<(i64,String)>)->Vec<Vec
         let n=duplicate_name(&x.title);let g=grams(&n);let mut hits=BTreeMap::<usize,usize>::new();
         for k in &g{if let Some(v)=index.get(k){for i in v{*hits.entry(*i).or_default()+=1;}}}
         let mut out=hits.into_iter().filter_map(|(i,count)|{
-            let score=if n==names[i]&&!n.is_empty(){100}else{(200*count/(g.len()+sizes[i])) as u32};
+            let score=if n==names[i]&&!n.is_empty(){100}else{((200*count/(g.len()+sizes[i])) as u32).min(99)};
             (score>=65).then_some((titles[i].0,score))
         }).collect::<Vec<_>>();
         out.sort_by_key(|(id,score)|(std::cmp::Reverse(*score),*id));out.truncate(8);out
@@ -419,7 +419,9 @@ pub(crate) fn duplicate_candidate(x:&Item,id:i64,score:u32,detail:&Value,catalog
             if normalized(v)!=normalized(&d.name){conflicts.push(json!({"name":"vendor","existing":[d.name],"incoming":[v]}));}
         }
     }
-    json!({"id":id,"title":payload["title"],"score":score,"matches":matches,"conflicts":conflicts,
+    let compared=matches+conflicts.len();
+    let confidence=if compared==0{score}else{(85*score+15*(100*matches/compared) as u32)/100};
+    json!({"id":id,"title":payload["title"],"score":confidence,"title_score":score,"matches":matches,"conflicts":conflicts,
         "recommended":score==100&&conflicts.is_empty()})
 }
 fn sqlite_duplicates(c:&Connection,o:i64,pack:&Pack,catalog:&CatalogIndex)->Result<Value>{
@@ -429,12 +431,13 @@ fn sqlite_duplicates(c:&Connection,o:i64,pack:&Pack,catalog:&CatalogIndex)->Resu
     for (i,choices) in duplicate_shortlists(pack,titles).into_iter().enumerate(){
         let mut candidates=Vec::new();
         for (id,score) in choices{let detail=crate::item_detail(c,o,id)?;candidates.push(duplicate_candidate(&pack.items[i],id,score,&detail,catalog,&pack.catalog));}
+        candidates.sort_by_key(|c|(c["recommended"]!=true,std::cmp::Reverse(c["score"].as_u64().unwrap_or(0))));
         if !candidates.is_empty(){out.push(json!({"index":i,"candidates":candidates}));}
     }Ok(json!(out))
 }
 // Filter by resolved local property ID as well as normalized name. Existing
 // nonempty values, even conflicting ones, are never replaced during import.
-pub(crate) fn merge_missing_properties(body:&Value,detail:&Value,catalog:&CatalogIndex)->Value{
+pub(crate) fn merge_missing_properties(body:&Value,detail:&Value,catalog:&CatalogIndex,incoming:&Item)->Value{
     let mut ids=BTreeSet::new();let mut names=BTreeSet::new();
     if let Some(rows)=detail["data"]["properties"].as_array(){for row in rows{
         if let Some(id)=row["property_id"].as_i64(){
@@ -446,7 +449,8 @@ pub(crate) fn merge_missing_properties(body:&Value,detail:&Value,catalog:&Catalo
     if let Some(rows)=body["properties"].as_array(){for row in rows{
         if let Some(id)=row["property_id"].as_i64(){
             let name=catalog.values().find(|(n,d)|*n==id&&d.kind=="property").map(|(_,d)|normalized(&d.name));
-            if !ids.contains(&id)&&!name.as_ref().is_some_and(|n|names.contains(n)){result.push(row.clone());ids.insert(id);if let Some(n)=name{names.insert(n);}}
+            let conflicts_with_source_name=incoming.properties.iter().any(|prop|catalog.get(&vec!["property".into(),prop.name.clone()]).is_some_and(|(pid,_)|*pid==id)&&names.contains(&normalized(&prop.name)));
+            if !ids.contains(&id)&&!conflicts_with_source_name&&!name.as_ref().is_some_and(|n|names.contains(n)){result.push(row.clone());ids.insert(id);if let Some(n)=name{names.insert(n);}}
         }
     }}
     json!(result)
@@ -601,7 +605,7 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
         let body=item_body(x,choice,&plan.options,&cats,&catalog)?;
         let id=if let Some(&id)=plan.duplicates.get(&choice.index){
             let detail=crate::item_detail(c,o,id)?;validate_duplicate(x,&detail)?;
-            let missing=merge_missing_properties(&body,&detail,&catalog);
+            let missing=merge_missing_properties(&body,&detail,&catalog,x);
             crate::properties::append_missing(c,o,id,&missing)?;
             if detail["data"]["payload"]["vendor_id"].is_null(){if let Some(v)=body["vendor_id"].as_i64(){
                 c.execute("UPDATE item SET vendor_id=?1 WHERE id=?2 AND user_id=?3 AND vendor_id IS NULL",params![v,id,o])?;
@@ -701,7 +705,35 @@ mod tests{
         let detail=crate::item_detail(&c,1,1).unwrap();
         let catalog=data_packs::catalog_rows(&c,1).unwrap();
         let body=json!({"properties":[{"property_id":1,"values":[{"value":"999"}]}]});
-        assert_eq!(merge_missing_properties(&body,&detail,&catalog),json!([]));
+        let incoming:Item=serde_json::from_value(json!({"title":"test"})).unwrap();
+        assert_eq!(merge_missing_properties(&body,&detail,&catalog,&incoming),json!([]));
+    }
+
+    #[test]fn duplicate_import_merges_missing_properties_and_media_without_stock_changes(){
+        let mut c=crate::tests::fixture();
+        let dir=std::env::temp_dir().join(format!("homestore-item-merge-{}",crate::item_write::fresh_code().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage=media::ImageStore::Local(dir.canonicalize().unwrap());
+        let title:String=c.query_row("SELECT title FROM item WHERE id=1",[],|r|r.get(0)).unwrap();
+        let codes:i64=c.query_row("SELECT count(*) FROM code WHERE item_id=1",[],|r|r.get(0)).unwrap();
+        let image=br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M1 1L15 15"/></svg>"#;
+        let pdf=b"%PDF-1.4 fixture document";
+        let x:Item=serde_json::from_value(json!({"title":title,"properties":[{"name":"New imported property","values":["new"]}],"images":[{"name":"new.svg","sha256":hash(image)}],"files":[{"name":"new.pdf","sha256":hash(pdf)}]})).unwrap();
+        let defs:Vec<CatalogRow>=serde_json::from_value(json!([{"kind":"property","name":"New imported property","detail":"string"}])).unwrap();
+        for _ in 0..2{
+            let pack=Pack{items:vec![x.clone()],catalog:defs.clone(),assets:BTreeMap::from([(hash(image),image.to_vec()),(hash(pdf),pdf.to_vec())])};
+            let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec![]}],create_categories:false,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::from([(0,1)])};
+            let tx=c.transaction().unwrap();
+            let result=apply(&tx,1,pack,sel,Some(storage.clone()),"test").unwrap();
+            assert_eq!(result["created"],0);assert_eq!(result["merged"],1);assert_eq!(result["ids"],json!([1]));
+            tx.commit().unwrap();
+        }
+        assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),12);
+        assert_eq!(c.query_row("SELECT count(*) FROM code WHERE item_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),codes);
+        assert_eq!(c.query_row("SELECT count(*) FROM item_property WHERE item_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(c.query_row("SELECT count(*) FROM image_m2m_item WHERE item_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(c.query_row("SELECT count(*) FROM item_file WHERE item_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn archive_roundtrip_and_group_destination(){
         let mut c=crate::tests::fixture();

@@ -230,6 +230,7 @@ async fn item_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::
         let mut candidates=Vec::new();
         for(id,score)in choices{let detail=super::catalog_pg::item_detail(&tx,o,id).await?;
             candidates.push(crate::item_pack::duplicate_candidate(&pack.items[i],id,score,&detail,&catalog,&pack.catalog));}
+        candidates.sort_by_key(|c|(c["recommended"]!=true,std::cmp::Reverse(c["score"].as_u64().unwrap_or(0))));
         if !candidates.is_empty(){duplicates.push(json!({"index":i,"candidates":candidates}));}
     }
     result["duplicates"]=json!(duplicates);
@@ -291,7 +292,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
             tx.query_opt("SELECT id FROM public.item WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE",&[&id,&o]).await.map_err(file_sql_error)?.ok_or(ApiError::Missing)?;
             let detail=super::catalog_pg::item_detail(&tx,o,id).await?;
             crate::item_pack::validate_duplicate(x,&detail)?;
-            let missing=crate::item_pack::merge_missing_properties(&body,&detail,&catalog);
+            let missing=crate::item_pack::merge_missing_properties(&body,&detail,&catalog,x);
             super::item_pg::append_missing_properties(&tx,o,id,&missing).await?;
             if detail["data"]["payload"]["vendor_id"].is_null(){if let Some(v)=body["vendor_id"].as_i64(){
                 tx.execute("UPDATE public.item SET vendor_id=$1 WHERE id=$2 AND user_id=$3 AND vendor_id IS NULL",&[&v,&id,&o]).await.map_err(file_sql_error)?;
