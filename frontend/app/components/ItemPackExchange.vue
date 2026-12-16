@@ -688,11 +688,22 @@ async function inspect(){
     preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:canonicalPath(item.category_path,result.categories)}))
     for(const k of Object.keys(duplicateTargets))delete duplicateTargets[Number(k)]
     for(const k of Object.keys(conflictChoices))delete conflictChoices[Number(k)]
+    // Resolve earlier archive links to their actual roots. Never auto-merge
+    // when several distinct roots are plausible or a sibling of the same
+    // root has conflicting data.
+    function root(target:number):number{
+      while(target<0){const next=duplicateTargets[-target-1];if(!next)break;target=next}
+      return target
+    }
     for(const g of result.duplicates||[]){
-      const local=g.candidates.filter(c=>c.recommended&&c.id>0)
-      const internal=g.candidates.filter(c=>c.recommended&&c.id<0).sort((a,b)=>b.id-a.id)
-      if(local.length===1&&local[0])duplicateTargets[g.index]=local[0].id
-      else if(!local.length&&internal[0])duplicateTargets[g.index]=internal[0].id
+      const recommended=g.candidates.filter(c=>c.recommended)
+      const roots=new Set(recommended.map(c=>root(c.id)))
+      if(roots.size!==1)continue
+      const targetRoot=recommended[0]&&root(recommended[0].id)
+      if(g.candidates.some(c=>root(c.id)===targetRoot&&c.conflicts.length))continue
+      // Local target takes precedence over an archive alias of that target.
+      const candidate=recommended.find(c=>c.id>0)||recommended.slice().sort((a,b)=>b.id-a.id)[0]
+      if(candidate)duplicateTargets[g.index]=candidate.id
     }
     for(const k of Object.keys(catalogMatches))delete catalogMatches[k]
     for(const m of result.saved_matches||[])catalogMatches[JSON.stringify([m.kind,m.source])]=m.target

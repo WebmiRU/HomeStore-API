@@ -306,7 +306,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
                 tx.execute("UPDATE public.item SET vendor_id=$1 WHERE id=$2 AND user_id=$3 AND vendor_id IS NULL",&[&v,&id,&o]).await.map_err(file_sql_error)?;
             }}
             tx.execute("UPDATE public.item SET updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2",&[&id,&o]).await.map_err(file_sql_error)?;
-            super::write_pg::audit(&tx,"item",o,id,"updated",json!({"source":"item-pack","changes":{"properties_added":missing,"properties_replaced":replacements,"merged":true}}),&agent).await?;
+            super::write_pg::audit(&tx,"item",o,id,"updated",json!({"source":"item-pack","changes":{"properties_added":missing,"properties_replaced":replacements,"previous_values":plan.conflict_values.get(&choice.index),"merged":true}}),&agent).await?;
             merged+=1;id
         }else{
             let result=super::item_pg::save(&tx,o,None,body,&agent).await?;

@@ -397,11 +397,12 @@ type ComparableProperties=BTreeMap<String,(String,Vec<String>,Option<String>,Str
 pub(crate) fn duplicate_candidate(x:&Item,id:i64,score:u32,detail:&Value,catalog:&CatalogIndex,defs:&[CatalogRow])->Value{
     let data=&detail["data"];let payload=&data["payload"];
     let mut local=ComparableProperties::new();
+    let protected=data["partial"].as_array().map(|rows|rows.iter().filter_map(|r|r["property_id"].as_i64()).collect::<BTreeSet<_>>()).unwrap_or_default();
     if let Some(rows)=data["properties"].as_array(){for r in rows{
         if let Some(pid)=r["property_id"].as_i64(){
             if let Some((_,def))=catalog.values().find(|(n,d)|*n==pid&&d.kind=="property"){
                 let value=if def.dictionary.is_some(){r["dictionary_value"]["title"].as_str()}else{r["value"].as_str()};
-                if let Some(v)=value{local.entry(normalized(&def.name)).or_insert_with(||(def.name.clone(),Vec::new(),def.unit.clone(),def.detail.clone().unwrap_or_default(),payload["partial_writeoff"]!=true)).1.push(v.to_owned());}
+                if let Some(v)=value{local.entry(normalized(&def.name)).or_insert_with(||(def.name.clone(),Vec::new(),def.unit.clone(),def.detail.clone().unwrap_or_default(),!protected.contains(&pid))).1.push(v.to_owned());}
             }
         }
     }}
@@ -682,7 +683,7 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
                 c.execute("UPDATE item SET vendor_id=?1 WHERE id=?2 AND user_id=?3 AND vendor_id IS NULL",params![v,id,o])?;
             }}
             c.execute("UPDATE item SET updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2",params![id,o])?;
-            writes::audit(c,"item",o,id,"updated",json!({"source":"item-pack","changes":{"properties_added":missing,"properties_replaced":replacements,"merged":true}}),agent)?;
+            writes::audit(c,"item",o,id,"updated",json!({"source":"item-pack","changes":{"properties_added":missing,"properties_replaced":replacements,"previous_values":plan.conflict_values.get(&choice.index),"merged":true}}),agent)?;
             merged+=1;id
         }else{
             let v=crate::item_write::save(c,o,None,body,agent)?;
@@ -770,6 +771,18 @@ mod tests{
     use super::*;
 
 
+
+    #[test]fn internal_duplicate_targets_must_precede_selected_rows(){
+        let items:Vec<Item>=serde_json::from_value(json!([{"title":"Same item"},{"title":"Same item"}])).unwrap();
+        let pack=Pack{items,catalog:vec![],assets:BTreeMap::new()};
+        let preview=archive_duplicates(&pack);
+        assert!(preview[0].is_empty());
+        assert_eq!(preview[1][0]["recommended"],true);
+        let sel=|pairs:BTreeMap<usize,i64>,selected:Vec<usize>|Selection{options:Options::default(),selected:selected.into_iter().map(|index|Choice{index,category_path:vec![]}).collect(),create_categories:false,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false,duplicates:pairs,conflict_values:BTreeMap::new()};
+        assert!(plan(&pack,sel(BTreeMap::from([(0,-2)]),vec![0,1]),&BTreeMap::new(),&BTreeMap::new()).is_err());
+        assert!(plan(&pack,sel(BTreeMap::from([(1,-1)]),vec![1]),&BTreeMap::new(),&BTreeMap::new()).is_err());
+        assert!(plan(&pack,sel(BTreeMap::from([(1,i64::MIN)]),vec![0,1]),&BTreeMap::new(),&BTreeMap::new()).is_err());
+    }
     #[test]fn internal_duplicates_merge_and_resolve_values(){
         let mut c=crate::tests::fixture();
         let defs:Vec<CatalogRow>=serde_json::from_value(json!([{"kind":"property","name":"Import voltage","detail":"string"},{"kind":"property","name":"Extra info","detail":"string"}])).unwrap();
