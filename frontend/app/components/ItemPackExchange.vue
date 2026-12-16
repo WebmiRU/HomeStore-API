@@ -203,17 +203,17 @@
           <template v-for="kind in (['vendor','property'] as const)" :key="kind">
             <div v-if="visibleCatalog.some(d=>d.kind===kind)" class="catalog-table">
               <h5>{{kind==='vendor'?t('item_packs.vendor'):t('item_packs.properties')}}</h5>
-              <div class="catalog-columns"><span>{{t('item_packs.source')}}</span><span>{{t('item_packs.local_record')}}</span><span>{{t('item_packs.mapping_status')}}</span><span></span></div>
+              <div class="catalog-columns"><span>{{t('item_packs.source')}}</span><span>{{t('item_packs.mapping_result')}}</span><span>{{t('item_packs.mapping_status')}}</span><span></span></div>
               <template v-for="def in visibleCatalog.filter(d=>d.kind===kind)" :key="catalogKey(def)">
                 <div class="catalog-row">
                   <span>{{def.name}}<small v-if="def.unit" class="muted"> · {{def.unit}}</small></span>
-                  <span>{{catalogDestination(def)}}<small v-if="dictionaryConversion(def)" class="dictionary-conversion">{{t('item_packs.dictionary_conversion')}} · {{destinationDefinition(def)?.dictionary}}</small></span>
+                  <span>{{catalogDestinationLabel(def)}}<small v-if="dictionaryConversion(def)" class="dictionary-conversion">{{t('item_packs.dictionary_conversion')}} · {{destinationDefinition(def)?.dictionary}}</small></span>
                   <span><small class="state-tag" :class="catalogState(def)">{{catalogStateLabel(def)}}</small></span>
                   <button class="quiet-action edit-action" type="button" :disabled="busy" @click="openCatalog(def)">{{t('item_packs.change')}}</button>
                 </div>
                 <div v-if="catalogEdit===catalogKey(def)" class="inline-editor">
                   <strong>{{def.name}}</strong>
-                  <div class="editor-controls"><input v-model="targetSearch" type="search" :placeholder="t('item_packs.search_mapping')" /><select v-model="catalogChoice" :aria-label="t('item_packs.local_record')"><option value="">{{t('item_packs.match_automatic')}} — {{automaticTarget(def)}}</option><option v-for="target in filteredTargets(def)" :key="target.name" :value="target.name">{{target.name}}{{target.unit?' ('+target.unit+')':''}}{{target.dictionary?' — '+target.dictionary:''}}</option></select></div>
+                  <div class="editor-controls"><input v-model="targetSearch" type="search" :placeholder="t('item_packs.search_mapping')" /><select v-model="catalogChoice" :aria-label="t('item_packs.local_record')"><option value="">{{t('item_packs.match_automatic')}} — {{automaticTargetLabel(def)}}</option><option v-for="target in filteredTargets(def)" :key="target.name" :value="target.name">{{target.name}}{{target.unit?' ('+target.unit+')':''}}{{target.dictionary?' — '+target.dictionary:''}}</option></select></div>
                   <div class="pack-controls"><button type="button" class="primary-action" :disabled="busy" @click="saveCatalog(def)">{{t('packs.apply')}}</button><button type="button" @click="catalogEdit=null">{{t('item_packs.close_editor')}}</button></div>
                 </div>
               </template>
@@ -425,6 +425,16 @@ function catalogEntry(row:CatalogDefinition){return preview.value?.catalog.entri
 function automaticTarget(row:CatalogDefinition){return catalogEntry(row)?.destination||row.name}
 function catalogDestination(row:CatalogDefinition){return catalogMatches[catalogKey(row)]||automaticTarget(row)}
 function destinationDefinition(row:CatalogDefinition){return compatibleTargets(row).find(r=>r.name===catalogDestination(row))}
+function automaticTargetLabel(row:CatalogDefinition){
+  const entry=catalogEntry(row)
+  if(!entry||entry.action==='conflict')return t('item_packs.mapping_unresolved')
+  const target=automaticTarget(row)
+  return t(compatibleTargets(row).some(r=>r.name===target)?'item_packs.mapping_use_named':'item_packs.mapping_create_named',{name:target})
+}
+function catalogDestinationLabel(row:CatalogDefinition){
+  const target=catalogMatches[catalogKey(row)]
+  return target?t('item_packs.mapping_use_named',{name:target}):automaticTargetLabel(row)
+}
 function dictionaryConversion(row:CatalogDefinition){const target=destinationDefinition(row);return !!target&&(textToDictionary(row,target)||dictionaryRemap(row,target))}
 function catalogState(row:CatalogDefinition):'match'|'create'|'attention'{
   if(catalogMatches[catalogKey(row)])return 'match'
