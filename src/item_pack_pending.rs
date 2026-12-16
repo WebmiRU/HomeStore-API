@@ -57,7 +57,7 @@ pub(crate) async fn download(rows:&[Pending],progress:&Progress)->Result<(Pack,B
         match r.kind.as_str(){"image"=>x.images.push(r.asset.clone()),"file"=>x.files.push(r.asset.clone()),"vendor_logo"=>x.vendor_logo=Some(r.asset.clone()),_=>return Err(ApiError::Internal)}
         pack.items.push(x);
     }
-    let sel=Selection{options:Options::default(),selected:(0..rows.len()).map(|index|Choice{index,category_path:vec![]}).collect(),create_categories:false,download_remote:true,skip_unavailable:true,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::new()};
+    let sel=Selection{options:Options::default(),selected:(0..rows.len()).map(|index|Choice{index,category_path:vec![]}).collect(),create_categories:false,download_remote:true,skip_unavailable:true,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::new(),conflict_values:BTreeMap::new()};
     let failed=item_pack_remote::prepare(&mut pack,&sel,progress).await?;
     Ok((pack,failed.into_iter().map(|r|(r.index,r.reason)).collect()))
 }

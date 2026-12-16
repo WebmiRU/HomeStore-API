@@ -225,9 +225,10 @@ async fn item_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::
     let saved:crate::item_pack::SavedMatches=tx.query("SELECT kind,source_key,target_id FROM public.import_catalog_match WHERE user_id=$1",&[&o]).await.map_err(file_sql_error)?.into_iter().map(|r|((r.get(0),r.get(1)),r.get(2))).collect();
     result["saved_matches"]=crate::item_pack::saved_suggestions(&pack,&catalog,&saved);
     let titles=tx.query("SELECT id,title FROM public.item WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id",&[&o]).await.map_err(file_sql_error)?.into_iter().map(|r|(r.get(0),r.get(1))).collect();
+    let internal=crate::item_pack::archive_duplicates(&pack);
     let mut duplicates=Vec::new();
     for (i,choices) in crate::item_pack::duplicate_shortlists(&pack,titles).into_iter().enumerate(){
-        let mut candidates=Vec::new();
+        let mut candidates=internal[i].clone();
         for(id,score)in choices{let detail=super::catalog_pg::item_detail(&tx,o,id).await?;
             candidates.push(crate::item_pack::duplicate_candidate(&pack.items[i],id,score,&detail,&catalog,&pack.catalog));}
         candidates.sort_by_key(|c|(c["recommended"]!=true,std::cmp::Reverse(c["score"].as_u64().unwrap_or(0))));
@@ -266,7 +267,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
     catalog_pack_apply(&tx,o,plan.catalog.clone(),&agent).await?;
     let cats=crate::data_packs::index(pack_rows(&tx,o).await?)?;let mut catalog=catalog_pack_rows(&tx,o).await?;
     crate::item_pack::alias_catalog(&mut catalog,&plan.aliases)?;
-    let mut ids=Vec::new();let mut merged=0usize;
+    let mut ids=Vec::new();let mut saved=std::collections::BTreeMap::new();let mut merged=0usize;
     for choice in &plan.choices{
         let x=&pack.items[choice.index];
         job.progress.check()?;
@@ -287,18 +288,25 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
             }}
         }}
         let body=crate::item_pack::item_body(x,choice,&plan.options,&cats,&catalog)?;
-        let id=if let Some(&id)=plan.duplicates.get(&choice.index){
+        let id=if let Some(&target)=plan.duplicates.get(&choice.index){
+            let id=crate::item_pack::resolve_duplicate(target,&saved)?;
             // Owner-scoped row lock before re-reading the selected card.
             tx.query_opt("SELECT id FROM public.item WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE",&[&id,&o]).await.map_err(file_sql_error)?.ok_or(ApiError::Missing)?;
             let detail=super::catalog_pg::item_detail(&tx,o,id).await?;
-            crate::item_pack::validate_duplicate(x,&detail)?;
+            if target>0{crate::item_pack::validate_duplicate(x,&detail)?;}else if detail["data"]["is_owner"]!=true{return Err(ApiError::Forbidden)}
             let missing=crate::item_pack::merge_missing_properties(&body,&detail,&catalog,x);
+            let replacements=crate::item_pack::replacement_properties(&body,&detail,&catalog,x,plan.conflict_values.get(&choice.index))?;
+            for (pid,row) in &replacements{
+                if tx.query_one("SELECT EXISTS(SELECT 1 FROM public.item_partial_property WHERE item_id=$1 AND property_id=$2)",&[&id,pid]).await.map_err(file_sql_error)?.get::<_,bool>(0){return Err(ApiError::Validation("pack".into(),"Stock accounting property cannot be replaced during import".into()))}
+                tx.execute("DELETE FROM public.item_property WHERE item_id=$1 AND property_id=$2",&[&id,pid]).await.map_err(file_sql_error)?;
+                super::item_pg::append_missing_properties(&tx,o,id,&json!([row])).await?;
+            }
             super::item_pg::append_missing_properties(&tx,o,id,&missing).await?;
             if detail["data"]["payload"]["vendor_id"].is_null(){if let Some(v)=body["vendor_id"].as_i64(){
                 tx.execute("UPDATE public.item SET vendor_id=$1 WHERE id=$2 AND user_id=$3 AND vendor_id IS NULL",&[&v,&id,&o]).await.map_err(file_sql_error)?;
             }}
             tx.execute("UPDATE public.item SET updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2",&[&id,&o]).await.map_err(file_sql_error)?;
-            super::write_pg::audit(&tx,"item",o,id,"updated",json!({"source":"item-pack","changes":{"properties_added":missing,"merged":true}}),&agent).await?;
+            super::write_pg::audit(&tx,"item",o,id,"updated",json!({"source":"item-pack","changes":{"properties_added":missing,"properties_replaced":replacements,"merged":true}}),&agent).await?;
             merged+=1;id
         }else{
             let result=super::item_pg::save(&tx,o,None,body,&agent).await?;
@@ -323,6 +331,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
             if let Some(v)=v{if tx.query_one("SELECT logo_id IS NOT NULL FROM public.vendor WHERE id=$1 AND user_id=$2",&[&v,&o]).await.map_err(file_sql_error)?.get::<_,bool>(0){continue}}
             tx.execute("INSERT INTO public.import_pending_asset(user_id,item_id,vendor_id,kind,asset,source_key,reason) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",&[&o,&i,&v,&kind,&asset,&key,&reason]).await.map_err(file_sql_error)?;
         }
+        saved.insert(choice.index,id);
         ids.push(id);
         job.progress.set("saving",ids.len(),plan.choices.len(),Some(&x.title));
     }

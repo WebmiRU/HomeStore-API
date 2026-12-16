@@ -102,16 +102,24 @@
           <div v-for="g in duplicateGroups" :key="g.index" class="duplicate-row">
             <strong>{{rows[g.index]?.item.title}}</strong>
             <div class="duplicate-local">
-              <select v-if="g.candidates.length>1" :disabled="busy" :value="duplicateCandidate(g)?.id" :aria-label="t('item_packs.local_record')" @change="duplicateTargets[g.index]=Number(($event.target as HTMLSelectElement).value);confirmed=false">
-                <option v-for="c in g.candidates" :key="c.id" :value="c.id">{{c.title}} — {{c.score}}%</option>
+              <select v-if="g.candidates.length>1" :disabled="busy" :value="duplicateCandidate(g)?.id" :aria-label="t('item_packs.local_record')" @change="chooseDuplicate(g,Number(($event.target as HTMLSelectElement).value))">
+                <option v-for="c in g.candidates" :key="c.id" :value="c.id">{{duplicateLabel(c)}}</option>
               </select>
-              <span v-else>{{duplicateCandidate(g)?.title}} — {{duplicateCandidate(g)?.score}}%</span>
+              <span v-else>{{duplicateCandidate(g) ? duplicateLabel(duplicateCandidate(g)!) : '—'}}</span>
               <small v-if="duplicateCandidate(g)?.conflicts.length" class="pack-warning">{{t('item_packs.duplicate_conflict')}}</small>
               <details v-if="duplicateCandidate(g)?.conflicts.length"><summary>{{t('item_packs.details')}}</summary>
-                <div v-for="(c,i) in duplicateCandidate(g)?.conflicts" :key="i" class="duplicate-conflict"><strong>{{c.name==='vendor'?t('item_packs.vendor'):c.name}}</strong><span>{{t('item_packs.local_record')}}: {{c.existing.join('; ')}} {{c.existing_unit||''}}</span><span>{{t('item_packs.source')}}: {{c.incoming.join('; ')}} {{c.incoming_unit||''}}</span></div>
+                <div v-for="(c,i) in duplicateCandidate(g)?.conflicts" :key="i" class="duplicate-conflict">
+                  <strong>{{c.name==='vendor'?t('item_packs.vendor'):c.name}}</strong>
+                  <span>{{t('item_packs.local_record')}}: {{c.existing.join('; ')}} {{c.existing_unit||''}}</span>
+                  <span>{{t('item_packs.source')}}: {{c.incoming.join('; ')}} {{c.incoming_unit||''}}</span>
+                  <select v-if="c.can_replace&&c.source_name" :disabled="busy||!activeTarget(g.index)||!importOptions.properties" :value="conflictChoices[g.index]?.[c.source_name]?'incoming':'keep'" :aria-label="c.name" @change="resolveConflict(g.index,c.source_name!,c.existing,($event.target as HTMLSelectElement).value==='incoming')">
+                    <option value="keep">{{t('item_packs.keep_existing')}}</option><option value="incoming">{{t('item_packs.use_incoming')}}</option>
+                  </select>
+                  <small v-else class="muted">{{t('item_packs.conflict_protected')}}</small>
+                </div>
               </details>
             </div>
-            <label class="check-line"><input type="checkbox" :disabled="busy" :checked="!!duplicateTargets[g.index]" @change="toggleDuplicate(g,($event.target as HTMLInputElement).checked)" /> {{t('item_packs.duplicate')}}</label>
+            <label class="check-line"><input type="checkbox" :disabled="busy" :checked="!!activeTarget(g.index)" @change="toggleDuplicate(g,($event.target as HTMLInputElement).checked)" /> {{t('item_packs.duplicate')}}</label>
           </div>
         </div>
         <h4>{{t('item_packs.include_data')}}</h4>
@@ -268,7 +276,7 @@ type Progress = {stage:string;current:number;total:number;name?:string|null;phas
 type Warning = {name:string;reason:string}
 type PendingAsset = {id:number;item_id:number|null;vendor_id:number|null;kind:string;title:string;name:string;reason:string}
 type CatalogDefinition = {kind:'vendor'|'property';name:string;detail?:string|null;unit?:string|null;dictionary?:string|null;group?:string|null}
-type DuplicateCandidate = {id:number;title:string;score:number;matches:number;recommended:boolean;conflicts:{name:string;existing:string[];incoming:string[];existing_unit?:string;incoming_unit?:string}[]}
+type DuplicateCandidate = {id:number;title:string;score:number;matches:number;recommended:boolean;conflicts:{name:string;source_name?:string;can_replace?:boolean;existing:string[];incoming:string[];existing_unit?:string;incoming_unit?:string}[]}
 type DuplicateGroup = {index:number;candidates:DuplicateCandidate[]}
 type Preview = {duplicates?:DuplicateGroup[];items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]};catalog_sources?:CatalogDefinition[];catalog_targets?:CatalogDefinition[];saved_matches?:{kind:string;source:string;target:string}[]}
 type Row = {item:PackItem;selected:boolean;destination:string[]}
@@ -286,10 +294,16 @@ const picked=ref(new Map<number,string>()),page=ref(1),lastPage=ref(1),pageItems
 const loading=ref(false),busy=ref(false),error=ref(''),message=ref('')
 const file=shallowRef<File|null>(null),preview=shallowRef<Preview|null>(null),rows=ref<Row[]>([])
 const duplicateTargets=reactive<Record<number,number>>({})
-const duplicateGroups=computed(()=>(preview.value?.duplicates||[]).filter(g=>rows.value[g.index]?.selected))
-const mergeCount=computed(()=>rows.value.filter((r,i)=>r.selected&&duplicateTargets[i]).length)
-function duplicateCandidate(g:DuplicateGroup){return g.candidates.find(c=>c.id===duplicateTargets[g.index])||g.candidates[0]}
-function toggleDuplicate(g:DuplicateGroup,on:boolean){if(on&&g.candidates[0])duplicateTargets[g.index]=g.candidates[0].id;else delete duplicateTargets[g.index];confirmed.value=false}
+const conflictChoices=reactive<Record<number,Record<string,string[]>>>({})
+const duplicateGroups=computed(()=>(preview.value?.duplicates||[]).filter(g=>rows.value[g.index]?.selected).map(g=>({...g,candidates:g.candidates.filter(c=>c.id>0||rows.value[-c.id-1]?.selected)})).filter(g=>g.candidates.length))
+function activeTarget(index:number){const id=duplicateTargets[index];return id&& (id>0||rows.value[-id-1]?.selected)?id:undefined}
+const mergeCount=computed(()=>rows.value.filter((r,i)=>r.selected&&activeTarget(i)).length)
+function duplicateCandidate(g:DuplicateGroup){return g.candidates.find(c=>c.id===activeTarget(g.index))||g.candidates[0]}
+function chooseDuplicate(g:DuplicateGroup,id?:number){if(id)duplicateTargets[g.index]=id;else delete duplicateTargets[g.index];delete conflictChoices[g.index];confirmed.value=false}
+function toggleDuplicate(g:DuplicateGroup,on:boolean){chooseDuplicate(g,on?duplicateCandidate(g)?.id:undefined)}
+function resolveConflict(index:number,source:string,existing:string[],incoming:boolean){if(!conflictChoices[index])conflictChoices[index]={};if(incoming)conflictChoices[index]![source]=existing.slice();else delete conflictChoices[index]![source];confirmed.value=false}
+function duplicateLabel(c:DuplicateCandidate){return c.title+' — '+c.score+'%'+(c.id<0?' · '+t('item_packs.archive_duplicate'):'')}
+watch(()=>rows.value.map(r=>r.selected),()=>{for(const key of Object.keys(duplicateTargets)){const i=Number(key);if(!rows.value[i]?.selected||!activeTarget(i)){delete duplicateTargets[i];delete conflictChoices[i]}}})
 const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<Record<string,string>>({})
 const wizardSteps=['item_packs.step_archive','item_packs.step_contents','item_packs.step_mapping','item_packs.step_review'] as const
 const wizardStep=ref(1),wizardReach=ref(1),fileInputKey=ref(0)
@@ -673,7 +687,13 @@ async function inspect(){
     const result:Preview=await uploadRequest('preview',file.value)
     preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:canonicalPath(item.category_path,result.categories)}))
     for(const k of Object.keys(duplicateTargets))delete duplicateTargets[Number(k)]
-    for(const g of result.duplicates||[]){const recommended=g.candidates.filter(c=>c.recommended);if(recommended.length===1&&recommended[0])duplicateTargets[g.index]=recommended[0].id}
+    for(const k of Object.keys(conflictChoices))delete conflictChoices[Number(k)]
+    for(const g of result.duplicates||[]){
+      const local=g.candidates.filter(c=>c.recommended&&c.id>0)
+      const internal=g.candidates.filter(c=>c.recommended&&c.id<0).sort((a,b)=>b.id-a.id)
+      if(local.length===1&&local[0])duplicateTargets[g.index]=local[0].id
+      else if(!local.length&&internal[0])duplicateTargets[g.index]=internal[0].id
+    }
     for(const k of Object.keys(catalogMatches))delete catalogMatches[k]
     for(const m of result.saved_matches||[])catalogMatches[JSON.stringify([m.kind,m.source])]=m.target
     rememberMatches.value=true
@@ -718,7 +738,7 @@ async function apply(){
   busy.value=true;error.value='';message.value=''
   const body=new FormData()
   body.append('archive',file.value)
-  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,remember_matches:rememberMatches.value,duplicates:Object.fromEntries(rows.value.flatMap((r,i)=>r.selected&&duplicateTargets[i]?[[i,duplicateTargets[i]]]:[])),catalog_matches:catalogRows.value.flatMap(def=>catalogMatches[catalogKey(def)]?[{kind:def.kind,source:def.name,target:catalogMatches[catalogKey(def)]}]:[]),selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
+  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,remember_matches:rememberMatches.value,duplicates:Object.fromEntries(rows.value.flatMap((r,i)=>r.selected&&activeTarget(i)?[[i,activeTarget(i)]]:[])),conflict_values:importOptions.properties?Object.fromEntries(rows.value.flatMap((r,i)=>r.selected&&activeTarget(i)&&Object.keys(conflictChoices[i]||{}).length?[[i,conflictChoices[i]]]:[])):{},catalog_matches:catalogRows.value.flatMap(def=>catalogMatches[catalogKey(def)]?[{kind:def.kind,source:def.name,target:catalogMatches[catalogKey(def)]}]:[]),selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
   warnings.value=[]
   beginOperation('import')
   let success=false
