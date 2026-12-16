@@ -70,9 +70,51 @@ fn linked(c:&Connection,o:i64,id:i64,k:&str)->Result<Vec<i64>,ApiError>{
     let rows=stmt.query_map(params![id,o],|r|r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+
+ // Keep the printable rows and the list summary on exactly the same selection.
+ // Only the two supported SQL dialects are interpolated here.
+pub(crate) fn print_queries(pg:bool,all:bool)->[String;3]{
+    let(ns,o,id)=if pg{("public.","$1","$2")}else{("","?1","?2")};
+    let mut items=format!("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title) FROM {ns}item i JOIN {ns}label_list_m2m_item t ON t.item_id=i.id JOIN {ns}code c ON c.item_id=i.id WHERE t.label_list_id={id} AND i.user_id={o} AND i.deleted_at IS NULL");
+    if !all{items.push_str(&format!(" AND c.id=(SELECT id FROM {ns}code WHERE item_id=i.id ORDER BY sort,id LIMIT 1)"));}
+    items.push_str(" ORDER BY i.id,c.sort,c.id");
+    [items,format!("SELECT c.code,COALESCE(NULLIF(s.title_print,''),s.title) FROM {ns}store s JOIN {ns}label_list_m2m_store t ON t.store_id=s.id JOIN {ns}code c ON c.id=(SELECT id FROM {ns}code WHERE store_id=s.id ORDER BY sort,id LIMIT 1) WHERE t.label_list_id={id} AND s.user_id={o} AND s.deleted_at IS NULL ORDER BY s.id"),
+        format!("SELECT code,'' FROM {ns}code WHERE user_id={o} AND label_list_id={id} ORDER BY id")]
+}
+pub(crate) fn sheet_stats(count:i64,capacity:Option<i64>)->Value{
+    let Some(cap)=capacity.filter(|n|*n>0)else{return Value::Null};
+    let full=count/cap;
+    let rest=count%cap;
+    let sheets=full+i64::from(rest!=0);
+    let last=if count>0&&rest==0{cap}else{rest};
+    json!({"labels_count":count,"labels_per_sheet":cap,"full_sheets":full,"total_sheets":sheets,
+        "last_sheet_labels":last,"free_slots":cap-last})
+}
+fn set_sheet_stats(c:&Connection,o:i64,id:i64,v:&Value)->ApiResult{
+    let capacity=v["label_preset"]["labels_per_sheet"].as_i64().filter(|n|*n>0);
+    if capacity.is_none(){return Ok(Value::Null)}
+    let mut count=0i64;
+    for q in print_queries(false,v["print_all_codes"]==true){
+        count+=c.query_row(&format!("SELECT count(*) FROM ({q}) AS printable"),params![o,id],|r|r.get::<_,i64>(0))?;
+    }
+    Ok(sheet_stats(count,capacity))
+}
+#[cfg(test)]
+mod sheet_stats_tests{
+    use super::*;
+    #[test]fn sheet_fill_edges(){
+        for (n,full,total,last,free) in [(0,0,0,0,24),(10,0,1,10,14),(24,1,1,24,0),(34,1,2,10,14),(48,2,2,24,0)]{
+            assert_eq!(sheet_stats(n,Some(24)),json!({"labels_count":n,"labels_per_sheet":24,"full_sheets":full,"total_sheets":total,"last_sheet_labels":last,"free_slots":free}));
+        }
+        assert!(sheet_stats(10,None).is_null());
+        assert!(sheet_stats(10,Some(0)).is_null());
+    }
+}
+
 fn hydrate(c:&Connection,o:i64,mut v:Value)->ApiResult{
     let id=v["id"].as_i64().ok_or(ApiError::Internal)?;
     v["label_preset"]=if let Some(p)=v["label_preset_id"].as_i64(){match preset(c,o,p,true){Ok(x)=>x,Err(ApiError::Missing)=>Value::Null,Err(e)=>return Err(e)}}else{Value::Null};
+    v["sheet_stats"]=set_sheet_stats(c,o,id,&v)?;
     let mut items=Vec::new();
     for n in linked(c,o,id,"item")?{let mut x=item_detail(c,o,n)?["data"].clone();item_write::capability(c,o,&mut x)?;items.push(x)}
     let wanted=linked(c,o,id,"store")?;

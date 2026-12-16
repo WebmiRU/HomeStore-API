@@ -161,10 +161,8 @@ fn set_job(c:&Connection,o:i64,id:i64)->ApiResult{
     let set=labels::set_base(c,o,id)?;let p=set["label_preset_id"].as_i64().ok_or_else(||invalid("Шаблон не указан"))?;
     let options=labels::preset(c,o,p,true)?;
     let mut out=Vec::new();
-    let mut q=String::from("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title) FROM item i JOIN label_list_m2m_item t ON t.item_id=i.id JOIN code c ON c.item_id=i.id WHERE t.label_list_id=?2 AND i.user_id=?1 AND i.deleted_at IS NULL");
-    if set["print_all_codes"]!=true{q.push_str(" AND c.id=(SELECT id FROM code WHERE item_id=i.id ORDER BY sort,id LIMIT 1)")}
-    q.push_str(" ORDER BY i.id,c.sort,c.id LIMIT 10001");
-    for sql in [q,"SELECT c.code,COALESCE(NULLIF(s.title_print,''),s.title) FROM store s JOIN label_list_m2m_store t ON t.store_id=s.id JOIN code c ON c.id=(SELECT id FROM code WHERE store_id=s.id ORDER BY sort,id LIMIT 1) WHERE t.label_list_id=?2 AND s.user_id=?1 AND s.deleted_at IS NULL ORDER BY s.id LIMIT 10001".into(),"SELECT code,'' FROM code WHERE user_id=?1 AND label_list_id=?2 ORDER BY id LIMIT 10001".into()]{
+    for q in labels::print_queries(false,set["print_all_codes"]==true){
+        let sql=format!("{q} LIMIT 10001");
         let mut stmt=c.prepare(&sql)?;let rows=stmt.query_map(params![o,id],|r|Ok(json!({"code":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?})))?;
         for r in rows{out.push(r?);if out.len()>MAX{return Err(invalid("Слишком много этикеток"))}}
     }

@@ -5,6 +5,15 @@ import type { ItemResponse } from './item'
 import type { StoreResponse } from './store'
 import type { UserBrief } from './code'
 
+export type LabelSheetStats = {
+  labels_count: number
+  labels_per_sheet: number
+  full_sheets: number
+  total_sheets: number
+  last_sheet_labels: number
+  free_slots: number
+}
+
 export type LabelListResponse = {
   id: number
   user_id?: number | null
@@ -24,6 +33,7 @@ export type LabelListResponse = {
   /** Сколько кодов сгенерировано в наборе. Непустой — набор безымянных этикеток. */
   codes_count?: number
   has_collisions?: boolean
+  sheet_stats?: LabelSheetStats | null
 }
 
 export type LabelListChoice = { id: number; title: string; selected: boolean }

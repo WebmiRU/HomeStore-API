@@ -46,6 +46,22 @@
         }}</NuxtLink>
         <span v-else class="muted">—</span>
       </template>
+      <template #cell-full_sheets="{ row: list }">
+        <span v-if="list.sheet_stats" class="sheet-ratio" :class="{ 'sheet-complete': list.sheet_stats.total_sheets > 0 && list.sheet_stats.full_sheets === list.sheet_stats.total_sheets }" :title="t('label_lists.sheet_total_labels', { count: list.sheet_stats.labels_count })">
+          {{ list.sheet_stats.full_sheets }} / {{ list.sheet_stats.total_sheets }}
+        </span>
+        <span v-else class="muted">—</span>
+      </template>
+      <template #cell-last_sheet="{ row: list }">
+        <div v-if="list.sheet_stats" class="sheet-fill" :class="{ 'sheet-complete': list.sheet_stats.free_slots === 0 }">
+          <strong class="sheet-ratio">{{ list.sheet_stats.last_sheet_labels }} / {{ list.sheet_stats.labels_per_sheet }}</strong>
+          <progress :value="list.sheet_stats.last_sheet_labels" :max="list.sheet_stats.labels_per_sheet" :aria-label="t('label_lists.last_sheet')" />
+          <small v-if="list.sheet_stats.labels_count === 0" class="muted">{{ t('label_lists.sheet_empty') }}</small>
+          <small v-else-if="list.sheet_stats.free_slots === 0">{{ t('label_lists.sheet_filled') }}</small>
+          <small v-else class="muted">{{ t('label_lists.sheet_free', { count: list.sheet_stats.free_slots }) }}</small>
+        </div>
+        <span v-else class="muted">—</span>
+      </template>
       <template #cell-has_collisions="{ row: list }">
         <NuxtLink v-if="list.has_collisions" to="/code-conflicts" :title="t('codes.print_collision_warning')" class="collision-link"><CollisionBadge :value="true" /></NuxtLink>
         <CollisionBadge v-else :value="list.has_collisions" />
@@ -143,6 +159,8 @@ const columns = computed(() => [
   { key: 'id', label: 'ID' },
   { key: 'title', label: t('common.title') },
   { key: 'label_preset', label: t('label_lists.template') },
+  { key: 'full_sheets', label: t('label_lists.full_sheets') },
+  { key: 'last_sheet', label: t('label_lists.last_sheet') },
   { key: 'has_collisions', label: t('codes.collisions_column') },
   { key: 'created_at', label: t('common.created') },
   { key: 'updated_at', label: t('common.updated') },
@@ -371,4 +389,10 @@ watch(
     gap: 8px;
   }
 }
+.sheet-ratio{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sheet-fill{display:grid;gap:3px;min-width:0;max-width:160px}
+.sheet-fill progress{width:100%;height:6px;accent-color:var(--accent);border:0}
+.sheet-fill small{font-size:.8rem;white-space:normal;overflow-wrap:anywhere}
+.sheet-complete{color:var(--success-ink)}
+.sheet-complete progress{accent-color:var(--success)}
 .collision-link{display:inline-block;text-decoration:none}.collision-link:hover{filter:brightness(1.1)}</style>

@@ -91,6 +91,14 @@ async fn hydrate(c:&impl GenericClient,o:i64,mut v:Value)->Result<Value>{
     v["label_preset"]=if let Some(pid)=v["label_preset_id"].as_i64(){
         match preset(c,o,pid,true).await{Ok(p)=>p,Err(ApiError::Missing)=>Value::Null,Err(e)=>return Err(e)}
     }else{Value::Null};
+    let capacity=v["label_preset"]["labels_per_sheet"].as_i64().filter(|n|*n>0);
+    v["sheet_stats"]=if capacity.is_some(){
+        let mut count=0i64;
+        for q in crate::labels::print_queries(true,v["print_all_codes"]==true){
+            count+=c.query_one(&format!("SELECT count(*) FROM ({q}) AS printable"),&[&o,&id]).await.map_err(err)?.get::<_,i64>(0);
+        }
+        crate::labels::sheet_stats(count,capacity)
+    }else{Value::Null};
     let mut items=Vec::new();
     for n in linked(c,o,id,"item").await?{items.push(catalog_pg::item_detail(c,o,n).await?["data"].clone());}
     let wanted=linked(c,o,id,"store").await?;
@@ -202,13 +210,9 @@ pub(super) async fn print_job(c:&impl GenericClient,o:i64,id:i64)->Result<Value>
     let set=set_base(c,o,id).await?;
     let p=set["label_preset_id"].as_i64().ok_or_else(||bad("options","Шаблон не указан"))?;
     let options=preset(c,o,p,true).await?;
-    let mut q=String::from("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title) FROM public.item i JOIN public.label_list_m2m_item t ON t.item_id=i.id JOIN public.code c ON c.item_id=i.id WHERE t.label_list_id=$2 AND i.user_id=$1 AND i.deleted_at IS NULL");
-    if set["print_all_codes"]!=true{q.push_str(" AND c.id=(SELECT id FROM public.code WHERE item_id=i.id ORDER BY sort,id LIMIT 1)")}
-    q.push_str(" ORDER BY i.id,c.sort,c.id LIMIT 10001");
     let mut labels=Vec::new();
-    for sql in [q,
-        "SELECT c.code,COALESCE(NULLIF(s.title_print,''),s.title) FROM public.store s JOIN public.label_list_m2m_store t ON t.store_id=s.id JOIN public.code c ON c.id=(SELECT id FROM public.code WHERE store_id=s.id ORDER BY sort,id LIMIT 1) WHERE t.label_list_id=$2 AND s.user_id=$1 AND s.deleted_at IS NULL ORDER BY s.id LIMIT 10001".into(),
-        "SELECT code,'' FROM public.code WHERE user_id=$1 AND label_list_id=$2 ORDER BY id LIMIT 10001".into()]{
+    for q in crate::labels::print_queries(true,set["print_all_codes"]==true){
+        let sql=format!("{q} LIMIT 10001");
         for r in c.query(&sql,&[&o,&id]).await.map_err(err)?{
             labels.push(json!({"code":r.get::<_,String>(0),"title":r.get::<_,String>(1)}));
             if labels.len()>10000{return Err(bad("options","Слишком много этикеток"))}
