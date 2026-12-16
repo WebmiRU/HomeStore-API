@@ -44,7 +44,12 @@ MEDIA = {
             "https://i5.walmartimages.com/seo/Unique-Bargains-10Pcs-3V-5V-12V-42Ohm-2-Terminals-Passive-Electronic-Buzzer-12mmx8-5mm_222e119d-cbe1-4ab4-b23e-c1d98ef313fb_1.83430297bca01d5fe65027c088f6c951.jpeg"], "Справочное фото похожего пассивного зуммера 42 Ом с открытой платой. Точная модель неизвестна.")
     ],
     "SRD-03VDC-SL-C": [
-        ("images", "SRD-03VDC-SL-C.jpg", ["https://www.tinytronics.nl/image/cache/catalog/products_2024/relay-3v-250vac-10a-main-1500x1500.jpg"], "Фото модели Songle."),
+        ("images", "SRD-03VDC-SL-C.jpg", [
+            "https://images.tcdn.com.br/img/img_prod/751846/rele_songle_3v_10a_7350_1_092f65dff9a0324c3d2fbfb1d4511253.jpg",
+            "https://mvelectronica.s3.us-east-2.amazonaws.com/productos/R3VORI/67d874d5be7ff.webp",
+            "https://bizweb.dktcdn.net/100/408/906/products/3v-1-1723262381935.jpg?v=1723431036373",
+            "https://www.picclickimg.com/fpIAAOSwowBbZB7v/3V-5V-6V-9V-12V-24V-48V-10A-Mini-Songle-SPDT-PCB-Relay-5.webp",
+            "https://www.tinytronics.nl/image/cache/catalog/products_2024/relay-3v-250vac-10a-main-1500x1500.jpg"], "Фото модели Songle."),
         ("files", "SRD-series-datasheet.pdf", [SRD], "Оригинальная документация серии Songle SRD, включая 3 и 5 В.")
     ],
     "SRD-05VDC-SL-C": [
