@@ -102,6 +102,28 @@ fn set_sheet_stats(c:&Connection,o:i64,id:i64,v:&Value)->ApiResult{
 #[cfg(test)]
 mod sheet_stats_tests{
     use super::*;
+    #[test]fn sheet_fill_counts_the_same_printable_rows_as_pdf(){
+        let c=crate::tests::fixture();
+        c.execute_batch(r#"
+            INSERT INTO item(id,user_id,title) VALUES(901,1,'Example'),(902,1,'Deleted');
+            UPDATE item SET deleted_at=CURRENT_TIMESTAMP WHERE id=902;
+            INSERT INTO store(id,user_id,title) VALUES(901,1,'Example store');
+            INSERT INTO label_list(id,user_id,title,print_all_codes) VALUES(901,1,'Example list',0);
+            INSERT INTO label_list_m2m_item(label_list_id,item_id) VALUES(901,901),(901,902);
+            INSERT INTO label_list_m2m_store(label_list_id,store_id) VALUES(901,901);
+            INSERT INTO code(id,code,user_id,item_id,store_id,label_list_id,sort) VALUES
+                (901,'sheet-item-1',1,901,NULL,NULL,0),
+                (902,'sheet-item-2',1,901,NULL,NULL,1),
+                (903,'sheet-store-1',1,NULL,901,NULL,0),
+                (904,'sheet-store-2',1,NULL,901,NULL,1),
+                (905,'sheet-blank',1,NULL,NULL,901,0),
+                (906,'sheet-deleted',1,902,NULL,NULL,0);
+        "#).unwrap();
+        let mut v=json!({"label_preset":{"labels_per_sheet":3},"print_all_codes":false});
+        assert_eq!(set_sheet_stats(&c,1,901,&v).unwrap(),sheet_stats(3,Some(3)));
+        v["print_all_codes"]=json!(true);
+        assert_eq!(set_sheet_stats(&c,1,901,&v).unwrap(),sheet_stats(4,Some(3)));
+    }
     #[test]fn sheet_fill_edges(){
         for (n,full,total,last,free) in [(0,0,0,0,24),(10,0,1,10,14),(24,1,1,24,0),(34,1,2,10,14),(48,2,2,24,0)]{
             assert_eq!(sheet_stats(n,Some(24)),json!({"labels_count":n,"labels_per_sheet":24,"full_sheets":full,"total_sheets":total,"last_sheet_labels":last,"free_slots":free}));
