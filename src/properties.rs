@@ -63,6 +63,12 @@ pub(crate) fn partial(c:&Connection,owner:i64,id:i64,quantity:i64)->Result<Vec<V
 }
 
 pub(crate) fn replace(c:&Connection,o:i64,id:i64,input:&Value)->Result<(),ApiError>{
+    write_values(c,o,id,input,true)
+}
+pub(crate) fn append_missing(c:&Connection,o:i64,id:i64,input:&Value)->Result<(),ApiError>{
+    write_values(c,o,id,input,false)
+}
+fn write_values(c:&Connection,o:i64,id:i64,input:&Value,replace:bool)->Result<(),ApiError>{
     let bad=|s:&str|ApiError::Validation("properties".into(),s.into());
     let rows=input.as_array().ok_or_else(||bad("Invalid properties array"))?;
     if rows.len()>1000{return Err(bad("Too many properties"))}
@@ -95,7 +101,7 @@ pub(crate) fn replace(c:&Connection,o:i64,id:i64,input:&Value)->Result<(),ApiErr
             values.push((pid,raw,did,*n));*n+=1;
         }
     }
-    c.execute("DELETE FROM item_property WHERE item_id=?1",[id])?;
+    if replace{c.execute("DELETE FROM item_property WHERE item_id=?1",[id])?;}
     for (pid,raw,did,sort) in values{
         c.execute("INSERT INTO item_property(item_id,property_id,value,dictionary_value_id,sort,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![id,pid,raw,did,sort])?;
     }

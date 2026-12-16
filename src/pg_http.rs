@@ -224,6 +224,15 @@ async fn item_pack_preview(State(s):State<PgState>,h:HeaderMap,body:axum::body::
     let mut result=crate::item_pack::preview(&pack,&crate::data_packs::index(pack_rows(&tx,o).await?)?,&catalog);
     let saved:crate::item_pack::SavedMatches=tx.query("SELECT kind,source_key,target_id FROM public.import_catalog_match WHERE user_id=$1",&[&o]).await.map_err(file_sql_error)?.into_iter().map(|r|((r.get(0),r.get(1)),r.get(2))).collect();
     result["saved_matches"]=crate::item_pack::saved_suggestions(&pack,&catalog,&saved);
+    let titles=tx.query("SELECT id,title FROM public.item WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id",&[&o]).await.map_err(file_sql_error)?.into_iter().map(|r|(r.get(0),r.get(1))).collect();
+    let mut duplicates=Vec::new();
+    for (i,choices) in crate::item_pack::duplicate_shortlists(&pack,titles).into_iter().enumerate(){
+        let mut candidates=Vec::new();
+        for(id,score)in choices{let detail=super::catalog_pg::item_detail(&tx,o,id).await?;
+            candidates.push(crate::item_pack::duplicate_candidate(&pack.items[i],id,score,&detail,&catalog,&pack.catalog));}
+        if !candidates.is_empty(){duplicates.push(json!({"index":i,"candidates":candidates}));}
+    }
+    result["duplicates"]=json!(duplicates);
     tx.commit().await.map_err(file_sql_error)?;Ok(Json(result))
 }
 async fn item_pack_progress(State(s):State<PgState>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>>{
@@ -256,7 +265,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
     catalog_pack_apply(&tx,o,plan.catalog.clone(),&agent).await?;
     let cats=crate::data_packs::index(pack_rows(&tx,o).await?)?;let mut catalog=catalog_pack_rows(&tx,o).await?;
     crate::item_pack::alias_catalog(&mut catalog,&plan.aliases)?;
-    let mut ids=Vec::new();
+    let mut ids=Vec::new();let mut merged=0usize;
     for choice in &plan.choices{
         let x=&pack.items[choice.index];
         job.progress.check()?;
@@ -276,8 +285,24 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
                 }
             }}
         }}
-        let result=super::item_pg::save(&tx,o,None,crate::item_pack::item_body(x,choice,&plan.options,&cats,&catalog)?,&agent).await?;
-        let id=result["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
+        let body=crate::item_pack::item_body(x,choice,&plan.options,&cats,&catalog)?;
+        let id=if let Some(&id)=plan.duplicates.get(&choice.index){
+            // Owner-scoped row lock before re-reading the selected card.
+            tx.query_opt("SELECT id FROM public.item WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE",&[&id,&o]).await.map_err(file_sql_error)?.ok_or(ApiError::Missing)?;
+            let detail=super::catalog_pg::item_detail(&tx,o,id).await?;
+            crate::item_pack::validate_duplicate(x,&detail)?;
+            let missing=crate::item_pack::merge_missing_properties(&body,&detail,&catalog);
+            super::item_pg::append_missing_properties(&tx,o,id,&missing).await?;
+            if detail["data"]["payload"]["vendor_id"].is_null(){if let Some(v)=body["vendor_id"].as_i64(){
+                tx.execute("UPDATE public.item SET vendor_id=$1 WHERE id=$2 AND user_id=$3 AND vendor_id IS NULL",&[&v,&id,&o]).await.map_err(file_sql_error)?;
+            }}
+            tx.execute("UPDATE public.item SET updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2",&[&id,&o]).await.map_err(file_sql_error)?;
+            super::write_pg::audit(&tx,"item",o,id,"updated",json!({"source":"item-pack","changes":{"properties_added":missing,"merged":true}}),&agent).await?;
+            merged+=1;id
+        }else{
+            let result=super::item_pg::save(&tx,o,None,body,&agent).await?;
+            result["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?
+        };
         if plan.options.images{for a in &x.images{
             job.progress.check()?;
             job.progress.detail("image",&a.name);
@@ -288,9 +313,9 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
             job.progress.check()?;
             job.progress.detail("file",&a.name);
             let u=crate::item_files::prepare(a.name.clone(),pack.assets[&a.sha256].clone())?;
-            let(v,_)=file_persist(&tx,o,id,s.storage.clone().ok_or(ApiError::Missing)?,u,&agent).await?;
+            let(v,attached)=file_persist(&tx,o,id,s.storage.clone().ok_or(ApiError::Missing)?,u,&agent).await?;
             let fid=v["id"].as_i64().ok_or(ApiError::Internal)?;
-            tx.execute("UPDATE public.item_file SET description=$1 WHERE id=$2 AND item_id=$3",&[&a.description,&fid,&id]).await.map_err(file_sql_error)?;
+            if attached{tx.execute("UPDATE public.item_file SET description=$1 WHERE id=$2 AND item_id=$3",&[&a.description,&fid,&id]).await.map_err(file_sql_error)?;}
         }}
         let vendor=crate::data_packs::catalog_ref(&catalog,"vendor",&if plan.options.vendor{x.vendor.clone()}else{None})?;
         for(i,v,kind,asset,key,reason)in crate::item_pack_pending::entries(id,vendor,choice.index,&warnings)?{
@@ -308,7 +333,7 @@ async fn item_pack_import(State(s):State<PgState>,h:HeaderMap,m:Multipart)->Resu
         }
     }
     job.progress.begin_commit()?;
-    tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len(),"ids":ids,"warnings":crate::item_pack_remote::warning_summary(&warnings)})))
+    tx.commit().await.map_err(file_sql_error)?;Ok(Json(json!({"created":ids.len()-merged,"merged":merged,"ids":ids,"warnings":crate::item_pack_remote::warning_summary(&warnings)})))
 }
 
 

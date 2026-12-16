@@ -44,6 +44,12 @@ pub(super) async fn codes(c:&Transaction<'_>,o:i64,id:i64,input:&Value,release:b
     Ok(())
 }
 async fn replace_properties(c:&Transaction<'_>,o:i64,id:i64,input:&Value)->Result<()>{
+    write_properties(c,o,id,input,true).await
+}
+pub(super) async fn append_missing_properties(c:&Transaction<'_>,o:i64,id:i64,input:&Value)->Result<()>{
+    write_properties(c,o,id,input,false).await
+}
+async fn write_properties(c:&Transaction<'_>,o:i64,id:i64,input:&Value,replace:bool)->Result<()>{
     let rows=input.as_array().filter(|r|r.len()<=1000).ok_or_else(||bad("properties","Invalid properties array"))?;
     let mut values=Vec::new();let mut seen=HashSet::new();let mut order=HashMap::<i64,i64>::new();
     for row in rows{
@@ -70,7 +76,7 @@ async fn replace_properties(c:&Transaction<'_>,o:i64,id:i64,input:&Value)->Resul
             let sort=order.entry(pid).or_default();values.push((pid,raw,did,*sort));*sort+=1;
         }
     }
-    c.execute("DELETE FROM public.item_property WHERE item_id=$1",&[&id]).await.map_err(err)?;
+    if replace{c.execute("DELETE FROM public.item_property WHERE item_id=$1",&[&id]).await.map_err(err)?;}
     for(pid,raw,did,sort)in values{
         c.execute("INSERT INTO public.item_property(item_id,property_id,value,dictionary_value_id,sort,created_at,updated_at) VALUES($1,$2,$3,$4,$5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",&[&id,&pid,&raw,&did,&sort]).await.map_err(err)?;
     }Ok(())

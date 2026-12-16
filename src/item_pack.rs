@@ -60,7 +60,7 @@ pub(crate) struct Choice{pub index:usize,pub category_path:Vec<String>}
 pub(crate) struct CatalogMatch{kind:String,source:String,target:String}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Selection{pub options:Options,pub selected:Vec<Choice>,pub create_categories:bool,#[serde(default)]pub download_remote:bool,#[serde(default)]pub skip_unavailable:bool,#[serde(default)]pub catalog_matches:Vec<CatalogMatch>,#[serde(default)]pub remember_matches:bool}
+pub(crate) struct Selection{pub options:Options,pub selected:Vec<Choice>,pub create_categories:bool,#[serde(default)]pub download_remote:bool,#[serde(default)]pub skip_unavailable:bool,#[serde(default)]pub catalog_matches:Vec<CatalogMatch>,#[serde(default)]pub remember_matches:bool,#[serde(default)]pub duplicates:BTreeMap<usize,i64>}
 fn name(s:&str,max:usize)->bool{!s.is_empty()&&s.trim()==s&&s.chars().count()<=max&&!s.chars().any(char::is_control)}
 fn path_ok(p:&[String])->bool{p.len()<=32&&p.iter().all(|s|name(s,500))}
 fn hash_ok(h:&str)->bool{h.len()==64&&h.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
@@ -352,11 +352,118 @@ pub(crate) fn preview(pack:&Pack,categories:&BTreeMap<Vec<String>,i64>,catalog:&
         "catalog_sources":pack.catalog.iter().filter(|r|matches!(r.kind.as_str(),"vendor"|"property")).collect::<Vec<_>>(),
         "catalog_targets":catalog.values().map(|(_,r)|r).filter(|r|matches!(r.kind.as_str(),"vendor"|"property")).collect::<Vec<_>>()})
 }
-pub(crate) struct Plan{pub choices:Vec<Choice>,pub categories:Vec<Vec<String>>,pub catalog:Vec<CatalogRow>,pub aliases:Aliases,pub options:Options,pub match_changes:MatchChanges}
+
+ // Duplicate detection is deliberately advisory: a similarity score is not
+ // a probability of identity. Model suffixes and numeric differences must
+ // never be silently merged on the basis of a fuzzy name.
+fn duplicate_name(s:&str)->String{
+    s.to_lowercase().chars().filter(|c|c.is_alphanumeric()||matches!(c,'.'|','|'-'|'/')).map(|c|if c==','{'.'}else{c}).collect()
+}
+fn grams(s:&str)->BTreeSet<String>{
+    let c=s.chars().collect::<Vec<_>>();
+    if c.len()<3{return BTreeSet::from([s.to_owned()])}
+    c.windows(3).map(|w|w.iter().collect()).collect()
+}
+pub(crate) fn duplicate_score(a:&str,b:&str)->u32{
+    let a=duplicate_name(a);let b=duplicate_name(b);
+    if a.is_empty()||b.is_empty(){return 0}
+    if a==b{return 100}
+    let a=grams(&a);let b=grams(&b);
+    (200*a.intersection(&b).count()/(a.len()+b.len())) as u32
+}
+pub(crate) fn duplicate_shortlists(pack:&Pack,titles:Vec<(i64,String)>)->Vec<Vec<(i64,u32)>>{
+    // Build an inverted index once, not a quadratic edit-distance matrix.
+    let mut index=BTreeMap::<String,Vec<usize>>::new();
+    let mut names=Vec::new();let mut sizes=Vec::new();
+    for (i,(_,title)) in titles.iter().enumerate(){
+        let n=duplicate_name(title);let g=grams(&n);sizes.push(g.len());names.push(n);
+        for k in g{index.entry(k).or_default().push(i);}
+    }
+    pack.items.iter().map(|x|{
+        let n=duplicate_name(&x.title);let g=grams(&n);let mut hits=BTreeMap::<usize,usize>::new();
+        for k in &g{if let Some(v)=index.get(k){for i in v{*hits.entry(*i).or_default()+=1;}}}
+        let mut out=hits.into_iter().filter_map(|(i,count)|{
+            let score=if n==names[i]&&!n.is_empty(){100}else{(200*count/(g.len()+sizes[i])) as u32};
+            (score>=65).then_some((titles[i].0,score))
+        }).collect::<Vec<_>>();
+        out.sort_by_key(|(id,score)|(std::cmp::Reverse(*score),*id));out.truncate(8);out
+    }).collect()
+}
+fn value_set(values:&[String])->BTreeSet<String>{
+    values.iter().map(|s|normalized(s)).filter(|s|!s.is_empty()).collect()
+}
+pub(crate) fn duplicate_candidate(x:&Item,id:i64,score:u32,detail:&Value,catalog:&CatalogIndex,defs:&[CatalogRow])->Value{
+    let data=&detail["data"];let payload=&data["payload"];
+    let mut local=BTreeMap::<String,(String,Vec<String>,Option<String>,String)>::new();
+    if let Some(rows)=data["properties"].as_array(){for r in rows{
+        if let Some(pid)=r["property_id"].as_i64(){
+            if let Some((_,def))=catalog.values().find(|(n,d)|*n==pid&&d.kind=="property"){
+                let value=if def.dictionary.is_some(){r["dictionary_value"]["title"].as_str()}else{r["value"].as_str()};
+                if let Some(v)=value{local.entry(normalized(&def.name)).or_insert_with(||(def.name.clone(),Vec::new(),def.unit.clone(),def.detail.clone().unwrap_or_default())).1.push(v.to_owned());}
+            }
+        }
+    }}
+    let mut conflicts=Vec::new();let mut matches=0;
+    for p in &x.properties{
+        if let Some((name,values,unit,kind))=local.get(&normalized(&p.name)){
+            let source=defs.iter().find(|d|d.kind=="property"&&d.name==p.name);
+            let comparable=source.is_some_and(|d|d.unit==*unit&&(d.detail.as_deref()==Some(kind.as_str())||(kind=="dictionary"&&d.detail.as_deref()==Some("string"))));
+            let norm=|vs:&[String]|if matches!(kind.as_str(),"int"|"float"|"bool"){vs.iter().map(|v|crate::properties::typed(kind,v).unwrap_or_else(||normalized(v))).collect::<BTreeSet<_>>()}else{value_set(vs)};
+            if !comparable||norm(&p.values)!=norm(values){
+                conflicts.push(json!({"name":name,"existing":values,"incoming":p.values,"existing_unit":unit,"incoming_unit":source.and_then(|d|d.unit.as_ref())}));
+            }else{matches+=1;}
+        }
+    }
+    if let (Some(v),Some(vid))=(&x.vendor,payload["vendor_id"].as_i64()){
+        if let Some((_,d))=catalog.values().find(|(n,d)|*n==vid&&d.kind=="vendor"){
+            if normalized(v)!=normalized(&d.name){conflicts.push(json!({"name":"vendor","existing":[d.name],"incoming":[v]}));}
+        }
+    }
+    json!({"id":id,"title":payload["title"],"score":score,"matches":matches,"conflicts":conflicts,
+        "recommended":score==100&&conflicts.is_empty()})
+}
+fn sqlite_duplicates(c:&Connection,o:i64,pack:&Pack,catalog:&CatalogIndex)->Result<Value>{
+    let mut stmt=c.prepare("SELECT id,title FROM item WHERE user_id=?1 AND deleted_at IS NULL ORDER BY id")?;
+    let titles=stmt.query_map([o],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut out=Vec::new();
+    for (i,choices) in duplicate_shortlists(pack,titles).into_iter().enumerate(){
+        let mut candidates=Vec::new();
+        for (id,score) in choices{let detail=crate::item_detail(c,o,id)?;candidates.push(duplicate_candidate(&pack.items[i],id,score,&detail,catalog,&pack.catalog));}
+        if !candidates.is_empty(){out.push(json!({"index":i,"candidates":candidates}));}
+    }Ok(json!(out))
+}
+// Filter by resolved local property ID as well as normalized name. Existing
+// nonempty values, even conflicting ones, are never replaced during import.
+pub(crate) fn merge_missing_properties(body:&Value,detail:&Value,catalog:&CatalogIndex)->Value{
+    let mut ids=BTreeSet::new();let mut names=BTreeSet::new();
+    if let Some(rows)=detail["data"]["properties"].as_array(){for row in rows{
+        if let Some(id)=row["property_id"].as_i64(){
+            ids.insert(id);
+            if let Some((_,d))=catalog.values().find(|(n,d)|*n==id&&d.kind=="property"){names.insert(normalized(&d.name));}
+        }
+    }}
+    let mut result=Vec::new();
+    if let Some(rows)=body["properties"].as_array(){for row in rows{
+        if let Some(id)=row["property_id"].as_i64(){
+            let name=catalog.values().find(|(n,d)|*n==id&&d.kind=="property").map(|(_,d)|normalized(&d.name));
+            if !ids.contains(&id)&&!name.as_ref().is_some_and(|n|names.contains(n)){result.push(row.clone());ids.insert(id);if let Some(n)=name{names.insert(n);}}
+        }
+    }}
+    json!(result)
+}
+pub(crate) fn validate_duplicate(x:&Item,detail:&Value)->Result<()>{
+    if detail["data"]["is_owner"]!=true{return Err(ApiError::Forbidden)}
+    let title=detail["data"]["payload"]["title"].as_str().ok_or(ApiError::Missing)?;
+    if duplicate_score(&x.title,title)<65{return Err(bad("Duplicate target changed; preview the archive again"))}
+    Ok(())
+}
+
+pub(crate) struct Plan{pub choices:Vec<Choice>,pub categories:Vec<Vec<String>>,pub catalog:Vec<CatalogRow>,pub aliases:Aliases,pub options:Options,pub match_changes:MatchChanges,pub duplicates:BTreeMap<usize,i64>}
 pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>,i64>,catalog:&CatalogIndex)->Result<Plan>{
     let mut seen=BTreeSet::new();let mut paths=BTreeSet::new();
     if selection.selected.is_empty()||selection.selected.len()>pack.items.len(){return Err(bad("Select items to import"))}
     let mut choices=selection.selected;
+    if selection.duplicates.len()>choices.len()||selection.duplicates.iter().any(|(i,id)|*id<=0||!choices.iter().any(|c|c.index==*i)){return Err(bad("Invalid duplicate selection"))}
     for choice in &mut choices{
         if choice.index>=pack.items.len()||!seen.insert(choice.index){return Err(bad("Invalid or duplicate item selection"))}
         let mut resolved=Vec::new();
@@ -393,7 +500,7 @@ pub(crate) fn plan(pack:&Pack,selection:Selection,existing:&BTreeMap<Vec<String>
     }
     let (mut inserts,mut aliases,_)=reconcile_with(&defs,catalog,&manual)?;
     promote_dictionary_values(pack,&choices,&defs,catalog,&mut inserts,&mut aliases)?;
-    Ok(Plan{choices,categories,catalog:inserts,aliases,options:selection.options,match_changes})
+    Ok(Plan{choices,categories,catalog:inserts,aliases,options:selection.options,match_changes,duplicates:selection.duplicates})
 }
 // A property alias points to the local definition, not the incoming text type.
 // Prepare all required dictionary entries before either engine writes product cards.
@@ -471,7 +578,7 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
     data_packs::catalog_import(c,o,plan.catalog.clone(),agent)?;
     let cats=data_packs::index(data_packs::sqlite_rows(c,o)?)?;let mut catalog=data_packs::catalog_rows(c,o)?;
     alias_catalog(&mut catalog,&plan.aliases)?;
-    let mut ids=Vec::new();
+    let mut ids=Vec::new();let mut merged=0usize;
     for choice in &plan.choices{
         let x=&pack.items[choice.index];
         if let Some(p)=progress{p.check()?;p.set("saving",ids.len(),plan.choices.len(),Some(&x.title));}
@@ -491,8 +598,21 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
                 }
             }}
         }}
-        let v=crate::item_write::save(c,o,None,item_body(x,choice,&plan.options,&cats,&catalog)?,agent)?;
-        let id=v["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?;
+        let body=item_body(x,choice,&plan.options,&cats,&catalog)?;
+        let id=if let Some(&id)=plan.duplicates.get(&choice.index){
+            let detail=crate::item_detail(c,o,id)?;validate_duplicate(x,&detail)?;
+            let missing=merge_missing_properties(&body,&detail,&catalog);
+            crate::properties::append_missing(c,o,id,&missing)?;
+            if detail["data"]["payload"]["vendor_id"].is_null(){if let Some(v)=body["vendor_id"].as_i64(){
+                c.execute("UPDATE item SET vendor_id=?1 WHERE id=?2 AND user_id=?3 AND vendor_id IS NULL",params![v,id,o])?;
+            }}
+            c.execute("UPDATE item SET updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2",params![id,o])?;
+            writes::audit(c,"item",o,id,"updated",json!({"source":"item-pack","changes":{"properties_added":missing,"merged":true}}),agent)?;
+            merged+=1;id
+        }else{
+            let v=crate::item_write::save(c,o,None,body,agent)?;
+            v["data"]["payload"]["id"].as_i64().ok_or(ApiError::Internal)?
+        };
         if plan.options.images{for a in &x.images{
             if let Some(p)=progress{p.check()?;p.detail("image",&a.name);}
             let bytes=&pack.assets[&a.sha256];
@@ -504,7 +624,7 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
             let u=crate::item_files::prepare(a.name.clone(),pack.assets[&a.sha256].clone())?;
             let v=crate::item_files::persist(c,o,id,storage.as_ref().ok_or_else(||bad("File storage unavailable"))?,u,agent)?;
             let fid=v["data"]["id"].as_i64().ok_or(ApiError::Internal)?;
-            c.execute("UPDATE item_file SET description=?1 WHERE id=?2 AND item_id=?3",params![a.description,fid,id])?;
+            if v["attached"]==true{c.execute("UPDATE item_file SET description=?1 WHERE id=?2 AND item_id=?3",params![a.description,fid,id])?;}
         }}
         let vendor=data_packs::catalog_ref(&catalog,"vendor",&if plan.options.vendor{x.vendor.clone()}else{None})?;
         crate::item_pack_pending::enqueue(c,o,id,vendor,choice.index,failures)?;
@@ -513,7 +633,7 @@ fn apply_progress(c:&Connection,o:i64,pack:Pack,sel:Selection,storage:Option<med
     }
     save_matches(c,o,&plan.match_changes)?;
     if let Some(p)=progress{p.begin_commit()?;}
-    Ok(json!({"created":ids.len(),"ids":ids}))
+    Ok(json!({"created":ids.len()-merged,"merged":merged,"ids":ids}))
 }
 pub(crate) async fn import_payload(mut m:Multipart)->Result<(Pack,Selection)>{
     let mut bytes=None;let mut selection=None;
@@ -537,6 +657,7 @@ async fn inspect(auth::Scoped(a):auth::Scoped,body:Bytes)->Result<Json<Value>>{
     a.read(move|c,o|{
         let catalog=data_packs::catalog_rows(c,o)?;
         let mut value=preview(&p,&data_packs::index(data_packs::sqlite_rows(c,o)?)?,&catalog);
+        value["duplicates"]=sqlite_duplicates(c,o,&p,&catalog)?;
         value["saved_matches"]=saved_suggestions(&p,&catalog,&saved_rows(c,o)?);Ok(value)
     }).await
 }
@@ -571,12 +692,23 @@ pub(crate) fn routes()->Router<App>{
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    #[test]fn duplicate_similarity_and_conflict_preservation(){
+        assert_eq!(duplicate_score("Транзистор BC337-25","транзистор BC337-25"),100);
+        assert!(duplicate_score("Транзистор BC337-25","Транзистор BC337-40")<100);
+        assert!(duplicate_score("Резистор 10 кОм","Резистор 100 кОм")<100);
+        let c=crate::tests::fixture();
+        let detail=crate::item_detail(&c,1,1).unwrap();
+        let catalog=data_packs::catalog_rows(&c,1).unwrap();
+        let body=json!({"properties":[{"property_id":1,"values":[{"value":"999"}]}]});
+        assert_eq!(merge_missing_properties(&body,&detail,&catalog),json!([]));
+    }
     #[test]fn archive_roundtrip_and_group_destination(){
         let mut c=crate::tests::fixture();
         let x=Item{title:"BC547".into(),title_print:None,category_path:vec!["Electronics".into(),"Transistors".into()],vendor:None,vendor_logo:None,properties:vec![],images:vec![],files:vec![]};
         let source=Source{items:vec![x.clone(),Item{title:"BC557".into(),..x}],catalog:vec![],keys:BTreeMap::new()};
         let p=decode_inner(&encode(source,None).unwrap()).unwrap();assert_eq!(p.items.len(),2);
-        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Radio parts".into()]},Choice{index:1,category_path:vec!["Other".into()]}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false};
+        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Radio parts".into()]},Choice{index:1,category_path:vec!["Other".into()]}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::new()};
         let tx=c.transaction().unwrap();
         let result=apply(&tx,1,p,sel,None,"test").unwrap();assert_eq!(result["created"],2);tx.commit().unwrap();
         assert_eq!(c.query_row("SELECT c.title FROM item i JOIN category c ON c.id=i.category_id WHERE i.title='BC547'",[],|r|r.get::<_,String>(0)).unwrap(),"Radio parts");
@@ -603,7 +735,7 @@ mod tests{
         assert_eq!(pack.items[0].properties[0].values,vec!["10".to_owned()]);
         assert_eq!(pack.assets[&hash(pdf)],pdf);
         assert_eq!(pack.assets[&hash(img)],img);
-        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Imported".into()]}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false};
+        let sel=Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec!["Imported".into()]}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::new()};
         let tx=c.transaction().unwrap();
         let result=apply(&tx,1,pack,sel,Some(storage.clone()),"test").unwrap();
         let id=result["ids"][0].as_i64().unwrap();
@@ -622,7 +754,7 @@ mod tests{
         assert!(pack.items[0].category_path.is_empty()&&pack.items[0].properties.is_empty());
         let pack=decode_inner(&bytes).unwrap();
         let tx=c.transaction().unwrap();
-        let skipped=apply(&tx,1,pack,Selection{options:opt,selected:vec![Choice{index:0,category_path:vec![]}],create_categories:false,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false},None,"test").unwrap()["ids"][0].as_i64().unwrap();
+        let skipped=apply(&tx,1,pack,Selection{options:opt,selected:vec![Choice{index:0,category_path:vec![]}],create_categories:false,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::new()},None,"test").unwrap()["ids"][0].as_i64().unwrap();
         tx.commit().unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM item_file WHERE item_id=?1",[skipped],|r|r.get::<_,i64>(0)).unwrap(),0);
         assert_eq!(c.query_row("SELECT count(*) FROM image_m2m_item WHERE item_id=?1",[skipped],|r|r.get::<_,i64>(0)).unwrap(),0);
@@ -645,7 +777,7 @@ mod tests{
             {"kind":"property","name":"Объём","detail":"int","unit":"В"}
         ])).unwrap();
         let make_pack=||Pack{items:vec![item.clone()],catalog:defs.clone(),assets:BTreeMap::from([(h.clone(),img.to_vec())])};
-        let make_sel=||Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:item.category_path.clone()}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false};
+        let make_sel=||Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:item.category_path.clone()}],create_categories:true,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::new()};
         let initial=data_packs::catalog_rows(&c,1).unwrap();
         let preview=preview(&make_pack(),&data_packs::index(data_packs::sqlite_rows(&c,1).unwrap()).unwrap(),&initial);
         assert_eq!(preview["catalog"]["conflict"],0);
@@ -681,7 +813,7 @@ mod tests{
             serde_json::from_value(json!({"title":"MOSFET A","properties":[{"name":"Корпус","values":["to-220"]}]})).unwrap(),
             serde_json::from_value(json!({"title":"MOSFET B","properties":[{"name":"Корпус","values":["TO-247"]}]})).unwrap()
         ],catalog:defs.clone(),assets:BTreeMap::new()};
-        let make_sel=||Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec![]},Choice{index:1,category_path:vec![]}],create_categories:false,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false};
+        let make_sel=||Selection{options:Options::default(),selected:vec![Choice{index:0,category_path:vec![]},Choice{index:1,category_path:vec![]}],create_categories:false,download_remote:false,skip_unavailable:false,catalog_matches:vec![],remember_matches:false,duplicates:BTreeMap::new()};
         let catalog=data_packs::catalog_rows(&c,1).unwrap();
         let preview=preview(&make_pack(),&BTreeMap::new(),&catalog);
         assert_eq!(preview["catalog"]["renamed"],0);

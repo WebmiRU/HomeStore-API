@@ -95,6 +95,25 @@
             </details>
           </div>
         </div>
+        <div v-if="duplicateGroups.length" class="subpanel duplicate-panel">
+          <h4>{{t('item_packs.duplicates_title')}} ({{duplicateGroups.length}})</h4>
+          <p class="muted">{{t('item_packs.duplicates_hint')}}</p>
+          <div class="duplicate-columns"><span>{{t('item_packs.source')}}</span><span>{{t('item_packs.local_record')}}</span><span>{{t('item_packs.duplicate')}}</span></div>
+          <div v-for="g in duplicateGroups" :key="g.index" class="duplicate-row">
+            <strong>{{rows[g.index]?.item.title}}</strong>
+            <div class="duplicate-local">
+              <select v-if="g.candidates.length>1" :disabled="busy" :value="duplicateCandidate(g)?.id" :aria-label="t('item_packs.local_record')" @change="duplicateTargets[g.index]=Number(($event.target as HTMLSelectElement).value);confirmed=false">
+                <option v-for="c in g.candidates" :key="c.id" :value="c.id">{{c.title}} — {{c.score}}%</option>
+              </select>
+              <span v-else>{{duplicateCandidate(g)?.title}} — {{duplicateCandidate(g)?.score}}%</span>
+              <small v-if="duplicateCandidate(g)?.conflicts.length" class="pack-warning">{{t('item_packs.duplicate_conflict')}}</small>
+              <details v-if="duplicateCandidate(g)?.conflicts.length"><summary>{{t('item_packs.details')}}</summary>
+                <div v-for="(c,i) in duplicateCandidate(g)?.conflicts" :key="i" class="duplicate-conflict"><strong>{{c.name==='vendor'?t('item_packs.vendor'):c.name}}</strong><span>{{t('item_packs.local_record')}}: {{c.existing.join('; ')}} {{c.existing_unit||''}}</span><span>{{t('item_packs.source')}}: {{c.incoming.join('; ')}} {{c.incoming_unit||''}}</span></div>
+              </details>
+            </div>
+            <label class="check-line"><input type="checkbox" :disabled="busy" :checked="!!duplicateTargets[g.index]" @change="toggleDuplicate(g,($event.target as HTMLInputElement).checked)" /> {{t('item_packs.duplicate')}}</label>
+          </div>
+        </div>
         <h4>{{t('item_packs.include_data')}}</h4>
         <div class="option-grid">
           <label v-for="opt in importOptionKeys" :key="opt"><input v-model="importOptions[opt]" :disabled="busy" type="checkbox" @change="confirmed=false" /><span>{{optionLabel(opt)}}</span></label>
@@ -201,6 +220,7 @@
         <div class="review-stats"><div><strong>{{selectedCount}}</strong><span>{{t('item_packs.review_items')}}</span></div><div><strong>{{destinationCount}}</strong><span>{{t('item_packs.review_categories')}}</span></div><div><strong>{{downloadRemote?remoteAssets.length:0}}</strong><span>{{t('item_packs.review_downloads')}}</span></div></div>
         <div class="review-row"><span>{{t('item_packs.include_data')}}</span><strong>{{importOptionKeys.filter(k=>importOptions[k]).map(optionLabel).join(', ')||'—'}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(2)">{{t('item_packs.change')}}</button></div>
         <div class="review-row"><span>{{t('item_packs.match_catalog')}}</span><strong>{{t('item_packs.mapping_existing')}}: {{catalogTotals.match}} · {{t('item_packs.mapping_create')}}: {{catalogTotals.create}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(3)">{{t('item_packs.change')}}</button></div>
+        <div v-if="duplicateGroups.length" class="review-row"><span>{{t('item_packs.duplicates_title')}}</span><strong>{{t('item_packs.duplicate_summary',{created:selectedCount-mergeCount,merged:mergeCount})}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(2)">{{t('item_packs.change')}}</button></div>
         <p v-if="catalogTotals.attention" class="pack-warning">{{t('item_packs.review_attention',{count:catalogTotals.attention})}}</p>
         <p v-if="unresolvedCatalog" class="pack-error">{{t('item_packs.resolve_required')}}</p>
         <p v-if="remoteAssets.length" class="muted">{{!downloadRemote?t('item_packs.remote_disabled'):skipUnavailable?t('item_packs.remote_skip'):t('item_packs.stop_on_failure')}}</p>
@@ -248,7 +268,9 @@ type Progress = {stage:string;current:number;total:number;name?:string|null;phas
 type Warning = {name:string;reason:string}
 type PendingAsset = {id:number;item_id:number|null;vendor_id:number|null;kind:string;title:string;name:string;reason:string}
 type CatalogDefinition = {kind:'vendor'|'property';name:string;detail?:string|null;unit?:string|null;dictionary?:string|null;group?:string|null}
-type Preview = {items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]};catalog_sources?:CatalogDefinition[];catalog_targets?:CatalogDefinition[];saved_matches?:{kind:string;source:string;target:string}[]}
+type DuplicateCandidate = {id:number;title:string;score:number;matches:number;recommended:boolean;conflicts:{name:string;existing:string[];incoming:string[];existing_unit?:string;incoming_unit?:string}[]}
+type DuplicateGroup = {index:number;candidates:DuplicateCandidate[]}
+type Preview = {duplicates?:DuplicateGroup[];items:PackItem[];categories:string[][];catalog:{conflict:number;renamed?:number;entries:{path:string[];action:string;destination?:string}[]};catalog_sources?:CatalogDefinition[];catalog_targets?:CatalogDefinition[];saved_matches?:{kind:string;source:string;target:string}[]}
 type Row = {item:PackItem;selected:boolean;destination:string[]}
 type Group = {key:string;path:string[];indices:number[];direct:number[]}
 const props=defineProps<{mode:'import'|'export'}>()
@@ -263,6 +285,11 @@ const exportOptions=reactive(defaults()),importOptions=reactive(defaults())
 const picked=ref(new Map<number,string>()),page=ref(1),lastPage=ref(1),pageItems=ref<ItemResponse[]>([])
 const loading=ref(false),busy=ref(false),error=ref(''),message=ref('')
 const file=shallowRef<File|null>(null),preview=shallowRef<Preview|null>(null),rows=ref<Row[]>([])
+const duplicateTargets=reactive<Record<number,number>>({})
+const duplicateGroups=computed(()=>(preview.value?.duplicates||[]).filter(g=>rows.value[g.index]?.selected))
+const mergeCount=computed(()=>rows.value.filter((r,i)=>r.selected&&duplicateTargets[i]).length)
+function duplicateCandidate(g:DuplicateGroup){return g.candidates.find(c=>c.id===duplicateTargets[g.index])||g.candidates[0]}
+function toggleDuplicate(g:DuplicateGroup,on:boolean){if(on&&g.candidates[0])duplicateTargets[g.index]=g.candidates[0].id;else delete duplicateTargets[g.index];confirmed.value=false}
 const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<Record<string,string>>({})
 const wizardSteps=['item_packs.step_archive','item_packs.step_contents','item_packs.step_mapping','item_packs.step_review'] as const
 const wizardStep=ref(1),wizardReach=ref(1),fileInputKey=ref(0)
@@ -645,6 +672,8 @@ async function inspect(){
   try{
     const result:Preview=await uploadRequest('preview',file.value)
     preview.value=result;rows.value=result.items.map(item=>({item,selected:true,destination:canonicalPath(item.category_path,result.categories)}))
+    for(const k of Object.keys(duplicateTargets))delete duplicateTargets[Number(k)]
+    for(const g of result.duplicates||[]){const recommended=g.candidates.filter(c=>c.recommended);if(recommended.length===1&&recommended[0])duplicateTargets[g.index]=recommended[0].id}
     for(const k of Object.keys(catalogMatches))delete catalogMatches[k]
     for(const m of result.saved_matches||[])catalogMatches[JSON.stringify([m.kind,m.source])]=m.target
     rememberMatches.value=true
@@ -689,7 +718,7 @@ async function apply(){
   busy.value=true;error.value='';message.value=''
   const body=new FormData()
   body.append('archive',file.value)
-  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,remember_matches:rememberMatches.value,catalog_matches:catalogRows.value.flatMap(def=>catalogMatches[catalogKey(def)]?[{kind:def.kind,source:def.name,target:catalogMatches[catalogKey(def)]}]:[]),selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
+  body.append('selection',JSON.stringify({options:importOptions,create_categories:createCategories.value,download_remote:downloadRemote.value,skip_unavailable:skipUnavailable.value,remember_matches:rememberMatches.value,duplicates:Object.fromEntries(rows.value.flatMap((r,i)=>r.selected&&duplicateTargets[i]?[[i,duplicateTargets[i]]]:[])),catalog_matches:catalogRows.value.flatMap(def=>catalogMatches[catalogKey(def)]?[{kind:def.kind,source:def.name,target:catalogMatches[catalogKey(def)]}]:[]),selected:rows.value.flatMap((r,index)=>r.selected?[{index,category_path:r.destination}]:[])}))
   warnings.value=[]
   beginOperation('import')
   let success=false
@@ -698,7 +727,7 @@ async function apply(){
   try{
     const result=await uploadRequest('import',body,id)
     success=true
-    message.value=t('item_packs.done',{count:result.created})
+    message.value=t('item_packs.duplicate_summary',{created:result.created,merged:result.merged||0})
     warnings.value=result.warnings||[]
     preview.value=null;rows.value=[];confirmed.value=false;file.value=null;wizardStep.value=1;wizardReach.value=1;fileInputKey.value++
   }catch(e){
@@ -810,4 +839,12 @@ button.quiet-action:not(:disabled):hover{border-color:var(--accent);background:c
   .review-stats{gap:5px}.review-stats>div{padding:10px}
   .wizard-actions button{padding:8px}
 }
+.duplicate-panel{min-width:0;overflow-wrap:anywhere}
+.duplicate-columns,.duplicate-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(110px,.55fr);gap:10px;align-items:start;padding:9px 0}
+.duplicate-columns{font-size:.85em;opacity:.8}
+.duplicate-row{border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.duplicate-local,.duplicate-conflict{display:grid;gap:4px;min-width:0}
+.duplicate-local select{width:100%;min-width:0}
+.duplicate-conflict{padding:7px 0;border-bottom:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+@media(max-width:640px){.duplicate-columns{display:none}.duplicate-row{grid-template-columns:minmax(0,1fr);gap:6px}.duplicate-local select{max-width:100%}}
 </style>
