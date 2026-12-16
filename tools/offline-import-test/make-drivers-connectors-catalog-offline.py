@@ -18,6 +18,13 @@ builder.ALTERNATIVES.update({
     "RCA-plugs-catalog.jpg": ["https://i.ebayimg.com/images/g/tqwAAMXQ0pNRxu0q/s-l1200.jpg"],
     "RCA-gold-catalog.jpg": ["https://i.ebayimg.com/images/g/Q24AAOSwS7hXAOSu/s-l1200.jpg"],
     "RCA-gold-reference.pdf": ["https://www.cliffusa.com/products/phono/phonoIS.pdf"],
+    "RCA-silver-catalog.jpg": [
+        "https://cdn.othoba.com/images/thumbs/1070358_5pcs-female-rca-socket-panel-mount-chassis-rca-socket-connector-metal-body-for-audio-video-tv-speake.jpeg",
+        "https://res.cloudinary.com/rspoc/image/upload/f_auto/q_auto/v1676874098/F0411071-01.webp",
+        "https://images.nexusapp.co/assets/55/3d/83/317946626.jpg",
+        "https://www.shoptronica.com/ficheros/RCA%20Panel.jpg",
+        "https://i.ebayimg.com/images/g/MCkAAOSw29tjxLr0/s-l960.jpg",
+    ],
     "RCA-silver-reference.pdf": ["https://media.distrelec.com/Web/Downloads/_t/ds/411081_eng_tds.pdf"],
 })
 OriginalRequest = urllib.request.Request
