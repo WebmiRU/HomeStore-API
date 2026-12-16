@@ -58,6 +58,7 @@ def validate(data, name, image):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", nargs="?", type=pathlib.Path)
+    parser.add_argument("--output", type=pathlib.Path, help="Destination ZIP (defaults to transistor pack name)")
     args = parser.parse_args()
     try:
         import cryptography  # noqa: F401 - required by pypdf for AES PDFs
@@ -71,8 +72,10 @@ def main():
         source = candidates[0]
     else:
         source = args.archive.resolve()
-    out = source.parent / "HomeStore-transistors-21-offline.zip"
-    report = source.parent / "HomeStore-transistors-download-report.csv"
+    out = args.output.resolve() if args.output else source.parent / "HomeStore-transistors-21-offline.zip"
+    if out == source:
+        parser.error("Output must differ from the input archive.")
+    report = out.with_name(out.stem + "-download-report.csv") if args.output else source.parent / "HomeStore-transistors-download-report.csv"
     cache = source.parent / "homestore-asset-cache"
     manual = source.parent / "homestore-asset-overrides"
     cache.mkdir(exist_ok=True)
