@@ -44,6 +44,13 @@ builder.ALTERNATIVES.update({
     "S8550-reference.pdf": [
         "https://datasheet.lcsc.com/datasheet/pdf/bc89a4d98b1d448f8f12e4f8e264caf4.pdf?productCode=C141644"
     ],
+    "Kailh-CMI1266-reference.pdf": [
+        "https://atta.szlcsc.com/upload/public/pdf/source/20190626/C400257_E77EDC0EB6AA107463437A33859708E0.pdf",
+        "https://atta.szlcsc.com/upload/public/pdf/source/20190626/C400257_E77EDC0EB6AA107463437A33859708E0.pdf?Expires=4070880000&OSSAccessKeyId=LTAIJDIkh7KmGS1H&Signature=3y4Kpd%2Fxopuggd%2Fof4rTtDMCr1g%3D&response-content-disposition=attachment%3Bfilename%3DC400257_%25E8%25A1%258C%25E7%25A8%258B%25E5%25BC%2580%25E5%2585%25B3_CMI126603D09_%25E8%25A7%2584%25E6%25A0%25BC%25E4%25B9%25A6_WJ170343.PDF",
+        "https://p.globalsources.com/IMAGES/PDT/SPEC/343/K1161336343.pdf",
+        "https://www.kailh.com/pdf/CMI126603D09.pdf",
+        "http://www.kailh.com/pdf/CMI126603D09.pdf"
+    ],
     "MTS-series-datasheet.pdf": [
         "https://www.danomsk.ru/upload/iblock/45b/103942_bfd87bf2dbf37b0097b893377ca0118d.pdf",
         "https://www.fabian.com.mt/viewer/45977/pdf.pdf"
