@@ -421,8 +421,12 @@ pub(crate) fn duplicate_candidate(x:&Item,id:i64,score:u32,detail:&Value,catalog
     }
     let compared=matches+conflicts.len();
     let confidence=if compared==0{score}else{(85*score+15*(100*matches/compared) as u32)/100};
+    // Fuzzy names may be auto-selected only with an independently matching
+    // model identifier, not merely a common category or a common prefix.
+    let same_model=x.properties.iter().any(|p|matches!(normalized(&p.name).as_str(),"модель"|"model"|"mpn")&&
+        local.get(&normalized(&p.name)).is_some_and(|(_,v,_,_)|!value_set(v).is_empty()&&value_set(v)==value_set(&p.values)));
     json!({"id":id,"title":payload["title"],"score":confidence,"title_score":score,"matches":matches,"conflicts":conflicts,
-        "recommended":score==100&&conflicts.is_empty()})
+        "recommended":conflicts.is_empty()&&(score==100||(confidence>=90&&same_model))})
 }
 fn sqlite_duplicates(c:&Connection,o:i64,pack:&Pack,catalog:&CatalogIndex)->Result<Value>{
     let mut stmt=c.prepare("SELECT id,title FROM item WHERE user_id=?1 AND deleted_at IS NULL ORDER BY id")?;
@@ -701,6 +705,7 @@ mod tests{
         assert_eq!(duplicate_score("Транзистор BC337-25","транзистор BC337-25"),100);
         assert!(duplicate_score("Транзистор BC337-25","Транзистор BC337-40")<100);
         assert!(duplicate_score("Резистор 10 кОм","Резистор 100 кОм")<100);
+        assert!(duplicate_score("Резистор 1000 Ом","Резистор 10000 Ом")<100);
         let c=crate::tests::fixture();
         let detail=crate::item_detail(&c,1,1).unwrap();
         let catalog=data_packs::catalog_rows(&c,1).unwrap();
