@@ -143,7 +143,7 @@ jobs:
       - run: python scripts/check-locales.py
       - run: npm ci
         working-directory: frontend
-      - run: node --experimental-strip-types --test tests/scan-buffer.test.mjs tests/item-return.test.mjs tests/page-size.test.mjs tests/label-queue.test.mjs tests/print-labels.test.mjs tests/button-contrast.test.mjs
+      - run: node --experimental-strip-types --test tests/scan-buffer.test.mjs tests/item-return.test.mjs tests/page-size.test.mjs tests/label-queue.test.mjs tests/print-labels.test.mjs tests/button-contrast.test.mjs tests/item-import-review.test.mjs
         working-directory: frontend
       - run: npm run generate
         working-directory: frontend
@@ -222,5 +222,9 @@ jobs:
           for file in HomeStore-Setup.exe "${archives[@]}"; do
             sha256sum -c "$file.sha256"
           done
-          gh release create "$TAG" --verify-tag --draft --title "HomeStore ${TAG#v}" --generate-notes HomeStore-Setup.exe HomeStore-Setup.exe.sha256 "${archives[@]}" HomeStore-*.zip.sha256 HomeStore-*.zip.manifest.json
+          notes=(--generate-notes)
+          if [[ -f "../docs/releases/$TAG.md" ]]; then
+            notes=(--notes-file "../docs/releases/$TAG.md")
+          fi
+          gh release create "$TAG" --verify-tag --draft --title "HomeStore ${TAG#v}" "${notes[@]}" HomeStore-Setup.exe HomeStore-Setup.exe.sha256 "${archives[@]}" HomeStore-*.zip.sha256 HomeStore-*.zip.manifest.json
           gh release edit "$TAG" --draft=false --latest

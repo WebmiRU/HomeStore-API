@@ -225,10 +225,16 @@
       <div v-else-if="wizardStep===4 && preview" class="wizard-content">
         <h4>{{t('item_packs.step_review')}}</h4>
         <p class="muted">{{t('item_packs.review_hint')}}</p>
-        <div class="review-stats"><div><strong>{{selectedCount}}</strong><span>{{t('item_packs.review_items')}}</span></div><div><strong>{{destinationCount}}</strong><span>{{t('item_packs.review_categories')}}</span></div><div><strong>{{downloadRemote?remoteAssets.length:0}}</strong><span>{{t('item_packs.review_downloads')}}</span></div></div>
+        <div class="review-stats">
+          <div><strong>{{selectedCount}}</strong><span>{{t('item_packs.review_items')}}</span></div>
+          <div><strong>{{selectedCount-mergeCount}}</strong><span>{{t('item_packs.review_created')}}</span></div>
+          <div><strong>{{mergeCount}}</strong><span>{{t('item_packs.review_merged')}}</span></div>
+          <div><strong>{{destinationCount}}</strong><span>{{t('item_packs.review_categories')}}</span></div>
+          <div><strong>{{downloadRemote?remoteAssets.length:0}}</strong><span>{{t('item_packs.review_downloads')}}</span></div>
+        </div>
         <div class="review-row"><span>{{t('item_packs.include_data')}}</span><strong>{{importOptionKeys.filter(k=>importOptions[k]).map(optionLabel).join(', ')||'—'}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(2)">{{t('item_packs.change')}}</button></div>
         <div class="review-row"><span>{{t('item_packs.match_catalog')}}</span><strong>{{t('item_packs.mapping_existing')}}: {{catalogTotals.match}} · {{t('item_packs.mapping_create')}}: {{catalogTotals.create}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(3)">{{t('item_packs.change')}}</button></div>
-        <div v-if="duplicateGroups.length" class="review-row"><span>{{t('item_packs.duplicates_title')}}</span><strong>{{t('item_packs.duplicate_summary',{created:selectedCount-mergeCount,merged:mergeCount})}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(2)">{{t('item_packs.change')}}</button></div>
+        <div v-if="duplicateGroups.length" class="review-row"><span>{{t('item_packs.duplicates_title')}}</span><strong>{{t('item_packs.duplicate_plan',{created:selectedCount-mergeCount,merged:mergeCount})}}</strong><button class="quiet-action" type="button" :disabled="busy" @click="goStep(2)">{{t('item_packs.change')}}</button></div>
         <p v-if="catalogTotals.attention" class="pack-warning">{{t('item_packs.review_attention',{count:catalogTotals.attention})}}</p>
         <p v-if="unresolvedCatalog" class="pack-error">{{t('item_packs.resolve_required')}}</p>
         <p v-if="remoteAssets.length" class="muted">{{!downloadRemote?t('item_packs.remote_disabled'):skipUnavailable?t('item_packs.remote_skip'):t('item_packs.stop_on_failure')}}</p>
@@ -860,7 +866,7 @@ button.quiet-action:not(:disabled):hover{border-color:var(--accent);background:c
 .catalog-table h5{margin:0;padding:10px 12px;background:color-mix(in srgb,currentColor 5%,transparent);font-size:1em}
 .catalog-columns,.catalog-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(100px,.55fr) auto;gap:10px;align-items:center;padding:10px 12px;overflow-wrap:anywhere}
 .empty-note{padding:16px;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:6px}
-.review-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.review-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px}
 .review-stats>div{display:grid;gap:5px;padding:16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:6px}
 .review-stats strong{font-size:1.8em;color:var(--accent);line-height:1}
 .review-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:12px;align-items:center;border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent);padding:10px 0}
