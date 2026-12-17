@@ -86,6 +86,7 @@
         >
           <img src="/img/icon/delete.svg" class="action-icon" alt="" />
         </a>
+        <button type="button" class="action-link action-print" :disabled="downloading !== null" @click.stop="downloadPdf(list.id, false, true)">{{ t('label_lists.direct_print') }}</button>
         <a
           href="#"
           class="action-link action-download"
@@ -108,6 +109,7 @@
       <p v-if="sharedError">{{sharedError}}</p>
       <div v-for="list in sharedLists" :key="list.id" class="shared-row">
         <span>{{list.title}} — {{list.owner_name}} ({{list.preset_title}})</span>
+        <button type="button" :disabled="downloading!==null" @click="downloadPdf(list.id,true,true)">{{t('label_lists.direct_print')}}</button>
         <button type="button" :disabled="downloading!==null" @click="downloadPdf(list.id,true)">{{t('label_lists.shared_print')}}</button>
       </div>
       <TablePagination selectable-size :page="sharedPage" :last-page="sharedLast" :size="sharedSize" @go="loadShared" @size="changeSharedSize" />
@@ -120,6 +122,8 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import type { LabelListResponse, SharedLabelSet } from '~/repository/modules/labelList'
 import { formatApiError, readBlobApiError } from '~/composables/formatApiError'
 import { useCurrentUser } from '~/composables/useCurrentUser'
+
+import { printLabels } from '~/utils/printLabels'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
@@ -201,7 +205,7 @@ function goToPage(page: number) {
   router.push({ query: { ...route.query, page } })
 }
 
-async function downloadPdf(id: number, shared=false) {
+async function downloadPdf(id: number, shared=false, direct=false) {
   if (downloading.value !== null) return
   downloading.value = id
   try {
@@ -213,6 +217,7 @@ async function downloadPdf(id: number, shared=false) {
       if (row) row.has_collisions = hasCollisions
     } catch { /* Keep the last known status; do not prevent downloading. */ }
     if (hasCollisions) window.alert(t('codes.download_collision_notice'))
+    if (direct) { await printLabels(await $api.labelList.printDocument(id, shared)); return }
     const blob = await (shared?$api.labelList.generateShared(id):$api.labelList.generate(id))
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -225,7 +230,7 @@ async function downloadPdf(id: number, shared=false) {
     $notify.add(t('label_lists.download_started'), { type: 'success' })
   } catch (err: any) {
     if(shared)void loadShared()
-    $notify.add(await readBlobApiError(err, t('label_lists.download_failed')), {
+    $notify.add(await readBlobApiError(err, t(direct ? 'label_lists.direct_print_failed' : 'label_lists.download_failed')), {
       type: 'error',
       timer: 10,
     })
@@ -338,6 +343,9 @@ watch(
   align-items: center;
   vertical-align: middle;
 }
+
+.action-print { background: transparent; border: 0; padding: 0; font: inherit; font-size: 13px; cursor: pointer; }
+.action-print:disabled { opacity: .5; cursor: default; }
 
 .action-link img.action-icon {
   width: 18px;

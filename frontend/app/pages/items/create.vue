@@ -180,6 +180,7 @@ import { useCodeConflictNotice } from '~/composables/useCodeConflictNotice'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const { notifyLabelQueues } = useLabelQueueNotice()
 const { notifyCodeConflicts } = useCodeConflictNotice()
 const router = useRouter()
 const route = useRoute()
@@ -540,6 +541,7 @@ async function save() {
   try {
     const created = await $api.item.create(itemPayload(), pendingFiles.value)
     $notify.add(t('form.created', { title: t('items.one') }), { type: 'success' })
+    if (!sharedTarget.value) await notifyLabelQueues(labelListIds.value)
     // Коллизии по кодам предупреждаем до перехода: после перехода на карточку
     // уведомление ещё висит, а если человек уйдёт дальше — предупреждение о
     // совпадении кода уже не увидит.
@@ -558,6 +560,7 @@ async function saveAndCopy() {
   try {
     const created = await $api.item.create(itemPayload(), pendingFiles.value)
     $notify.add(t('form.created', { title: t('items.one') }), { type: 'success' })
+    if (!sharedTarget.value) await notifyLabelQueues(labelListIds.value)
     notifyCodeConflicts(created)
     // The newly mounted form starts empty; the backend assigns a fresh UUID.
     await router.push({

@@ -36,6 +36,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [number[]] }>()
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const { notifyLabelQueues } = useLabelQueueNotice()
 const choices = ref<LabelListChoice[]>([])
 const loading = ref(false)
 const busy = ref(false)
@@ -81,6 +82,7 @@ async function toggle(row: LabelListChoice, event: Event) {
       else await $api.labelList.detachItem(row.id, target)
     }
     if (request === generation) row.selected = checked
+    if (checked) await notifyLabelQueues([row.id])
   } catch (e) {
     if (request === generation) {
       input.checked = row.selected

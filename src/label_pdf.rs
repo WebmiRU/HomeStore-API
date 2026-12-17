@@ -157,6 +157,70 @@ fn render(ls:&[Label],o:&Options)->Result<Vec<u8>,ApiError>{
     write!(pdf,"trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",objects.len()+1).map_err(|_|ApiError::Internal)?;
     Ok(pdf)
 }
+// Reuse the exact vector geometry of the PDF renderer, but emit SVG paths
+// directly into a printable HTML document. No PDF is built or decoded.
+fn svg_paths(stream:&str)->Result<String,ApiError>{
+    let mut svg=String::new();
+    let mut path=String::new();
+    for line in stream.lines(){
+        let fields=line.split_whitespace().collect::<Vec<_>>();
+        match fields.as_slice(){
+            ["0","G","0","g",w,"w",x,y,cw,ch,"re","S"]=>{
+                writeln!(svg,"<rect x=\"{x}\" y=\"{y}\" width=\"{cw}\" height=\"{ch}\" fill=\"none\" stroke=\"black\" stroke-width=\"{w}\"/>").map_err(|_|ApiError::Internal)?;
+            },
+            [x,y,w,h,"re"]=>{
+                let dx=w.parse::<f64>().map_err(|_|ApiError::Internal)?;
+                write!(path,"M{x} {y}h{w}v{h}h{}Z ",-dx).map_err(|_|ApiError::Internal)?;
+            },
+            [x,y,"m"]=>{write!(path,"M{x} {y} ").map_err(|_|ApiError::Internal)?;},
+            [x,y,"l"]=>{write!(path,"L{x} {y} ").map_err(|_|ApiError::Internal)?;},
+            [x1,y1,x2,y2,x,y,"c"]=>{write!(path,"C{x1} {y1} {x2} {y2} {x} {y} ").map_err(|_|ApiError::Internal)?;},
+            ["h"]=>path.push_str("Z "),
+            ["f"]=>{
+                writeln!(svg,"<path fill=\"black\" d=\"{path}\"/>").map_err(|_|ApiError::Internal)?;
+                path.clear();
+            },
+            _=>return Err(ApiError::Internal),
+        }
+    }
+    if !path.is_empty(){return Err(ApiError::Internal)}
+    Ok(svg)
+}
+fn render_html(ls:&[Label],o:&Options,full_only:bool)->Result<Vec<u8>,ApiError>{
+    let cap=o.cols*o.rows;
+    if ls.is_empty()||ls.len()>MAX||ls.len().div_ceil(cap)>500{return Err(invalid("Некорректное количество этикеток"))}
+    let ls=if full_only{&ls[..ls.len()/cap*cap]}else{ls};
+    if ls.is_empty(){return Err(invalid("Нет полностью заполненных листов"))}
+    let raw=if o.show&&ls.iter().any(|l|!l.title.trim().is_empty()){Some(load_font(&o.font)?)}else{None};
+    let face=raw.as_ref().map(|b|Face::parse(b,0).map_err(|_|invalid("Повреждённый шрифт"))).transpose()?;
+    // Only validated finite dimensions and paths produced by draw() enter HTML.
+    // Labels and titles are never interpolated into markup.
+    let mut html=format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>HomeStore</title><style>@page{{size:{}mm {}mm;margin:0}}html,body{{padding:0;margin:0}}svg{{display:block;width:{}mm;height:{}mm;break-after:page;page-break-after:always}}svg:last-child{{break-after:auto;page-break-after:auto}}</style></head><body>",o.pw,o.ph,o.pw,o.ph);
+    for chunk in ls.chunks(cap){
+        let mut stream=String::new();
+        for(k,l)in chunk.iter().enumerate(){draw(&mut stream,o,l,k,face.as_ref())?;}
+        write!(html,"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\"><g transform=\"translate(0 {}) scale(1 -1)\">",o.pw*MM,o.ph*MM,o.ph*MM).map_err(|_|ApiError::Internal)?;
+        html.push_str(&svg_paths(&stream)?);
+        html.push_str("</g></svg>");
+        if html.len()>64*1024*1024{return Err(invalid("Слишком большой документ печати"))}
+    }
+    html.push_str("</body></html>");
+    Ok(html.into_bytes())
+}
+#[derive(Default,Deserialize)]
+pub(crate) struct PrintFormat{
+    direct:Option<bool>,
+    full_only:Option<bool>,
+}
+pub(crate) async fn print_response(body:Value,format:PrintFormat)->Result<Response,ApiError>{
+    if format.direct!=Some(true){return Ok(response(build(body).await?,"labels.pdf"))}
+    let bytes=tokio::task::spawn_blocking(move||{
+        let ls:Vec<Label>=serde_json::from_value(body["labels"].clone()).map_err(|_|invalid("Некорректные этикетки"))?;
+        let o=Options::read(&body["options"])?;
+        render_html(&ls,&o,format.full_only==Some(true))
+    }).await.map_err(|_|ApiError::Internal)??;
+    Ok(([(header::CONTENT_TYPE,"text/html; charset=utf-8"),(header::CACHE_CONTROL,"no-store")],bytes).into_response())
+}
 fn set_job(c:&Connection,o:i64,id:i64)->ApiResult{
     let set=labels::set_base(c,o,id)?;let p=set["label_preset_id"].as_i64().ok_or_else(||invalid("Шаблон не указан"))?;
     let options=labels::preset(c,o,p,true)?;
@@ -183,7 +247,7 @@ async fn generate(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<R
     writes::run(a,move|c,o|{c.execute("INSERT INTO audit_log(actor_id,owner_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,'label.generate',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,json!({"count":count}).to_string(),agent])?;Ok(Value::Null)}).await?;
     Ok(response(bytes,"labels.pdf"))
 }
-async fn generate_shared_set(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Result<Response,ApiError>{
+async fn generate_shared_set(Scoped(a):Scoped,Path(id):Path<i64>,Query(format):Query<PrintFormat>,h:HeaderMap)->Result<Response,ApiError>{
     let agent=auth::agent(&h);
     let job=writes::run(a,move|c,actor|{
         let owner=labels::shared_set_owner(c,actor,id)?;
@@ -191,11 +255,11 @@ async fn generate_shared_set(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->R
         writes::audit_as(c,"label_list",actor,owner,id,"generated",json!({"count":job["labels"].as_array().map(Vec::len).unwrap_or(0),"shared":true}),&agent)?;
         Ok(job)
     }).await?;
-    Ok(response(build(job).await?,"labels.pdf"))
+    print_response(job,format).await
 }
-async fn generate_set(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Response,ApiError>{
+async fn generate_set(Scoped(a):Scoped,Path(id):Path<i64>,Query(format):Query<PrintFormat>)->Result<Response,ApiError>{
     let job=a.read(move|c,o|set_job(c,o,id)).await?.0;
-    Ok(response(build(job).await?,"labels.pdf"))
+    print_response(job,format).await
 }
 #[derive(Deserialize)]struct Age{older_than_days:Option<i64>}
 async fn orphans(Scoped(a):Scoped,Query(q):Query<Age>)->Result<Response,ApiError>{

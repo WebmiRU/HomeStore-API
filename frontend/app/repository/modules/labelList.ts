@@ -139,6 +139,13 @@ class LabelListModule extends FetchFactory<any> {
     return blob as unknown as Blob
   }
 
+  async printDocument(id: number, shared = false, fullOnly = false): Promise<Blob> {
+    return await this.call('GET', `${this.baseUrl}/${shared ? 'shared/' : ''}${id}/generate`, undefined, {
+      params: { direct: true, full_only: fullOnly },
+      responseType: 'blob',
+    }) as Blob
+  }
+
   async attachBatch(labelListId: number, itemIds: number[], storeIds: number[]): Promise<void> {
     await this.call('POST', `${this.baseUrl}/${labelListId}/attach-batch`, { item_ids: itemIds, store_ids: storeIds }, { retry: 0 })
   }

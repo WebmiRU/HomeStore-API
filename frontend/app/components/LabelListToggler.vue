@@ -53,6 +53,7 @@ const emit = defineEmits<{
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const { notifyLabelQueues } = useLabelQueueNotice()
 
 const rootEl = ref<HTMLElement | null>(null)
 const open = ref(false)
@@ -129,6 +130,7 @@ async function onToggle(list: LabelListResponse) {
         ]
       }
       emit('changed', { itemId: props.itemId, added: !checked })
+      if (!checked) await notifyLabelQueues([list.id])
     } else if (props.storeId) {
       if (checked) {
         await $api.labelList.detachStore(list.id, props.storeId)
@@ -138,6 +140,7 @@ async function onToggle(list: LabelListResponse) {
         list.stores = [...(list.stores ?? []), { id: props.storeId } as any]
       }
       emit('changed', { storeId: props.storeId, added: !checked })
+      if (!checked) await notifyLabelQueues([list.id])
     }
   } catch {
     $notify.add(t('list_common.load_failed'), { type: 'error', timer: 5 })

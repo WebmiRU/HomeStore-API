@@ -988,7 +988,7 @@ async fn shared_label_collisions(State(s):State<PgState>,h:HeaderMap,Path(id):Pa
     let has_collisions=catalog_pg::label_conflicts(&tx,owner,id).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"has_collisions":has_collisions})))
 }
-async fn generate_shared_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Response>{
+async fn generate_shared_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Query(format):Query<crate::label_pdf::PrintFormat>)->Result<Response>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
     let owner=super::labels_pg::shared_set_owner(&tx,o,id).await?;
     super::write_pg::catalog_lock(&tx,owner,true).await?;
@@ -999,14 +999,14 @@ async fn generate_shared_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i
     let body=super::labels_pg::print_job(&tx,owner,id).await?;
     super::write_pg::audit_as(&tx,"label_list",o,owner,id,"generated",json!({"count":body["labels"].as_array().map(Vec::len).unwrap_or(0),"shared":true}),&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
-    Ok(crate::label_pdf::response(crate::label_pdf::build(body).await?,"labels.pdf"))
+    crate::label_pdf::print_response(body,format).await
 }
-async fn generate_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Response>{
+async fn generate_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Query(format):Query<crate::label_pdf::PrintFormat>)->Result<Response>{
     let(mut c,o,t)=s.scoped(&h).await?;
     let tx=read(&mut c.client,o,t.as_deref()).await?;
     let body=super::labels_pg::print_job(&tx,o,id).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
-    Ok(crate::label_pdf::response(crate::label_pdf::build(body).await?,"labels.pdf"))
+    crate::label_pdf::print_response(body,format).await
 }
 async fn orphan_preview(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Age>)->Result<Response>{
     let(mut c,o,t)=s.scoped(&h).await?;

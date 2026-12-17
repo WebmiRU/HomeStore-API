@@ -40,6 +40,7 @@ const emit = defineEmits<{
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const { notifyLabelQueues } = useLabelQueueNotice()
 
 const rootEl = ref<HTMLElement | null>(null)
 const open = ref(false)
@@ -85,7 +86,7 @@ async function addToList(list: LabelListResponse) {
 
   try {
     await $api.labelList.attachBatch(list.id, items, stores)
-    $notify.add(t('label_lists.added_to', { title: list.title }), { type: 'success' })
+    await notifyLabelQueues([list.id])
     open.value = false
     if (alive && generation === current) emit('done')
   } catch (err) {

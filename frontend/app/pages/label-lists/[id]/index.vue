@@ -5,10 +5,17 @@
       <div class="print-actions">
         <NuxtLink v-if="hasCollisions" to="/code-conflicts" class="collision-link"><CollisionBadge :value="true" /> {{ t('codes.collisions_column') }}</NuxtLink>
         <span v-else-if="hasCollisions===false" class="collision-link">{{t('codes.collisions_column')}} <CollisionBadge :value="false" /></span>
+      <button class="btn-download" :disabled="busy || loading || !!loadError" @click="directPrint(false)">
+        {{ t('label_lists.direct_print') }}
+      </button>
+      <button v-if="sheetStats && sheetStats.full_sheets > 0 && sheetStats.free_slots > 0" class="btn-download" :disabled="busy || loading || !!loadError" @click="directPrint(true)">
+        {{ t('label_lists.print_full_sheets', { count: sheetStats.full_sheets }) }}
+      </button>
       <button class="btn-download" :disabled="busy || loading || !!loadError" @click="downloadPdf">
         {{ downloading ? t('form.loading') : t('label_lists.download') }}
       </button></div>
     </div>
+    <p v-if="sheetStats" class="queue-status">{{ t('label_lists.queue_summary', { count: sheetStats.labels_count, capacity: sheetStats.labels_per_sheet, sheets: sheetStats.full_sheets }) }}</p>
     <p v-if="hasCollisions" class="collision-warning" role="alert">{{ t('codes.print_collision_warning') }} <NuxtLink to="/code-conflicts">{{ t('codes.conflicts_title') }}</NuxtLink></p>
 
     <div v-if="loading" class="loading">{{ t('form.loading') }}</div>
@@ -137,7 +144,8 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
-import type { LabelListCreateData } from '~/repository/modules/labelList'
+import { printLabels } from '~/utils/printLabels'
+import type { LabelSheetStats, LabelListCreateData } from '~/repository/modules/labelList'
 import type { LabelPresetResponse } from '~/repository/modules/labelPreset'
 import type { ItemResponse } from '~/repository/modules/item'
 import type { StoreResponse } from '~/repository/modules/store'
@@ -174,6 +182,7 @@ const removingItem = ref<number | null>(null)
 const removingStore = ref<number | null>(null)
 const downloading = ref(false)
 const hasCollisions = ref<boolean|undefined>()
+const sheetStats = ref<LabelSheetStats | null>(null)
 const busy = computed(() => saving.value || downloading.value || removingItem.value !== null || removingStore.value !== null)
 let alive = true
 onBeforeUnmount(() => { alive = false })
@@ -199,6 +208,7 @@ async function load() {
     baseline = { ...form }
     presets.value = presetsResult.data
     hasCollisions.value=list.has_collisions
+    sheetStats.value=list.sheet_stats ?? null
     listItems.value = list.items ?? []
     listStores.value = list.stores ?? []
   } catch (err: any) {
@@ -224,6 +234,7 @@ async function save() {
     form.print_all_codes = saved.print_all_codes ?? false
     baseline = { ...form }
     hasCollisions.value=saved.has_collisions
+    sheetStats.value=saved.sheet_stats ?? null
     listItems.value = saved.items ?? []
     listStores.value = saved.stores ?? []
     $notify.add(t('form.saved', { title: t('label_lists.one') }), { type: 'success' })
@@ -240,7 +251,7 @@ async function removeItem(itemId: number) {
   try {
     await $api.labelList.detachItem(Number(id), itemId)
     listItems.value = listItems.value.filter((i) => i.payload.id !== itemId)
-    hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions
+    const current = await $api.labelList.get(Number(id)); hasCollisions.value=current.has_collisions; sheetStats.value=current.sheet_stats ?? null
     $notify.add(t('label_lists.item_removed'), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
@@ -255,13 +266,35 @@ async function removeStore(storeId: number) {
   try {
     await $api.labelList.detachStore(Number(id), storeId)
     listStores.value = listStores.value.filter((s) => s.id !== storeId)
-    hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions
+    const current = await $api.labelList.get(Number(id)); hasCollisions.value=current.has_collisions; sheetStats.value=current.sheet_stats ?? null
     $notify.add(t('label_lists.store_removed'), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('list_common.delete_failed')), { type: 'error', timer: 10 })
   } finally {
     removingStore.value = null
   }
+}
+
+async function directPrint(fullOnly: boolean) {
+  if (busy.value || loading.value || loadError.value || !baseline) return
+  if (form.title !== baseline.title || form.label_preset_id !== baseline.label_preset_id || form.print_all_codes !== baseline.print_all_codes) {
+    $notify.add(t('label_lists.save_before_print'), { type: 'warning', timer: 8 })
+    return
+  }
+  downloading.value = true
+  try {
+    try {
+      const current = await $api.labelList.get(Number(id))
+      hasCollisions.value = current.has_collisions
+      sheetStats.value = current.sheet_stats ?? null
+    } catch { /* use last known collision status */ }
+    if (!alive) return
+    if (hasCollisions.value) window.alert(t('codes.download_collision_notice'))
+    const blob = await $api.labelList.printDocument(Number(id), false, fullOnly)
+    if (alive) await printLabels(blob)
+  } catch (err) {
+    $notify.add(await readBlobApiError(err, t('label_lists.direct_print_failed')), { type: 'error', timer: 10 })
+  } finally { downloading.value = false }
 }
 
 async function downloadPdf() {
@@ -273,7 +306,7 @@ async function downloadPdf() {
   downloading.value = true
   try {
     // Informational only: a status refresh must not prevent printing.
-    try { hasCollisions.value=(await $api.labelList.get(Number(id))).has_collisions } catch {}
+    try { const current = await $api.labelList.get(Number(id)); hasCollisions.value=current.has_collisions; sheetStats.value=current.sheet_stats ?? null } catch {}
     if (!alive) return
     if (hasCollisions.value) window.alert(t('codes.download_collision_notice'))
     const blob = await $api.labelList.generate(Number(id))
@@ -638,4 +671,4 @@ onMounted(load)
     background: transparent;
   }
 }
-.print-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:flex-end}.collision-link{display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary);text-decoration:none}.collision-warning{color:var(--danger);padding:10px;border:1px solid var(--danger);border-radius:5px}</style>
+.queue-status{color:var(--text-secondary);margin:0 0 12px}.print-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:flex-end}.collision-link{display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary);text-decoration:none}.collision-warning{color:var(--danger);padding:10px;border:1px solid var(--danger);border-radius:5px}</style>

@@ -128,6 +128,7 @@ import { useScanIntoField } from '~/composables/useScanIntoField'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
+const { notifyLabelQueues } = useLabelQueueNotice()
 const router = useRouter()
 const route = useRoute()
 
@@ -305,6 +306,7 @@ async function save() {
       ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
       })
       $notify.add(t('stores.series_created', { count: result.store_ids.length }), { type: 'success' })
+      if (!sharedTarget.value) await notifyLabelQueues([...labelListIds.value, ...(result.label_list_id ? [result.label_list_id] : [])])
       await router.push(result.label_list_id ? `/label-lists/${result.label_list_id}` : '/stores')
       return
     }
@@ -318,6 +320,7 @@ async function save() {
       ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
     })
     $notify.add(t('form.created', { title: t('stores.one') }), { type: 'success' })
+    if (!sharedTarget.value) await notifyLabelQueues(labelListIds.value)
     router.push(`/stores/${created.id}`)
   } catch (err: any) {
     $notify.add(formatApiError(err, t('form.create_failed')), { type: 'error', timer: 10 })
@@ -340,6 +343,7 @@ async function saveAndCopy() {
       ...(!sharedTarget.value && labelListIds.value.length ? { label_list_ids: labelListIds.value } : {}),
     })
     $notify.add(t('form.created', { title: t('stores.one') }), { type: 'success' })
+    if (!sharedTarget.value) await notifyLabelQueues(labelListIds.value)
     form.code = ''
     router.push({
       path: '/stores/create',

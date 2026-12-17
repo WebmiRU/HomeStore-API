@@ -123,3 +123,24 @@ fn shared_sets_require_print_access_to_every_link_and_exclude_blank_codes(){
     c.execute("DELETE FROM access_grant",[]).unwrap();
     assert!(labels::shared_set_owner(&c,2,10).is_err());
 }
+
+#[test]
+fn direct_print_uses_vector_html_and_can_exclude_partial_sheet(){
+    let o=Options::read(&json!({"show_text":false})).unwrap();
+    let cap=o.cols*o.rows;
+    let labels=vec![Label{code:"ABC-42".into(),title:String::new()};cap*2+2];
+    let all=String::from_utf8(render_html(&labels,&o,false).unwrap()).unwrap();
+    let full=String::from_utf8(render_html(&labels,&o,true).unwrap()).unwrap();
+    assert!(all.starts_with("<!doctype html>"));
+    assert!(all.contains("@page{size:210mm 297mm;margin:0}"));
+    assert_eq!(all.matches("<svg ").count(),3);
+    assert_eq!(full.matches("<svg ").count(),2);
+    assert_eq!(full.matches("<rect ").count(),cap*2);
+    assert!(!full.contains("%PDF"));
+    assert!(render_html(&labels[..cap-1],&o,true).is_err());
+    let o=Options::read(&json!({})).unwrap();
+    let labels=[Label{code:"ABC-42".into(),title:"Болт М6".into()}];
+    let html=String::from_utf8(render_html(&labels,&o,false).unwrap()).unwrap();
+    assert!(html.matches("<path ").count()>1);
+    assert!(!html.contains("Болт М6"));
+}
