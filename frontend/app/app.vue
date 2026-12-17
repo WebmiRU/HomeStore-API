@@ -6,6 +6,7 @@
         :key="item.id"
         :id="item.id"
         :message="item.message"
+        :heading="item.heading"
         :type="item.type"
         :timer="item.timer"
         :links="item.links"
@@ -290,6 +291,20 @@ body {
   margin-top: 6px;
 }
 
+.notification__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 15px;
+}
+
+.notification__heading svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
 /*
  * Ссылки внутри уведомления. Уведомление может перечислять предметы — с
  * коллизиями по кодам, — и без перехода по ссылке название пришлось бы искать
@@ -324,6 +339,30 @@ body {
 }
 .notification--success .progress {
   background-color: var(--success);
+}
+
+.notification--print-ready {
+  border: 2px solid var(--success);
+  border-left-width: 6px;
+  background-color: var(--success-bg);
+  color: var(--success-ink);
+}
+.notification--print-ready .progress {
+  background-color: var(--success);
+}
+.notification--print-ready .notification__link {
+  display: inline-flex;
+  margin-top: 10px;
+  padding: 6px 12px;
+  border-radius: 5px;
+  background-color: var(--success);
+  color: var(--success-contrast);
+  font-weight: 600;
+}
+.notification--print-ready .notification__link:hover {
+  background-color: var(--success-hover);
+  color: var(--success-contrast);
+  text-decoration: none;
 }
 
 .notification--error,

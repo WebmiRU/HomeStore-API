@@ -8,7 +8,7 @@ export function useLabelQueueNotice() {
   // report that the already-committed mutation failed.
   async function notifyLabelQueues(ids: number[]) {
     await Promise.all([...new Set(ids)].map(async (id) => {
-      const links = [{ label: t('label_lists.membership_open'), to: `/label-lists/${id}` }]
+      const links = [{ label: t('label_lists.queue_open'), to: `/label-lists/${id}` }]
       try {
         const list = await $api.labelList.get(id)
         const state = queueNotice(list.sheet_stats)
@@ -19,9 +19,16 @@ export function useLabelQueueNotice() {
         const title = list.label_preset?.title || list.title
         const { ready, ...counts } = state
         const params = { title, ...counts }
-        $notify.add(ready
-          ? t('label_lists.queue_ready', params)
-          : t('label_lists.queue_progress', params), { timer: 5, links })
+        if (ready) {
+          $notify.add(t('label_lists.queue_ready', params), {
+            type: 'print-ready',
+            heading: t('label_lists.queue_ready_heading'),
+            timer: 5,
+            links: [{ label: t('label_lists.queue_open_print'), to: `/label-lists/${id}` }],
+          })
+        } else {
+          $notify.add(t('label_lists.queue_progress', params), { timer: 5, links })
+        }
       } catch {
         $notify.add(t('label_lists.queue_refresh_failed'), { timer: 5, type: 'warning', links })
       }

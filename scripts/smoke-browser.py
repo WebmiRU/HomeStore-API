@@ -165,6 +165,17 @@ def run(binary):
                     assert not next(r for r in page.request.get(origin + f"/api/label-list/choices?kind=store&target={sid}").json()["data"] if r["id"] == list_id)["selected"]
                     label.check()
                     expect(label).to_be_enabled()
+                    # A full sheet has a distinct, actionable print notification.
+                    ready_notice = page.locator(".notification--print-ready")
+                    expect(ready_notice).to_be_visible()
+                    expect(ready_notice).to_have_attribute("role", "status")
+                    expect(ready_notice).to_contain_text("Labels are ready to print")
+                    expect(ready_notice).to_contain_text("Full sheets:")
+                    print_link = ready_notice.get_by_role("link", name="Go to printing")
+                    expect(print_link).to_have_attribute("href", f"/label-lists/{list_id}")
+                    print_link.click()
+                    expect(page).to_have_url(re.compile(rf"/label-lists/{list_id}$"))
+                    page.goto(origin + f"/stores/{sid}?tab=labels")
                     page.get_by_role("link", name="Create a copy", exact=True).click()
                     page.get_by_role("tab", name="Labels", exact=True).click()
                     expect(page.locator(".membership-row").filter(has_text="Browser shelf labels").locator("input")).to_be_checked()

@@ -1,6 +1,7 @@
 export interface NotifyItem {
   id: number
   message: string
+  heading?: string
   type?: string
   timer?: number
   /** Ссылки под текстом: уведомление может перечислять предметы ссылками. */
@@ -16,12 +17,13 @@ export const useNotifyPool = () => {
 
   const add = (
     message: string,
-    options?: { type?: string; timer?: number; links?: NotifyItem['links']; more?: string },
+    options?: { type?: string; timer?: number; heading?: string; links?: NotifyItem['links']; more?: string },
   ) => {
     const id = nextId++
     items.value.unshift({
       id,
       message,
+      heading: options?.heading,
       type: options?.type ?? 'success',
       timer: options?.timer ?? 5,
       links: options?.links,
