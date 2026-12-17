@@ -154,7 +154,7 @@ watch(()=>[route.query.page,route.query.per_page],()=>load(Number(route.query.pa
 }
 
 .btn-back:hover {
-  background: color-mix(in srgb, var(--bg-hover) 70%, var(--text));
+  background: var(--bg-hover);
 }
 
 .loading,
@@ -269,7 +269,7 @@ watch(()=>[route.query.page,route.query.per_page],()=>load(Number(route.query.pa
 }
 
 .pager__btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--bg-hover) 80%, var(--text));
+  background: var(--bg-hover);
 }
 
 .pager__btn:disabled {
@@ -282,7 +282,8 @@ watch(()=>[route.query.page,route.query.per_page],()=>load(Number(route.query.pa
   font-size: 13px;
 }
 .page-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
-.regenerate-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:8px 14px;border:1px solid var(--accent);border-radius:5px;background:var(--accent);color:white;cursor:pointer;font:inherit;font-weight:600}
+.regenerate-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:8px 14px;border:1px solid var(--accent);border-radius:5px;background:var(--accent);color:var(--accent-contrast);cursor:pointer;font:inherit;font-weight:600}
+.regenerate-btn:not(.secondary):is(:hover,:focus-visible):not(:disabled){background:var(--accent-strong)}
 .regenerate-btn svg{width:18px;height:18px}.regenerate-btn.secondary{background:transparent;color:var(--link);border-color:var(--border-strong);font-weight:500;white-space:nowrap}.regenerate-btn:disabled{opacity:.5;cursor:default}.regenerate-cell{text-align:right}
 @media(max-width:600px){.page-header{flex-wrap:wrap}.page-actions{justify-content:flex-start}.regenerate-btn.secondary{white-space:normal}}
 </style>

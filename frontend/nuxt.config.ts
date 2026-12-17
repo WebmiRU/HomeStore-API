@@ -6,7 +6,7 @@ export default defineNuxtConfig({
 
   // Токены темы идут первыми: остальные стили берут цвета из переменных, и
   // порядок подключения здесь не декоративный.
-  css: ['~/assets/fonts.css', '~/assets/theme.sass', '~/assets/template.sass', '~/assets/checkboxes.css'],
+  css: ['~/assets/fonts.css', '~/assets/theme.sass', '~/assets/template.sass', '~/assets/buttons.css', '~/assets/checkboxes.css'],
 
 
   app: {

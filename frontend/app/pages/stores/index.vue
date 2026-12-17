@@ -338,11 +338,6 @@ watch(() => [route.query.page, route.query.per_page], () => { selected.value = n
   cursor: pointer;
 }
 
-.btn-add:hover {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
 .loading,
 .error,
 .empty {

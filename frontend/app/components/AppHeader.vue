@@ -364,7 +364,7 @@ a.header-avatar:hover {
 }
 
 .header-search__btn:hover {
-  background: color-mix(in srgb, var(--bg-hover) 70%, var(--text));
+  background: var(--bg-hover);
 }
 
 .header-logout {
@@ -465,7 +465,7 @@ a.header-avatar:hover {
 }
 
 .entity-link:hover {
-  background: color-mix(in srgb, var(--bg-elevated) 80%, var(--text));
+  background: var(--bg-hover);
   color: var(--link-hover);
   border-color: var(--border-strong);
 }
@@ -543,7 +543,7 @@ a.header-avatar:hover {
 }
 
 .entity-group__item:hover {
-  background: color-mix(in srgb, var(--bg-elevated) 80%, var(--text));
+  background: var(--bg-hover);
   color: var(--link-hover);
 }
 

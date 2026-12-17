@@ -16,6 +16,79 @@ import urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 
+BUTTON_CONTRAST = Path(__file__).with_name("button-contrast.js").read_text()
+
+
+def check_button_states(page, button, description):
+    expect(button).to_be_visible()
+    expect(button).to_be_enabled()
+
+    def check(state, focused=False):
+        result = button.evaluate(BUTTON_CONTRAST)
+        assert result["text"], f"{description}: empty label in {state}"
+        assert result["contrast"] >= 4.5, f"{description} in {state}: {result}"
+        if focused:
+            assert result["focusVisible"] and result["outline"] != "none" and result["outlineWidth"] >= 2, (
+                f"{description}: missing keyboard focus: {result}"
+            )
+
+    page.evaluate("document.activeElement?.blur()")
+    page.mouse.move(0, 0)
+    check("default")
+    button.hover()
+    check("hover")
+    page.mouse.move(0, 0)
+    page.keyboard.press("Tab")
+    button.focus()
+    check("keyboard focus", focused=True)
+    button.evaluate("el => el.blur()")
+
+
+def check_button_design(page, origin, list_id):
+    # Exercise the actual scoped styles in both themes and with different accents.
+    page.goto(origin + f"/label-lists/{list_id}")
+    print_button = page.get_by_role("button", name="Print", exact=True)
+    expect(print_button).to_be_enabled()
+    for theme, accent in (("dark", "blue"), ("light", "purple"), ("dark", "green"), ("light", "green")):
+        page.evaluate(
+            "([theme, accent]) => { document.documentElement.dataset.theme = theme; document.documentElement.dataset.accent = accent }",
+            [theme, accent],
+        )
+        check_button_states(page, print_button, f"Print {theme}/{accent}")
+        check_button_states(page, page.locator(".btn-save").first, f"Save {theme}/{accent}")
+
+    # Buttons in headers must remain separated and within a narrow viewport.
+    page.set_viewport_size({"width": 320, "height": 800})
+    layout = page.locator(".print-actions").evaluate("""group => {
+      const rects = [...group.children].map(el => el.getBoundingClientRect()).filter(r => r.width && r.height);
+      return {
+        outside: rects.some(r => r.left < -1 || r.right > innerWidth + 1),
+        overlap: rects.some((a, i) => rects.slice(i + 1).some(b =>
+          a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top))
+      };
+    }""")
+    assert not layout["outside"] and not layout["overlap"], f"Print actions on mobile: {layout}"
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+    page.goto(origin + "/label-lists")
+    check_button_states(page, page.locator(".btn-add").first, "Add label list")
+    blank = page.locator(".blank-btn").first
+    check_button_states(page, blank, "Blank labels")
+    blank.focus()
+    page.keyboard.press("Enter")
+    choice = page.locator(".blank-item").first
+    expect(choice).to_be_visible()
+    page.keyboard.press("Tab")
+    expect(choice).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(blank).to_be_focused()
+    expect(blank).to_have_attribute("aria-expanded", "false")
+    page.goto(origin + "/backups")
+    check_button_states(page, page.locator(".btn-confirm:enabled").first, "Backup confirmation")
+    page.goto(origin + "/items")
+    check_button_states(page, page.locator(".btn-filters").first, "Item filters")
+
+
 def run(binary):
     with tempfile.TemporaryDirectory(prefix="homestore-browser-") as tmp:
         root = Path(tmp)
@@ -175,6 +248,7 @@ def run(binary):
                     expect(print_link).to_have_attribute("href", f"/label-lists/{list_id}")
                     print_link.click()
                     expect(page).to_have_url(re.compile(rf"/label-lists/{list_id}$"))
+                    check_button_design(other, origin, list_id)
                     page.goto(origin + f"/stores/{sid}?tab=labels")
                     page.get_by_role("link", name="Create a copy", exact=True).click()
                     page.get_by_role("tab", name="Labels", exact=True).click()

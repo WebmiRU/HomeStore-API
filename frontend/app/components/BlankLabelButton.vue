@@ -1,6 +1,6 @@
 <template>
-  <div class="blank-wrap" ref="rootEl">
-    <button class="blank-btn" :disabled="busy" @click.stop="toggle">
+  <div class="blank-wrap" ref="rootEl" @keydown.esc="closeFromKeyboard">
+    <button type="button" class="blank-btn" :aria-expanded="open" :disabled="busy !== null" @click.stop="toggle">
       {{ busy ? t('blank_label.busy') : t('blank_label.generate') }}
     </button>
 
@@ -16,16 +16,17 @@
       </div>
 
       <template v-else>
-        <div
+        <button
           v-for="preset in presets"
           :key="preset.id"
+          type="button"
           class="blank-item"
-          :class="{ disabled: busy === preset.id }"
+          :disabled="busy !== null"
           @click="generate(preset)"
         >
           <span class="blank-item-title">{{ preset.title }}</span>
           <span class="blank-item-count">{{ preset.labels_per_sheet }} {{ t('units.pcs') }}</span>
-        </div>
+        </button>
       </template>
     </div>
   </div>
@@ -48,6 +49,14 @@ const open = ref(false)
 const loading = ref(false)
 const presets = ref<LabelPresetResponse[]>([])
 const busy = ref<number | null>(null)
+
+function closeFromKeyboard(event: KeyboardEvent) {
+  if (!open.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  open.value = false
+  rootEl.value?.querySelector('button')?.focus()
+}
 
 function toggle() {
   if (open.value) {
@@ -132,15 +141,16 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-family: inherit;
   background: var(--note);
-  color: var(--note-ink);
+  color: var(--note-contrast);
   border: 1px solid var(--note);
   border-radius: 4px;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.blank-btn:hover:not(:disabled) {
+.blank-btn:is(:hover, :focus-visible):not(:disabled) {
   background: color-mix(in srgb, var(--note) 26%, var(--bg-elevated));
+  color: var(--note-ink);
 }
 
 .blank-btn:disabled {
@@ -181,6 +191,11 @@ onBeforeUnmount(() => {
 }
 
 .blank-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -192,16 +207,17 @@ onBeforeUnmount(() => {
   transition: background 0.1s;
 }
 
-.blank-item:hover {
+.blank-item:is(:hover, :focus-visible):not(:disabled) {
   background: var(--bg-elevated);
 }
 
-.blank-item.disabled {
+.blank-item:disabled {
   opacity: 0.5;
   cursor: wait;
 }
 
 .blank-item-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

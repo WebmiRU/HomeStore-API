@@ -660,8 +660,9 @@
   border-color: var(--note);
   border-left: 1px solid var(--note);
 
-.input-group__btn--add:hover:not(:disabled)
-  background: var(--note);
+.input-group__btn--add:is(:hover, :focus-visible):not(:disabled)
+  background: var(--note)
+  color: var(--note-contrast)
 
 
 // «-» убирает значение, «+» добавляет. Разводить их двумя холодными оттенками
@@ -695,9 +696,9 @@
   border-color: color-mix(in srgb, var(--info) 75%, var(--bg-elevated));
   border-left: 1px solid color-mix(in srgb, var(--info) 75%, var(--bg-elevated));
 
-.input-group__btn--minus:hover:not(:disabled)
-  background: var(--info-hover);
-  color: var(--bg);
+.input-group__btn--minus:is(:hover, :focus-visible):not(:disabled)
+  background: var(--info-hover)
+  color: var(--info-contrast)
 
 
 // Перед «-» у поля своя правая граница, а у кнопки — своя левая. Раньше правая
@@ -1138,8 +1139,9 @@
   border-radius: 6px
   cursor: pointer
 
-.btn-confirm:hover:not(:disabled)
-  background: var(--info-bg)
+.btn-confirm:is(:hover, :focus-visible):not(:disabled)
+  background: var(--info)
+  color: var(--info-contrast)
 
 .btn-confirm:disabled,
 .btn-plain:disabled

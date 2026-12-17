@@ -698,12 +698,6 @@ watch(
   cursor: pointer;
 }
 
-.btn-add:hover, .btn-add:focus-visible {
-  background: var(--accent-hover-bg);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
 /*
  * Кнопка «Фильтры» — бирюзовая, как воронка у строки категории.
  *

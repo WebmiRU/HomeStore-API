@@ -172,11 +172,6 @@ watch(
   cursor: pointer;
 }
 
-.btn-add:hover {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
 .loading,
 .error,
 .empty {

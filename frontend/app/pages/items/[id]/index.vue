@@ -265,7 +265,7 @@
           >
           <NuxtLink v-if="itemEntity?.is_owner !== false" :to="{path:'/item-export',query:{ids:String(id)}}" class="btn-copy">{{t('item_packs.export')}}</NuxtLink>
           <NuxtLink :to="returnTo" replace class="btn-cancel" @click="guardReturn">{{ t('form.cancel') }}</NuxtLink>
-          <button v-if="itemEntity?.rights?.includes('delete')" type="button" class="btn-delete-item" :disabled="saving || deleting" @click="deleteCurrentItem"><img src="/img/icon/delete.svg" alt="" /> {{ t('common.delete') }}</button>
+          <button v-if="itemEntity?.rights?.includes('delete')" type="button" class="btn-delete-item" :disabled="saving || deleting" @click="deleteCurrentItem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m-6 4v7m4-7v7" /></svg> {{ t('common.delete') }}</button>
         </div>
       </form>
     </template>
@@ -1088,8 +1088,9 @@ onMounted(load)
   background: color-mix(in srgb, var(--warn) 24%, var(--bg-elevated));
 }
 
-.btn-delete-item { margin-inline-start:auto; display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border:1px solid #d64545; color:#d64545; background:transparent; border-radius:5px; cursor:pointer; }
-.btn-delete-item img { width:16px; height:16px; }
+.btn-delete-item { margin-inline-start:auto; display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border:1px solid var(--danger); color:var(--danger); background:transparent; border-radius:5px; cursor:pointer; }
+.btn-delete-item svg { width:16px; height:16px; }
+.btn-delete-item:is(:hover, :focus-visible):not(:disabled) { background:var(--danger-bg); color:var(--danger-ink); }
 .btn-delete-item:disabled { opacity:.5; cursor:default; }
 .form-actions {
   display: flex;
@@ -1157,11 +1158,6 @@ onMounted(load)
   border: 1px solid var(--accent);
   border-radius: 4px;
   cursor: pointer;
-}
-
-.btn-save:hover:not(:disabled) {
-  background: var(--accent-strong);
-  color: var(--accent-contrast);
 }
 
 .btn-save:disabled {

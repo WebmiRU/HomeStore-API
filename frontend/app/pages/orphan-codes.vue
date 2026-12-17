@@ -255,7 +255,7 @@ onMounted(load)
 }
 
 .btn-back:hover {
-  background: color-mix(in srgb, var(--bg-hover) 70%, var(--text));
+  background: var(--bg-hover);
 }
 
 .loading,
@@ -405,12 +405,13 @@ onMounted(load)
 
 .btn-del {
   background: var(--danger);
-  color: var(--danger-ink);
+  color: var(--danger-contrast);
   border: 1px solid var(--danger);
 }
 
-.btn-del:hover:not(:disabled) {
+.btn-del:is(:hover, :focus-visible):not(:disabled) {
   background: color-mix(in srgb, var(--danger) 26%, var(--bg-elevated));
+  color: var(--danger-ink);
 }
 
 .btn-cancel {
@@ -420,7 +421,7 @@ onMounted(load)
 }
 
 .btn-cancel:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--bg-hover) 70%, var(--text));
+  background: var(--bg-hover);
 }
 
 .btn-preview:disabled,

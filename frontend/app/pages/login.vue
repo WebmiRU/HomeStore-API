@@ -141,14 +141,15 @@ async function submit() {
   font-size: 14px;
   font-family: inherit;
   background: var(--info);
-  color: var(--info-ink);
+  color: var(--info-contrast);
   border: 1px solid var(--info);
   border-radius: 4px;
   cursor: pointer;
 }
 
-.btn-login:hover:not(:disabled) {
+.btn-login:is(:hover, :focus-visible):not(:disabled) {
   background: color-mix(in srgb, var(--info) 26%, var(--bg-elevated));
+  color: var(--info-ink);
 }
 
 .btn-login:disabled {

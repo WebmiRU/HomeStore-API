@@ -358,8 +358,9 @@ onMounted(load)
   cursor: pointer;
 }
 
-.btn-download:hover:not(:disabled) {
+.btn-download:is(:hover, :focus-visible):not(:disabled) {
   background: var(--info);
+  color: var(--info-contrast);
 }
 
 .btn-download:disabled {
@@ -485,10 +486,6 @@ onMounted(load)
   border: 1px solid var(--accent);
   border-radius: 4px;
   cursor: pointer;
-}
-
-.btn-save:hover:not(:disabled) {
-  background: var(--accent);
 }
 
 .btn-save:disabled {

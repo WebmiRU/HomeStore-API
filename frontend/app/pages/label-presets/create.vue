@@ -439,10 +439,6 @@ async function save() {
   cursor: pointer;
 }
 
-.btn-save:hover:not(:disabled) {
-  background: var(--accent);
-}
-
 .btn-save:disabled {
   opacity: 0.5;
   cursor: default;

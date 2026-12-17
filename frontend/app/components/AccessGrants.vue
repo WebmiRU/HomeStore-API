@@ -517,10 +517,6 @@ onMounted(load)
   cursor: pointer;
 }
 
-.btn-add:hover:not(:disabled) {
-  background: var(--accent);
-}
-
 .btn-add:disabled {
   opacity: 0.5;
   cursor: default;

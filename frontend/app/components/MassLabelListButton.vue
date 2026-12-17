@@ -1,6 +1,6 @@
 <template>
-  <div class="mass-btn-wrap" ref="rootEl">
-    <button v-if="totalCount > 0" class="mass-btn" :disabled="busy !== null" @click.stop="toggle">
+  <div class="mass-btn-wrap" ref="rootEl" @keydown.esc="closeFromKeyboard">
+    <button v-if="totalCount > 0" type="button" class="mass-btn" :aria-expanded="open" :disabled="busy !== null" @click.stop="toggle">
       {{ t('label_lists.add_to_labels', { count: totalCount }) }}
     </button>
 
@@ -10,15 +10,16 @@
         <div class="mass-empty">{{ t('label_lists.no_lists') }}</div>
       </template>
       <template v-else>
-        <div
+        <button
           v-for="list in lists"
           :key="list.id"
+          type="button"
           class="mass-item"
-          :class="{ disabled: busy !== null }"
+          :disabled="busy !== null"
           @click="addToList(list)"
         >
           <span class="mass-item-title">{{ list.title }}</span>
-        </div>
+        </button>
       </template>
     </div>
   </div>
@@ -52,6 +53,14 @@ let alive = true
 watch(() => [props.itemIds.join(','), props.storeIds.join(',')], () => { open.value = false; generation++ }, {flush:'sync'})
 
 const totalCount = computed(() => props.itemIds.length + props.storeIds.length)
+
+function closeFromKeyboard(event: KeyboardEvent) {
+  if (!open.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  open.value = false
+  rootEl.value?.querySelector('button')?.focus()
+}
 
 function toggle() {
   if (busy.value !== null) return
@@ -167,6 +176,11 @@ onBeforeUnmount(() => {
 }
 
 .mass-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
   padding: 8px 14px;
   font-size: 13px;
   color: var(--text-secondary);
@@ -174,16 +188,17 @@ onBeforeUnmount(() => {
   transition: background 0.1s;
 }
 
-.mass-item:hover {
+.mass-item:is(:hover, :focus-visible):not(:disabled) {
   background: var(--bg-elevated);
 }
 
-.mass-item.disabled {
+.mass-item:disabled {
   opacity: 0.5;
   cursor: wait;
 }
 
 .mass-item-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -650,7 +650,7 @@ watch(
 }
 
 .ctl-btn:hover {
-  background: color-mix(in srgb, var(--bg-hover) 70%, var(--text));
+  background: var(--bg-hover);
   color: var(--text);
 }
 
@@ -945,7 +945,7 @@ watch(
 }
 
 .page-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--bg-hover) 70%, var(--text));
+  background: var(--bg-hover);
 }
 
 .page-btn:disabled {

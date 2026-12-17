@@ -306,11 +306,6 @@ watch(
   cursor: pointer;
 }
 
-.btn-add:hover {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
 .page-actions {
   display: flex;
   align-items: center;

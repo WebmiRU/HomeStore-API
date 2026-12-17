@@ -452,10 +452,6 @@ onMounted(load)
   cursor: pointer;
 }
 
-.btn-save:hover:not(:disabled) {
-  background: var(--accent);
-}
-
 .btn-save:disabled,
 .btn-save-copy:disabled {
   opacity: 0.5;

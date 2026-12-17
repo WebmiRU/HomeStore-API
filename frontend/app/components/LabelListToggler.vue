@@ -1,7 +1,10 @@
 <template>
-  <div class="toggler" ref="rootEl">
+  <div class="toggler" ref="rootEl" @keydown.esc="closeFromKeyboard">
     <button
+      type="button"
       class="toggler-btn"
+      :aria-expanded="open"
+      :aria-label="itemId ? t('label_lists.add_item') : t('label_lists.add_store')"
       :class="{ 'toggler-btn--active': inAnyList }"
       @click.stop="toggle"
       :title="itemId ? t('label_lists.add_item') : t('label_lists.add_store')"
@@ -76,6 +79,14 @@ function isInList(list: LabelListResponse): boolean {
     return list.stores?.some((s) => s.id === props.storeId) ?? false
   }
   return false
+}
+
+function closeFromKeyboard(event: KeyboardEvent) {
+  if (!open.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  open.value = false
+  rootEl.value?.querySelector('button')?.focus()
 }
 
 async function toggle() {

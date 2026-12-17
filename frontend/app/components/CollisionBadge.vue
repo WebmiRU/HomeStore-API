@@ -10,7 +10,7 @@
 <style scoped>
 .collision-badge{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:58px;padding:4px 9px;border-radius:999px;font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;box-sizing:border-box}
 .collision-badge svg{width:15px;height:15px}
-.collision-yes{background:#e11d48;color:white;box-shadow:inset 0 0 0 1px #be123c}
-.collision-no{background:#16a34a;color:#fff;box-shadow:inset 0 0 0 1px #15803d}
+.collision-yes{background:var(--danger);color:var(--danger-contrast);box-shadow:inset 0 0 0 1px var(--danger-hover)}
+.collision-no{background:var(--success);color:var(--success-contrast);box-shadow:inset 0 0 0 1px var(--success-hover)}
 .collision-unknown{color:var(--text-muted);border:1px solid var(--border)}
 </style>
