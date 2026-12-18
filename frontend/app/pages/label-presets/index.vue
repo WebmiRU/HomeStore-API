@@ -34,20 +34,15 @@
         <span v-else class="muted">—</span>
       </template>
       <template #actions="{ row: p }">
-        <!-- Системный шаблон только для просмотра: править и удалять его
-             нельзя, поэтому и ссылок на эти действия не показываем. -->
-        <span v-if="p.is_system" class="action-lock" :title="t('label_presets.system_readonly')">
-          <img src="/img/icon/view.svg" class="action-icon" alt="" />
-        </span>
-        <template v-else>
-          <NuxtLink
-            :to="`/label-presets/${p.id}`"
-            class="action-link action-edit"
-            :title="t('common.edit')"
-            :aria-label="t('common.edit')"
-          >
-            <img src="/img/icon/edit.svg" class="action-icon" alt="" />
-          </NuxtLink>
+        <NuxtLink
+          :to="`/label-presets/${p.id}`"
+          class="action-link action-edit"
+          :title="t(p.is_system ? 'label_presets.style_edit' : 'common.edit')"
+          :aria-label="t(p.is_system ? 'label_presets.style_edit' : 'common.edit')"
+        >
+          <img src="/img/icon/edit.svg" class="action-icon" alt="" />
+        </NuxtLink>
+        <template v-if="!p.is_system">
           <a
             href="#"
             class="action-link action-del"
@@ -81,12 +76,7 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const meta = ref<{ current_page: number; last_page: number }>({ current_page: 0, last_page: 0 })
 
-/*
- * Системный шаблон по двойному клику не открывается: он только для чтения,
- * и открывать его карточку незачем — там нечего править.
- */
-const openTo = (p: { id: number; is_system: boolean }): string | undefined =>
-  p.is_system ? undefined : `/label-presets/${p.id}`
+const openTo = (p: { id: number }): string => `/label-presets/${p.id}`
 
 const showOwnerColumn = computed(() => presets.value.some((p) => p.user && p.user.id))
 

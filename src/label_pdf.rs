@@ -388,9 +388,10 @@ pub(crate) async fn print_response(body:Value,format:PrintFormat)->Result<Respon
     }).await.map_err(|_|ApiError::Internal)??;
     Ok(([(header::CONTENT_TYPE,"text/html; charset=utf-8"),(header::CACHE_CONTROL,"no-store")],bytes).into_response())
 }
-fn set_job(c:&Connection,o:i64,id:i64)->ApiResult{
+fn set_job(c:&Connection,o:i64,id:i64)->ApiResult{set_job_for_actor(c,o,o,id)}
+fn set_job_for_actor(c:&Connection,o:i64,actor:i64,id:i64)->ApiResult{
     let set=labels::set_base(c,o,id)?;let p=set["label_preset_id"].as_i64().ok_or_else(||invalid("Шаблон не указан"))?;
-    let options=labels::preset(c,o,p,true)?;
+    let options=labels::preset_for_actor(c,o,actor,p,true)?;
     let mut out=Vec::new();
     for q in labels::print_queries(false,set["print_all_codes"]==true){
         let sql=format!("{q} LIMIT 10001");
@@ -418,7 +419,7 @@ async fn generate_shared_set(Scoped(a):Scoped,Path(id):Path<i64>,Query(format):Q
     let agent=auth::agent(&h);
     let job=writes::run(a,move|c,actor|{
         let owner=labels::shared_set_owner(c,actor,id)?;
-        let job=set_job(c,owner,id)?;
+        let job=set_job_for_actor(c,owner,actor,id)?;
         writes::audit_as(c,"label_list",actor,owner,id,"generated",json!({"count":job["labels"].as_array().map(Vec::len).unwrap_or(0),"shared":true}),&agent)?;
         Ok(job)
     }).await?;

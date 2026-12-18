@@ -36,3 +36,29 @@ fn invalid_preset_cannot_be_saved_and_imported_invalid_grid_cannot_make_labels()
     assert!(blank(&c,1,json!({"label_preset_id":1}),"test").is_err());
     assert_eq!(c.query_row("SELECT count(*) FROM label_list",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
+
+#[test]
+fn system_style_layers_are_isolated_and_geometry_is_immutable(){
+    let mut c=crate::tests::fixture();let tx=c.transaction().unwrap();
+    let factory=preset(&tx,1,1,false).unwrap();
+    let edit=|scope:&str,changes:Value|StyleEdit{scope:scope.into(),changes};
+    assert!(matches!(edit_style(&tx,2,1,false,edit("global",json!({"font_size_max":20})),"test"),Err(ApiError::Forbidden)));
+    edit_style(&tx,1,1,true,edit("global",json!({"font_size_max":20,"show_borders":false})),"test").unwrap();
+    edit_style(&tx,2,1,false,edit("personal",json!({"font_size_max":18})),"test").unwrap();
+    let first=preset(&tx,1,1,false).unwrap();let second=preset(&tx,2,1,false).unwrap();
+    assert_eq!(first["font_size_max"].as_f64(),Some(20.0));
+    assert_eq!(second["font_size_max"].as_f64(),Some(18.0));
+    assert_eq!(second["show_borders"],false);
+    assert_eq!(second["labels_per_sheet"],factory["labels_per_sheet"]);
+    assert_eq!(second["cell_width"],factory["cell_width"]);
+    assert_eq!(raw_preset(&tx,1,1,false).unwrap()["font_size_max"],factory["font_size_max"]);
+    assert_eq!(preset_for_actor(&tx,1,2,1,false).unwrap()["font_size_max"],second["font_size_max"]);
+    assert!(edit_style(&tx,2,1,false,edit("personal",json!({"cell_width":100})),"test").is_err());
+    assert!(edit_style(&tx,2,1,false,edit("personal",json!({"barcode_size":1000})),"test").is_err());
+    edit_style(&tx,2,1,false,edit("personal",Value::Null),"test").unwrap();
+    assert_eq!(preset(&tx,2,1,false).unwrap()["font_size_max"].as_f64(),Some(20.0));
+    edit_style(&tx,1,1,true,edit("global",Value::Null),"test").unwrap();
+    assert_eq!(preset(&tx,2,1,false).unwrap()["font_size_max"],factory["font_size_max"]);
+    assert_eq!(tx.query_row("SELECT count(*) FROM label_preset_style",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    tx.commit().unwrap();
+}

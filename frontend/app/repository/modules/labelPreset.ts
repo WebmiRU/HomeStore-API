@@ -24,8 +24,12 @@ export type LabelPresetResponse = {
   barcode_size: number
   show_text: boolean
   show_borders: boolean
-  /** Системный шаблон: виден всем, но не редактируется и не удаляется. */
+  /** Системный шаблон: геометрия защищена; оформление переопределяется. */
   is_system: boolean
+  style_factory?: Record<string, unknown>
+  style_global?: Record<string, unknown>
+  style_personal?: Record<string, unknown>
+  style_can_edit_global?: boolean
   font_id: number | null
   font_size_min: number
   font_size_max: number
@@ -95,6 +99,16 @@ class LabelPresetModule extends FetchFactory<any> {
     const result = await this.call('PUT', `${this.baseUrl}/${id}`, data)
     const unwrapped = (result as any)?.data ?? result
     return unwrapped as LabelPresetResponse
+  }
+
+  async fonts(): Promise<Array<{ id: number; name: string; key: string }>> {
+    const result = await this.call('GET', '/font/all')
+    return ((result as any)?.data ?? result) as Array<{ id: number; name: string; key: string }>
+  }
+
+  async updateStyle(id: number, scope: 'personal' | 'global', changes: Record<string, unknown> | null): Promise<LabelPresetResponse> {
+    const result = await this.call('PUT', `${this.baseUrl}/${id}/style`, { scope, changes })
+    return ((result as any)?.data ?? result) as LabelPresetResponse
   }
 
   async delete(id: number): Promise<void> {

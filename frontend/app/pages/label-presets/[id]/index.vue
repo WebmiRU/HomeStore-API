@@ -14,11 +14,16 @@
 
       <form @submit.prevent="save" class="edit-form">
         <section v-if="activeTab === 'main'" class="tab-section">
-          <!-- disabled у fieldset гасит все поля разом, включая те,
-               что появятся ниже, — править системный шаблон нельзя. -->
-          <fieldset :disabled="readonly" class="fieldset-plain">
+          <fieldset :disabled="saving" class="fieldset-plain">
+            <label v-if="readonly && canEditGlobal && !singleUserMode" class="field">
+              <span class="field-label">{{ t('label_presets.style_scope') }}</span>
+              <select v-model="styleScope" @change="applyStyleScope" class="field-select">
+                <option value="personal">{{ t('label_presets.style_personal') }}</option>
+                <option value="global">{{ t('label_presets.style_global') }}</option>
+              </select>
+            </label>
             <!-- Основное -->
-            <fieldset class="fieldset">
+            <fieldset :disabled="readonly" class="fieldset">
               <legend class="legend">{{ t('label_presets.legend_main') }}</legend>
               <label class="field">
                 <span class="field-label">{{ t('form.title') }}</span>
@@ -33,7 +38,7 @@
             </fieldset>
 
             <!-- Страница -->
-            <fieldset class="fieldset">
+            <fieldset :disabled="readonly" class="fieldset">
               <legend class="legend">{{ t('label_presets.legend_page') }}</legend>
               <div class="field-row">
                 <label class="field field-half">
@@ -110,7 +115,7 @@
             </fieldset>
 
             <!-- Ячейка -->
-            <fieldset class="fieldset">
+            <fieldset :disabled="readonly" class="fieldset">
               <legend class="legend">{{ t('label_presets.legend_cell') }}</legend>
               <div class="field-row">
                 <label class="field field-half">
@@ -236,8 +241,11 @@
             <fieldset class="fieldset">
               <legend class="legend">{{ t('label_presets.legend_font') }}</legend>
               <label class="field">
-                <span class="field-label">font_id</span>
-                <input v-model.number="form.font_id" type="number" class="field-input" />
+                <span class="field-label">{{ t('label_presets.font') }}</span>
+                <select v-model="form.font_id" class="field-select">
+                  <option :value="null">{{ t('label_presets.style_default_font') }}</option>
+                  <option v-for="font in fonts" :key="font.id" :value="font.id">{{ font.name }}</option>
+                </select>
               </label>
               <div class="field-row">
                 <label class="field field-half">
@@ -296,9 +304,12 @@
         </section>
 
         <div class="form-actions">
-          <button v-if="!readonly" type="submit" class="btn-save" :disabled="saving">{{
+          <button v-if="activeTab === 'main'" type="submit" class="btn-save" :disabled="saving">{{
             t('form.save')
           }}</button>
+          <button v-if="readonly && activeTab === 'main'" type="button" class="btn-cancel" :disabled="saving || !hasStyleOverride" @click="resetStyle">
+            {{ t(styleScope === 'global' ? 'label_presets.style_reset_global' : 'label_presets.style_reset_personal') }}
+          </button>
           <NuxtLink to="/label-presets" class="btn-cancel">
             {{ readonly ? t('common.back') : t('form.cancel') }}
           </NuxtLink>
@@ -311,6 +322,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { formatApiError } from '~/composables/formatApiError'
+import type { LabelPresetResponse } from '~/repository/modules/labelPreset'
 
 const { $api, $notify } = useNuxtApp()
 const { t } = useI18n()
@@ -335,6 +347,14 @@ const loading = ref(true)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
 const readonly = ref(false)
+const singleUserMode = useState<boolean>('single-user-mode', () => false)
+const canEditGlobal = ref(false)
+const styleScope = ref<'personal' | 'global'>('personal')
+const fonts = ref<Array<{ id: number; name: string; key: string }>>([])
+const presetData = ref<LabelPresetResponse | null>(null)
+const styleKeys = ['barcode_position', 'barcode_text_gap', 'barcode_size', 'show_text', 'show_borders', 'font_id', 'font_size_min', 'font_size_max', 'font_size_step', 'line_height_factor'] as const
+const styleBaseline = ref<Record<string, unknown>>({})
+const hasStyleOverride = computed(() => Object.keys((styleScope.value === 'global' ? presetData.value?.style_global : presetData.value?.style_personal) ?? {}).length > 0)
 
 const form = reactive({
   title: '',
@@ -362,12 +382,29 @@ const form = reactive({
   line_height_factor: 0,
 })
 
+function applyStyleScope() {
+  const preset = presetData.value
+  if (!preset || !readonly.value) return
+  const values = {
+    ...Object.fromEntries(styleKeys.map((key) => [key, preset[key]])),
+    ...preset.style_factory,
+    ...preset.style_global,
+    ...(styleScope.value === 'personal' ? preset.style_personal : {}),
+  }
+  Object.assign(form, values)
+  styleBaseline.value = Object.fromEntries(styleKeys.map((key) => [key, form[key]]))
+}
+
 async function load() {
   loading.value = true
   loadError.value = null
   try {
-    const preset = await $api.labelPreset.get(Number(id))
+    const [preset, availableFonts] = await Promise.all([$api.labelPreset.get(Number(id)), $api.labelPreset.fonts()])
+    presetData.value = preset
+    fonts.value = availableFonts
+    canEditGlobal.value = !!preset.style_can_edit_global
     readonly.value = !!preset.is_system
+    if (!canEditGlobal.value || singleUserMode.value) styleScope.value = 'personal'
     form.title = preset.title
     form.page_width = preset.page_width
     form.page_height = preset.page_height
@@ -391,6 +428,7 @@ async function load() {
     form.font_size_max = preset.font_size_max
     form.font_size_step = preset.font_size_step
     form.line_height_factor = preset.line_height_factor
+    applyStyleScope()
   } catch (err: any) {
     loadError.value = err?.data?.error || err?.message || String(err)
   } finally {
@@ -399,10 +437,29 @@ async function load() {
 }
 
 async function save() {
-  if (readonly.value) return
   saving.value = true
   try {
-    await $api.labelPreset.update(Number(id), { ...form })
+    if (readonly.value) {
+      const changes = Object.fromEntries(styleKeys.filter((key) => form[key] !== styleBaseline.value[key]).map((key) => [key, form[key]]))
+      if (Object.keys(changes).length) await $api.labelPreset.updateStyle(Number(id), styleScope.value, changes)
+      await load()
+    } else {
+      await $api.labelPreset.update(Number(id), { ...form })
+    }
+    $notify.add(t('form.saved', { title: t('label_presets.one') }), { type: 'success' })
+  } catch (err: any) {
+    $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })
+  } finally {
+    saving.value = false
+  }
+}
+
+async function resetStyle() {
+  if (!readonly.value || !hasStyleOverride.value) return
+  saving.value = true
+  try {
+    await $api.labelPreset.updateStyle(Number(id), styleScope.value, null)
+    await load()
     $notify.add(t('form.saved', { title: t('label_presets.one') }), { type: 'success' })
   } catch (err: any) {
     $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })

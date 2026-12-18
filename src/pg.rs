@@ -163,7 +163,7 @@ pub(crate) async fn probe(profile:Value,expected:Value)->Result<Value>{
 // An explicit one-way transfer to an empty database. DDL, rows, deferred
 // foreign keys and identity resets are one transaction; no existing tables
 // are removed, and the active SQLite configuration is never changed.
-pub(crate) const SCHEMA_VERSION:i64=10;
+pub(crate) const SCHEMA_VERSION:i64=11;
 const SCHEMA:&str=include_str!("../migrations/postgres/001.sql");
 const INVENTORY_SCHEMA:&str=include_str!("../migrations/postgres/005.sql");
 const INVENTORY_TRASH_SCHEMA:&str=include_str!("../migrations/postgres/006.sql");
@@ -171,6 +171,7 @@ const ITEM_FILE_SCHEMA:&str=include_str!("../migrations/postgres/007.sql");
 const IMPORT_MATCH_SCHEMA:&str=include_str!("../migrations/postgres/008.sql");
 const IMPORT_PENDING_SCHEMA:&str=include_str!("../migrations/postgres/009.sql");
 const LABEL_BORDER_SCHEMA:&str=include_str!("../migrations/postgres/010.sql");
+const LABEL_STYLE_SCHEMA:&str=include_str!("../migrations/postgres/011.sql");
 const LABEL_70_SYSTEM:&str=include_str!("../migrations/label-70x42-4-system.sql");
 struct Driver(tokio::task::JoinHandle<()>);
 impl Drop for Driver{fn drop(&mut self){self.0.abort();}}
@@ -197,9 +198,10 @@ async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::bac
     tx.batch_execute(IMPORT_MATCH_SCHEMA).await.map_err(|_|bad("Не удалось создать таблицу сопоставлений импорта"))?;
     tx.batch_execute(IMPORT_PENDING_SCHEMA).await.map_err(|_|bad("Не удалось создать очередь вложений импорта"))?;
     tx.batch_execute(LABEL_BORDER_SCHEMA).await.map_err(|_|bad("Не удалось создать настройку рамок этикеток"))?;
+    tx.batch_execute(LABEL_STYLE_SCHEMA).await.map_err(|_|bad("Не удалось создать настройки оформления этикеток"))?;
     let mut result=load_tables(&tx,tables,false,None).await?;
     tx.batch_execute(LABEL_70_SYSTEM).await.map_err(|_|bad("Не удалось создать системный шаблон этикеток"))?;
-    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
+    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
     tx.commit().await.map_err(|_|bad("Не удалось подтвердить перенос PostgreSQL"))?;
     result["active_driver"]=json!("sqlite");
     Ok(result)
@@ -491,6 +493,7 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
     if schema_version<5{
         for table in crate::backup::INVENTORY_TABLES{expected.as_object_mut().ok_or(ApiError::Internal)?.remove(*table);}
     }
+    if schema_version<11{expected.as_object_mut().ok_or(ApiError::Internal)?.remove("label_preset_style");}
     if schema_version<10{expected["label_preset"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="show_borders");}
     if schema_version<9{expected.as_object_mut().ok_or(ApiError::Internal)?.remove("import_pending_asset");}
     if schema_version<8{expected.as_object_mut().ok_or(ApiError::Internal)?.remove("import_catalog_match");}
@@ -550,6 +553,10 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
                 tx.batch_execute(LABEL_BORDER_SCHEMA).await.map_err(|_|bad("Не удалось обновить настройки рамок этикеток"))?;
                 tx.batch_execute(LABEL_70_SYSTEM).await.map_err(|_|bad("Не удалось создать системный шаблон этикеток"))?;
                 tx.execute("INSERT INTO public.migrations(version) VALUES(10)",&[]).await.map_err(|_|ApiError::Internal)?;
+            }
+            if version<11{
+                tx.batch_execute(LABEL_STYLE_SCHEMA).await.map_err(|_|bad("Не удалось создать настройки оформления этикеток"))?;
+                tx.execute("INSERT INTO public.migrations(version) VALUES(11)",&[]).await.map_err(|_|ApiError::Internal)?;
             }
             if legacy_go{
                 // A separate SQLite/Go ledger is not the PostgreSQL ledger.
@@ -663,7 +670,7 @@ mod tests{
         let(client,connection)=cfg.connect(tokio_postgres::NoTls).await.unwrap();
         let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
         // Recreate the prior schema names and redundant old SQLite ledger.
-        client.batch_execute("INSERT INTO public.image(id,path,sha256) VALUES(501,'fixture','migration-image'); INSERT INTO public.image_upload VALUES(1,501); ALTER TABLE public.label_preset DROP COLUMN show_borders; DROP TABLE public.import_pending_asset; DROP TABLE public.import_catalog_match; DROP TABLE public.item_file; DROP TABLE public.inventory_event; DROP TABLE public.inventory_entry; DROP TABLE public.inventory; DELETE FROM public.migrations WHERE version>=4; UPDATE public.migrations SET applied_at='2026-01-01' WHERE version=3; ALTER TABLE public.migrations RENAME CONSTRAINT migrations_pkey TO homestore_rust_pg_migrations_pkey; ALTER TABLE public.migrations RENAME TO homestore_rust_pg_migrations; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_pkey TO rust_image_upload_pkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_user_id_fkey TO rust_image_upload_user_id_fkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_image_id_fkey TO rust_image_upload_image_id_fkey; ALTER TABLE public.image_upload RENAME TO rust_image_upload; CREATE TABLE public.homestore_go_migrations(version bigint PRIMARY KEY, applied_at timestamp DEFAULT CURRENT_TIMESTAMP); INSERT INTO public.homestore_go_migrations(version) SELECT generate_series(1,19)").await.unwrap();
+        client.batch_execute("INSERT INTO public.image(id,path,sha256) VALUES(501,'fixture','migration-image'); INSERT INTO public.image_upload VALUES(1,501); ALTER TABLE public.label_preset DROP COLUMN show_borders; DROP TABLE public.label_preset_style; DROP TABLE public.import_pending_asset; DROP TABLE public.import_catalog_match; DROP TABLE public.item_file; DROP TABLE public.inventory_event; DROP TABLE public.inventory_entry; DROP TABLE public.inventory; DELETE FROM public.migrations WHERE version>=4; UPDATE public.migrations SET applied_at='2026-01-01' WHERE version=3; ALTER TABLE public.migrations RENAME CONSTRAINT migrations_pkey TO homestore_rust_pg_migrations_pkey; ALTER TABLE public.migrations RENAME TO homestore_rust_pg_migrations; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_pkey TO rust_image_upload_pkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_user_id_fkey TO rust_image_upload_user_id_fkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_image_id_fkey TO rust_image_upload_image_id_fkey; ALTER TABLE public.image_upload RENAME TO rust_image_upload; CREATE TABLE public.homestore_go_migrations(version bigint PRIMARY KEY, applied_at timestamp DEFAULT CURRENT_TIMESTAMP); INSERT INTO public.homestore_go_migrations(version) SELECT generate_series(1,19)").await.unwrap();
         prepare(p.clone(),1,1,false).await.unwrap();
         assert!(table_exists(&client,"homestore_rust_pg_migrations").await.unwrap());
         prepare(p.clone(),1,1,true).await.unwrap();
@@ -978,6 +985,14 @@ mod tests{
         let mut template=presets["data"].as_array().unwrap().iter().find(|p|p["is_system"]==true).unwrap().clone();
         let sys=template["id"].as_i64().unwrap();
         assert_eq!(req(&app,"DELETE",&format!("/api/label-preset/{sys}"),Some(token),Value::Null).await.0,403);
+        let style_path=format!("/api/label-preset/{sys}/style");
+        let original=template["show_borders"].as_bool().unwrap();
+        let(status,styled)=req(&app,"PUT",&style_path,Some(token),json!({"scope":"personal","changes":{"show_borders":!original}})).await;
+        assert_eq!(status,200,"{styled}");assert_eq!(styled["data"]["show_borders"],!original);
+        assert_eq!(styled["data"]["labels_per_sheet"],template["labels_per_sheet"]);
+        assert_eq!(req(&app,"PUT",&style_path,Some(token),json!({"scope":"personal","changes":{"cell_width":100000}})).await.0,422);
+        let(status,reset)=req(&app,"PUT",&style_path,Some(token),json!({"scope":"personal","changes":null})).await;
+        assert_eq!(status,200,"{reset}");assert_eq!(reset["data"]["show_borders"],original);
         template["title"]=json!("PG label template");
         let mut invalid=template.clone();invalid["cell_width"]=json!(100000);
         assert_eq!(req(&app,"POST","/api/label-preset",Some(token),invalid).await.0,422);

@@ -59,6 +59,7 @@ pub(crate) fn fixture() -> Connection {
     c.execute_batch(include_str!("../../migrations/sqlite/023.sql")).unwrap();
     c.execute_batch(include_str!("../../migrations/sqlite/024.sql")).unwrap();
     c.execute_batch(include_str!("../../migrations/sqlite/025.sql")).unwrap();
+    c.execute_batch(include_str!("../../migrations/sqlite/027.sql")).unwrap();
     c
 }
 #[test]

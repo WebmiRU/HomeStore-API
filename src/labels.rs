@@ -1,6 +1,6 @@
-//! Label preset and set CRUD; system presets are immutable.
-use super::{App,ApiError,ApiResult,auth::{self,Scoped},catalog,item_detail,item_write,parse_json,writes};
-use axum::{extract::{Path,Query},http::{HeaderMap,StatusCode},routing::{get,post},Json,Router};
+//! Label preset and set CRUD; system geometry is immutable, styles are layered.
+use super::{App,ApiError,ApiResult,auth::{self,Scoped},catalog,item_detail,item_write,parse_json,system::Runtime,writes};
+use axum::{Extension,extract::{Path,Query},http::{HeaderMap,StatusCode},routing::{get,post},Json,Router};
 use rusqlite::{params,Connection,OptionalExtension,types::Value as Sql};
 use serde::Deserialize;
 use serde_json::{json,Value};
@@ -22,9 +22,96 @@ pub(crate) fn layout(mut v:Value)->Value{
     let(cols,rows)=crate::label_pdf::checked_grid(&v).unwrap_or((0,0));
     v["columns"]=json!(cols);v["rows"]=json!(rows);v["labels_per_sheet"]=json!(cols*rows);v
 }
-pub(crate) fn preset(c:&Connection,o:i64,id:i64,deleted:bool)->ApiResult{
+// Only these presentation fields may override a factory preset. In particular,
+// page/cell dimensions, margins, padding, title and ownership remain immutable.
+pub(crate) const STYLE_KEYS:&[&str]=&["barcode_position","barcode_text_gap","barcode_size","show_text","show_borders","font_id","font_size_min","font_size_max","font_size_step","line_height_factor"];
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StyleEdit{pub scope:String,pub changes:Value}
+pub(crate) fn style_scope(edit:&StyleEdit,admin:bool,actor:i64)->Result<Option<i64>,ApiError>{
+    match edit.scope.as_str(){"personal"=>Ok(Some(actor)),"global" if admin=>Ok(None),"global"=>Err(ApiError::Forbidden),_=>Err(invalid("scope","Некорректная область настроек"))}
+}
+pub(crate) fn style_fields(v:&Value)->Value{
+    Value::Object(STYLE_KEYS.iter().filter_map(|&k|v.get(k).map(|v|(k.to_owned(),v.clone()))).collect())
+}
+pub(crate) fn merge_style(base:&mut Value,layer:&Value){
+    for &k in STYLE_KEYS{if let Some(v)=layer.get(k){base[k]=v.clone()}}
+}
+pub(crate) fn style_patch(current:&Value,changes:&Value)->ApiResult{
+    if changes.is_null(){return Ok(json!({}))}
+    let m=changes.as_object().ok_or_else(||invalid("changes","Ожидается объект настроек или null для сброса"))?;
+    let mut out=style_fields(current);
+    for(k,v)in m{
+        if !STYLE_KEYS.contains(&k.as_str()){return Err(invalid(k,"Геометрия системного шаблона не изменяется"))}
+        out[k]=match k.as_str(){
+            "font_id"=>json!(item_write::number(v,k,1)?),
+            "show_text"|"show_borders"=>json!(boolean(v,k)?),
+            "barcode_position"=>json!(v.as_str().filter(|s|matches!(*s,"left"|"right"|"top"|"bottom")).ok_or_else(||invalid(k,"Некорректное положение кода"))?),
+            _=>{let min=NUM.iter().find(|(n,_)|*n==k.as_str()).ok_or(ApiError::Internal)?.1;json!(num(v,k,min)?)}
+        };
+    }
+    Ok(out)
+}
+pub(crate) fn style_result(mut base:Value,global:&Value,personal:&Value)->Value{
+    let factory=style_fields(&base);
+    merge_style(&mut base,global);merge_style(&mut base,personal);
+    base["style_factory"]=factory;
+    base["style_global"]=style_fields(global);
+    base["style_personal"]=style_fields(personal);
+    base
+}
+pub(crate) fn validate_style(base:&Value,global:&Value,personal:&Value)->Result<(),ApiError>{
+    let mut merged=base.clone();merge_style(&mut merged,global);merge_style(&mut merged,personal);
+    crate::label_pdf::checked_grid(&merged)?;Ok(())
+}
+fn raw_preset(c:&Connection,o:i64,id:i64,deleted:bool)->ApiResult{
     let q=format!("{} AND p.id=?2{}",preset_query(),if deleted{""}else{" AND p.deleted_at IS NULL"});
-    c.query_row(&q,params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.map(layout).ok_or(ApiError::Missing)
+    c.query_row(&q,params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
+}
+fn style_layer(c:&Connection,id:i64,user:Option<i64>)->ApiResult{
+    c.query_row("SELECT settings FROM label_preset_style WHERE label_preset_id=?1 AND user_id IS ?2",params![id,user],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose().map(|v|v.unwrap_or_else(||json!({})))
+}
+fn style_font(c:&Connection,id:Option<i64>)->ApiResult{
+    if let Some(id)=id{
+        c.query_row("SELECT json_object('id',id,'name',name,'key',key) FROM font WHERE id=?1",[id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or_else(||invalid("font_id","Шрифт не найден"))
+    }else{Ok(Value::Null)}
+}
+fn effective_preset(c:&Connection,actor:i64,base:Value)->ApiResult{
+    if base["is_system"]!=true{return Ok(layout(base))}
+    let id=base["id"].as_i64().ok_or(ApiError::Internal)?;
+    let global=style_layer(c,id,None)?;let personal=style_layer(c,id,Some(actor))?;
+    let mut v=style_result(base,&global,&personal);
+    v["font"]=style_font(c,v["font_id"].as_i64())?;
+    Ok(layout(v))
+}
+pub(crate) fn preset_for_actor(c:&Connection,owner:i64,actor:i64,id:i64,deleted:bool)->ApiResult{
+    effective_preset(c,actor,raw_preset(c,owner,id,deleted)?)
+}
+pub(crate) fn preset(c:&Connection,o:i64,id:i64,deleted:bool)->ApiResult{
+    preset_for_actor(c,o,o,id,deleted)
+}
+fn edit_style(c:&Connection,actor:i64,id:i64,admin:bool,edit:StyleEdit,agent:&str)->ApiResult{
+    let user=style_scope(&edit,admin,actor)?;
+    let base=raw_preset(c,actor,id,false)?;
+    if base["is_system"]!=true{return Err(ApiError::Forbidden)}
+    let before=style_layer(c,id,user)?;
+    let next=style_patch(&before,&edit.changes)?;
+    if next.get("font_id").is_some(){style_font(c,next["font_id"].as_i64())?;}
+    if user.is_some(){
+        validate_style(&base,&style_layer(c,id,None)?,&next)?;
+    }else{
+        validate_style(&base,&next,&json!({}))?;
+        let mut stmt=c.prepare("SELECT settings FROM label_preset_style WHERE label_preset_id=?1 AND user_id IS NOT NULL")?;
+        for row in stmt.query_map([id],|r|r.get::<_,String>(0))?{
+            validate_style(&base,&next,&parse_json(row?)?).map_err(|_|invalid("changes","Общие настройки несовместимы с существующими индивидуальными настройками"))?;
+        }
+    }
+    c.execute("DELETE FROM label_preset_style WHERE label_preset_id=?1 AND user_id IS ?2",params![id,user])?;
+    if next.as_object().is_some_and(|m|!m.is_empty()){
+        c.execute("INSERT INTO label_preset_style(label_preset_id,user_id,settings) VALUES(?1,?2,?3)",params![id,user,next.to_string()])?;
+    }
+    writes::audit(c,"label_preset",actor,id,"updated",json!({"scope":edit.scope,"changes":writes::changes(&before,&next)}),agent)?;
+    Ok(json!({"data":preset(c,actor,id,false)?}))
 }
 fn save_preset(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiResult{
     let m=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
@@ -230,13 +317,20 @@ fn listing(c:&Connection,o:i64,presets:bool,page:Option<u32>,limit:u32)->ApiResu
     let mut s=c.prepare(&query)?;
     let args=if let Some(p)=page{vec![o,i64::from(p.max(1)-1)*i64::from(limit)]}else{vec![o]};
     let rows=s.query_map(rusqlite::params_from_iter(args),|r|r.get::<_,String>(0))?;
-    let mut out=Vec::new();for row in rows{let v=parse_json(row?)?;out.push(if presets{layout(v)}else{hydrate(c,o,v)?});}
+    let mut out=Vec::new();for row in rows{let v=parse_json(row?)?;out.push(if presets{effective_preset(c,o,v)?}else{hydrate(c,o,v)?});}
     Ok(if let Some(p)=page{catalog::pagination(out,p.max(1),limit,total)}else{json!({"data":out})})
 }
 async fn presets(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,true,Some(p.page.unwrap_or(1)),p.per_page.unwrap_or(10))).await}
 async fn sets(Scoped(a):Scoped,Query(p):Query<Page>)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,false,Some(p.page.unwrap_or(1)),p.per_page.unwrap_or(10))).await}
 async fn all(Scoped(a):Scoped)->Result<Json<Value>,ApiError>{a.read(move|c,o|listing(c,o,false,None,10)).await}
-async fn get_preset(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":preset(c,o,id,false)?}))).await}
+async fn get_preset(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{
+    let admin=r.as_ref().is_some_and(|r|r.0.is_admin(a.owner));
+    a.read(move|c,o|{let mut p=preset(c,o,id,false)?;p["style_can_edit_global"]=json!(admin);Ok(json!({"data":p}))}).await
+}
+async fn update_style(Scoped(a):Scoped,r:Option<Extension<Runtime>>,Path(id):Path<i64>,h:HeaderMap,Json(edit):Json<StyleEdit>)->Result<Json<Value>,ApiError>{
+    let admin=r.as_ref().is_some_and(|r|r.0.is_admin(a.owner));let agent=auth::agent(&h);
+    Ok(Json(writes::run(a,move|c,o|edit_style(c,o,id,admin,edit,&agent)).await?))
+}
 async fn get_set(Scoped(a):Scoped,Path(id):Path<i64>)->Result<Json<Value>,ApiError>{a.read(move|c,o|Ok(json!({"data":set(c,o,id)?}))).await}
 async fn create_preset(Scoped(a):Scoped,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>),ApiError>{let agent=auth::agent(&h);Ok((StatusCode::CREATED,Json(writes::run(a,move|c,o|save_preset(c,o,None,v,&agent)).await?)))}
 async fn update_preset(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap,Json(v):Json<Value>)->Result<Json<Value>,ApiError>{let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|save_preset(c,o,Some(id),v,&agent)).await?))}
@@ -297,7 +391,7 @@ fn choices(c:&Connection,o:i64,q:ChoicesQuery)->ApiResult{
 }
 async fn label_choices(Scoped(a):Scoped,Query(q):Query<ChoicesQuery>)->Result<Json<Value>,ApiError>{a.read(move|c,o|choices(c,o,q)).await}
 pub(crate) fn routes()->Router<App>{
-    Router::new().route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
+    Router::new().route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset)).route("/label-preset/{id}/style",axum::routing::put(update_style))
         .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all)).route("/label-list/choices",get(label_choices)).route("/label-list/shared",get(shared_list)).route("/label-list/shared/{id}/collisions",get(shared_collisions)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/attach-batch",post(attach_batch)).route("/label-list/{id}/{kind}/{target}",post(attach).delete(detach))
 }

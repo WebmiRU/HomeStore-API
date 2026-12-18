@@ -924,7 +924,8 @@ async fn sets(State(s):State<PgState>,h:HeaderMap,Query(f):Query<Page>)->Result<
 async fn all_sets(State(s):State<PgState>,h:HeaderMap)->Result<Json<Value>>{label_listing(s,h,false,None,10).await}
 async fn label_detail(s:PgState,h:HeaderMap,id:i64,presets:bool)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=if presets{super::labels_pg::preset(&tx,o,id,false).await?}else{super::labels_pg::set(&tx,o,id).await?};
+    let mut v=if presets{super::labels_pg::preset(&tx,o,id,false).await?}else{super::labels_pg::set(&tx,o,id).await?};
+    if presets{v["style_can_edit_global"]=json!(o==s.admin);}
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
 }
 async fn get_preset(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>)->Result<Json<Value>>{label_detail(s,h,id,true).await}
@@ -937,6 +938,11 @@ async fn save_label(s:PgState,h:HeaderMap,id:Option<i64>,presets:bool,body:Value
 }
 async fn create_preset(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>)>{Ok((StatusCode::CREATED,save_label(s,h,None,true,v).await?))}
 async fn update_preset(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(v):Json<Value>)->Result<Json<Value>>{save_label(s,h,Some(id),true,v).await}
+async fn update_style(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(edit):Json<crate::labels::StyleEdit>)->Result<Json<Value>>{
+    let(mut c,o,t)=s.scoped(&h).await?;let tx=super::write_pg::begin(&mut c.client,o,t.as_deref()).await?;
+    let v=super::labels_pg::edit_style(&tx,o,id,o==s.admin,edit,&auth::agent(&h)).await?;
+    tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(v))
+}
 async fn create_set(State(s):State<PgState>,h:HeaderMap,Json(v):Json<Value>)->Result<(StatusCode,Json<Value>)>{Ok((StatusCode::CREATED,save_label(s,h,None,false,v).await?))}
 async fn update_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i64>,Json(v):Json<Value>)->Result<Json<Value>>{save_label(s,h,Some(id),false,v).await}
 async fn delete_label(s:PgState,h:HeaderMap,id:i64,presets:bool)->Result<StatusCode>{
@@ -996,7 +1002,7 @@ async fn generate_shared_set(State(s):State<PgState>,h:HeaderMap,Path(id):Path<i
     // Serialize the print snapshot with set links and code mutations, too.
     tx.batch_execute("LOCK TABLE public.label_list,public.label_preset,public.label_list_m2m_item,public.label_list_m2m_store,public.code IN SHARE MODE").await.map_err(|_|ApiError::Internal)?;
     if super::labels_pg::shared_set_owner(&tx,o,id).await?!=owner{return Err(ApiError::Forbidden)}
-    let body=super::labels_pg::print_job(&tx,owner,id).await?;
+    let body=super::labels_pg::print_job_for_actor(&tx,owner,o,id).await?;
     super::write_pg::audit_as(&tx,"label_list",o,owner,id,"generated",json!({"count":body["labels"].as_array().map(Vec::len).unwrap_or(0),"shared":true}),&auth::agent(&h)).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;drop(c);
     crate::label_pdf::print_response(body,format).await
@@ -1302,7 +1308,7 @@ fn build(profile:Value,owner:i64,admin:i64,storage:Option<crate::media::ImageSto
         .route("/image/{kind}/{id}/image/{image}",axum::routing::delete(image_remove))
         .route("/image/{kind}/{id}/image/reorder",post(image_reorder))
         .route("/vendor/{id}/logo",post(vendor_logo).delete(vendor_logo_remove).layer(DefaultBodyLimit::max(21*1024*1024)))
-        .route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset))
+        .route("/label-preset",get(presets).post(create_preset)).route("/label-preset/{id}",get(get_preset).put(update_preset).delete(delete_preset)).route("/label-preset/{id}/style",axum::routing::put(update_style))
         .route("/label-list",get(sets).post(create_set)).route("/label-list/all",get(all_sets)).route("/label-list/choices",get(label_choices)).route("/label-list/shared",get(shared_label_sets)).route("/label-list/shared/{id}/collisions",get(shared_label_collisions)).route("/label-list/blank",post(create_blank))
         .route("/label-list/{id}",get(get_set).put(update_set).delete(delete_set)).route("/label-list/{id}/attach-batch",post(attach_label_batch)).route("/label-list/{id}/{kind}/{target}",post(attach_label).delete(detach_label))
         .route("/label/generate",post(generate_labels)).route("/label-list/{id}/generate",get(generate_set)).route("/label-list/shared/{id}/generate",get(generate_shared_set)).route("/code/orphans/preview",get(orphan_preview))

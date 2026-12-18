@@ -1,7 +1,7 @@
 //! PostgreSQL label presets and lists. Uses the shared SQLite geometry and
 //! field validators; authorization and mutations are native PostgreSQL.
 use super::{Result,catalog_pg,write_pg};
-use crate::{ApiError,labels::{NUM,boolean,num,layout},item_write::{number,text,fresh_code},writes};
+use crate::{ApiError,labels::{NUM,boolean,num,layout,StyleEdit,style_scope,style_patch,style_result,validate_style},item_write::{number,text,fresh_code},writes};
 use serde_json::{json,Value};
 use tokio_postgres::{GenericClient,Transaction};
 
@@ -19,10 +19,61 @@ const PRESET:&str=r#"SELECT ((to_jsonb(p)-'deleted_at') || jsonb_build_object(
     LEFT JOIN public."user" u ON u.id=p.user_id AND u.deleted_at IS NULL
     WHERE (p.user_id=$1 OR p.is_system)"#;
 
-pub(super) async fn preset(c:&impl GenericClient,o:i64,id:i64,deleted:bool)->Result<Value>{
+async fn raw_preset(c:&impl GenericClient,o:i64,id:i64,deleted:bool)->Result<Value>{
     let sql=format!("{PRESET} AND p.id=$2 AND ($3::boolean OR p.deleted_at IS NULL)");
     let r=c.query_opt(&sql,&[&o,&id,&deleted]).await.map_err(err)?.ok_or(ApiError::Missing)?;
-    Ok(layout(crate::parse_json(r.get(0))?))
+    crate::parse_json(r.get(0))
+}
+async fn style_layer(c:&impl GenericClient,id:i64,user:Option<i64>)->Result<Value>{
+    let row=c.query_opt("SELECT settings::text FROM public.label_preset_style WHERE label_preset_id=$1 AND user_id IS NOT DISTINCT FROM $2",&[&id,&user]).await.map_err(err)?;
+    row.map(|r|crate::parse_json(r.get(0))).transpose().map(|v|v.unwrap_or_else(||json!({})))
+}
+async fn style_font(c:&impl GenericClient,id:Option<i64>)->Result<Value>{
+    let Some(id)=id else{return Ok(Value::Null)};
+    let row=c.query_opt("SELECT jsonb_build_object('id',id,'name',name,'key',key)::text FROM public.font WHERE id=$1",&[&id]).await.map_err(err)?.ok_or_else(||bad("font_id","Шрифт не найден"))?;
+    crate::parse_json(row.get(0))
+}
+async fn effective_preset(c:&impl GenericClient,actor:i64,base:Value)->Result<Value>{
+    if base["is_system"]!=true{return Ok(layout(base))}
+    let id=base["id"].as_i64().ok_or(ApiError::Internal)?;
+    let mut global=json!({});let mut personal=json!({});
+    for row in c.query("SELECT user_id,settings::text FROM public.label_preset_style WHERE label_preset_id=$1 AND (user_id IS NULL OR user_id=$2)",&[&id,&actor]).await.map_err(err)?{
+        let value=crate::parse_json(row.get(1))?;
+        if row.get::<_,Option<i64>>(0).is_none(){global=value}else{personal=value}
+    }
+    let mut v=style_result(base,&global,&personal);
+    v["font"]=style_font(c,v["font_id"].as_i64()).await?;
+    Ok(layout(v))
+}
+pub(super) async fn preset_for_actor(c:&impl GenericClient,owner:i64,actor:i64,id:i64,deleted:bool)->Result<Value>{
+    effective_preset(c,actor,raw_preset(c,owner,id,deleted).await?).await
+}
+pub(super) async fn preset(c:&impl GenericClient,o:i64,id:i64,deleted:bool)->Result<Value>{
+    preset_for_actor(c,o,o,id,deleted).await
+}
+pub(super) async fn edit_style(c:&Transaction<'_>,actor:i64,id:i64,admin:bool,edit:StyleEdit,agent:&str)->Result<Value>{
+    let user=style_scope(&edit,admin,actor)?;
+    // All global and personal edits to a given template share this row lock.
+    // The per-owner mutation lock alone cannot serialize different users.
+    c.query_opt("SELECT id FROM public.label_preset WHERE id=$1 AND is_system AND deleted_at IS NULL FOR UPDATE",&[&id]).await.map_err(err)?.ok_or(ApiError::Forbidden)?;
+    let base=raw_preset(c,actor,id,false).await?;
+    let before=style_layer(c,id,user).await?;
+    let next=style_patch(&before,&edit.changes)?;
+    if next.get("font_id").is_some(){style_font(c,next["font_id"].as_i64()).await?;}
+    if user.is_some(){
+        validate_style(&base,&style_layer(c,id,None).await?,&next)?;
+    }else{
+        validate_style(&base,&next,&json!({}))?;
+        for row in c.query("SELECT settings::text FROM public.label_preset_style WHERE label_preset_id=$1 AND user_id IS NOT NULL",&[&id]).await.map_err(err)?{
+            validate_style(&base,&next,&crate::parse_json(row.get(0))?).map_err(|_|bad("changes","Общие настройки несовместимы с существующими индивидуальными настройками"))?;
+        }
+    }
+    c.execute("DELETE FROM public.label_preset_style WHERE label_preset_id=$1 AND user_id IS NOT DISTINCT FROM $2",&[&id,&user]).await.map_err(err)?;
+    if next.as_object().is_some_and(|m|!m.is_empty()){
+        c.execute("INSERT INTO public.label_preset_style(label_preset_id,user_id,settings) VALUES($1,$2,$3::text::jsonb)",&[&id,&user,&next.to_string()]).await.map_err(err)?;
+    }
+    write_pg::audit(c,"label_preset",actor,id,"updated",json!({"scope":edit.scope,"changes":writes::changes(&before,&next)}),agent).await?;
+    Ok(json!({"data":preset(c,actor,id,false).await?}))
 }
 pub(super) async fn save_preset(c:&Transaction<'_>,o:i64,id:Option<i64>,body:Value,agent:&str)->Result<Value>{
     let m=body.as_object().ok_or(ApiError::Bad("Expected JSON object"))?;
@@ -183,7 +234,7 @@ pub(super) async fn listing(c:&impl GenericClient,o:i64,presets:bool,page:Option
     let mut out=Vec::new();
     for r in rows{
         let v=crate::parse_json(r.get(0))?;
-        out.push(if presets{layout(v)}else{hydrate(c,o,v).await?});
+        out.push(if presets{effective_preset(c,o,v).await?}else{hydrate(c,o,v).await?});
     }
     if let Some(p)=page{
         let total=c.query_one(count,&[&o]).await.map_err(err)?.get::<_,i64>(0);
@@ -207,10 +258,11 @@ pub(super) async fn shared_sets(c:&impl GenericClient,actor:i64,page:u32,limit:u
     let data=c.query(&format!("{tree} SELECT l.id,l.title,u.name,p.title {from} ORDER BY l.id DESC LIMIT {limit} OFFSET $2"),&[&actor,&(i64::from(page-1)*i64::from(limit))]).await.map_err(err)?.into_iter().map(|r|json!({"id":r.get::<_,i64>(0),"title":r.get::<_,String>(1),"owner_name":r.get::<_,String>(2),"preset_title":r.get::<_,String>(3)})).collect();
     Ok(crate::catalog::pagination(data,page,limit,total))
 }
-pub(super) async fn print_job(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+pub(super) async fn print_job(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{print_job_for_actor(c,o,o,id).await}
+pub(super) async fn print_job_for_actor(c:&impl GenericClient,o:i64,actor:i64,id:i64)->Result<Value>{
     let set=set_base(c,o,id).await?;
     let p=set["label_preset_id"].as_i64().ok_or_else(||bad("options","Шаблон не указан"))?;
-    let options=preset(c,o,p,true).await?;
+    let options=preset_for_actor(c,o,actor,p,true).await?;
     let mut labels=Vec::new();
     for q in crate::labels::print_queries(true,set["print_all_codes"]==true){
         let sql=format!("{q} LIMIT 10001");
