@@ -168,3 +168,15 @@ fn trial_label_migration_promotes_in_place_and_preserves_other_templates(){
     apply(&mut c).unwrap();
     assert_eq!(c.query_row("SELECT count(*) FROM label_preset WHERE title='Этикетка 70х42.4мм'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
 }
+
+#[test]
+fn pt_narrow_upgrade_preserves_existing_fonts(){
+    let mut c=Connection::open_in_memory().unwrap();
+    apply(&mut c).unwrap();
+    c.execute_batch("DELETE FROM font WHERE key='ptsansnarrowb'; DELETE FROM migrations WHERE version=28").unwrap();
+    let count=c.query_row("SELECT count(*) FROM font",[],|r|r.get::<_,i64>(0)).unwrap();
+    apply(&mut c).unwrap();apply(&mut c).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM font",[],|r|r.get::<_,i64>(0)).unwrap(),count+1);
+    assert_eq!(c.query_row("SELECT name FROM font WHERE key='ptsansnarrowb'",[],|r|r.get::<_,String>(0)).unwrap(),"PT Sans Narrow Bold");
+    assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/fonts/ptsansnarrowb.z").is_file());
+}

@@ -163,7 +163,7 @@ pub(crate) async fn probe(profile:Value,expected:Value)->Result<Value>{
 // An explicit one-way transfer to an empty database. DDL, rows, deferred
 // foreign keys and identity resets are one transaction; no existing tables
 // are removed, and the active SQLite configuration is never changed.
-pub(crate) const SCHEMA_VERSION:i64=11;
+pub(crate) const SCHEMA_VERSION:i64=12;
 const SCHEMA:&str=include_str!("../migrations/postgres/001.sql");
 const INVENTORY_SCHEMA:&str=include_str!("../migrations/postgres/005.sql");
 const INVENTORY_TRASH_SCHEMA:&str=include_str!("../migrations/postgres/006.sql");
@@ -171,6 +171,7 @@ const ITEM_FILE_SCHEMA:&str=include_str!("../migrations/postgres/007.sql");
 const IMPORT_MATCH_SCHEMA:&str=include_str!("../migrations/postgres/008.sql");
 const IMPORT_PENDING_SCHEMA:&str=include_str!("../migrations/postgres/009.sql");
 const LABEL_BORDER_SCHEMA:&str=include_str!("../migrations/postgres/010.sql");
+const PT_NARROW:&str=include_str!("../migrations/pt-sans-narrow-bold.sql");
 const LABEL_STYLE_SCHEMA:&str=include_str!("../migrations/postgres/011.sql");
 const LABEL_70_SYSTEM:&str=include_str!("../migrations/label-70x42-4-system.sql");
 struct Driver(tokio::task::JoinHandle<()>);
@@ -200,8 +201,9 @@ async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::bac
     tx.batch_execute(LABEL_BORDER_SCHEMA).await.map_err(|_|bad("Не удалось создать настройку рамок этикеток"))?;
     tx.batch_execute(LABEL_STYLE_SCHEMA).await.map_err(|_|bad("Не удалось создать настройки оформления этикеток"))?;
     let mut result=load_tables(&tx,tables,false,None).await?;
+    tx.batch_execute(PT_NARROW).await.map_err(|_|bad("Не удалось добавить PT Sans Narrow Bold"))?;
     tx.batch_execute(LABEL_70_SYSTEM).await.map_err(|_|bad("Не удалось создать системный шаблон этикеток"))?;
-    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
+    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
     tx.commit().await.map_err(|_|bad("Не удалось подтвердить перенос PostgreSQL"))?;
     result["active_driver"]=json!("sqlite");
     Ok(result)
@@ -403,6 +405,7 @@ pub(crate) async fn restore_snapshot(profile:Value,tables:Vec<crate::backup::Tra
     let marker=tx.query_opt("SELECT version FROM public.migrations ORDER BY version DESC LIMIT 1",&[]).await.map_err(|_|ApiError::Internal)?;
     if marker.is_none_or(|r|r.get::<_,i64>(0)!=SCHEMA_VERSION){return Err(bad("Неподдерживаемая версия схемы PostgreSQL"))}
     load_tables(&tx,tables,true,Some(archive)).await?;
+    tx.batch_execute(PT_NARROW).await.map_err(|_|bad("Не удалось добавить PT Sans Narrow Bold"))?;
     tx.batch_execute(LABEL_70_SYSTEM).await.map_err(|_|bad("Не удалось восстановить системный шаблон этикеток"))?;
     let row=tx.query_opt("SELECT password FROM public.\"user\" WHERE id=$1 AND deleted_at IS NULL AND blocked_at IS NULL",&[&admin]).await.map_err(|_|ApiError::Internal)?.ok_or_else(||bad("В архиве отсутствует администратор"))?;
     if owner==0&&!row.get::<_,Option<String>>(0).as_deref().is_some_and(crate::auth::valid_password_hash){return Err(bad("В архиве отсутствует пароль администратора"))}
@@ -557,6 +560,10 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
             if version<11{
                 tx.batch_execute(LABEL_STYLE_SCHEMA).await.map_err(|_|bad("Не удалось создать настройки оформления этикеток"))?;
                 tx.execute("INSERT INTO public.migrations(version) VALUES(11)",&[]).await.map_err(|_|ApiError::Internal)?;
+            }
+            if version<12{
+                tx.batch_execute(PT_NARROW).await.map_err(|_|bad("Не удалось добавить PT Sans Narrow Bold"))?;
+                tx.execute("INSERT INTO public.migrations(version) VALUES(12)",&[]).await.map_err(|_|ApiError::Internal)?;
             }
             if legacy_go{
                 // A separate SQLite/Go ledger is not the PostgreSQL ledger.
