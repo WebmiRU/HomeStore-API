@@ -86,10 +86,21 @@
         >
           <img src="/img/icon/delete.svg" class="action-icon" alt="" />
         </a>
-        <button type="button" class="action-link action-print" :disabled="downloading !== null" @click.stop="downloadPdf(list.id, false, true)">{{ t('label_lists.direct_print') }}</button>
+        <button
+          type="button"
+          class="action-link action-print"
+          :title="t('label_lists.direct_print')"
+          :aria-label="t('label_lists.direct_print')"
+          :disabled="downloading !== null"
+          @click.stop="downloadPdf(list.id, false, true)"
+        >
+          <img src="/img/icon/print.svg" class="action-icon" alt="" />
+        </button>
         <a
           href="#"
           class="action-link action-download"
+          :title="t('label_lists.shared_print')"
+          :aria-label="t('label_lists.shared_print')"
           :class="{ disabled: downloading === list.id }"
           @click.prevent="downloadPdf(list.id)"
         >
@@ -109,8 +120,28 @@
       <p v-if="sharedError">{{sharedError}}</p>
       <div v-for="list in sharedLists" :key="list.id" class="shared-row">
         <span>{{list.title}} — {{list.owner_name}} ({{list.preset_title}})</span>
-        <button type="button" :disabled="downloading!==null" @click="downloadPdf(list.id,true,true)">{{t('label_lists.direct_print')}}</button>
-        <button type="button" :disabled="downloading!==null" @click="downloadPdf(list.id,true)">{{t('label_lists.shared_print')}}</button>
+        <div class="shared-actions">
+          <button
+            type="button"
+            class="action-link action-print"
+            :title="t('label_lists.direct_print')"
+            :aria-label="t('label_lists.direct_print')"
+            :disabled="downloading !== null"
+            @click="downloadPdf(list.id, true, true)"
+          >
+            <img src="/img/icon/print.svg" class="action-icon" alt="" />
+          </button>
+          <button
+            type="button"
+            class="action-link action-download shared-download"
+            :title="t('label_lists.shared_print')"
+            :aria-label="t('label_lists.shared_print')"
+            :disabled="downloading !== null"
+            @click="downloadPdf(list.id, true)"
+          >
+            <img src="/img/icon/download.svg" class="action-icon" alt="" />
+          </button>
+        </div>
       </div>
       <TablePagination selectable-size :page="sharedPage" :last-page="sharedLast" :size="sharedSize" @go="loadShared" @size="changeSharedSize" />
     </section>
@@ -339,8 +370,11 @@ watch(
   vertical-align: middle;
 }
 
-.action-print { background: transparent; border: 0; padding: 0; font: inherit; font-size: 13px; cursor: pointer; }
-.action-print:disabled { opacity: .5; cursor: default; }
+.action-print,
+.shared-download { background: transparent; border: 0; padding: 0; font: inherit; font-size: 13px; cursor: pointer; }
+.action-print:disabled,
+.shared-download:disabled { opacity: .5; cursor: default; }
+.shared-actions { display: flex; align-items: center; flex-shrink: 0; }
 
 .action-link img.action-icon {
   width: 18px;
