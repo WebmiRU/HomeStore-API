@@ -60,9 +60,46 @@ fn load_font(key:&str)->Result<Vec<u8>,ApiError>{
     }
     Err(invalid("Шрифт не найден: установите каталог data/fonts"))
 }
+// Keep the chosen font for every label it can represent. Only labels with
+// unsupported characters use a compatible bundled font, so measurement and
+// outline rendering always use the same face and the original text survives.
+fn missing_character(face:&Face<'_>,title:&str)->Option<char>{
+    title.chars().filter(|c|!c.is_whitespace()).chain(std::iter::once(' '))
+        .find(|&c|face.glyph_index(c).is_none())
+}
+fn glyph_error(ch:char)->ApiError{
+    invalid(&format!("В шрифте отсутствует символ {ch:?} (U+{:04X})",ch as u32))
+}
+fn print_fonts(ls:&[Label],o:&Options)->Result<Vec<Vec<u8>>,ApiError>{
+    if !o.show||!ls.iter().any(|l|!l.title.trim().is_empty()){return Ok(Vec::new())}
+    let primary=load_font(&o.font)?;
+    let face=Face::parse(&primary,0).map_err(|_|invalid("Повреждённый шрифт"))?;
+    let needs_fallback=ls.iter().any(|l|!l.title.trim().is_empty()&&missing_character(&face,&l.title).is_some());
+    let mut fonts=vec![primary];
+    if needs_fallback{
+        let key=font_key(&o.font);
+        let style=if key.ends_with("bi"){"bi"}else if key.ends_with('b'){"b"}else if key.ends_with('i'){"i"}else{""};
+        for fallback in [format!("dejavusanscondensed{style}"),format!("dejavusans{style}"),"unifont".into()]{
+            if fallback==key{continue}
+            if let Ok(raw)=load_font(&fallback){
+                if Face::parse(&raw,0).is_ok(){fonts.push(raw)}
+            }
+        }
+    }
+    Ok(fonts)
+}
+fn label_font<'a,'b>(faces:&'a [Face<'b>],o:&Options,l:&Label)->Result<Option<&'a Face<'b>>,ApiError>{
+    if !o.show||l.title.trim().is_empty(){return Ok(None)}
+    if let Some(face)=faces.iter().find(|f|missing_character(f,&l.title).is_none()){return Ok(Some(face))}
+    let primary=faces.first().ok_or_else(||invalid("Шрифт отсутствует"))?;
+    let ch=l.title.chars().filter(|c|!c.is_whitespace()).chain(std::iter::once(' '))
+        .find(|&c|faces.iter().all(|face|face.glyph_index(c).is_none()))
+        .or_else(||missing_character(primary,&l.title)).ok_or_else(||invalid("Шрифт отсутствует"))?;
+    Err(invalid(&format!("Не удалось подобрать шрифт для этикетки «{}»: символ {ch:?} (U+{:04X}), выбранный шрифт: {}",l.title,ch as u32,o.font)))
+}
 fn width(face:&Face<'_>,s:&str,scale:f64)->Result<f64,ApiError>{
     let mut w=0.;
-    for c in s.chars(){let g=face.glyph_index(c).ok_or_else(||invalid("В шрифте отсутствует символ"))?;w+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*scale;}
+    for c in s.chars(){let g=face.glyph_index(c).ok_or_else(||glyph_error(c))?;w+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*scale;}
     Ok(w)
 }
 // Keep catalog identifiers intact, and treat a number followed by a unit as
@@ -234,7 +271,7 @@ fn draw_text(out:&mut String,face:&Face<'_>,o:&Options,title:&str,x:f64,y:f64,w:
             if j>0{left+=space}
             let part_scale=part.size/units;
             for ch in part.text.chars(){
-                let g=face.glyph_index(ch).ok_or_else(||invalid("В шрифте отсутствует символ"))?;
+                let g=face.glyph_index(ch).ok_or_else(||glyph_error(ch))?;
                 let mut b=Outline{out,x:left,y:base,scale:part_scale,current:(0.,0.)};
                 if face.outline_glyph(g,&mut b).is_some(){b.out.push_str("f\n")}
                 left+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*part_scale;
@@ -267,13 +304,13 @@ fn draw(out:&mut String,o:&Options,l:&Label,k:usize,face:Option<&Face<'_>>)->Res
 fn render(ls:&[Label],o:&Options)->Result<Vec<u8>,ApiError>{
     let cap=o.cols*o.rows;
     if ls.is_empty()||ls.len()>MAX||ls.len().div_ceil(cap)>500{return Err(invalid("Некорректное количество этикеток"))}
-    let raw=if o.show&&ls.iter().any(|l|!l.title.trim().is_empty()){Some(load_font(&o.font)?)}else{None};
-    let face=raw.as_ref().map(|b|Face::parse(b,0).map_err(|_|invalid("Повреждённый шрифт"))).transpose()?;
+    let raw=print_fonts(ls,o)?;
+    let faces=raw.iter().map(|b|Face::parse(b,0).map_err(|_|invalid("Повреждённый шрифт"))).collect::<Result<Vec<_>,_>>()?;
     let mut objects:Vec<Vec<u8>>=vec![b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),Vec::new()];
     let mut kids=Vec::new();
     for chunk in ls.chunks(cap){
         let mut stream=String::new();
-        for(k,l)in chunk.iter().enumerate(){draw(&mut stream,o,l,k,face.as_ref())?;}
+        for(k,l)in chunk.iter().enumerate(){draw(&mut stream,o,l,k,label_font(&faces,o,l)?)?;}
         let mut z=ZlibEncoder::new(Vec::new(),Compression::fast());z.write_all(stream.as_bytes()).map_err(|_|ApiError::Internal)?;let compressed=z.finish().map_err(|_|ApiError::Internal)?;
         let page=objects.len()+1;let contents=page+1;kids.push(format!("{page} 0 R"));
         objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.4} {:.4}] /Resources << >> /Contents {contents} 0 R >>",o.pw*MM,o.ph*MM).into_bytes());
@@ -321,14 +358,14 @@ fn render_html(ls:&[Label],o:&Options,full_only:bool)->Result<Vec<u8>,ApiError>{
     if ls.is_empty()||ls.len()>MAX||ls.len().div_ceil(cap)>500{return Err(invalid("Некорректное количество этикеток"))}
     let ls=if full_only{&ls[..ls.len()/cap*cap]}else{ls};
     if ls.is_empty(){return Err(invalid("Нет полностью заполненных листов"))}
-    let raw=if o.show&&ls.iter().any(|l|!l.title.trim().is_empty()){Some(load_font(&o.font)?)}else{None};
-    let face=raw.as_ref().map(|b|Face::parse(b,0).map_err(|_|invalid("Повреждённый шрифт"))).transpose()?;
+    let raw=print_fonts(ls,o)?;
+    let faces=raw.iter().map(|b|Face::parse(b,0).map_err(|_|invalid("Повреждённый шрифт"))).collect::<Result<Vec<_>,_>>()?;
     // Only validated finite dimensions and paths produced by draw() enter HTML.
     // Labels and titles are never interpolated into markup.
     let mut html=format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>HomeStore</title><style>@page{{size:{}mm {}mm;margin:0}}html,body{{padding:0;margin:0}}svg{{display:block;width:{}mm;height:{}mm;break-after:page;page-break-after:always}}svg:last-child{{break-after:auto;page-break-after:auto}}</style></head><body>",o.pw,o.ph,o.pw,o.ph);
     for chunk in ls.chunks(cap){
         let mut stream=String::new();
-        for(k,l)in chunk.iter().enumerate(){draw(&mut stream,o,l,k,face.as_ref())?;}
+        for(k,l)in chunk.iter().enumerate(){draw(&mut stream,o,l,k,label_font(&faces,o,l)?)?;}
         write!(html,"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\"><g transform=\"translate(0 {}) scale(1 -1)\">",o.pw*MM,o.ph*MM,o.ph*MM).map_err(|_|ApiError::Internal)?;
         html.push_str(&svg_paths(&stream)?);
         html.push_str("</g></svg>");
@@ -412,3 +449,35 @@ pub(crate) fn routes()->Router<App>{
 #[cfg(test)]
 #[path="tests/label_pdf.rs"]
 mod tests;
+
+#[cfg(test)]
+mod glyph_fallback_tests{
+    use super::*;
+    #[test]
+    fn fallback_preserves_unicode_in_both_print_modes(){
+        let o=Options::read(&json!({"font_family":"robotocondensedb"})).unwrap();
+        let ordinary=Label{code:"test-1".into(),title:"Болт М6".into()};
+        let special=Label{code:"test-2".into(),title:"Втулка ⌀ 6 мм →".into()};
+        let labels=[ordinary,special];
+        let raw=print_fonts(&labels,&o).unwrap();
+        let faces=raw.iter().map(|b|Face::parse(b,0).unwrap()).collect::<Vec<_>>();
+        assert!(std::ptr::eq(label_font(&faces,&o,&labels[0]).unwrap().unwrap(),&faces[0]));
+        assert!(missing_character(&faces[0],&labels[1].title).is_some());
+        let fallback=label_font(&faces,&o,&labels[1]).unwrap().unwrap();
+        assert!(missing_character(fallback,&labels[1].title).is_none());
+        assert!(render(&labels,&o).unwrap().starts_with(b"%PDF-"));
+        assert!(render_html(&labels,&o,false).unwrap().starts_with(b"<!doctype html>"));
+    }
+    #[test]
+    fn unsupported_glyph_error_names_character_and_label(){
+        let o=Options::read(&json!({})).unwrap();
+        let labels=[Label{code:"test-3".into(),title:"Неизвестный \u{10ffff}".into()}];
+        match render(&labels,&o){
+            Err(ApiError::Validation(_,message))=>{
+                assert!(message.contains("U+10FFFF"));
+                assert!(message.contains("Неизвестный"));
+            }
+            _=>panic!("expected a precise glyph error"),
+        }
+    }
+}
