@@ -64,18 +64,81 @@ fn width(face:&Face<'_>,s:&str,scale:f64)->Result<f64,ApiError>{
     for c in s.chars(){let g=face.glyph_index(c).ok_or_else(||invalid("В шрифте отсутствует символ"))?;w+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*scale;}
     Ok(w)
 }
-fn wrap(face:&Face<'_>,s:&str,scale:f64,w:f64)->Result<Vec<String>,ApiError>{
-    let mut lines=Vec::new();let mut line=String::new();
+// Keep catalog identifiers intact, and treat a number followed by a unit as
+// one layout token. The original title in the catalog is never changed.
+fn number_token(s:&str)->bool{
+    let s=s.trim_start_matches(|c:char|matches!(c,'('|'+'|'-'|'−'|'±'|'~'));
+    !s.is_empty()&&s.chars().any(|c|c.is_ascii_digit())&&
+        s.chars().all(|c|c.is_ascii_digit()||matches!(c,'.'|','|'/'|'−'|'-'))
+}
+fn unit_token(s:&str)->bool{
+    let unit=s.trim_end_matches(|c:char|matches!(c,','|'.'|';'|':'|')'|']'));
+    matches!(unit.to_lowercase().as_str(),
+        "в"|"мв"|"кв"|"v"|"mv"|"kv"|"а"|"ма"|"мка"|"ка"|"a"|"ma"|"µa"|"μa"|"ua"|"ka"|
+        "ом"|"мом"|"ком"|"ω"|"kω"|"mω"|"ohm"|"kohm"|"mohm"|
+        "ф"|"мф"|"мкф"|"нф"|"пф"|"f"|"mf"|"µf"|"μf"|"uf"|"nf"|"pf"|
+        "гн"|"мгн"|"мкгн"|"нгн"|"h"|"mh"|"µh"|"μh"|"uh"|"nh"|
+        "вт"|"мвт"|"квт"|"w"|"mw"|"kw"|"гц"|"кгц"|"мгц"|"ггц"|"hz"|"khz"|"mhz"|"ghz"|
+        "мм"|"см"|"м"|"км"|"mm"|"cm"|"m"|"km"|"мкм"|"µm"|"μm"|"um"|"nm"|
+        "г"|"кг"|"мг"|"g"|"kg"|"mg"|"л"|"мл"|"l"|"ml"|"с"|"мс"|"мкс"|"s"|"ms"|"µs"|"μs"|"us"|
+        "°c"|"°с"|"°f"|"°"|"%"|"шт"|"pcs"|"dpi"|"rpm"|"об/мин"|"ач"|"ма·ч"|"мач"|"ah"|"mah"|"в·а"|"va")
+}
+fn text_tokens(s:&str)->Vec<String>{
+    let mut tokens:Vec<String>=Vec::new();
     for word in s.split_whitespace(){
-        let next=if line.is_empty(){word.to_owned()}else{format!("{line} {word}")};
-        if width(face,&next,scale)?<=w{line=next;continue}
-        if !line.is_empty(){lines.push(std::mem::take(&mut line))}
-        for c in word.chars(){let mut next=line.clone();next.push(c);
-            if !line.is_empty()&&width(face,&next,scale)?>w{lines.push(std::mem::take(&mut line))}
-            line.push(c);
+        if unit_token(word)&&tokens.last().is_some_and(|prev|number_token(prev)){
+            let prev=tokens.last_mut().unwrap();
+            prev.push(' ');prev.push_str(word);
+        }else{
+            tokens.push(word.to_owned());
         }
     }
-    if !line.is_empty(){lines.push(line)}Ok(lines)
+    tokens
+}
+// Among layouts that fit, first minimize the line count, then minimize the
+// sum of squared line widths. For a fixed number of lines the total width
+// is constant, so this is equivalent to minimizing width variance.
+fn wrap(face:&Face<'_>,tokens:&[String],scale:f64,w:f64)->Result<Option<Vec<String>>,ApiError>{
+    let n=tokens.len();
+    let space=width(face," ",scale)?;
+    let widths=tokens.iter().map(|t|width(face,t,scale)).collect::<Result<Vec<_>,_>>()?;
+    if widths.iter().any(|&v|v>w+1e-8){return Ok(None)}
+    let mut best:Vec<Option<(usize,f64,usize)>>=vec![None;n+1];
+    best[n]=Some((0,0.,n));
+    for i in (0..n).rev(){
+        let mut line_width=0.;
+        for j in i..n{
+            line_width+=widths[j]+if j==i{0.}else{space};
+            if line_width>w+1e-8{break}
+            if let Some((count,cost,_))=best[j+1]{
+                let candidate=(count+1,cost+line_width*line_width,j+1);
+                if best[i].is_none_or(|old|candidate.0<old.0||
+                    (candidate.0==old.0&&candidate.1<old.1-1e-8)){
+                    best[i]=Some(candidate);
+                }
+            }
+        }
+    }
+    let mut lines=Vec::new();let mut i=0;
+    while i<n{
+        let Some((_,_,next))=best[i]else{return Ok(None)};
+        lines.push(tokens[i..next].join(" "));i=next;
+    }
+    Ok(Some(lines))
+}
+fn fit_text(face:&Face<'_>,o:&Options,title:&str,w:f64,h:f64)->Result<(f64,Vec<String>),ApiError>{
+    let tokens=text_tokens(title);
+    let mut size=o.max;let units=f64::from(face.units_per_em());
+    loop{
+        let scale=size/units;let lh=size*o.line;
+        if let Some(lines)=wrap(face,&tokens,scale,w*MM*0.98)?{
+            if lines.len() as f64*lh<=h*MM+1e-8{return Ok((size,lines))}
+        }
+        // Never split an identifier or detach a unit just to use a bigger font.
+        // If even the minimum cannot fit, report it rather than print broken text.
+        if size<=o.min{return Err(invalid("Название не помещается на этикетке без разрыва слов: уменьшите минимальный размер шрифта или увеличьте область текста"))}
+        size=(size-o.step).max(o.min);
+    }
 }
 struct Outline<'a>{out:&'a mut String,x:f64,y:f64,scale:f64,current:(f64,f64)}
 impl Outline<'_>{
@@ -92,26 +155,20 @@ impl OutlineBuilder for Outline<'_>{
     fn close(&mut self){self.out.push_str("h\n")}
 }
 fn draw_text(out:&mut String,face:&Face<'_>,o:&Options,title:&str,x:f64,y:f64,w:f64,h:f64)->Result<(),ApiError>{
-    let mut size=o.max;let units=f64::from(face.units_per_em());
-    loop{
-        let scale=size/units;let lh=size*o.line;let lines=wrap(face,title,scale,w*MM*0.98)?;
-        let mut fits=lines.len() as f64*lh<=h*MM;
-        for l in &lines{if width(face,l,scale)?>w*MM{fits=false;break}}
-        if fits{
-            let top=(o.ph-y)*MM-(h*MM-lines.len() as f64*lh)/2.;
-            for(i,line)in lines.iter().enumerate(){
-                let mut left=x*MM+(w*MM-width(face,line,scale)?)/2.;
-                let base=top-i as f64*lh-(lh-(f64::from(face.ascender())-f64::from(face.descender()))*scale)/2.-f64::from(face.ascender())*scale;
-                for ch in line.chars(){
-                    let g=face.glyph_index(ch).ok_or_else(||invalid("В шрифте отсутствует символ"))?;
-                    let mut b=Outline{out,x:left,y:base,scale,current:(0.,0.)};
-                    if face.outline_glyph(g,&mut b).is_some(){b.out.push_str("f\n")}
-                    left+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*scale;
-                }
-            }return Ok(())
+    let (size,lines)=fit_text(face,o,title,w,h)?;
+    let scale=size/f64::from(face.units_per_em());let lh=size*o.line;
+    let top=(o.ph-y)*MM-(h*MM-lines.len() as f64*lh)/2.;
+    for(i,line)in lines.iter().enumerate(){
+        let mut left=x*MM+(w*MM-width(face,line,scale)?)/2.;
+        let base=top-i as f64*lh-(lh-(f64::from(face.ascender())-f64::from(face.descender()))*scale)/2.-f64::from(face.ascender())*scale;
+        for ch in line.chars(){
+            let g=face.glyph_index(ch).ok_or_else(||invalid("В шрифте отсутствует символ"))?;
+            let mut b=Outline{out,x:left,y:base,scale,current:(0.,0.)};
+            if face.outline_glyph(g,&mut b).is_some(){b.out.push_str("f\n")}
+            left+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*scale;
         }
-        if size<=o.min{return Err(invalid("Название не помещается на этикетке"))}size=(size-o.step).max(o.min);
     }
+    Ok(())
 }
 fn draw(out:&mut String,o:&Options,l:&Label,k:usize,face:Option<&Face<'_>>)->Result<(),ApiError>{
     if l.code.trim().is_empty()||l.code.chars().count()>255||l.title.chars().count()>500{return Err(invalid("Некорректная этикетка"))}

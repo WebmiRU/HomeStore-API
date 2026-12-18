@@ -144,3 +144,65 @@ fn direct_print_uses_vector_html_and_can_exclude_partial_sheet(){
     assert!(html.matches("<path ").count()>1);
     assert!(!html.contains("Болт М6"));
 }
+
+#[test]
+fn label_text_preserves_measurements_and_balances_by_glyph_width(){
+    assert_eq!(text_tokens("Зуммер активный HCM1203X, 3 В"),vec!["Зуммер","активный","HCM1203X,","3 В"]);
+    assert_eq!(text_tokens("Резистор 4,7 кОм, 0.25 W"),vec!["Резистор","4,7 кОм,","0.25 W"]);
+    assert_eq!(text_tokens("Размер 42.4 мм (5 V)"),vec!["Размер","42.4 мм","(5 V)"]);
+    let raw=load_font("robotocondensedb").unwrap();
+    let face=Face::parse(&raw,0).unwrap();
+    let scale=18./f64::from(face.units_per_em());
+    let tokens=text_tokens("AAAA AAAA AAAA AAAA AAAA");
+    let cap=width(&face,"AAAA AAAA AAAA AAAA",scale).unwrap();
+    let lines=wrap(&face,&tokens,scale,cap).unwrap().unwrap();
+    assert_eq!(lines.len(),2);
+    // Greedy wrapping would use four words plus one instead of two plus three.
+    assert_eq!(lines.iter().map(|l|l.split_whitespace().count()).collect::<Vec<_>>(),vec![2,3]);
+    let units=text_tokens("3 В");
+    let narrow=width(&face,"3",scale).unwrap();
+    assert!(wrap(&face,&units,scale,narrow).unwrap().is_none());
+}
+
+#[test]
+fn a4_trial_labels_keep_models_and_units_intact(){
+    let o=Options::read(&json!({
+        "page_width":210,"page_height":297,"page_margin_left":0,"page_margin_right":0,
+        "page_margin_top":0.1,"page_margin_bottom":0.1,"cell_width":70,"cell_height":42.4,
+        "cell_pad_top":6,"cell_pad_right":6,"cell_pad_bottom":6,"cell_pad_left":6,
+        "barcode_size":18,"barcode_text_gap":3,"font_size_min":7,"font_size_max":18,
+        "font_size_step":0.5,"line_height_factor":1.2,"barcode_position":"left"
+    })).unwrap();
+    let raw=load_font(&o.font).unwrap();
+    let face=Face::parse(&raw,0).unwrap();
+    let w=o.cw-o.pl-o.pr-o.size-o.gap;let h=o.ch-o.pt-o.pb;
+    let cases=[
+        ("Транзистор IRF520N","IRF520N"),
+        ("Транзистор 2SC9018-H","2SC9018-H"),
+        ("Кнопка AL6-M (белый)","AL6-M"),
+        ("Зуммер активный HCM1203X, 3 В","3 В"),
+        ("Зуммер активный HCM1205X, 5 В","5 В"),
+        ("Зуммер пассивный электромагнитный, 40 Ом","40 Ом"),
+        ("Реле SRD-03VDC-SL-C","SRD-03VDC-SL-C"),
+        ("Реле SRD-05VDC-SL-C","SRD-05VDC-SL-C"),
+        ("Реле SRA-05VDC-CL","SRA-05VDC-CL"),
+        ("Реле SRA-12VDC-CL","SRA-12VDC-CL"),
+        ("Реле T73-24VDC (833H)","T73-24VDC"),
+        ("Драйвер шагового двигателя A4988","A4988"),
+        ("Драйвер шагового двигателя DRV8825 (готовый модуль)","DRV8825"),
+    ];
+    let mut labels=Vec::new();
+    for (title,protected) in cases{
+        let (size,lines)=fit_text(&face,&o,title,w,h).unwrap();
+        assert_eq!(lines.join(" "),title);
+        assert!(lines.iter().any(|l|l.contains(protected)),"{title}: {lines:?}");
+        assert!(lines.iter().all(|l|width(&face,l,size/f64::from(face.units_per_em())).unwrap()<=w*MM));
+        assert!(lines.len() as f64*size*o.line<=h*MM+1e-8);
+        if title.starts_with("Реле SRD"){assert!(size<o.max);}
+        if title.contains("электромагнитный"){assert!(lines.iter().any(|l|l.contains("электромагнитный")));}
+        labels.push(Label{title:title.into(),code:format!("trial-{}",labels.len())});
+    }
+    assert!(render(&labels,&o).unwrap().starts_with(b"%PDF"));
+    assert!(String::from_utf8(render_html(&labels,&o,false).unwrap()).unwrap().contains("<svg"));
+    assert!(fit_text(&face,&o,"SRD-03VDC-SL-C",1.,h).is_err());
+}
