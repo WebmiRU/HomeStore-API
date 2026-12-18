@@ -145,36 +145,54 @@ fn direct_print_uses_vector_html_and_can_exclude_partial_sheet(){
     assert!(!html.contains("Болт М6"));
 }
 
-#[test]
-fn label_text_preserves_measurements_and_balances_by_glyph_width(){
-    assert_eq!(text_tokens("Зуммер активный HCM1203X, 3 В"),vec!["Зуммер","активный","HCM1203X,","3 В"]);
-    assert_eq!(text_tokens("Резистор 4,7 кОм, 0.25 W"),vec!["Резистор","4,7 кОм,","0.25 W"]);
-    assert_eq!(text_tokens("Размер 42.4 мм (5 V)"),vec!["Размер","42.4 мм","(5 V)"]);
-    let raw=load_font("robotocondensedb").unwrap();
-    let face=Face::parse(&raw,0).unwrap();
-    let scale=18./f64::from(face.units_per_em());
-    let tokens=text_tokens("AAAA AAAA AAAA AAAA AAAA");
-    let cap=width(&face,"AAAA AAAA AAAA AAAA",scale).unwrap();
-    let lines=wrap(&face,&tokens,scale,cap).unwrap().unwrap();
-    assert_eq!(lines.len(),2);
-    // Greedy wrapping would use four words plus one instead of two plus three.
-    assert_eq!(lines.iter().map(|l|l.split_whitespace().count()).collect::<Vec<_>>(),vec![2,3]);
-    let units=text_tokens("3 В");
-    let narrow=width(&face,"3",scale).unwrap();
-    assert!(wrap(&face,&units,scale,narrow).unwrap().is_none());
-}
-
-#[test]
-fn a4_trial_labels_keep_models_and_units_intact(){
-    let o=Options::read(&json!({
+fn trial_options()->Options{
+    Options::read(&json!({
         "page_width":210,"page_height":297,"page_margin_left":0,"page_margin_right":0,
         "page_margin_top":0.1,"page_margin_bottom":0.1,"cell_width":70,"cell_height":42.4,
         "cell_pad_top":6,"cell_pad_right":6,"cell_pad_bottom":6,"cell_pad_left":6,
         "barcode_size":18,"barcode_text_gap":3,"font_size_min":7,"font_size_max":18,
         "font_size_step":0.5,"line_height_factor":1.2,"barcode_position":"left"
-    })).unwrap();
-    let raw=load_font(&o.font).unwrap();
-    let face=Face::parse(&raw,0).unwrap();
+    })).unwrap()
+}
+fn line_strings(lines:&[TextLine])->Vec<String>{
+    lines.iter().map(|l|l.parts.iter().map(|p|p.text.as_str()).collect::<Vec<_>>().join(" ")).collect()
+}
+
+#[test]
+fn label_text_preserves_measurements_and_balances_by_glyph_width(){
+    assert_eq!(text_tokens("Зуммер активный HCM1203X, 3 В"),vec!["Зуммер","активный","HCM1203X,","3 В"]);
+    assert_eq!(text_tokens("Резистор 4,7 кОм, 0.25 W"),vec!["Резистор","4,7 кОм,","0.25 W"]);
+    assert_eq!(text_tokens("Размер 42.4 мм (5 V)"),vec!["Размер","42.4 мм","(5 V)"]);
+    let raw=load_font("robotocondensedb").unwrap();let face=Face::parse(&raw,0).unwrap();
+    let scale=18./f64::from(face.units_per_em());
+    let cap=width(&face,"AAAA AAAA AAAA AAAA",scale).unwrap();
+    let parts=text_parts(&face,&text_tokens("AAAA AAAA AAAA AAAA AAAA"),18.,7.,cap).unwrap().unwrap();
+    let lines=wrap_parts(&parts,width(&face," ",scale).unwrap(),cap).unwrap();
+    assert_eq!(line_strings(&lines),vec!["AAAA AAAA","AAAA AAAA AAAA"]);
+    assert!(text_parts(&face,&text_tokens("3 В"),18.,7.,width(&face,"3",scale).unwrap()).unwrap().is_none());
+}
+
+#[test]
+fn existing_hyphen_starts_continuation_without_short_suffix(){
+    let raw=load_font("robotocondensedb").unwrap();let face=Face::parse(&raw,0).unwrap();
+    let scale=18./f64::from(face.units_per_em());
+    let cap=width(&face,"SRD-05VDC",scale).unwrap()+0.001;
+    let token="SRD-05VDC-SL-C";
+    let parts=split_long_token(&face,token,scale,cap).unwrap().unwrap();
+    assert_eq!(parts,vec!["SRD-05VDC","-SL-C"]);
+    assert_eq!(parts.concat(),token);
+    let token="SRA-05VDC-CL";
+    let parts=split_long_token(&face,token,scale,cap).unwrap().unwrap();
+    assert_eq!(parts.concat(),token);
+    assert!(parts.iter().all(|p|p.chars().filter(|c|c.is_alphanumeric()).count()>=3));
+    assert!(parts.iter().skip(1).all(|p|p.starts_with('-')));
+    assert!(split_long_token(&face,"IRF520N",scale,cap/2.).unwrap().is_none());
+}
+
+#[test]
+fn a4_trial_labels_keep_font_size_and_protect_models(){
+    let o=trial_options();
+    let raw=load_font(&o.font).unwrap();let face=Face::parse(&raw,0).unwrap();
     let w=o.cw-o.pl-o.pr-o.size-o.gap;let h=o.ch-o.pt-o.pb;
     let cases=[
         ("Транзистор IRF520N","IRF520N"),
@@ -193,49 +211,24 @@ fn a4_trial_labels_keep_models_and_units_intact(){
     ];
     let mut labels=Vec::new();
     for (title,protected) in cases{
-        let (size,lines)=fit_text(&face,&o,title,w,h).unwrap();
-        assert_eq!(lines.join(" "),title);
-        assert!(lines.iter().any(|l|l.contains(protected)),"{title}: {lines:?}");
-        assert!(lines.iter().all(|l|width(&face,l,size/f64::from(face.units_per_em())).unwrap()<=w*MM));
+        let(size,lines)=fit_text(&face,&o,title,w,h).unwrap();
+        assert!(lines.iter().any(|l|l.parts.iter().any(|p|p.text==protected)),"{title}: {lines:?}");
+        assert!(lines.iter().all(|l|l.advance<=w*MM));
         assert!(lines.len() as f64*size*o.line<=h*MM+1e-8);
-        if title.starts_with("Реле SRD"){assert!(size<o.max);}
-        if title.contains("электромагнитный"){assert!(lines.iter().any(|l|l.contains("электромагнитный")));}
+        if title.starts_with("Реле SRD")||title.starts_with("Реле SRA"){
+            assert_eq!(size,o.max);
+            assert!(lines.iter().flat_map(|l|&l.parts).any(|p|p.text==protected&&p.size<size));
+            assert!(lines.iter().flat_map(|l|&l.parts).any(|p|p.text=="Реле"&&p.size==size));
+        }
         labels.push(Label{title:title.into(),code:format!("trial-{}",labels.len())});
     }
     assert!(render(&labels,&o).unwrap().starts_with(b"%PDF"));
     assert!(String::from_utf8(render_html(&labels,&o,false).unwrap()).unwrap().contains("<svg"));
     assert!(fit_text(&face,&o,"SRD-03VDC-SL-C",1.,h).is_err());
-}
-
-#[test]
-fn balance_multiline_text_across_font_sizes_and_line_counts(){
-    let o=Options::read(&json!({
-        "page_width":210,"page_height":297,"page_margin_left":0,"page_margin_right":0,
-        "page_margin_top":0.1,"page_margin_bottom":0.1,"cell_width":70,"cell_height":42.4,
-        "cell_pad_top":6,"cell_pad_right":6,"cell_pad_bottom":6,"cell_pad_left":6,
-        "barcode_size":18,"barcode_text_gap":3,"font_size_min":7,"font_size_max":18,
-        "font_size_step":0.5,"line_height_factor":1.2,"barcode_position":"left"
-    })).unwrap();
-    let raw=load_font(&o.font).unwrap();
-    let face=Face::parse(&raw,0).unwrap();
-    let units=f64::from(face.units_per_em());
-    let w=o.cw-o.pl-o.pr-o.size-o.gap;let h=o.ch-o.pt-o.pb;
-    let title="Зуммер активный HCM1203X, 3 В";
-    let initial=wrap(&face,&text_tokens(title),17.5/units,w*MM*0.98).unwrap().unwrap();
-    assert_eq!(initial.len(),4);
-    let (size,lines)=fit_text(&face,&o,title,w,h).unwrap();
-    assert_eq!(lines,vec!["Зуммер активный","HCM1203X, 3 В"]);
-    assert_eq!(size,13.);
-    assert!(line_spread(&face,&lines,size/units).unwrap()<0.11);
-    assert!(line_spread(&face,&initial,17.5/units).unwrap()>0.35);
-    let (size,lines)=fit_text(&face,&o,"Драйвер шагового двигателя DRV8825 (готовый модуль)",w,h).unwrap();
-    assert_eq!(lines,vec!["Драйвер шагового","двигателя DRV8825","(готовый модуль)"]);
-    assert!(line_spread(&face,&lines,size/units).unwrap()<0.06);
-    // Don't shrink ordinary readable two-line labels into a tiny single line.
-    let (size,lines)=fit_text(&face,&o,"Транзистор IRF520N",w,h).unwrap();
+    let(size,lines)=fit_text(&face,&o,"Драйвер шагового двигателя DRV8825 (готовый модуль)",w,h).unwrap();
+    assert!(size>=13.5);
+    assert!(lines.iter().all(|l|l.parts.iter().all(|p|p.size==size)));
+    let(size,lines)=fit_text(&face,&o,"Транзистор IRF520N",w,h).unwrap();
     assert_eq!(size,18.);
-    assert_eq!(lines,vec!["Транзистор","IRF520N"]);
-    let (size,lines)=fit_text(&face,&o,"IRF520N",w,h).unwrap();
-    assert_eq!(size,18.);
-    assert_eq!(lines,vec!["IRF520N"]);
+    assert_eq!(line_strings(&lines),vec!["Транзистор","IRF520N"]);
 }

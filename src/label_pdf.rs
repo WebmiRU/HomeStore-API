@@ -95,125 +95,117 @@ fn text_tokens(s:&str)->Vec<String>{
     }
     tokens
 }
-// Among layouts that fit, first minimize the line count, then minimize the
-// sum of squared line widths. For a fixed number of lines the total width
-// is constant, so this is equivalent to minimizing width variance.
-fn wrap(face:&Face<'_>,tokens:&[String],scale:f64,w:f64)->Result<Option<Vec<String>>,ApiError>{
-    let n=tokens.len();
-    let space=width(face," ",scale)?;
-    let widths=tokens.iter().map(|t|width(face,t,scale)).collect::<Result<Vec<_>,_>>()?;
-    if widths.iter().any(|&v|v>w+1e-8){return Ok(None)}
-    let mut best:Vec<Option<(usize,f64,usize)>>=vec![None;n+1];
-    best[n]=Some((0,0.,n));
+// Every part is drawn with its own size; only a word which cannot fit
+// on an empty line is eligible for local font reduction.
+#[derive(Clone,Debug)]
+struct TextPart{text:String,size:f64,advance:f64,continuation:bool}
+#[derive(Debug)]
+struct TextLine{parts:Vec<TextPart>,advance:f64}
+fn split_long_token(face:&Face<'_>,token:&str,scale:f64,cap:f64)->Result<Option<Vec<String>>,ApiError>{
+    // Measurements are indivisible. Unknown identifiers are handled
+    // conservatively: no arbitrary character cuts, only actual hyphens.
+    if token.contains(' '){return Ok(None)}
+    let word=token.trim_matches(|c:char|matches!(c,'('|')'|'['|']'|','|'.'|':'|';'|'!'|'?'));
+    let plain=!word.is_empty()&&word.chars().all(char::is_alphabetic)&&word.chars().any(char::is_lowercase);
+    let chars=token.chars().collect::<Vec<_>>();let n=chars.len();
+    let mut cuts=vec![0];
+    for i in 1..n{if plain||matches!(chars[i],'-'|'‐'|'‑'){cuts.push(i)}}
+    cuts.push(n);
+    let mut prefix=vec![0.;n+1];let mut letters=vec![0usize;n+1];
+    for(i,c)in chars.iter().enumerate(){
+        prefix[i+1]=prefix[i]+width(face,&c.to_string(),scale)?;
+        letters[i+1]=letters[i]+if c.is_alphanumeric(){1}else{0};
+    }
+    let hyphen=if plain{width(face,"-",scale)?}else{0.};
+    let m=cuts.len();let mut best:Vec<Option<(usize,f64,usize)>>=vec![None;m];
+    best[m-1]=Some((0,0.,m-1));
+    for i in (0..m-1).rev(){
+        for j in i+1..m{
+            let (start,end)=(cuts[i],cuts[j]);
+            // Never strand one or two letters/digits (including "-C", "-CL").
+            if letters[end]-letters[start]<3{continue}
+            let w=prefix[end]-prefix[start]+if plain&&end<n{hyphen}else{0.};
+            if w>cap+1e-8{break}
+            if let Some((count,cost,_))=best[j]{
+                let c=(count+1,cost+w*w,j);
+                if best[i].is_none_or(|old|c.0<old.0||(c.0==old.0&&c.1<old.1-1e-8)){best[i]=Some(c)}
+            }
+        }
+    }
+    let mut pieces=Vec::new();let mut i=0;
+    while i<m-1{
+        let Some((_,_,j))=best[i]else{return Ok(None)};
+        let end=cuts[j];let mut text=chars[cuts[i]..end].iter().copied().collect::<String>();
+        // For ordinary words a printed hyphen marks the artificial split.
+        // For identifiers the original hyphen starts the next fragment;
+        // it is never duplicated or removed.
+        if plain&&end<n{text.push('-')}
+        pieces.push(text);i=j;
+    }
+    Ok(Some(pieces))
+}
+fn text_parts(face:&Face<'_>,tokens:&[String],size:f64,min:f64,cap:f64)->Result<Option<Vec<TextPart>>,ApiError>{
+    let units=f64::from(face.units_per_em());let scale=size/units;
+    let mut parts=Vec::new();
+    for token in tokens{
+        let advance=width(face,token,scale)?;
+        if advance<=cap+1e-8{
+            parts.push(TextPart{text:token.clone(),size,advance,continuation:false});continue
+        }
+        let smaller=size*cap/advance;
+        // Retain a whole marking/word when a modest local reduction suffices.
+        // The global font and other words stay unchanged.
+        if smaller+1e-8>=min.max(size*0.8){
+            parts.push(TextPart{text:token.clone(),size:smaller,advance:cap,continuation:false});continue
+        }
+        let Some(pieces)=split_long_token(face,token,scale,cap)?else{return Ok(None)};
+        for(i,text)in pieces.into_iter().enumerate(){
+            let advance=width(face,&text,scale)?;
+            parts.push(TextPart{text,size,advance,continuation:i>0});
+        }
+    }
+    Ok(Some(parts))
+}
+// At a fixed global font size, use the fewest possible lines, then minimize
+// the sum of squared actual widths (equivalent to width variance at fixed count).
+fn wrap_parts(parts:&[TextPart],space:f64,cap:f64)->Option<Vec<TextLine>>{
+    let n=parts.len();
+    let mut best:Vec<Option<(usize,f64,usize,f64)>>=vec![None;n+1];
+    best[n]=Some((0,0.,n,0.));
     for i in (0..n).rev(){
         let mut line_width=0.;
         for j in i..n{
-            line_width+=widths[j]+if j==i{0.}else{space};
-            if line_width>w+1e-8{break}
-            if let Some((count,cost,_))=best[j+1]{
-                let candidate=(count+1,cost+line_width*line_width,j+1);
-                if best[i].is_none_or(|old|candidate.0<old.0||
-                    (candidate.0==old.0&&candidate.1<old.1-1e-8)){
-                    best[i]=Some(candidate);
-                }
+            if j>i&&parts[j].continuation{break}
+            line_width+=parts[j].advance+if j==i{0.}else{space};
+            if line_width>cap+1e-8{break}
+            if let Some((count,cost,_,_))=best[j+1]{
+                let c=(count+1,cost+line_width*line_width,j+1,line_width);
+                if best[i].is_none_or(|old|c.0<old.0||(c.0==old.0&&c.1<old.1-1e-8)){best[i]=Some(c)}
             }
         }
     }
     let mut lines=Vec::new();let mut i=0;
     while i<n{
-        let Some((_,_,next))=best[i]else{return Ok(None)};
-        lines.push(tokens[i..next].join(" "));i=next;
+        let(_,_,next,advance)=best[i]?;
+        lines.push(TextLine{parts:parts[i..next].to_vec(),advance});i=next;
     }
-    Ok(Some(lines))
+    Some(lines)
 }
-// Relative standard deviation of line widths: zero means equally wide lines.
-fn line_spread(face:&Face<'_>,lines:&[String],scale:f64)->Result<f64,ApiError>{
-    let widths=lines.iter().map(|l|width(face,l,scale)).collect::<Result<Vec<_>,_>>()?;
-    let sum:f64=widths.iter().sum();
-    let squares:f64=widths.iter().map(|w|w*w).sum();
-    Ok(if sum>0.{(widths.len() as f64*squares/(sum*sum)-1.).max(0.).sqrt()}else{0.})
-}
-// Find the best partition for every feasible line count at this font size.
-// For a fixed count, total width (including inter-word spaces) is fixed,
-// so the smallest sum of squares is also the smallest relative variance.
-fn balanced_layouts(face:&Face<'_>,tokens:&[String],scale:f64,w:f64,max_lines:usize)
-    ->Result<Vec<(f64,Vec<String>)>,ApiError>{
-    let n=tokens.len();
-    let max_lines=max_lines.min(n);
-    if max_lines<2{return Ok(Vec::new())}
-    let space=width(face," ",scale)?;
-    let mut prefix=vec![0.;n+1];
-    for(i,t)in tokens.iter().enumerate(){
-        let tw=width(face,t,scale)?;
-        if tw>w+1e-8{return Ok(Vec::new())}
-        prefix[i+1]=prefix[i]+tw+space;
-    }
-    let mut dp=vec![vec![(f64::INFINITY,0usize);n+1];max_lines+1];
-    dp[0][n]=(0.,n);
-    let mut layouts=Vec::new();
-    for k in 1..=max_lines{
-        for i in (0..=n-k).rev(){
-            for j in i+1..=n-(k-1){
-                let lw=prefix[j]-prefix[i]-space;
-                if lw>w+1e-8{break}
-                let candidate=lw*lw+dp[k-1][j].0;
-                if candidate<dp[k][i].0-1e-8{dp[k][i]=(candidate,j);}
-            }
-        }
-        let cost=dp[k][0].0;
-        if k<2||!cost.is_finite(){continue}
-        let mut lines=Vec::with_capacity(k);let mut i=0;
-        for remaining in (1..=k).rev(){
-            let next=dp[remaining][i].1;
-            lines.push(tokens[i..next].join(" "));i=next;
-        }
-        let sum=prefix[n]-space*k as f64;
-        let spread=if sum>0.{(k as f64*cost/(sum*sum)-1.).max(0.).sqrt()}else{0.};
-        layouts.push((spread,lines));
-    }
-    Ok(layouts)
-}
-fn fit_text(face:&Face<'_>,o:&Options,title:&str,w:f64,h:f64)->Result<(f64,Vec<String>),ApiError>{
-    let tokens=text_tokens(title);
-    let mut size=o.max;let units=f64::from(face.units_per_em());
+fn fit_text(face:&Face<'_>,o:&Options,title:&str,w:f64,h:f64)->Result<(f64,Vec<TextLine>),ApiError>{
+    let tokens=text_tokens(title);let mut size=o.max;let units=f64::from(face.units_per_em());
     let cap=w*MM*0.98;
-    // Establish the largest readable font before comparing balanced layouts.
-    let (largest,initial)=loop{
-        let scale=size/units;let lh=size*o.line;
-        if let Some(lines)=wrap(face,&tokens,scale,cap)?{
-            if lines.len() as f64*lh<=h*MM+1e-8{break (size,lines)}
-        }
-        if size<=o.min{return Err(invalid("Название не помещается на этикетке без разрыва слов: уменьшите минимальный размер шрифта или увеличьте область текста"))}
-        size=(size-o.step).max(o.min);
-    };
-    if initial.len()<=1{return Ok((largest,initial))}
-    let initial_count=initial.len();
-    let mut best_score=line_spread(face,&initial,largest/units)?;
-    let mut best=(largest,initial);
-    if best_score<=1e-8{return Ok(best)}
-    // Compare multiline layouts at nearby sizes. Do not turn a multiline
-    // label into one tiny line just to achieve zero variance.
-    // Balance is the primary term; a small readability/extra-line penalty
-    // and a 70% floor keep cosmetic improvements from shrinking text too far.
-    let floor=(largest*0.70).max(o.min);
-    size=largest;
     loop{
-        let penalty=0.35*(1.-size/largest);
-        let rows=(((h*MM+1e-8)/(size*o.line)).floor() as usize).min(
-            initial_count+((best_score-penalty).max(0.)/0.04).floor() as usize);
-        for(spread,lines)in balanced_layouts(face,&tokens,size/units,cap,rows)?{
-            let score=spread+penalty+0.04*lines.len().saturating_sub(initial_count) as f64;
-            if score<best_score-1e-8{
-                best_score=score;best=(size,lines);
+        let space=width(face," ",size/units)?;
+        if let Some(parts)=text_parts(face,&tokens,size,o.min,cap)?{
+            if let Some(lines)=wrap_parts(&parts,space,cap){
+                if lines.len() as f64*size*o.line<=h*MM+1e-8{return Ok((size,lines))}
             }
         }
-        // No lower font can improve upon the current score once even its
-        // font-size penalty exceeds it.
-        let next=(size-o.step).max(o.min);
-        if next>=size||next+1e-8<floor||0.35*(1.-next/largest)>=best_score{break}
-        size=next;
+        // Whole-label reduction is only a fallback for actual overflow.
+        // Never shrink or add lines merely to obtain more equal line widths.
+        if size<=o.min{return Err(invalid("Название не помещается на этикетке без некорректного разрыва: уменьшите минимальный размер шрифта или увеличьте область текста"))}
+        size=(size-o.step).max(o.min);
     }
-    Ok(best)
 }
 struct Outline<'a>{out:&'a mut String,x:f64,y:f64,scale:f64,current:(f64,f64)}
 impl Outline<'_>{
@@ -231,16 +223,21 @@ impl OutlineBuilder for Outline<'_>{
 }
 fn draw_text(out:&mut String,face:&Face<'_>,o:&Options,title:&str,x:f64,y:f64,w:f64,h:f64)->Result<(),ApiError>{
     let (size,lines)=fit_text(face,o,title,w,h)?;
-    let scale=size/f64::from(face.units_per_em());let lh=size*o.line;
+    let units=f64::from(face.units_per_em());let scale=size/units;let lh=size*o.line;
+    let space=width(face," ",scale)?;
     let top=(o.ph-y)*MM-(h*MM-lines.len() as f64*lh)/2.;
     for(i,line)in lines.iter().enumerate(){
-        let mut left=x*MM+(w*MM-width(face,line,scale)?)/2.;
+        let mut left=x*MM+(w*MM-line.advance)/2.;
         let base=top-i as f64*lh-(lh-(f64::from(face.ascender())-f64::from(face.descender()))*scale)/2.-f64::from(face.ascender())*scale;
-        for ch in line.chars(){
-            let g=face.glyph_index(ch).ok_or_else(||invalid("В шрифте отсутствует символ"))?;
-            let mut b=Outline{out,x:left,y:base,scale,current:(0.,0.)};
-            if face.outline_glyph(g,&mut b).is_some(){b.out.push_str("f\n")}
-            left+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*scale;
+        for(j,part)in line.parts.iter().enumerate(){
+            if j>0{left+=space}
+            let part_scale=part.size/units;
+            for ch in part.text.chars(){
+                let g=face.glyph_index(ch).ok_or_else(||invalid("В шрифте отсутствует символ"))?;
+                let mut b=Outline{out,x:left,y:base,scale:part_scale,current:(0.,0.)};
+                if face.outline_glyph(g,&mut b).is_some(){b.out.push_str("f\n")}
+                left+=f64::from(face.glyph_hor_advance(g).ok_or_else(||invalid("Метрики шрифта"))?)*part_scale;
+            }
         }
     }
     Ok(())
