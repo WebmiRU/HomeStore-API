@@ -126,19 +126,94 @@ fn wrap(face:&Face<'_>,tokens:&[String],scale:f64,w:f64)->Result<Option<Vec<Stri
     }
     Ok(Some(lines))
 }
+// Relative standard deviation of line widths: zero means equally wide lines.
+fn line_spread(face:&Face<'_>,lines:&[String],scale:f64)->Result<f64,ApiError>{
+    let widths=lines.iter().map(|l|width(face,l,scale)).collect::<Result<Vec<_>,_>>()?;
+    let sum:f64=widths.iter().sum();
+    let squares:f64=widths.iter().map(|w|w*w).sum();
+    Ok(if sum>0.{(widths.len() as f64*squares/(sum*sum)-1.).max(0.).sqrt()}else{0.})
+}
+// Find the best partition for every feasible line count at this font size.
+// For a fixed count, total width (including inter-word spaces) is fixed,
+// so the smallest sum of squares is also the smallest relative variance.
+fn balanced_layouts(face:&Face<'_>,tokens:&[String],scale:f64,w:f64,max_lines:usize)
+    ->Result<Vec<(f64,Vec<String>)>,ApiError>{
+    let n=tokens.len();
+    let max_lines=max_lines.min(n);
+    if max_lines<2{return Ok(Vec::new())}
+    let space=width(face," ",scale)?;
+    let mut prefix=vec![0.;n+1];
+    for(i,t)in tokens.iter().enumerate(){
+        let tw=width(face,t,scale)?;
+        if tw>w+1e-8{return Ok(Vec::new())}
+        prefix[i+1]=prefix[i]+tw+space;
+    }
+    let mut dp=vec![vec![(f64::INFINITY,0usize);n+1];max_lines+1];
+    dp[0][n]=(0.,n);
+    let mut layouts=Vec::new();
+    for k in 1..=max_lines{
+        for i in (0..=n-k).rev(){
+            for j in i+1..=n-(k-1){
+                let lw=prefix[j]-prefix[i]-space;
+                if lw>w+1e-8{break}
+                let candidate=lw*lw+dp[k-1][j].0;
+                if candidate<dp[k][i].0-1e-8{dp[k][i]=(candidate,j);}
+            }
+        }
+        let cost=dp[k][0].0;
+        if k<2||!cost.is_finite(){continue}
+        let mut lines=Vec::with_capacity(k);let mut i=0;
+        for remaining in (1..=k).rev(){
+            let next=dp[remaining][i].1;
+            lines.push(tokens[i..next].join(" "));i=next;
+        }
+        let sum=prefix[n]-space*k as f64;
+        let spread=if sum>0.{(k as f64*cost/(sum*sum)-1.).max(0.).sqrt()}else{0.};
+        layouts.push((spread,lines));
+    }
+    Ok(layouts)
+}
 fn fit_text(face:&Face<'_>,o:&Options,title:&str,w:f64,h:f64)->Result<(f64,Vec<String>),ApiError>{
     let tokens=text_tokens(title);
     let mut size=o.max;let units=f64::from(face.units_per_em());
-    loop{
+    let cap=w*MM*0.98;
+    // Establish the largest readable font before comparing balanced layouts.
+    let (largest,initial)=loop{
         let scale=size/units;let lh=size*o.line;
-        if let Some(lines)=wrap(face,&tokens,scale,w*MM*0.98)?{
-            if lines.len() as f64*lh<=h*MM+1e-8{return Ok((size,lines))}
+        if let Some(lines)=wrap(face,&tokens,scale,cap)?{
+            if lines.len() as f64*lh<=h*MM+1e-8{break (size,lines)}
         }
-        // Never split an identifier or detach a unit just to use a bigger font.
-        // If even the minimum cannot fit, report it rather than print broken text.
         if size<=o.min{return Err(invalid("Название не помещается на этикетке без разрыва слов: уменьшите минимальный размер шрифта или увеличьте область текста"))}
         size=(size-o.step).max(o.min);
+    };
+    if initial.len()<=1{return Ok((largest,initial))}
+    let initial_count=initial.len();
+    let mut best_score=line_spread(face,&initial,largest/units)?;
+    let mut best=(largest,initial);
+    if best_score<=1e-8{return Ok(best)}
+    // Compare multiline layouts at nearby sizes. Do not turn a multiline
+    // label into one tiny line just to achieve zero variance.
+    // Balance is the primary term; a small readability/extra-line penalty
+    // and a 70% floor keep cosmetic improvements from shrinking text too far.
+    let floor=(largest*0.70).max(o.min);
+    size=largest;
+    loop{
+        let penalty=0.35*(1.-size/largest);
+        let rows=(((h*MM+1e-8)/(size*o.line)).floor() as usize).min(
+            initial_count+((best_score-penalty).max(0.)/0.04).floor() as usize);
+        for(spread,lines)in balanced_layouts(face,&tokens,size/units,cap,rows)?{
+            let score=spread+penalty+0.04*lines.len().saturating_sub(initial_count) as f64;
+            if score<best_score-1e-8{
+                best_score=score;best=(size,lines);
+            }
+        }
+        // No lower font can improve upon the current score once even its
+        // font-size penalty exceeds it.
+        let next=(size-o.step).max(o.min);
+        if next>=size||next+1e-8<floor||0.35*(1.-next/largest)>=best_score{break}
+        size=next;
     }
+    Ok(best)
 }
 struct Outline<'a>{out:&'a mut String,x:f64,y:f64,scale:f64,current:(f64,f64)}
 impl Outline<'_>{

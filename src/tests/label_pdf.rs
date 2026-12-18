@@ -206,3 +206,36 @@ fn a4_trial_labels_keep_models_and_units_intact(){
     assert!(String::from_utf8(render_html(&labels,&o,false).unwrap()).unwrap().contains("<svg"));
     assert!(fit_text(&face,&o,"SRD-03VDC-SL-C",1.,h).is_err());
 }
+
+#[test]
+fn balance_multiline_text_across_font_sizes_and_line_counts(){
+    let o=Options::read(&json!({
+        "page_width":210,"page_height":297,"page_margin_left":0,"page_margin_right":0,
+        "page_margin_top":0.1,"page_margin_bottom":0.1,"cell_width":70,"cell_height":42.4,
+        "cell_pad_top":6,"cell_pad_right":6,"cell_pad_bottom":6,"cell_pad_left":6,
+        "barcode_size":18,"barcode_text_gap":3,"font_size_min":7,"font_size_max":18,
+        "font_size_step":0.5,"line_height_factor":1.2,"barcode_position":"left"
+    })).unwrap();
+    let raw=load_font(&o.font).unwrap();
+    let face=Face::parse(&raw,0).unwrap();
+    let units=f64::from(face.units_per_em());
+    let w=o.cw-o.pl-o.pr-o.size-o.gap;let h=o.ch-o.pt-o.pb;
+    let title="Зуммер активный HCM1203X, 3 В";
+    let initial=wrap(&face,&text_tokens(title),17.5/units,w*MM*0.98).unwrap().unwrap();
+    assert_eq!(initial.len(),4);
+    let (size,lines)=fit_text(&face,&o,title,w,h).unwrap();
+    assert_eq!(lines,vec!["Зуммер активный","HCM1203X, 3 В"]);
+    assert_eq!(size,13.);
+    assert!(line_spread(&face,&lines,size/units).unwrap()<0.11);
+    assert!(line_spread(&face,&initial,17.5/units).unwrap()>0.35);
+    let (size,lines)=fit_text(&face,&o,"Драйвер шагового двигателя DRV8825 (готовый модуль)",w,h).unwrap();
+    assert_eq!(lines,vec!["Драйвер шагового","двигателя DRV8825","(готовый модуль)"]);
+    assert!(line_spread(&face,&lines,size/units).unwrap()<0.06);
+    // Don't shrink ordinary readable two-line labels into a tiny single line.
+    let (size,lines)=fit_text(&face,&o,"Транзистор IRF520N",w,h).unwrap();
+    assert_eq!(size,18.);
+    assert_eq!(lines,vec!["Транзистор","IRF520N"]);
+    let (size,lines)=fit_text(&face,&o,"IRF520N",w,h).unwrap();
+    assert_eq!(size,18.);
+    assert_eq!(lines,vec!["IRF520N"]);
+}
