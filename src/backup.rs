@@ -387,10 +387,10 @@ pub(crate) fn archived_config<R:Read+Seek>(input:R)->Result<Option<Value>>{
 // original. Objects are immutable; if a later DB commit fails, only unused
 // objects may remain. Database rows are replaced in a separate PG transaction.
 // v1 archives predate the nullable login-block marker. Only that specific
-// missing column is accepted, with NULL supplied by the destination default.
+// known additive missing columns are accepted, with the destination default.
 pub(crate) fn compatible_columns(name:&str,source:BTreeSet<&str>,mut dest:BTreeSet<&str>)->bool{
     if source==dest{return true}
-    let nullable=match name{"user"=>"blocked_at","access_grant"=>"parent_grant_id","inventory"=>"deleted_at",_=>return false};
+    let nullable=match name{"user"=>"blocked_at","access_grant"=>"parent_grant_id","inventory"=>"deleted_at","label_preset"=>"show_borders",_=>return false};
     !source.contains(nullable)&&dest.remove(nullable)&&source==dest
 }
 pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::ImageStore>,expected:&Value,admin:i64,require_password:bool)->Result<Vec<TransferTable>>{
@@ -495,6 +495,7 @@ pub(crate) fn restore_with_storage<R:Read+Seek>(c:&mut Connection,storage:Option
             tx.execute("INSERT INTO sqlite_sequence(name,seq) SELECT ?1,?2 WHERE ?2>0 AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name=?1)",params![t,seq])?;
         }
     }
+    tx.execute_batch(include_str!("../migrations/label-70x42-4-system.sql"))?;
     if tx.query_row("PRAGMA foreign_key_check",[],|_|Ok(false)).optional()?.is_some(){return Err(bad("Архив содержит нарушенные связи"))}
     if admin>0{
         let hash=tx.query_row("SELECT password FROM \"user\" WHERE id=?1 AND deleted_at IS NULL AND blocked_at IS NULL",[admin],|r|r.get::<_,Option<String>>(0)).optional()?.ok_or_else(||bad("В архиве отсутствует действующий администратор"))?;

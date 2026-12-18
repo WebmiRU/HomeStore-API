@@ -12,17 +12,18 @@ const MM:f64=72.0/25.4;
 const MAX:usize=10000;
 fn invalid(s:&str)->ApiError{ApiError::Validation("options".into(),s.into())}
 #[derive(Clone,Deserialize)]struct Label{code:String,title:String}
-struct Options{pw:f64,ph:f64,mt:f64,mr:f64,mb:f64,ml:f64,cw:f64,ch:f64,pt:f64,pr:f64,pb:f64,pl:f64,size:f64,gap:f64,min:f64,max:f64,step:f64,line:f64,position:String,show:bool,font:String,cols:usize,rows:usize}
+struct Options{pw:f64,ph:f64,mt:f64,mr:f64,mb:f64,ml:f64,cw:f64,ch:f64,pt:f64,pr:f64,pb:f64,pl:f64,size:f64,gap:f64,min:f64,max:f64,step:f64,line:f64,position:String,show:bool,borders:bool,font:String,cols:usize,rows:usize}
 impl Options{
     fn read(v:&Value)->Result<Self,ApiError>{
         if !v.is_null()&&!v.is_object(){return Err(invalid("Некорректные настройки этикетки"))}
         if v.get("show_text").is_some_and(|x|!x.is_boolean()){return Err(invalid("show_text"))}
+        if v.get("show_borders").is_some_and(|x|!x.is_boolean()){return Err(invalid("show_borders"))}
         if v.get("barcode_position").is_some_and(|x|!x.is_string()){return Err(invalid("barcode_position"))}
         let n=|k:&str,d:f64|->Result<f64,ApiError>{
             if v.get(k).is_none(){return Ok(d)}
             v[k].as_f64().or_else(||v[k].as_str()?.parse().ok()).filter(|n|n.is_finite()&&*n>=0.0&&*n<=2000.0).ok_or_else(||invalid(k))
         };
-        let mut o=Self{pw:n("page_width",210.)?,ph:n("page_height",297.)?,mt:n("page_margin_top",10.)?,mr:n("page_margin_right",10.)?,mb:n("page_margin_bottom",10.)?,ml:n("page_margin_left",10.)?,cw:n("cell_width",78.)?,ch:n("cell_height",23.)?,pt:n("cell_pad_top",3.)?,pr:n("cell_pad_right",5.)?,pb:n("cell_pad_bottom",5.)?,pl:n("cell_pad_left",5.)?,size:n("barcode_size",13.)?,gap:n("barcode_text_gap",2.)?,min:n("font_size_min",5.)?,max:n("font_size_max",24.)?,step:n("font_size_step",0.5)?,line:n("line_height_factor",1.25)?,position:v["barcode_position"].as_str().unwrap_or("left").into(),show:v["show_text"].as_bool().unwrap_or(true),font:v["font"]["key"].as_str().or_else(||v["font_family"].as_str()).unwrap_or("robotocondensedb").into(),cols:0,rows:0};
+        let mut o=Self{pw:n("page_width",210.)?,ph:n("page_height",297.)?,mt:n("page_margin_top",10.)?,mr:n("page_margin_right",10.)?,mb:n("page_margin_bottom",10.)?,ml:n("page_margin_left",10.)?,cw:n("cell_width",78.)?,ch:n("cell_height",23.)?,pt:n("cell_pad_top",3.)?,pr:n("cell_pad_right",5.)?,pb:n("cell_pad_bottom",5.)?,pl:n("cell_pad_left",5.)?,size:n("barcode_size",13.)?,gap:n("barcode_text_gap",2.)?,min:n("font_size_min",5.)?,max:n("font_size_max",24.)?,step:n("font_size_step",0.5)?,line:n("line_height_factor",1.25)?,position:v["barcode_position"].as_str().unwrap_or("left").into(),show:v["show_text"].as_bool().unwrap_or(true),borders:v["show_borders"].as_bool().unwrap_or(true),font:v["font"]["key"].as_str().or_else(||v["font_family"].as_str()).unwrap_or("robotocondensedb").into(),cols:0,rows:0};
         let(w,h)=(o.pw-o.ml-o.mr,o.ph-o.mt-o.mb);let(iw,ih)=(o.cw-o.pl-o.pr,o.ch-o.pt-o.pb);
         if o.cw<1.||o.ch<1.||w+1e-8<o.cw||h+1e-8<o.ch||o.size<1.||iw+1e-8<o.size||ih+1e-8<o.size{return Err(invalid("Этикетка или код не помещается на листе"))}
         if !matches!(o.position.as_str(),"left"|"right"|"top"|"bottom"){return Err(invalid("Положение кода"))}
@@ -253,7 +254,7 @@ fn draw(out:&mut String,o:&Options,l:&Label,k:usize,face:Option<&Face<'_>>)->Res
         "top"=>{by=iy;ty=iy+o.size+o.gap;th=ih-o.size-o.gap},
         "bottom"=>{by=iy+ih-o.size;th=ih-o.size-o.gap},_=>{}
     }}
-    let _=writeln!(out,"0 G 0 g {:.4} w {:.4} {:.4} {:.4} {:.4} re S",0.2*MM,x*MM,(o.ph-y-o.ch)*MM,o.cw*MM,o.ch*MM);
+    if o.borders{let _=writeln!(out,"0 G 0 g {:.4} w {:.4} {:.4} {:.4} {:.4} re S",0.2*MM,x*MM,(o.ph-y-o.ch)*MM,o.cw*MM,o.ch*MM);}
     let dm=DataMatrix::encode(l.code.as_bytes(),SymbolList::default()).map_err(|_|invalid("Код не помещается в Data Matrix"))?;
     let bm=dm.bitmap();let side=o.size*MM/(bm.width().max(bm.height())+2) as f64;
     let left=bx*MM+(o.size*MM-bm.width() as f64*side)/2.;

@@ -38,12 +38,13 @@ pub(super) async fn save_preset(c:&Transaction<'_>,o:i64,id:Option<i64>,body:Val
     }
     let position=get("barcode_position").as_str().filter(|s|matches!(*s,"left"|"right"|"top"|"bottom")).ok_or_else(||bad("barcode_position","Некорректное положение кода"))?;
     let show=if get("show_text").is_null(){true}else{boolean(get("show_text"),"show_text")?};
+    let borders=if get("show_borders").is_null(){true}else{boolean(get("show_borders"),"show_borders")?};
     let font=number(get("font_id"),"font_id",1)?;
     if let Some(fid)=font{
         if !c.query_one("SELECT EXISTS(SELECT 1 FROM public.font WHERE id=$1)",&[&fid]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("font_id","Шрифт не найден"))}
     }
-    let mut keys=vec!["title","barcode_position","show_text","font_id"];
-    let mut v=json!({"title":title,"barcode_position":position,"show_text":show,"font_id":font});
+    let mut keys=vec!["title","barcode_position","show_text","show_borders","font_id"];
+    let mut v=json!({"title":title,"barcode_position":position,"show_text":show,"show_borders":borders,"font_id":font});
     for &(k,min) in NUM{keys.push(k);v[k]=json!(num(get(k),k,min)?);}
     crate::label_pdf::checked_grid(&v)?;
     // Only the constant allowlist of column names enters SQL. Values are

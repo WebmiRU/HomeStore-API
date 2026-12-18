@@ -14,7 +14,7 @@ pub(crate) fn num(v:&Value,k:&str,min:f64)->Result<f64,ApiError>{
 }
 fn preset_query()->String{
     let extra=NUM.iter().map(|(n,_)|format!(",'{n}',p.{n}")).collect::<String>();
-    format!("SELECT json_object('id',p.id,'title',p.title,'user_id',p.user_id,'is_system',json(CASE WHEN p.is_system THEN 'true' ELSE 'false' END),'show_text',json(CASE WHEN p.show_text THEN 'true' ELSE 'false' END),'barcode_position',p.barcode_position,'font_id',p.font_id,'font',CASE WHEN f.id IS NOT NULL THEN json_object('id',f.id,'name',f.name,'key',f.key) END,'user',CASE WHEN u.id IS NOT NULL THEN json_object('id',u.id,'name',u.name,'email',u.email) END,'created_at',CAST(p.created_at AS TEXT),'updated_at',CAST(p.updated_at AS TEXT),'deleted',json(CASE WHEN p.deleted_at IS NULL THEN 'false' ELSE 'true' END){extra}) FROM label_preset p LEFT JOIN font f ON f.id=p.font_id LEFT JOIN \"user\" u ON u.id=p.user_id AND u.deleted_at IS NULL WHERE (p.user_id=?1 OR p.is_system=1)")
+    format!("SELECT json_object('id',p.id,'title',p.title,'user_id',p.user_id,'is_system',json(CASE WHEN p.is_system THEN 'true' ELSE 'false' END),'show_text',json(CASE WHEN p.show_text THEN 'true' ELSE 'false' END),'show_borders',json(CASE WHEN p.show_borders THEN 'true' ELSE 'false' END),'barcode_position',p.barcode_position,'font_id',p.font_id,'font',CASE WHEN f.id IS NOT NULL THEN json_object('id',f.id,'name',f.name,'key',f.key) END,'user',CASE WHEN u.id IS NOT NULL THEN json_object('id',u.id,'name',u.name,'email',u.email) END,'created_at',CAST(p.created_at AS TEXT),'updated_at',CAST(p.updated_at AS TEXT),'deleted',json(CASE WHEN p.deleted_at IS NULL THEN 'false' ELSE 'true' END){extra}) FROM label_preset p LEFT JOIN font f ON f.id=p.font_id LEFT JOIN \"user\" u ON u.id=p.user_id AND u.deleted_at IS NULL WHERE (p.user_id=?1 OR p.is_system=1)")
 }
 pub(crate) fn layout(mut v:Value)->Value{
     // Invalid imported presets remain visible and editable but cannot be used
@@ -34,12 +34,13 @@ fn save_preset(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)->ApiRes
     if c.query_row("SELECT EXISTS(SELECT 1 FROM label_preset WHERE title=?1 AND id<>?2 AND deleted_at IS NULL AND (user_id=?3 OR is_system=1))",params![title,id.unwrap_or(0),o],|r|r.get::<_,bool>(0))?{return Err(invalid("title","Название уже используется"))}
     let position=get("barcode_position").as_str().filter(|s|matches!(*s,"left"|"right"|"top"|"bottom")).ok_or_else(||invalid("barcode_position","Некорректное положение кода"))?;
     let show=if get("show_text").is_null(){true}else{boolean(get("show_text"),"show_text")?};
+    let borders=if get("show_borders").is_null(){true}else{boolean(get("show_borders"),"show_borders")?};
     let font=item_write::number(get("font_id"),"font_id",1)?;
     if let Some(fid)=font{if !c.query_row("SELECT EXISTS(SELECT 1 FROM font WHERE id=?1)",[fid],|r|r.get::<_,bool>(0))?{return Err(invalid("font_id","Шрифт не найден"))}}
-    let mut keys=vec!["title","barcode_position","show_text","font_id"];
-    let mut args=vec![Sql::Text(title),Sql::Text(position.into()),Sql::Integer(i64::from(show)),font.map(Sql::Integer).unwrap_or(Sql::Null)];
+    let mut keys=vec!["title","barcode_position","show_text","show_borders","font_id"];
+    let mut args=vec![Sql::Text(title),Sql::Text(position.into()),Sql::Integer(i64::from(show)),Sql::Integer(i64::from(borders)),font.map(Sql::Integer).unwrap_or(Sql::Null)];
     for &(k,min)in NUM{keys.push(k);args.push(Sql::Real(num(get(k),k,min)?));}
-    let mut candidate=json!({"barcode_position":position,"show_text":show});
+    let mut candidate=json!({"barcode_position":position,"show_text":show,"show_borders":borders});
     for &(k,min)in NUM{candidate[k]=json!(num(get(k),k,min)?);}
     crate::label_pdf::checked_grid(&candidate)?;
     let n=args.len();

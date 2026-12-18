@@ -189,3 +189,10 @@ fn import_queue_and_catalog_mappings_survive_backup_and_old_archive_restore(){
     assert_eq!(c.query_row("SELECT count(*) FROM import_catalog_match",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     assert_eq!(c.query_row("SELECT quantity FROM item WHERE id=100",[],|r|r.get::<_,i64>(0)).unwrap(),7);
 }
+
+#[test]
+fn old_label_backup_without_border_setting_is_compatible(){
+    use std::collections::BTreeSet;
+    assert!(compatible_columns("label_preset",BTreeSet::from(["id","title"]),BTreeSet::from(["id","title","show_borders"])));
+    assert!(!compatible_columns("label_preset",BTreeSet::from(["id"]),BTreeSet::from(["id","title","show_borders"])));
+}

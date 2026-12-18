@@ -208,6 +208,10 @@
           <input v-model="form.show_text" type="checkbox" class="field-checkbox" />
           <span class="field-label">{{ t('label_presets.print_label') }}</span>
         </label>
+        <label class="field field-check">
+          <input v-model="form.show_borders" type="checkbox" class="field-checkbox" />
+          <span class="field-label">{{ t('label_presets.show_borders') }}</span>
+        </label>
       </fieldset>
 
       <!-- Шрифт -->
@@ -305,6 +309,7 @@ const form = reactive({
   barcode_text_gap: 1,
   barcode_size: 8,
   show_text: true,
+  show_borders: true,
   font_id: null as number | null,
   font_size_min: 8,
   font_size_max: 14,

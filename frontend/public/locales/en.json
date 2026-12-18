@@ -611,6 +611,7 @@
   "label_presets.position": "Position",
   "label_presets.print_label": "Print the caption (the title) under the code",
   "label_presets.show_text": "Caption",
+  "label_presets.show_borders": "Print label borders",
   "label_presets.size": "Size",
   "label_presets.system": "System",
   "label_presets.system_card_hint": "A system template is view only. It cannot be changed or deleted.",

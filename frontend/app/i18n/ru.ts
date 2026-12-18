@@ -722,6 +722,7 @@ export type TranslationKey =
   | "label_presets.position"
   | "label_presets.print_label"
   | "label_presets.show_text"
+  | "label_presets.show_borders"
   | "label_presets.size"
   | "label_presets.system"
   | "label_presets.system_card_hint"

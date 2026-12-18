@@ -232,3 +232,24 @@ fn a4_trial_labels_keep_font_size_and_protect_models(){
     assert_eq!(size,18.);
     assert_eq!(line_strings(&lines),vec!["Транзистор","IRF520N"]);
 }
+
+#[test]
+fn label_borders_optional_in_both_pdf_and_direct_print(){
+    let mut options=json!({"show_text":false});
+    let label=Label{code:"ABC-42".into(),title:String::new()};
+    let with=Options::read(&options).unwrap();
+    options["show_borders"]=json!(false);
+    let without=Options::read(&options).unwrap();
+    let mut a=String::new();let mut b=String::new();
+    draw(&mut a,&with,&label,0,None).unwrap();
+    draw(&mut b,&without,&label,0,None).unwrap();
+    assert!(a.lines().next().unwrap().ends_with(" re S"));
+    assert_eq!(a.split_once('\n').unwrap().1,b);
+    let html=String::from_utf8(render_html(&[label.clone()],&without,false).unwrap()).unwrap();
+    assert!(!html.contains("stroke=\"black\""));
+    assert!(html.contains("<path fill=\"black\""));
+    let html=String::from_utf8(render_html(&[label.clone()],&with,false).unwrap()).unwrap();
+    assert!(html.contains("stroke=\"black\""));
+    assert!(render(&[label],&without).unwrap().starts_with(b"%PDF-"));
+    assert!(Options::read(&json!({"show_borders":"false"})).is_err());
+}

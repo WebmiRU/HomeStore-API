@@ -611,6 +611,7 @@
   "label_presets.position": "Позиция",
   "label_presets.print_label": "Печатать подпись (название) под кодом",
   "label_presets.show_text": "Подпись",
+  "label_presets.show_borders": "Печатать рамки этикеток",
   "label_presets.size": "Размер",
   "label_presets.system": "Системный",
   "label_presets.system_card_hint": "Системный шаблон — только просмотр. Правке и удалению не подлежит.",
