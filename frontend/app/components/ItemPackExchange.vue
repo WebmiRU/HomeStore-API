@@ -84,7 +84,7 @@
         </div>
         <div class="product-list">
           <div v-for="(row,index) in rows" :key="index" class="product-row">
-            <label class="product-title"><input v-model="row.selected" type="checkbox" :disabled="busy" @change="confirmed=false" /><span><strong>{{row.item.title}}</strong><small class="muted">{{row.item.category_path.join(' / ')||t('item_packs.no_category')}}</small></span></label>
+            <label class="product-title"><input v-model="row.selected" type="checkbox" :disabled="busy" @change="confirmed=false" /><span><strong>{{archiveCard(index+1)}} · {{row.item.title}}</strong><small class="muted">{{row.item.category_path.join(' / ')||t('item_packs.no_category')}}</small></span></label>
             <small class="muted">{{t('item_packs.media_count',{images:row.item.images.length,files:row.item.files.length,properties:row.item.properties.length})}}</small>
             <details class="product-details"><summary>{{t('item_packs.details')}}</summary>
               <p v-if="row.item.vendor">{{t('item_packs.vendor')}}: {{row.item.vendor}}</p>
@@ -95,14 +95,14 @@
             </details>
           </div>
         </div>
-        <div v-if="duplicateGroups.length" class="subpanel duplicate-panel">
-          <h4>{{t('item_packs.duplicates_title')}} ({{duplicateGroups.length}})</h4>
-          <p class="muted">{{t('item_packs.duplicates_hint')}}</p>
-          <div class="duplicate-columns"><span>{{t('item_packs.source')}}</span><span>{{t('item_packs.local_record')}}</span><span>{{t('item_packs.duplicate')}}</span></div>
-          <div v-for="g in duplicateGroups" :key="g.index" class="duplicate-row">
-            <strong>{{rows[g.index]?.item.title}}</strong>
+        <div v-for="section in duplicateSections" :key="section.kind" class="subpanel duplicate-panel">
+          <h4>{{section.title}} ({{section.groups.length}})</h4>
+          <p class="muted">{{section.hint}}</p>
+          <div class="duplicate-columns"><span>{{t('item_packs.source')}}</span><span>{{section.column}}</span><span>{{t('item_packs.duplicate')}}</span></div>
+          <div v-for="g in section.groups" :key="g.index" class="duplicate-row">
+            <strong>{{archiveCard(g.index+1)}} · {{rows[g.index]?.item.title}}</strong>
             <div class="duplicate-local">
-              <select v-if="g.candidates.length>1" :disabled="busy" :value="duplicateCandidate(g)?.id" :aria-label="t('item_packs.local_record')" @change="chooseDuplicate(g,Number(($event.target as HTMLSelectElement).value))">
+              <select v-if="g.candidates.length>1" :disabled="busy" :value="duplicateCandidate(g)?.id" :aria-label="section.column" @change="chooseDuplicate(g,Number(($event.target as HTMLSelectElement).value))">
                 <option v-for="c in g.candidates" :key="c.id" :value="c.id">{{duplicateLabel(c)}}</option>
               </select>
               <span v-else>{{duplicateCandidate(g) ? duplicateLabel(duplicateCandidate(g)!) : '—'}}</span>
@@ -110,12 +110,12 @@
               <details v-if="duplicateCandidate(g)?.conflicts.length"><summary>{{t('item_packs.details')}}</summary>
                 <div v-for="(c,i) in duplicateCandidate(g)?.conflicts" :key="i" class="duplicate-conflict">
                   <strong>{{c.name==='vendor'?t('item_packs.vendor'):c.name}}</strong>
-                  <span>{{t('item_packs.local_record')}}: {{c.existing.join('; ')}} {{c.existing_unit||''}}</span>
-                  <span>{{t('item_packs.source')}}: {{c.incoming.join('; ')}} {{c.incoming_unit||''}}</span>
+                  <span>{{targetOrigin(g)}}: {{c.existing.join('; ')}} {{c.existing_unit||''}}</span>
+                  <span>{{archiveCard(g.index+1)}}: {{c.incoming.join('; ')}} {{c.incoming_unit||''}}</span>
                   <select v-if="c.can_replace&&c.source_name" :disabled="busy||!activeTarget(g.index)||!importOptions.properties" :value="conflictChoices[g.index]?.[c.source_name]?'incoming':'keep'" :aria-label="c.name" @change="resolveConflict(g.index,c.source_name!,c.existing,($event.target as HTMLSelectElement).value==='incoming')">
-                    <option value="keep">{{t('item_packs.keep_existing')}}</option><option value="incoming">{{t('item_packs.use_incoming')}}</option>
+                    <option value="keep">{{t('item_packs.keep_from',{card:targetOrigin(g)})}}</option><option value="incoming">{{t('item_packs.take_from',{card:archiveCard(g.index+1)})}}</option>
                   </select>
-                  <small v-else class="muted">{{t('item_packs.conflict_protected')}}</small>
+                  <small v-else class="muted">{{t('item_packs.fixed_from',{card:targetOrigin(g)})}}</small>
                 </div>
               </details>
             </div>
@@ -308,7 +308,25 @@ function duplicateCandidate(g:DuplicateGroup){return g.candidates.find(c=>c.id==
 function chooseDuplicate(g:DuplicateGroup,id?:number){if(id)duplicateTargets[g.index]=id;else delete duplicateTargets[g.index];delete conflictChoices[g.index];confirmed.value=false}
 function toggleDuplicate(g:DuplicateGroup,on:boolean){chooseDuplicate(g,on?duplicateCandidate(g)?.id:undefined)}
 function resolveConflict(index:number,source:string,existing:string[],incoming:boolean){if(!conflictChoices[index])conflictChoices[index]={};if(incoming)conflictChoices[index]![source]=existing.slice();else delete conflictChoices[index]![source];confirmed.value=false}
-function duplicateLabel(c:DuplicateCandidate){return c.title+' — '+c.score+'%'+(c.id<0?' · '+t('item_packs.archive_duplicate'):'')}
+function archiveCard(n:number){return t('item_packs.archive_card',{n})}
+function candidateOrigin(id:number){return id<0?archiveCard(-id):t('item_packs.local_record')}
+function targetOrigin(g:DuplicateGroup){return candidateOrigin(duplicateCandidate(g)!.id)}
+function duplicateLabel(c:DuplicateCandidate){return candidateOrigin(c.id)+' · '+c.title+' — '+c.score+'%'}
+const duplicateSections=computed(()=>{
+  const local:DuplicateGroup[]=[], archive:DuplicateGroup[]=[], mixed:DuplicateGroup[]=[]
+  for(const g of duplicateGroups.value){
+    const inDatabase=g.candidates.some(c=>c.id>0)
+    const inArchive=g.candidates.some(c=>c.id<0)
+    if(inDatabase && inArchive) mixed.push(g)
+    else if(inArchive) archive.push(g)
+    else local.push(g)
+  }
+  return [
+    {kind:'local',groups:local,title:t('item_packs.local_matches'),hint:t('item_packs.duplicates_hint'),column:t('item_packs.local_record')},
+    {kind:'archive',groups:archive,title:t('item_packs.archive_matches'),hint:t('item_packs.archive_hint'),column:t('item_packs.other_card')},
+    {kind:'mixed',groups:mixed,title:t('item_packs.mixed_matches'),hint:t('item_packs.mixed_hint'),column:t('item_packs.merge_target')},
+  ].filter(section=>section.groups.length)
+})
 watch(()=>rows.value.map(r=>r.selected),()=>{for(const key of Object.keys(duplicateTargets)){const i=Number(key);if(!rows.value[i]?.selected||!activeTarget(i)){delete duplicateTargets[i];delete conflictChoices[i]}}})
 const createCategories=ref(true),confirmed=ref(false),groupDestination=reactive<Record<string,string>>({})
 const wizardSteps=['item_packs.step_archive','item_packs.step_contents','item_packs.step_mapping','item_packs.step_review'] as const
