@@ -163,7 +163,8 @@ pub(crate) async fn probe(profile:Value,expected:Value)->Result<Value>{
 // An explicit one-way transfer to an empty database. DDL, rows, deferred
 // foreign keys and identity resets are one transaction; no existing tables
 // are removed, and the active SQLite configuration is never changed.
-pub(crate) const SCHEMA_VERSION:i64=12;
+pub(crate) const SCHEMA_VERSION:i64=13;
+const LABEL_COPIES:&str=include_str!("../migrations/postgres/013.sql");
 const SCHEMA:&str=include_str!("../migrations/postgres/001.sql");
 const INVENTORY_SCHEMA:&str=include_str!("../migrations/postgres/005.sql");
 const INVENTORY_TRASH_SCHEMA:&str=include_str!("../migrations/postgres/006.sql");
@@ -179,7 +180,7 @@ impl Drop for Driver{fn drop(&mut self){self.0.abort();}}
 fn qi(s:&str)->String{format!("\"{}\"",s.replace('"',"\"\""))}
 fn pg_type(t:&str)->Result<&str>{
     match t{
-        "bigint"|"text"|"boolean"|"double precision"|"timestamp without time zone"|"jsonb"=>Ok(t),
+        "bigint"|"integer"|"text"|"boolean"|"double precision"|"timestamp without time zone"|"jsonb"=>Ok(t),
         _=>Err(bad("Неподдерживаемый тип столбца для переноса"))
     }
 }
@@ -200,10 +201,11 @@ async fn transfer_inner(client:&mut tokio_postgres::Client,tables:Vec<crate::bac
     tx.batch_execute(IMPORT_PENDING_SCHEMA).await.map_err(|_|bad("Не удалось создать очередь вложений импорта"))?;
     tx.batch_execute(LABEL_BORDER_SCHEMA).await.map_err(|_|bad("Не удалось создать настройку рамок этикеток"))?;
     tx.batch_execute(LABEL_STYLE_SCHEMA).await.map_err(|_|bad("Не удалось создать настройки оформления этикеток"))?;
+    tx.batch_execute(LABEL_COPIES).await.map_err(|_|ApiError::Internal)?;
     let mut result=load_tables(&tx,tables,false,None).await?;
     tx.batch_execute(PT_NARROW).await.map_err(|_|bad("Не удалось добавить PT Sans Narrow Bold"))?;
     tx.batch_execute(LABEL_70_SYSTEM).await.map_err(|_|bad("Не удалось создать системный шаблон этикеток"))?;
-    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
+    tx.execute("INSERT INTO public.migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12),(13)",&[]).await.map_err(|_|bad("Не удалось записать версию схемы"))?;
     tx.commit().await.map_err(|_|bad("Не удалось подтвердить перенос PostgreSQL"))?;
     result["active_driver"]=json!("sqlite");
     Ok(result)
@@ -496,6 +498,11 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
     if schema_version<5{
         for table in crate::backup::INVENTORY_TABLES{expected.as_object_mut().ok_or(ApiError::Internal)?.remove(*table);}
     }
+    if schema_version<13{
+        for name in ["label_list_m2m_item","label_list_m2m_store"]{
+            expected[name].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="copies");
+        }
+    }
     if schema_version<11{expected.as_object_mut().ok_or(ApiError::Internal)?.remove("label_preset_style");}
     if schema_version<10{expected["label_preset"].as_array_mut().ok_or(ApiError::Internal)?.retain(|c|c!="show_borders");}
     if schema_version<9{expected.as_object_mut().ok_or(ApiError::Internal)?.remove("import_pending_asset");}
@@ -564,6 +571,10 @@ pub(crate) async fn prepare(profile:Value,admin:i64,owner:i64,initialize:bool)->
             if version<12{
                 tx.batch_execute(PT_NARROW).await.map_err(|_|bad("Не удалось добавить PT Sans Narrow Bold"))?;
                 tx.execute("INSERT INTO public.migrations(version) VALUES(12)",&[]).await.map_err(|_|ApiError::Internal)?;
+            }
+            if version<13{
+                tx.batch_execute(LABEL_COPIES).await.map_err(|_|ApiError::Internal)?;
+                tx.execute("INSERT INTO public.migrations(version) VALUES(13)",&[]).await.map_err(|_|ApiError::Internal)?;
             }
             if legacy_go{
                 // A separate SQLite/Go ledger is not the PostgreSQL ledger.
@@ -677,7 +688,7 @@ mod tests{
         let(client,connection)=cfg.connect(tokio_postgres::NoTls).await.unwrap();
         let _driver=Driver(tokio::spawn(async move{let _=connection.await;}));
         // Recreate the prior schema names and redundant old SQLite ledger.
-        client.batch_execute("INSERT INTO public.image(id,path,sha256) VALUES(501,'fixture','migration-image'); INSERT INTO public.image_upload VALUES(1,501); ALTER TABLE public.label_preset DROP COLUMN show_borders; DROP TABLE public.label_preset_style; DROP TABLE public.import_pending_asset; DROP TABLE public.import_catalog_match; DROP TABLE public.item_file; DROP TABLE public.inventory_event; DROP TABLE public.inventory_entry; DROP TABLE public.inventory; DELETE FROM public.migrations WHERE version>=4; UPDATE public.migrations SET applied_at='2026-01-01' WHERE version=3; ALTER TABLE public.migrations RENAME CONSTRAINT migrations_pkey TO homestore_rust_pg_migrations_pkey; ALTER TABLE public.migrations RENAME TO homestore_rust_pg_migrations; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_pkey TO rust_image_upload_pkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_user_id_fkey TO rust_image_upload_user_id_fkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_image_id_fkey TO rust_image_upload_image_id_fkey; ALTER TABLE public.image_upload RENAME TO rust_image_upload; CREATE TABLE public.homestore_go_migrations(version bigint PRIMARY KEY, applied_at timestamp DEFAULT CURRENT_TIMESTAMP); INSERT INTO public.homestore_go_migrations(version) SELECT generate_series(1,19)").await.unwrap();
+        client.batch_execute("INSERT INTO public.image(id,path,sha256) VALUES(501,'fixture','migration-image'); INSERT INTO public.image_upload VALUES(1,501); ALTER TABLE public.label_list_m2m_item DROP COLUMN copies; ALTER TABLE public.label_list_m2m_store DROP COLUMN copies; ALTER TABLE public.label_preset DROP COLUMN show_borders; DROP TABLE public.label_preset_style; DROP TABLE public.import_pending_asset; DROP TABLE public.import_catalog_match; DROP TABLE public.item_file; DROP TABLE public.inventory_event; DROP TABLE public.inventory_entry; DROP TABLE public.inventory; DELETE FROM public.migrations WHERE version>=4; UPDATE public.migrations SET applied_at='2026-01-01' WHERE version=3; ALTER TABLE public.migrations RENAME CONSTRAINT migrations_pkey TO homestore_rust_pg_migrations_pkey; ALTER TABLE public.migrations RENAME TO homestore_rust_pg_migrations; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_pkey TO rust_image_upload_pkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_user_id_fkey TO rust_image_upload_user_id_fkey; ALTER TABLE public.image_upload RENAME CONSTRAINT image_upload_image_id_fkey TO rust_image_upload_image_id_fkey; ALTER TABLE public.image_upload RENAME TO rust_image_upload; CREATE TABLE public.homestore_go_migrations(version bigint PRIMARY KEY, applied_at timestamp DEFAULT CURRENT_TIMESTAMP); INSERT INTO public.homestore_go_migrations(version) SELECT generate_series(1,19)").await.unwrap();
         prepare(p.clone(),1,1,false).await.unwrap();
         assert!(table_exists(&client,"homestore_rust_pg_migrations").await.unwrap());
         prepare(p.clone(),1,1,true).await.unwrap();

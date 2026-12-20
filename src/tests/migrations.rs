@@ -65,7 +65,7 @@ fn upgrade_populated_go_v16_keeps_stock_history_and_custom_presets(){
         let mut result=Vec::new();
         for table in ["item","code","category","store","warehouse","image","image_m2m_item","stock_operation","stock_operation_item","label_list","label_list_m2m_item"]{
             let mut s=c.prepare(&format!("SELECT * FROM {table} ORDER BY id")).or_else(|_|c.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))).unwrap();
-            let columns=s.column_count();
+            let columns=s.column_count()-usize::from(table=="label_list_m2m_item" && s.column_names().contains(&"copies"));
             let rows=s.query_map([],|r|(0..columns).map(|i|r.get::<_,rusqlite::types::Value>(i)).collect::<rusqlite::Result<Vec<_>>>()).unwrap();
             result.push(rows.collect::<rusqlite::Result<Vec<_>>>().unwrap());
         }
@@ -76,6 +76,7 @@ fn upgrade_populated_go_v16_keeps_stock_history_and_custom_presets(){
     apply(&mut c).unwrap();
     assert_eq!(version(&c).unwrap(),VERSION);
     assert_eq!(snapshot(&c),before);
+    assert_eq!(c.query_row("SELECT copies FROM label_list_m2m_item WHERE label_list_id=120",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert!(clean(&c).unwrap());
     assert_eq!(c.query_row("SELECT cell_width FROM label_preset WHERE id=110",[],|r|r.get::<_,f64>(0)).unwrap(),70.);
     for (owner,count) in [(11,2),(22,2),(33,0)]{
@@ -98,7 +99,7 @@ fn legacy_names_preserve_upload_permissions_and_migration_history(){
     c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     apply(&mut c).unwrap();
     seed_local(&mut c).unwrap();
-    c.execute_batch("INSERT INTO image(id,path,sha256) VALUES(50,'fixture','hash'); INSERT INTO image_upload VALUES(1,50); DROP TABLE label_preset_style; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DROP TABLE item_file; DROP TABLE inventory_event; DROP TABLE inventory_entry; DROP TABLE inventory; DELETE FROM migrations WHERE version>=20; UPDATE migrations SET applied_at='2026-01-01' WHERE version=19; ALTER TABLE migrations RENAME TO homestore_go_migrations; ALTER TABLE image_upload RENAME TO rust_image_upload;").unwrap();
+    c.execute_batch("INSERT INTO image(id,path,sha256) VALUES(50,'fixture','hash'); INSERT INTO image_upload VALUES(1,50); ALTER TABLE label_list_m2m_item DROP COLUMN copies; ALTER TABLE label_list_m2m_store DROP COLUMN copies; DROP TABLE label_preset_style; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DROP TABLE item_file; DROP TABLE inventory_event; DROP TABLE inventory_entry; DROP TABLE inventory; DELETE FROM migrations WHERE version>=20; UPDATE migrations SET applied_at='2026-01-01' WHERE version=19; ALTER TABLE migrations RENAME TO homestore_go_migrations; ALTER TABLE image_upload RENAME TO rust_image_upload;").unwrap();
     apply(&mut c).unwrap();apply(&mut c).unwrap();
     assert_eq!(version(&c).unwrap(),VERSION);
     assert_eq!(c.query_row("SELECT applied_at FROM migrations WHERE version=19",[],|r|r.get::<_,String>(0)).unwrap(),"2026-01-01");
@@ -116,7 +117,7 @@ fn recognized_import_ledger_is_replaced_only_after_schema_validation(){
     assert_eq!(c.query_row("SELECT migration FROM migrations",[],|r|r.get::<_,String>(0)).unwrap(),"old");
     c.execute_batch("DROP TABLE migrations").unwrap();
     apply(&mut c).unwrap();seed_local(&mut c).unwrap();
-    c.execute_batch("INSERT INTO item(user_id,title,quantity) VALUES(1,'Preserved',3); ALTER TABLE migrations RENAME TO homestore_go_migrations; DROP TABLE label_preset_style; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DROP TABLE item_file; DROP TABLE inventory_event; DROP TABLE inventory_entry; DROP TABLE inventory; DELETE FROM homestore_go_migrations WHERE version>=20; CREATE TABLE migrations(id INTEGER PRIMARY KEY,migration TEXT,batch INTEGER); INSERT INTO migrations VALUES(1,'old',1)").unwrap();
+    c.execute_batch("INSERT INTO item(user_id,title,quantity) VALUES(1,'Preserved',3); ALTER TABLE migrations RENAME TO homestore_go_migrations; ALTER TABLE label_list_m2m_item DROP COLUMN copies; ALTER TABLE label_list_m2m_store DROP COLUMN copies; DROP TABLE label_preset_style; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DROP TABLE item_file; DROP TABLE inventory_event; DROP TABLE inventory_entry; DROP TABLE inventory; DELETE FROM homestore_go_migrations WHERE version>=20; CREATE TABLE migrations(id INTEGER PRIMARY KEY,migration TEXT,batch INTEGER); INSERT INTO migrations VALUES(1,'old',1)").unwrap();
     apply(&mut c).unwrap();
     assert_eq!(version(&c).unwrap(),VERSION);
     assert_eq!(c.query_row("SELECT quantity FROM item WHERE title='Preserved'",[],|r|r.get::<_,i64>(0)).unwrap(),3);
@@ -146,7 +147,7 @@ fn schema_object_names_are_implementation_neutral(){
 fn inventory_v21_migration_preserves_existing_checks(){
     let mut c=Connection::open_in_memory().unwrap();
     apply(&mut c).unwrap();crate::migrations::seed_local(&mut c).unwrap();
-    c.execute_batch("DROP INDEX inventory_trash_idx; ALTER TABLE inventory DROP COLUMN deleted_at; DROP TABLE label_preset_style; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DROP TABLE item_file; DELETE FROM migrations WHERE version>=22; INSERT INTO inventory(user_id,session_key,root_id,root_kind,title,locations) VALUES(1,'old-inventory-0001',10,'store','Existing','[]');").unwrap();
+    c.execute_batch("DROP INDEX inventory_trash_idx; ALTER TABLE inventory DROP COLUMN deleted_at; ALTER TABLE label_list_m2m_item DROP COLUMN copies; ALTER TABLE label_list_m2m_store DROP COLUMN copies; DROP TABLE label_preset_style; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DROP TABLE item_file; DELETE FROM migrations WHERE version>=22; INSERT INTO inventory(user_id,session_key,root_id,root_kind,title,locations) VALUES(1,'old-inventory-0001',10,'store','Existing','[]');").unwrap();
     apply(&mut c).unwrap();
     assert_eq!(version(&c).unwrap(),VERSION);
     assert_eq!(c.query_row("SELECT title FROM inventory WHERE deleted_at IS NULL",[],|r|r.get::<_,String>(0)).unwrap(),"Existing");
@@ -155,7 +156,7 @@ fn inventory_v21_migration_preserves_existing_checks(){
 #[test]
 fn trial_label_migration_promotes_in_place_and_preserves_other_templates(){
     let mut c=Connection::open_in_memory().unwrap();apply(&mut c).unwrap();seed_local(&mut c).unwrap();
-    c.execute_batch("DELETE FROM label_preset WHERE title='Этикетка 70х42.4мм'; DROP TABLE label_preset_style; ALTER TABLE label_preset DROP COLUMN show_borders; DELETE FROM migrations WHERE version>=26; INSERT INTO label_preset(user_id,title,page_width,page_height,cell_width,cell_height,page_margin_top,page_margin_bottom,page_margin_left,page_margin_right,cell_pad_top,cell_pad_right,cell_pad_bottom,cell_pad_left,barcode_position,barcode_text_gap,barcode_size,show_text,font_id,font_size_min,font_size_max,font_size_step,line_height_factor) VALUES(1,'Этикетка 70х42.4мм',210,297,70,42.4,0.1,0.1,0,0,6,6,6,6,'left',3,18,1,(SELECT id FROM font WHERE key='robotocondensedb'),7,18,0.5,1.2);").unwrap();
+    c.execute_batch("DELETE FROM label_preset WHERE title='Этикетка 70х42.4мм'; ALTER TABLE label_list_m2m_item DROP COLUMN copies; ALTER TABLE label_list_m2m_store DROP COLUMN copies; DROP TABLE label_preset_style; ALTER TABLE label_preset DROP COLUMN show_borders; DELETE FROM migrations WHERE version>=26; INSERT INTO label_preset(user_id,title,page_width,page_height,cell_width,cell_height,page_margin_top,page_margin_bottom,page_margin_left,page_margin_right,cell_pad_top,cell_pad_right,cell_pad_bottom,cell_pad_left,barcode_position,barcode_text_gap,barcode_size,show_text,font_id,font_size_min,font_size_max,font_size_step,line_height_factor) VALUES(1,'Этикетка 70х42.4мм',210,297,70,42.4,0.1,0.1,0,0,6,6,6,6,'left',3,18,1,(SELECT id FROM font WHERE key='robotocondensedb'),7,18,0.5,1.2);").unwrap();
     let id=c.last_insert_rowid();
     c.execute("INSERT INTO label_list(user_id,title,label_preset_id) VALUES(1,'Print',?1)",[id]).unwrap();
     c.execute("INSERT INTO label_preset(user_id,title,page_width,page_height,cell_width,cell_height) VALUES(1,'Обычная бумага',210,297,70,42.4)",[]).unwrap();
@@ -173,7 +174,7 @@ fn trial_label_migration_promotes_in_place_and_preserves_other_templates(){
 fn pt_narrow_upgrade_preserves_existing_fonts(){
     let mut c=Connection::open_in_memory().unwrap();
     apply(&mut c).unwrap();
-    c.execute_batch("DELETE FROM font WHERE key='ptsansnarrowb'; DELETE FROM migrations WHERE version=28").unwrap();
+    c.execute_batch("DELETE FROM font WHERE key='ptsansnarrowb'; ALTER TABLE label_list_m2m_item DROP COLUMN copies; ALTER TABLE label_list_m2m_store DROP COLUMN copies; DELETE FROM migrations WHERE version>=28").unwrap();
     let count=c.query_row("SELECT count(*) FROM font",[],|r|r.get::<_,i64>(0)).unwrap();
     apply(&mut c).unwrap();apply(&mut c).unwrap();
     assert_eq!(c.query_row("SELECT count(*) FROM font",[],|r|r.get::<_,i64>(0)).unwrap(),count+1);

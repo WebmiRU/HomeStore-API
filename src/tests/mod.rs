@@ -36,8 +36,8 @@ pub(crate) fn fixture() -> Connection {
     CREATE TABLE label_preset(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,is_system INTEGER DEFAULT 0,barcode_position TEXT,show_text INTEGER DEFAULT 1,show_borders INTEGER DEFAULT 1,font_id INTEGER,created_at TEXT,updated_at TEXT,deleted_at TEXT,page_width REAL DEFAULT 210,page_height REAL DEFAULT 297,page_margin_top REAL DEFAULT 10,page_margin_right REAL DEFAULT 10,page_margin_bottom REAL DEFAULT 10,page_margin_left REAL DEFAULT 10,cell_width REAL DEFAULT 78,cell_height REAL DEFAULT 23,cell_pad_top REAL DEFAULT 3,cell_pad_right REAL DEFAULT 5,cell_pad_bottom REAL DEFAULT 5,cell_pad_left REAL DEFAULT 5,barcode_text_gap REAL DEFAULT 2,barcode_size REAL DEFAULT 13,font_size_min REAL DEFAULT 5,font_size_max REAL DEFAULT 24,font_size_step REAL DEFAULT 0.5,line_height_factor REAL DEFAULT 1.25);
     INSERT INTO label_preset(id,title,is_system,barcode_position,font_id) VALUES(1,'System',1,'left',1);
     CREATE TABLE label_list(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,label_preset_id INTEGER,print_all_codes INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT,deleted_at TEXT);
-    CREATE TABLE label_list_m2m_item(label_list_id INTEGER,item_id INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(label_list_id,item_id));
-    CREATE TABLE label_list_m2m_store(label_list_id INTEGER,store_id INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(label_list_id,store_id));
+    CREATE TABLE label_list_m2m_item(label_list_id INTEGER,item_id INTEGER,created_at TEXT,updated_at TEXT,copies INTEGER NOT NULL DEFAULT 1,UNIQUE(label_list_id,item_id));
+    CREATE TABLE label_list_m2m_store(label_list_id INTEGER,store_id INTEGER,created_at TEXT,updated_at TEXT,copies INTEGER NOT NULL DEFAULT 1,UNIQUE(label_list_id,store_id));
     INSERT INTO store(id,user_id,title) VALUES(1,1,'Полка');
     INSERT INTO property(id,user_id,title,type) VALUES(1,1,'Объём','float');
     INSERT INTO item_property(id,item_id,property_id,value) VALUES(1,1,1,'10');

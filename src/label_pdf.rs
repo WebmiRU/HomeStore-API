@@ -395,8 +395,8 @@ fn set_job_for_actor(c:&Connection,o:i64,actor:i64,id:i64)->ApiResult{
     let mut out=Vec::new();
     for q in labels::print_queries(false,set["print_all_codes"]==true){
         let sql=format!("{q} LIMIT 10001");
-        let mut stmt=c.prepare(&sql)?;let rows=stmt.query_map(params![o,id],|r|Ok(json!({"code":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?})))?;
-        for r in rows{out.push(r?);if out.len()>MAX{return Err(invalid("Слишком много этикеток"))}}
+        let mut stmt=c.prepare(&sql)?;let rows=stmt.query_map(params![o,id],|r|Ok((json!({"code":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?}),r.get::<_,i32>(2)?)))?;
+        for r in rows{let (label,copies)=r?;labels::append_copies(&mut out,label,copies)?;}
     }
     Ok(json!({"labels":out,"options":options}))
 }

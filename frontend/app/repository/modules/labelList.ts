@@ -28,8 +28,8 @@ export type LabelListResponse = {
   created_at: string
   updated_at: string
   label_preset?: LabelPresetResponse | null
-  items?: ItemResponse[]
-  stores?: StoreResponse[]
+  items?: (ItemResponse & { label_copies?: number })[]
+  stores?: (StoreResponse & { label_copies?: number })[]
   /** Сколько кодов сгенерировано в наборе. Непустой — набор безымянных этикеток. */
   codes_count?: number
   has_collisions?: boolean
@@ -39,6 +39,7 @@ export type LabelListResponse = {
 export type LabelListChoice = { id: number; title: string; selected: boolean }
 
 export type LabelListCreateData = {
+  label_copies?: { kind: 'item' | 'store'; id: number; copies: number }[]
   title: string
   label_preset_id: number
   print_all_codes?: boolean

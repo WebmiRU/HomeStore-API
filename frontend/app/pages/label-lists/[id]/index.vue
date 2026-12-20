@@ -5,13 +5,13 @@
       <div class="print-actions">
         <NuxtLink v-if="hasCollisions" to="/code-conflicts" class="collision-link"><CollisionBadge :value="true" /> {{ t('codes.collisions_column') }}</NuxtLink>
         <span v-else-if="hasCollisions===false" class="collision-link">{{t('codes.collisions_column')}} <CollisionBadge :value="false" /></span>
-      <button class="btn-download" :disabled="busy || loading || !!loadError" @click="directPrint(false)">
+      <button class="btn-download" :disabled="busy || loading || !!loadError || copyPatch.length > 0" @click="directPrint(false)">
         {{ t('label_lists.direct_print') }}
       </button>
-      <button v-if="sheetStats && sheetStats.full_sheets > 0 && sheetStats.free_slots > 0" class="btn-download" :disabled="busy || loading || !!loadError" @click="directPrint(true)">
+      <button v-if="sheetStats && sheetStats.full_sheets > 0 && sheetStats.free_slots > 0" class="btn-download" :disabled="busy || loading || !!loadError || copyPatch.length > 0" @click="directPrint(true)">
         {{ t('label_lists.print_full_sheets', { count: sheetStats.full_sheets }) }}
       </button>
-      <button class="btn-download" :disabled="busy || loading || !!loadError" @click="downloadPdf">
+      <button class="btn-download" :disabled="busy || loading || !!loadError || copyPatch.length > 0" @click="downloadPdf">
         {{ downloading ? t('form.loading') : t('label_lists.download') }}
       </button></div>
     </div>
@@ -23,6 +23,13 @@
 
     <template v-else>
       <TabBar :tabs="tabs" class="edit-tabs" />
+      <div v-if="copyPatch.length" class="copy-bar">
+        <span role="status">{{ t(invalidCopies ? 'label_lists.invalid_copies' : 'label_lists.pending_copies') }}</span>
+        <button type="button" class="btn-save" :disabled="busy || invalidCopies" @click="saveCopies">
+          {{ t('label_lists.save_copies') }}
+        </button>
+        <button type="button" :disabled="busy" @click="drafts = {}">{{ t('label_lists.reset_copies') }}</button>
+      </div>
 
       <form v-if="activeTab === 'main'" @submit.prevent="save" class="edit-form" :inert="busy">
         <fieldset class="fieldset">
@@ -55,7 +62,7 @@
 
       <section v-if="activeTab === 'items'" class="content-section">
         <h4 class="section-title">{{
-          t('label_lists.stores_in_set', { count: listStores.length })
+          t('label_lists.items_in_set', { count: listItems.length })
         }}</h4>
         <div v-if="listItems.length === 0" class="section-empty">{{ t('items.no_items') }}</div>
         <table v-else class="content-table">
@@ -64,6 +71,7 @@
               <th>ID</th>
               <th>{{ t('form.title') }}</th>
               <th>{{ t('form.store') }}</th>
+              <th>{{ t('label_lists.copies') }}</th>
               <th></th>
             </tr>
           </thead>
@@ -72,6 +80,12 @@
               <td data-label="ID">{{ item.payload.id }}</td>
               <td :data-label="t('common.title')">{{ item.payload.title }}</td>
               <td :data-label="t('form.store')">{{ item.store?.[0]?.title ?? '—' }}</td>
+              <td :data-label="t('label_lists.copies')">
+                <input type="number" min="1" max="10000" step="1" required class="copies-input"
+                  :aria-label="t('label_lists.copies') + ' — ' + item.payload.title" :disabled="busy"
+                  :value="drafts['item:' + item.payload.id] ?? item.label_copies ?? 1"
+                  @input="drafts['item:' + item.payload.id] = ($event.target as HTMLInputElement).value" />
+              </td>
               <td class="actions">
                 <a
                   href="#"
@@ -105,6 +119,7 @@
             <tr>
               <th>ID</th>
               <th>{{ t('form.title') }}</th>
+              <th>{{ t('label_lists.copies') }}</th>
               <th></th>
             </tr>
           </thead>
@@ -112,6 +127,12 @@
             <tr v-for="store in listStores" :key="store.id">
               <td data-label="ID">{{ store.id }}</td>
               <td :data-label="t('common.title')">{{ store.title }}</td>
+              <td :data-label="t('label_lists.copies')">
+                <input type="number" min="1" max="10000" step="1" required class="copies-input"
+                  :aria-label="t('label_lists.copies') + ' — ' + store.title" :disabled="busy"
+                  :value="drafts['store:' + store.id] ?? store.label_copies ?? 1"
+                  @input="drafts['store:' + store.id] = ($event.target as HTMLInputElement).value" />
+              </td>
               <td class="actions">
                 <a
                   href="#"
@@ -176,8 +197,8 @@ const loading = ref(true)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
 const presets = ref<LabelPresetResponse[]>([])
-const listItems = ref<ItemResponse[]>([])
-const listStores = ref<StoreResponse[]>([])
+const listItems = ref<(ItemResponse & { label_copies?: number })[]>([])
+const listStores = ref<(StoreResponse & { label_copies?: number })[]>([])
 const removingItem = ref<number | null>(null)
 const removingStore = ref<number | null>(null)
 const downloading = ref(false)
@@ -215,6 +236,39 @@ async function load() {
     loadError.value = err?.data?.error || err?.message || String(err)
   } finally {
     loading.value = false
+  }
+}
+
+const drafts = ref<Record<string, string>>({})
+const copyPatch = computed(() => {
+  const changes: NonNullable<LabelListCreateData['label_copies']> = []
+  function add(kind: 'item' | 'store', id: number, current = 1) {
+    const raw = drafts.value[kind + ':' + id]
+    if (raw !== undefined && Number(raw) !== current) changes.push({ kind, id, copies: Number(raw) })
+  }
+  for (const row of listItems.value) add('item', row.payload.id, row.label_copies)
+  for (const row of listStores.value) add('store', row.id, row.label_copies)
+  return changes
+})
+const invalidCopies = computed(() => copyPatch.value.some(({ copies }) =>
+  !Number.isInteger(copies) || copies < 1 || copies > 10000))
+
+async function saveCopies() {
+  if (busy.value || !copyPatch.value.length || invalidCopies.value) return
+  saving.value = true
+  try {
+    const saved = await $api.labelList.update(Number(id), { label_copies: copyPatch.value })
+    if (!alive) return
+    sheetStats.value = saved.sheet_stats ?? null
+    hasCollisions.value = saved.has_collisions
+    listItems.value = saved.items ?? []
+    listStores.value = saved.stores ?? []
+    drafts.value = {}
+    $notify.add(t('form.saved', { title: t('label_lists.one') }), { type: 'success' })
+  } catch (err) {
+    $notify.add(formatApiError(err, t('form.save_failed')), { type: 'error', timer: 10 })
+  } finally {
+    saving.value = false
   }
 }
 
@@ -276,7 +330,7 @@ async function removeStore(storeId: number) {
 }
 
 async function directPrint(fullOnly: boolean) {
-  if (busy.value || loading.value || loadError.value || !baseline) return
+  if (busy.value || loading.value || loadError.value || copyPatch.value.length || !baseline) return
   if (form.title !== baseline.title || form.label_preset_id !== baseline.label_preset_id || form.print_all_codes !== baseline.print_all_codes) {
     $notify.add(t('label_lists.save_before_print'), { type: 'warning', timer: 8 })
     return
@@ -298,7 +352,7 @@ async function directPrint(fullOnly: boolean) {
 }
 
 async function downloadPdf() {
-  if (busy.value || loading.value || loadError.value || !baseline) return
+  if (busy.value || loading.value || loadError.value || copyPatch.value.length || !baseline) return
   if (form.title !== baseline.title || form.label_preset_id !== baseline.label_preset_id || form.print_all_codes !== baseline.print_all_codes) {
     $notify.add(t('label_lists.save_before_print'), { type: 'warning', timer: 8 })
     return
@@ -668,4 +722,7 @@ onMounted(load)
     background: transparent;
   }
 }
-.queue-status{color:var(--text-secondary);margin:0 0 12px}.print-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:flex-end}.collision-link{display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary);text-decoration:none}.collision-warning{color:var(--danger);padding:10px;border:1px solid var(--danger);border-radius:5px}</style>
+.queue-status{color:var(--text-secondary);margin:0 0 12px}.print-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:flex-end}.collision-link{display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary);text-decoration:none}.collision-warning{color:var(--danger);padding:10px;border:1px solid var(--danger);border-radius:5px}
+.copies-input { width: 6rem; padding: 6px; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; }
+.copy-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+</style>

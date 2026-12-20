@@ -89,6 +89,11 @@ fn print_job_selects_primary_all_and_blank_codes_without_foreign_items(){
         {"code":"store000","title":"Print shelf"},
         {"code":"blank000","title":""}
     ]));
+    c.execute_batch("UPDATE label_list_m2m_item SET copies=2; UPDATE label_list_m2m_store SET copies=3;").unwrap();
+    let repeated=set_job(&c,1,10).unwrap();
+    let original=&job["labels"];
+    assert_eq!(repeated["labels"],json!([original[0],original[0],original[1],original[1],original[1],original[2]]));
+    c.execute_batch("UPDATE label_list_m2m_item SET copies=1; UPDATE label_list_m2m_store SET copies=1;").unwrap();
     c.execute("UPDATE label_list SET print_all_codes=1 WHERE id=10",[]).unwrap();
     let job=set_job(&c,1,10).unwrap();
     let rows=job["labels"].as_array().unwrap();

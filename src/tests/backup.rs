@@ -181,7 +181,7 @@ fn import_queue_and_catalog_mappings_survive_backup_and_old_archive_restore(){
     assert_eq!(c.query_row("SELECT target_id FROM import_catalog_match WHERE user_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),100);
     assert_eq!(c.query_row("SELECT asset FROM import_pending_asset WHERE item_id=100",[],|r|r.get::<_,String>(0)).unwrap(),asset);
     let mut old=new_db();
-    old.execute_batch("DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DELETE FROM migrations WHERE version>=24; INSERT INTO item(id,user_id,title,quantity) VALUES(100,1,'Old archive',7);").unwrap();
+    old.execute_batch("ALTER TABLE label_list_m2m_item DROP COLUMN copies; ALTER TABLE label_list_m2m_store DROP COLUMN copies; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DELETE FROM migrations WHERE version>=24; INSERT INTO item(id,user_id,title,quantity) VALUES(100,1,'Old archive',7);").unwrap();
     let mut older=Cursor::new(Vec::new());
     create(&old,None,serde_json::json!({}),archive_options(false),&mut older).unwrap();
     restore(&mut c,None,Cursor::new(older.get_ref()),1,false).unwrap();

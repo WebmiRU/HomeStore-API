@@ -133,10 +133,10 @@ pub(super) async fn set_base(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
     let r=c.query_opt(&format!("{SET} AND l.id=$2"),&[&o,&id]).await.map_err(err)?.ok_or(ApiError::Missing)?;
     crate::parse_json(r.get(0))
 }
-pub(super) async fn linked(c:&impl GenericClient,o:i64,id:i64,k:&str)->Result<Vec<i64>>{
+pub(super) async fn linked(c:&impl GenericClient,o:i64,id:i64,k:&str)->Result<std::collections::BTreeMap<i64,i32>>{
     if !matches!(k,"item"|"store"){return Err(ApiError::Missing)}
-    let sql=format!("SELECT DISTINCT e.id FROM public.label_list_m2m_{k} p JOIN public.{k} e ON e.id=p.{k}_id WHERE p.label_list_id=$1 AND e.user_id=$2 AND e.deleted_at IS NULL ORDER BY e.id");
-    Ok(c.query(&sql,&[&id,&o]).await.map_err(err)?.into_iter().map(|r|r.get(0)).collect())
+    let sql=format!("SELECT DISTINCT e.id,p.copies FROM public.label_list_m2m_{k} p JOIN public.{k} e ON e.id=p.{k}_id WHERE p.label_list_id=$1 AND e.user_id=$2 AND e.deleted_at IS NULL ORDER BY e.id");
+    Ok(c.query(&sql,&[&id,&o]).await.map_err(err)?.into_iter().map(|r|(r.get(0),r.get(1))).collect())
 }
 async fn hydrate(c:&impl GenericClient,o:i64,mut v:Value)->Result<Value>{
     let id=v["id"].as_i64().ok_or(ApiError::Internal)?;
@@ -147,14 +147,14 @@ async fn hydrate(c:&impl GenericClient,o:i64,mut v:Value)->Result<Value>{
     v["sheet_stats"]=if capacity.is_some(){
         let mut count=0i64;
         for q in crate::labels::print_queries(true,v["print_all_codes"]==true){
-            count+=c.query_one(&format!("SELECT count(*) FROM ({q}) AS printable"),&[&o,&id]).await.map_err(err)?.get::<_,i64>(0);
+            count+=c.query_one(&format!("SELECT COALESCE(SUM(copies),0) FROM ({q}) AS printable"),&[&o,&id]).await.map_err(err)?.get::<_,i64>(0);
         }
         crate::labels::sheet_stats(count,capacity)
     }else{Value::Null};
     let mut items=Vec::new();
-    for n in linked(c,o,id,"item").await?{items.push(catalog_pg::item_detail(c,o,n).await?["data"].clone());}
+    for (n,copies) in linked(c,o,id,"item").await?{let mut x=catalog_pg::item_detail(c,o,n).await?["data"].clone();x["label_copies"]=json!(copies);items.push(x);}
     let wanted=linked(c,o,id,"store").await?;
-    let stores=if wanted.is_empty(){Vec::new()}else{catalog_pg::records(c,o,"store").await?.into_iter().filter(|r|r["id"].as_i64().is_some_and(|id|wanted.contains(&id))).collect()};
+    let stores=if wanted.is_empty(){Vec::new()}else{catalog_pg::records(c,o,"store").await?.into_iter().filter_map(|mut row|{let copies=wanted.get(&row["id"].as_i64()?)?;row["label_copies"]=json!(copies);Some(row)}).collect()};
     v["items"]=json!(items);v["stores"]=json!(stores);v["has_collisions"]=json!(catalog_pg::label_conflicts(c,o,id).await?);
     Ok(v)
 }
@@ -175,8 +175,12 @@ pub(super) async fn save_set(c:&Transaction<'_>,o:i64,id:Option<i64>,body:Value,
     }else{
         c.query_one("INSERT INTO public.label_list(user_id,title,label_preset_id,print_all_codes,created_at,updated_at) VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&title,&p,&all]).await.map_err(err)?.get(0)
     };
+    for (k,target,copies) in crate::labels::copy_patch(&body)? {
+        let sql=format!("UPDATE public.label_list_m2m_{k} SET copies=$1,updated_at=CURRENT_TIMESTAMP WHERE label_list_id=$2 AND {k}_id=$3 AND EXISTS(SELECT 1 FROM public.{k} WHERE id=$3 AND user_id=$4 AND deleted_at IS NULL)");
+        if c.execute(&sql,&[&copies,&next,&target,&o]).await.map_err(err)?!=1 {return Err(ApiError::Missing)}
+    }
     let after=set_base(c,o,next).await?;
-    write_pg::audit(c,"label_list",o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent).await?;
+    write_pg::audit(c,"label_list",o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after),"label_copies":body.get("label_copies")})}else{json!({"snapshot":after})},agent).await?;
     Ok(json!({"data":hydrate(c,o,after).await?}))
 }
 pub(super) async fn blank(c:&Transaction<'_>,o:i64,body:Value,agent:&str)->Result<Value>{
@@ -267,8 +271,7 @@ pub(super) async fn print_job_for_actor(c:&impl GenericClient,o:i64,actor:i64,id
     for q in crate::labels::print_queries(true,set["print_all_codes"]==true){
         let sql=format!("{q} LIMIT 10001");
         for r in c.query(&sql,&[&o,&id]).await.map_err(err)?{
-            labels.push(json!({"code":r.get::<_,String>(0),"title":r.get::<_,String>(1)}));
-            if labels.len()>10000{return Err(bad("options","Слишком много этикеток"))}
+            crate::labels::append_copies(&mut labels,json!({"code":r.get::<_,String>(0),"title":r.get::<_,String>(1)}),r.get::<_,i32>(2))?;
         }
     }
     Ok(json!({"labels":labels,"options":options}))

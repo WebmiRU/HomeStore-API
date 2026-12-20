@@ -12,6 +12,16 @@ fn label_sets_presets_and_blank_codes(){
     let id=v["data"]["id"].as_i64().unwrap();
     link(&tx,1,id,"item",1,true).unwrap();link(&tx,1,id,"item",1,true).unwrap();
     assert_eq!(set(&tx,1,id).unwrap()["items"].as_array().unwrap().len(),1);
+    link(&tx,1,id,"store",1,true).unwrap();
+    let patch=json!({"label_copies":[{"kind":"item","id":1,"copies":3},{"kind":"store","id":1,"copies":2}]});
+    save_set(&tx,1,Some(id),patch,"test").unwrap();
+    link(&tx,1,id,"item",1,true).unwrap();
+    let saved=set(&tx,1,id).unwrap();
+    assert_eq!(saved["items"][0]["label_copies"],3);
+    assert_eq!(saved["stores"][0]["label_copies"],2);
+    for invalid in [json!(0),json!(-1),json!(1.5),json!(10001),json!("2")] {
+        assert!(copy_patch(&json!({"label_copies":[{"kind":"item","id":1,"copies":invalid}]})).is_err());
+    }
     assert!(link(&tx,1,id,"item",3,true).is_err());assert!(set(&tx,2,id).is_err());
     link(&tx,1,id,"item",1,false).unwrap();assert!(set(&tx,1,id).unwrap()["items"].as_array().unwrap().is_empty());
     let blank=blank(&tx,1,json!({"label_preset_id":pid}),"test").unwrap();

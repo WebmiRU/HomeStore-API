@@ -152,10 +152,10 @@ const SET:&str=r#"SELECT json_object('id',l.id,'title',l.title,'user_id',l.user_
 pub(crate) fn set_base(c:&Connection,o:i64,id:i64)->ApiResult{
     c.query_row(&format!("{SET} AND l.id=?2"),params![o,id],|r|r.get::<_,String>(0)).optional()?.map(parse_json).transpose()?.ok_or(ApiError::Missing)
 }
-fn linked(c:&Connection,o:i64,id:i64,k:&str)->Result<Vec<i64>,ApiError>{
+fn linked(c:&Connection,o:i64,id:i64,k:&str)->Result<std::collections::BTreeMap<i64,i32>,ApiError>{
     if !matches!(k,"item"|"store"){return Err(ApiError::Bad("Invalid label entity"))}
-    let mut stmt=c.prepare(&format!("SELECT DISTINCT e.id FROM label_list_m2m_{k} p JOIN {k} e ON e.id=p.{k}_id WHERE p.label_list_id=?1 AND e.user_id=?2 AND e.deleted_at IS NULL ORDER BY e.id"))?;
-    let rows=stmt.query_map(params![id,o],|r|r.get(0))?;
+    let mut stmt=c.prepare(&format!("SELECT DISTINCT e.id,p.copies FROM label_list_m2m_{k} p JOIN {k} e ON e.id=p.{k}_id WHERE p.label_list_id=?1 AND e.user_id=?2 AND e.deleted_at IS NULL ORDER BY e.id"))?;
+    let rows=stmt.query_map(params![id,o],|r|Ok((r.get(0)?,r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -163,11 +163,11 @@ fn linked(c:&Connection,o:i64,id:i64,k:&str)->Result<Vec<i64>,ApiError>{
  // Only the two supported SQL dialects are interpolated here.
 pub(crate) fn print_queries(pg:bool,all:bool)->[String;3]{
     let(ns,o,id)=if pg{("public.","$1","$2")}else{("","?1","?2")};
-    let mut items=format!("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title) FROM {ns}item i JOIN {ns}label_list_m2m_item t ON t.item_id=i.id JOIN {ns}code c ON c.item_id=i.id WHERE t.label_list_id={id} AND i.user_id={o} AND i.deleted_at IS NULL");
+    let mut items=format!("SELECT c.code,COALESCE(NULLIF(i.title_print,''),i.title),t.copies AS copies FROM {ns}item i JOIN {ns}label_list_m2m_item t ON t.item_id=i.id JOIN {ns}code c ON c.item_id=i.id WHERE t.label_list_id={id} AND i.user_id={o} AND i.deleted_at IS NULL");
     if !all{items.push_str(&format!(" AND c.id=(SELECT id FROM {ns}code WHERE item_id=i.id ORDER BY sort,id LIMIT 1)"));}
     items.push_str(" ORDER BY i.id,c.sort,c.id");
-    [items,format!("SELECT c.code,COALESCE(NULLIF(s.title_print,''),s.title) FROM {ns}store s JOIN {ns}label_list_m2m_store t ON t.store_id=s.id JOIN {ns}code c ON c.id=(SELECT id FROM {ns}code WHERE store_id=s.id ORDER BY sort,id LIMIT 1) WHERE t.label_list_id={id} AND s.user_id={o} AND s.deleted_at IS NULL ORDER BY s.id"),
-        format!("SELECT code,'' FROM {ns}code WHERE user_id={o} AND label_list_id={id} ORDER BY id")]
+    [items,format!("SELECT c.code,COALESCE(NULLIF(s.title_print,''),s.title),t.copies AS copies FROM {ns}store s JOIN {ns}label_list_m2m_store t ON t.store_id=s.id JOIN {ns}code c ON c.id=(SELECT id FROM {ns}code WHERE store_id=s.id ORDER BY sort,id LIMIT 1) WHERE t.label_list_id={id} AND s.user_id={o} AND s.deleted_at IS NULL ORDER BY s.id"),
+        format!("SELECT code,'',1 AS copies FROM {ns}code WHERE user_id={o} AND label_list_id={id} ORDER BY id")]
 }
 pub(crate) fn sheet_stats(count:i64,capacity:Option<i64>)->Value{
     let Some(cap)=capacity.filter(|n|*n>0)else{return Value::Null};
@@ -183,7 +183,7 @@ fn set_sheet_stats(c:&Connection,o:i64,id:i64,v:&Value)->ApiResult{
     if capacity.is_none(){return Ok(Value::Null)}
     let mut count=0i64;
     for q in print_queries(false,v["print_all_codes"]==true){
-        count+=c.query_row(&format!("SELECT count(*) FROM ({q}) AS printable"),params![o,id],|r|r.get::<_,i64>(0))?;
+        count+=c.query_row(&format!("SELECT COALESCE(SUM(copies),0) FROM ({q}) AS printable"),params![o,id],|r|r.get::<_,i64>(0))?;
     }
     Ok(sheet_stats(count,capacity))
 }
@@ -211,6 +211,10 @@ mod sheet_stats_tests{
         assert_eq!(set_sheet_stats(&c,1,901,&v).unwrap(),sheet_stats(3,Some(3)));
         v["print_all_codes"]=json!(true);
         assert_eq!(set_sheet_stats(&c,1,901,&v).unwrap(),sheet_stats(4,Some(3)));
+        c.execute_batch("UPDATE label_list_m2m_item SET copies=3; UPDATE label_list_m2m_store SET copies=2;").unwrap();
+        assert_eq!(set_sheet_stats(&c,1,901,&v).unwrap(),sheet_stats(9,Some(3)));
+        v["print_all_codes"]=json!(false);
+        assert_eq!(set_sheet_stats(&c,1,901,&v).unwrap(),sheet_stats(6,Some(3)));
     }
     #[test]fn sheet_fill_edges(){
         for (n,full,total,last,free) in [(0,0,0,0,24),(10,0,1,10,14),(24,1,1,24,0),(34,1,2,10,14),(48,2,2,24,0)]{
@@ -226,9 +230,9 @@ fn hydrate(c:&Connection,o:i64,mut v:Value)->ApiResult{
     v["label_preset"]=if let Some(p)=v["label_preset_id"].as_i64(){match preset(c,o,p,true){Ok(x)=>x,Err(ApiError::Missing)=>Value::Null,Err(e)=>return Err(e)}}else{Value::Null};
     v["sheet_stats"]=set_sheet_stats(c,o,id,&v)?;
     let mut items=Vec::new();
-    for n in linked(c,o,id,"item")?{let mut x=item_detail(c,o,n)?["data"].clone();item_write::capability(c,o,&mut x)?;items.push(x)}
+    for (n,copies) in linked(c,o,id,"item")?{let mut x=item_detail(c,o,n)?["data"].clone();item_write::capability(c,o,&mut x)?;x["label_copies"]=json!(copies);items.push(x)}
     let wanted=linked(c,o,id,"store")?;
-    let stores=if wanted.is_empty(){Vec::new()}else{catalog::records(c,o,"store")?.into_iter().filter(|v|v["id"].as_i64().is_some_and(|id|wanted.contains(&id))).collect()};
+    let stores=if wanted.is_empty(){Vec::new()}else{catalog::records(c,o,"store")?.into_iter().filter_map(|mut row|{let copies=wanted.get(&row["id"].as_i64()?)?;row["label_copies"]=json!(copies);Some(row)}).collect()};
     v["items"]=json!(items);v["stores"]=json!(stores);v["has_collisions"]=json!(crate::codes::label_conflicts(c,o,id)?);Ok(v)
 }
 pub(crate) fn set(c:&Connection,o:i64,id:i64)->ApiResult{hydrate(c,o,set_base(c,o,id)?)}
@@ -244,8 +248,12 @@ pub(crate) fn save_set(c:&Connection,o:i64,id:Option<i64>,body:Value,agent:&str)
     let next=if let Some(id)=id{c.execute("UPDATE label_list SET title=?1,label_preset_id=?2,print_all_codes=?3,updated_at=CURRENT_TIMESTAMP WHERE id=?4 AND user_id=?5",params![title,p,all,id,o])?;id}else{
         c.execute("INSERT INTO label_list(user_id,title,label_preset_id,print_all_codes,created_at,updated_at) VALUES(?1,?2,?3,?4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",params![o,title,p,all])?;c.last_insert_rowid()
     };
+    for (k,target,copies) in crate::labels::copy_patch(&body)? {
+        let sql=format!("UPDATE label_list_m2m_{k} SET copies=?1,updated_at=CURRENT_TIMESTAMP WHERE label_list_id=?2 AND {k}_id=?3 AND EXISTS(SELECT 1 FROM {k} WHERE id=?3 AND user_id=?4 AND deleted_at IS NULL)");
+        if c.execute(&sql,params![copies,next,target,o])?!=1 {return Err(ApiError::Missing)}
+    }
     let after=set_base(c,o,next)?;
-    writes::audit(c,"label_list",o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after)})}else{json!({"snapshot":after})},agent)?;
+    writes::audit(c,"label_list",o,next,if id.is_some(){"updated"}else{"created"},if id.is_some(){json!({"changes":writes::changes(&before,&after),"label_copies":body.get("label_copies")})}else{json!({"snapshot":after})},agent)?;
     Ok(json!({"data":hydrate(c,o,after)?}))
 }
 fn blank(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
@@ -398,3 +406,28 @@ pub(crate) fn routes()->Router<App>{
 #[cfg(test)]
 #[path="tests/labels.rs"]
 mod tests;
+
+pub(crate) fn copy_patch(body:&Value)->Result<Vec<(&'static str,i64,i32)>,ApiError>{
+    let Some(rows)=body.get("label_copies") else{return Ok(Vec::new())};
+    let error=||invalid("label_copies","Проверьте позиции и количество копий (от 1 до 10000)");
+    let mut seen=std::collections::BTreeSet::new();
+    let mut result=Vec::new();
+    for row in rows.as_array().ok_or_else(error)? {
+        let kind=match row["kind"].as_str(){
+            Some("item")=>"item", Some("store")=>"store", _=>return Err(error())
+        };
+        let id=row["id"].as_i64().filter(|v|*v>0).ok_or_else(error)?;
+        let copies=row["copies"].as_i64().filter(|v|(1..=10000).contains(v)).ok_or_else(error)?;
+        if !seen.insert((kind,id)){return Err(error())}
+        result.push((kind,id,copies as i32));
+    }
+    Ok(result)
+}
+
+pub(crate) fn append_copies(out:&mut Vec<Value>,label:Value,copies:i32)->Result<(),ApiError>{
+    if copies<1 || out.len()+copies as usize>10000 {
+        return Err(invalid("options","Слишком много этикеток"));
+    }
+    out.resize(out.len()+copies as usize,label);
+    Ok(())
+}
