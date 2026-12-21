@@ -1704,7 +1704,7 @@ export type TranslationKey =
   | "item_packs.archive_card"
   | "item_packs.local_matches"
   | "item_packs.archive_matches"
-  | "item_packs.archive_hint"
+  | "item_packs.archive_duplicates_hint"
   | "item_packs.mixed_matches"
   | "item_packs.mixed_hint"
   | "item_packs.other_card"

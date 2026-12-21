@@ -323,7 +323,7 @@ const duplicateSections=computed(()=>{
   }
   return [
     {kind:'local',groups:local,title:t('item_packs.local_matches'),hint:t('item_packs.duplicates_hint'),column:t('item_packs.local_record')},
-    {kind:'archive',groups:archive,title:t('item_packs.archive_matches'),hint:t('item_packs.archive_hint'),column:t('item_packs.other_card')},
+    {kind:'archive',groups:archive,title:t('item_packs.archive_matches'),hint:t('item_packs.archive_duplicates_hint'),column:t('item_packs.other_card')},
     {kind:'mixed',groups:mixed,title:t('item_packs.mixed_matches'),hint:t('item_packs.mixed_hint'),column:t('item_packs.merge_target')},
   ].filter(section=>section.groups.length)
 })

@@ -402,3 +402,5 @@ PT Sans Narrow Bold (ParaType, SIL OFL 1.1) доступен в выборе ш�
 ## Копии этикеток в списке
 
 SQLite 29 и PostgreSQL 13 добавляют copies в связи списка с предметами и хранилищами. По умолчанию одна копия. PUT списка принимает label_copies как массив объектов {kind, id, copies}. Вкладки «Предметы» и «Хранилища» сохраняют изменения количества вместе. Копии каждого печатаемого кода идут подряд, в том числе через границу листов. Свободные коды остаются одиночными. Лимит задания по-прежнему 10 000 этикеток и 500 страниц.
+
+- Release v1.1.2 preparation: align legacy SQLite migration smoke check with revision 29, explicitly qualify PostgreSQL label style table and references in migration 011, and separate archive internal duplicate help from ZIP upload help in RU/EN translations.
