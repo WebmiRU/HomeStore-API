@@ -18,7 +18,7 @@ use ratatui::{
 };
 use std::{
     error::Error,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -533,7 +533,7 @@ impl App {
         file.sync_all()?;
         // Directory fsync is required on Unix before sending the mutation.
         #[cfg(unix)]
-        File::open(path.parent().ok_or("Missing parent")?)?.sync_all()?;
+        fs::File::open(path.parent().ok_or("Missing parent")?)?.sync_all()?;
         Ok(())
     }
     fn forget_pending(&mut self) -> bool {

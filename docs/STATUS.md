@@ -418,3 +418,4 @@ SQLite 29 и PostgreSQL 13 добавляют copies в связи списка 
 - Independent CI builds for Windows/Linux x86-64 and Linux ARM64, separate release assets. See terminal/README.md for platform instructions and initial scope.
 
 - Terminal: software caret restricted to the input cell (hardware cursor hidden); F8 always writes off the batch, F4 always replenishes it. Both controls and both stock previews stay in fixed positions independently of action focus and available stock.
+- Fixed Windows-only unused File import in the terminal: the Unix directory fsync uses fs::File within its existing cfg(unix) block.
