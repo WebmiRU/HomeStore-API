@@ -5,6 +5,8 @@
 Может работать в Windows Terminal/PowerShell, Linux TTY и SSH, в том числе
 на одноплатном компьютере с 64-битным Linux (Orange Pi, Raspberry Pi).
 
+Подробные инструкции: [сборка для Windows, Linux и ARM64](BUILD.md), [Debian на Orange Pi 3 LTS и установка на eMMC](ORANGE-PI-3-LTS.md).
+
 ## Сборка и запуск
 
 Из корня HomeStore-API:
