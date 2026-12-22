@@ -26,7 +26,7 @@ sudo armbian-install
 - В меню выберите вариант загрузки с eMMC и системы на eMMC (boot from eMMC / system on eMMC; название зависит от версии).
 - Проверьте размер целевого устройства: около 7,3 GiB для номинальных 8 ГБ. Не выбирайте microSD и другие накопители.
 - **Подтверждение установки уничтожит прежнее содержимое eMMC, включая предустановленную ОС и файлы.** Сохраните нужные данные до этого шага.
-- Выберите ext4, если установщик запросит файловую систему. Дождитесь окончания копирования и установки загрузчика. Если варианта eMMC нет или накопитель не определяется, не выбирайте наугад другой вариант.
+- Выберите ext4, если установщик запросит файловую систему; порядок вопросов зависит от версии. Дождитесь окончания копирования и установки загрузчика. Если варианта eMMC нет или накопитель не определяется, не выбирайте наугад другой вариант.
 
 ```sh
 sudo poweroff
@@ -51,6 +51,6 @@ dpkg --print-architecture
 ## Документация
 
 - [Образ для Orange Pi 3 LTS](https://armbian.com/boards/orangepi3-lts)
-- [Первая загрузка Armbian](https://docs.armbian.com/User-Guide_Getting-Started/)
+- [Первая загрузка Armbian](https://docs.armbian.com/getting-started/first-boot-and-login/)
 - [Armbian Imager](https://armbian.com/imager)
-- [Установка на внутренние накопители](https://docs.armbian.com/User-Guide_Getting-Started/#how-to-install-to-emmc-nand-sata-usb)
+- [Установка на внутренние накопители](https://docs.armbian.com/getting-started/install-to-internal-storage/)
