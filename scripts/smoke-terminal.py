@@ -101,11 +101,21 @@ def main():
                 key(code.encode()+b"\r")
                 key(second_code.encode()+b"\r")
                 key(b"\x1b[18~"); key(b"\x7f100\r")
-                key(b"\x1b[C")  # select replenishment, F8 applies its direction
-                key(b"\x1b[19~")
+                key(b"\x1b[C")  # focus doesn't choose batch direction
+                key(b"\x1bOS")  # F4 always replenishes the whole list
                 wait_stock(10)
                 assert stock(second)==150
                 assert not (root/"terminal"/"pending.json").exists()
+                # Zero stock: arrow navigation cannot change the shortcut semantics.
+                empty_code="0123456789013"
+                empty_item=api("item",dict(title="Empty fixture",quantity=0,codes=[empty_code]))["data"]["payload"]["id"]
+                key(empty_code.encode()+b"\r")
+                key(b"\x1b[C")  # focus the single replenishment button
+                key(b"\x1b[19~")  # F8 must still be write-off; no mutation at zero
+                assert stock(empty_item)==0
+                key(b"\x1bOS")  # F4 always replenishes
+                assert stock(empty_item)==1
+                assert b"\x1b[?25h" not in transcript, "Hardware cursor was shown inside TUI"
                 key(b"\x1b[21~")
                 drain(.5)
                 assert client.wait(timeout=5)==0

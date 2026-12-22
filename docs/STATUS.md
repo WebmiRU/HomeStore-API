@@ -416,3 +416,5 @@ SQLite 29 и PostgreSQL 13 добавляют copies в связи списка 
 - Standalone Rust workspace member `terminal`, native TUI (Ratatui/Crossterm), default workspace member remains the server.
 - Search/scan, ordinary integer replenishment/write-off, collision selection, accumulated scan list and journal, explicit fast mode, adaptive 80×24 / wide layout. Stock requests retain the same request ID on uncertain outcomes and block new requests until resolved.
 - Independent CI builds for Windows/Linux x86-64 and Linux ARM64, separate release assets. See terminal/README.md for platform instructions and initial scope.
+
+- Terminal: software caret restricted to the input cell (hardware cursor hidden); F8 always writes off the batch, F4 always replenishes it. Both controls and both stock previews stay in fixed positions independently of action focus and available stock.

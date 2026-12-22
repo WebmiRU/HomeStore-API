@@ -3,7 +3,7 @@ mod scan;
 use api::{Api, Direction, Item, Pending};
 use clap::Parser;
 use crossterm::{
-    cursor::SetCursorStyle,
+    cursor::{Hide, Show},
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
@@ -21,7 +21,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 #[derive(Parser)]
@@ -69,11 +69,7 @@ struct Guard;
 impl Guard {
     fn enter() -> io::Result<Self> {
         terminal::enable_raw_mode()?;
-        if let Err(e) = execute!(
-            io::stdout(),
-            EnterAlternateScreen,
-            SetCursorStyle::BlinkingBlock
-        ) {
+        if let Err(e) = execute!(io::stdout(), EnterAlternateScreen, Hide) {
             let _ = terminal::disable_raw_mode();
             return Err(e);
         }
@@ -82,12 +78,7 @@ impl Guard {
 }
 impl Drop for Guard {
     fn drop(&mut self) {
-        let _ = execute!(
-            io::stdout(),
-            LeaveAlternateScreen,
-            SetCursorStyle::DefaultUserShape,
-            crossterm::cursor::Show
-        );
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -138,7 +129,6 @@ struct App {
     alternatives: Vec<Item>,
     alternative_selected: usize,
     action: usize,
-    batch_direction: Direction,
     rows: Vec<Item>,
     selected: usize,
     chosen: Option<Item>,
@@ -180,7 +170,6 @@ impl App {
             alternatives: Vec::new(),
             alternative_selected: 0,
             action: 0,
-            batch_direction: Direction::Writeoff,
             rows: Vec::new(),
             selected: 0,
             chosen: None,
@@ -227,11 +216,6 @@ impl App {
         self.fast = false;
         self.confirm_discard = false;
         self.action = if mode == Mode::Replenish { 1 } else { 0 };
-        self.batch_direction = if self.action == 1 {
-            Direction::Replenish
-        } else {
-            Direction::Writeoff
-        };
         self.notice("Введите название или отсканируйте код.", false);
         if mode == Mode::History {
             self.history_page = 1;
@@ -368,18 +352,7 @@ impl App {
         // On the first scan choose the usual default, but never silently move
         // from Remove/Batch/etc just because another row is selected.
         if !had_selection || self.chosen.is_none() {
-            let replenish = self.mode == Mode::Replenish
-                || (self.mode == Mode::Search
-                    && self.chosen.as_ref().is_some_and(|item| {
-                        item.validate(Direction::Writeoff, 1).is_err()
-                            && item.validate(Direction::Replenish, 1).is_ok()
-                    }));
-            self.action = if replenish { 1 } else { 0 };
-            self.batch_direction = if replenish {
-                Direction::Replenish
-            } else {
-                Direction::Writeoff
-            };
+            self.action = if self.mode == Mode::Replenish { 1 } else { 0 };
         }
     }
     fn add_item(&mut self, item: Item, increment: bool, auto: bool) {
@@ -441,8 +414,16 @@ impl App {
     fn operation_mode(&mut self, mode: Mode) {
         self.switch(mode);
     }
-    fn action_direction(&self) -> Direction {
-        self.batch_direction
+    fn batch_available(&self, direction: Direction) -> bool {
+        !self.blocked()
+            && !self.editing_qty
+            && !self.rows.is_empty()
+            && self.rows.len() == self.counts.len()
+            && self
+                .rows
+                .iter()
+                .zip(&self.counts)
+                .all(|(item, &q)| item.validate(direction, q).is_ok())
     }
     fn begin_quantity(&mut self) {
         self.editing_qty = true;
@@ -482,11 +463,6 @@ impl App {
                     *count = q;
                 }
                 self.editing_qty = false;
-                self.action = if self.batch_direction == Direction::Replenish {
-                    1
-                } else {
-                    0
-                };
                 self.notice(
                     "Количество сохранено. Выберите действие; Enter — выполнить.",
                     false,
@@ -549,13 +525,6 @@ impl App {
     }
     fn select_action(&mut self, index: usize) {
         self.action = index;
-        if index < 2 {
-            self.batch_direction = if index == 1 {
-                Direction::Replenish
-            } else {
-                Direction::Writeoff
-            };
-        }
     }
     fn persist_pending(path: &Path, p: &Pending) -> Result<(), Box<dyn Error>> {
         let bytes = serde_json::to_vec(p)?;
@@ -791,7 +760,10 @@ impl App {
                 self.begin_quantity();
             }
             KeyCode::F(8) if self.mode != Mode::History => {
-                self.submit_for(self.action_direction(), true)
+                self.submit_for(Direction::Writeoff, true)
+            }
+            KeyCode::F(4) if self.mode != Mode::History => {
+                self.submit_for(Direction::Replenish, true)
             }
             KeyCode::Delete if self.mode != Mode::History && self.alternatives.is_empty() => {
                 self.remove_row()
@@ -841,9 +813,9 @@ impl App {
                     && self.alternatives.is_empty() =>
             {
                 let next = if k.code == KeyCode::Left {
-                    (self.action + 4) % 5
+                    (self.action + 5) % 6
                 } else {
-                    (self.action + 1) % 5
+                    (self.action + 1) % 6
                 };
                 self.select_action(next);
             }
@@ -896,10 +868,13 @@ impl App {
                     self.editing_qty = false;
                 } else if self.chosen.is_some() && self.mode != Mode::History {
                     match self.action {
+                        0 => self.submit_for(Direction::Writeoff, false),
+                        1 => self.submit_for(Direction::Replenish, false),
                         2 => self.begin_quantity(),
-                        3 => self.submit_for(self.action_direction(), true),
-                        4 => self.remove_row(),
-                        _ => self.submit_for(self.action_direction(), false),
+                        3 => self.submit_for(Direction::Writeoff, true),
+                        4 => self.submit_for(Direction::Replenish, true),
+                        5 => self.remove_row(),
+                        _ => unreachable!("invalid action index"),
                     }
                 } else if !self.rows.is_empty() && self.mode != Mode::History {
                     self.select_row(self.selected.min(self.rows.len() - 1));
@@ -921,7 +896,11 @@ fn chunks(area: Rect, axis: Axis, constraints: Vec<Constraint>) -> Vec<Rect> {
         .split(area)
         .to_vec()
 }
-fn draw(frame: &mut Frame, a: &App) {
+fn cursor_active(a: &App) -> bool {
+    a.mode != Mode::History && !a.menu_focused && a.alternatives.is_empty()
+}
+
+fn draw(frame: &mut Frame, a: &App, cursor_visible: bool) {
     let area = frame.area();
     if area.width < 80 || area.height < 24 {
         frame.render_widget(Paragraph::new(format!("HomeStore Terminal\nМинимум / Minimum: 80×24\nСейчас / Current: {}×{}\nF10 / Ctrl+C — выход",area.width,area.height)).wrap(Wrap{trim:false}),area);
@@ -1050,7 +1029,7 @@ fn draw(frame: &mut Frame, a: &App) {
             Constraint::Length(3),
             Constraint::Min(4),
             Constraint::Length(if a.chosen.is_some() && a.alternatives.is_empty() {
-                if main.width >= 102 {
+                if main.width >= 116 {
                     5
                 } else {
                     6
@@ -1099,7 +1078,7 @@ fn draw(frame: &mut Frame, a: &App) {
     ];
     if !a.editing_qty && field.is_empty() {
         spans.push(Span::styled(
-            "Отсканируйте или введите код",
+            " Отсканируйте или введите код",
             Style::default().fg(Color::DarkGray),
         ));
     }
@@ -1109,12 +1088,21 @@ fn draw(frame: &mut Frame, a: &App) {
             .block(block(&title)),
         regions[0],
     );
-    if !a.menu_focused && a.alternatives.is_empty() && inner_width > 0 {
-        // Real hardware cursor: terminal performs the blink without our redraws.
-        frame.set_cursor_position((
+    if cursor_visible && cursor_active(a) && inner_width > 0 {
+        // Draw the caret inside the input buffer. The hardware cursor is always
+        // hidden: backend writes may move it even when the frame is complete.
+        let pos = (
             regions[0].x + 1 + (field_width - offset) as u16,
             regions[0].y + 1,
-        ));
+        );
+        if let Some(cell) = frame.buffer_mut().cell_mut(pos) {
+            cell.set_style(
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(ACCENT)
+                    .remove_modifier(Modifier::REVERSED),
+            );
+        }
     }
     let alternatives = !a.alternatives.is_empty();
     let items = if alternatives {
@@ -1177,75 +1165,69 @@ fn draw(frame: &mut Frame, a: &App) {
             return;
         }
         let qty = a.quantity.parse::<i64>().ok();
-        let direction = a.action_direction();
-        let future = qty
-            .and_then(|q| {
-                item.quantity.and_then(|n| match direction {
-                    Direction::Writeoff => n.checked_sub(q),
-                    Direction::Replenish => n.checked_add(q),
+        let future = |direction| {
+            qty.filter(|&q| item.validate(direction, q).is_ok())
+                .and_then(|q| {
+                    item.quantity.and_then(|n| match direction {
+                        Direction::Writeoff => n.checked_sub(q),
+                        Direction::Replenish => n.checked_add(q),
+                    })
                 })
-            })
-            .filter(|n| *n >= 0);
-        let action_style = |idx, d| {
-            let enabled =
-                qty.is_some_and(|q| item.validate(d, q).is_ok()) && !a.blocked() && !a.editing_qty;
-            let style = if enabled {
-                Style::default().fg(ACCENT)
-            } else {
-                Style::default().fg(Color::DarkGray)
-            };
-            if idx == a.action && !a.menu_focused {
+                .filter(|n| *n >= 0)
+                .map(|n| n.to_string())
+                .unwrap_or("—".into())
+        };
+        let button_style = |idx, enabled: bool| {
+            let style = Style::default().fg(if enabled { ACCENT } else { Color::DarkGray });
+            if idx == a.action && !a.menu_focused && !a.editing_qty {
                 style.add_modifier(Modifier::REVERSED | Modifier::BOLD)
             } else {
                 style
             }
         };
-        let auxiliary_style = |idx| {
-            let style = Style::default().fg(ACCENT);
-            if idx == a.action && !a.menu_focused {
-                style.add_modifier(Modifier::REVERSED | Modifier::BOLD)
-            } else {
-                style
-            }
-        };
-        let batch = if direction == Direction::Writeoff {
-            "Списать всё"
-        } else {
-            "Пополнить всё"
-        };
+        let available =
+            |d| qty.is_some_and(|q| item.validate(d, q).is_ok()) && !a.blocked() && !a.editing_qty;
         let buttons = [
             (
-                "[ Списать F3 ]".to_owned(),
-                action_style(0, Direction::Writeoff),
+                "[ Списать F3 ]",
+                button_style(0, available(Direction::Writeoff)),
             ),
             (
-                "[ Пополнить F2 ]".to_owned(),
-                action_style(1, Direction::Replenish),
+                "[ Пополнить F2 ]",
+                button_style(1, available(Direction::Replenish)),
             ),
-            ("[ Кол-во F7 ]".to_owned(), auxiliary_style(2)),
-            (format!("[ {batch} F8 ]"), auxiliary_style(3)),
-            ("[ Убрать Del ]".to_owned(), auxiliary_style(4)),
+            ("[ Кол-во F7 ]", button_style(2, !a.editing_qty)),
+            (
+                "[ Списать всё F8 ]",
+                button_style(3, a.batch_available(Direction::Writeoff)),
+            ),
+            (
+                "[ Пополнить всё F4 ]",
+                button_style(4, a.batch_available(Direction::Replenish)),
+            ),
+            ("[ Убрать Del ]", button_style(5, !a.editing_qty)),
         ];
         let detail = Text::from(vec![
             Line::styled(&item.title, Style::default().add_modifier(Modifier::BOLD)),
             Line::from(format!(
-                "Количество: {}  |  Остаток: {} → {}",
+                "Кол-во: {}  |  Остаток: {}  |  Списать → {}  |  Пополнить → {}",
                 a.quantity,
                 item.quantity.map(|n| n.to_string()).unwrap_or("—".into()),
-                future.map(|n| n.to_string()).unwrap_or("—".into())
+                future(Direction::Writeoff),
+                future(Direction::Replenish)
             )),
         ]);
         let outer = block(" Действия • ←→ Enter ");
         let inner = outer.inner(regions[2]);
         frame.render_widget(outer, regions[2]);
-        let lines = if inner.width >= 100 { 1 } else { 2 };
+        let lines = if inner.width >= 114 { 1 } else { 2 };
         let parts = chunks(
             inner,
             Axis::Vertical,
             vec![Constraint::Length(2), Constraint::Length(lines)],
         );
         frame.render_widget(Paragraph::new(detail), parts[0]);
-        for (row, group) in buttons.chunks(if lines == 1 { 5 } else { 3 }).enumerate() {
+        for (row, group) in buttons.chunks(if lines == 1 { 6 } else { 3 }).enumerate() {
             let rect = Rect::new(parts[1].x, parts[1].y + row as u16, parts[1].width, 1);
             let cells = chunks(
                 rect,
@@ -1254,7 +1236,7 @@ fn draw(frame: &mut Frame, a: &App) {
             );
             for ((label, style), cell) in group.iter().zip(cells) {
                 frame.render_widget(
-                    Paragraph::new(label.as_str())
+                    Paragraph::new(*label)
                         .alignment(Alignment::Center)
                         .style(*style),
                     cell,
@@ -1295,9 +1277,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut burst = scan::Burst::default();
     let mut dirty = true;
     let mut waiting = false;
+    let blink_period = Duration::from_millis(500);
+    let mut cursor_visible = true;
+    let mut blink_at = Instant::now() + blink_period;
     while !app.quit {
         if dirty {
-            terminal.draw(|f| draw(f, &app))?;
+            terminal.draw(|f| draw(f, &app, cursor_visible))?;
             dirty = false;
         }
         // No rendering, stdout writes or HTTP calls per character. Give the
@@ -1309,6 +1294,16 @@ fn run() -> Result<(), Box<dyn Error>> {
                 dirty = true;
             }
             continue;
+        }
+        // Idle blinking never interrupts a scanner burst. Ratatui sends
+        // only changed cells; the OS cursor stays hidden on every frame.
+        if !waiting && cursor_active(&app) {
+            if !event::poll(blink_at.saturating_duration_since(Instant::now()))? {
+                cursor_visible = !cursor_visible;
+                blink_at = Instant::now() + blink_period;
+                dirty = true;
+                continue;
+            }
         }
         match event::read()? {
             Event::Key(k) => {
@@ -1325,6 +1320,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 if k.kind == KeyEventKind::Release {
                     continue;
                 }
+                cursor_visible = true;
+                blink_at = Instant::now() + blink_period;
                 let printable = match k.code {
                     KeyCode::Char(c)
                         if !c.is_control()
@@ -1465,16 +1462,19 @@ mod tests {
             writeoff: true,
             store: false,
         }];
+        a.counts = vec![1];
         a.select_row(0);
         for (w, h) in [(79, 23), (80, 24), (120, 35), (160, 50), (200, 50)] {
             let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-            t.draw(|f| draw(f, &a)).unwrap();
+            t.draw(|f| draw(f, &a, true)).unwrap();
             if w >= 80 {
                 let b = t.backend().buffer();
                 let chars = b.content.iter().map(|c| c.symbol()).collect::<String>();
                 assert!(chars.contains("Транзистор BD140"));
                 assert!(chars.contains("[ Списать F3 ]"));
                 assert!(chars.contains("[ Убрать Del ]"));
+                assert!(chars.contains("[ Списать всё F8 ]"));
+                assert!(chars.contains("[ Пополнить всё F4 ]"));
                 let first = chars[..chars.find("[ Списать F3 ]").unwrap()]
                     .chars()
                     .count();
@@ -1495,19 +1495,30 @@ mod tests {
     fn input_cursor_tracks_quantity_caret() {
         let mut a = app();
         let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        t.draw(|f| draw(f, &a)).unwrap();
-        let start = t.get_cursor_position().unwrap();
+        let caret = |t: &Terminal<TestBackend>| {
+            // Search field is on y=4, and its caret is the only green background.
+            let cells = t.backend().buffer();
+            let positions: Vec<_> = (0..80).filter(|&x| cells[(x, 4)].bg == ACCENT).collect();
+            assert_eq!(positions.len(), 1);
+            positions[0]
+        };
+        t.draw(|f| draw(f, &a, true)).unwrap();
+        let start = caret(&t);
         a.input = "тест".into();
-        t.draw(|f| draw(f, &a)).unwrap();
-        let typed = t.get_cursor_position().unwrap();
-        assert_eq!(typed.x, start.x + 4);
-        assert_eq!(typed.y, start.y);
+        t.draw(|f| draw(f, &a, true)).unwrap();
+        assert_eq!(caret(&t), start + 4);
         a.begin_quantity();
-        t.draw(|f| draw(f, &a)).unwrap();
-        let end = t.get_cursor_position().unwrap();
+        t.draw(|f| draw(f, &a, true)).unwrap();
+        let end = caret(&t);
         a.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
-        t.draw(|f| draw(f, &a)).unwrap();
-        assert_eq!(t.get_cursor_position().unwrap().x + 1, end.x);
+        t.draw(|f| draw(f, &a, true)).unwrap();
+        assert_eq!(caret(&t) + 1, end);
+        t.draw(|f| draw(f, &a, false)).unwrap();
+        assert!((0..80).all(|x| t.backend().buffer()[(x, 4)].bg != ACCENT));
+        a.editing_qty = false;
+        a.menu_focused = true;
+        t.draw(|f| draw(f, &a, true)).unwrap();
+        assert!((0..80).all(|x| t.backend().buffer()[(x, 4)].bg != ACCENT));
     }
     #[test]
     fn arrows_navigate_menu_on_empty_screen() {
@@ -1617,21 +1628,63 @@ mod tests {
         a.select_row(0);
         let press = |a: &mut App, code| a.key(KeyEvent::new(code, KeyModifiers::NONE));
         press(&mut a, KeyCode::Left); // from write-off to Remove
-        assert_eq!(a.action, 4);
+        assert_eq!(a.action, 5);
         press(&mut a, KeyCode::Down);
-        assert_eq!((a.selected, a.action), (1, 4));
+        assert_eq!((a.selected, a.action), (1, 5));
         assert_eq!(a.quantity, "2");
         press(&mut a, KeyCode::Down);
-        assert_eq!((a.selected, a.action), (2, 4));
+        assert_eq!((a.selected, a.action), (2, 5));
         press(&mut a, KeyCode::Up);
         press(&mut a, KeyCode::Enter); // remove selected row, no stock operation
         assert_eq!(a.rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1, 3]);
-        assert_eq!(a.action, 4);
+        assert_eq!(a.action, 5);
         press(&mut a, KeyCode::Right);
         press(&mut a, KeyCode::Right);
         press(&mut a, KeyCode::Left);
         assert_eq!(a.action, 0);
-        assert!(a.batch_direction == Direction::Writeoff);
+    }
+    #[test]
+    fn zero_stock_does_not_change_action_labels_or_mapping() {
+        let mut a = app();
+        a.rows = vec![Item {
+            id: 1,
+            title: "Test".into(),
+            code: Some("12345678".into()),
+            quantity: Some(0),
+            place: String::new(),
+            partial: false,
+            coded: false,
+            replenish: true,
+            writeoff: true,
+            store: false,
+        }];
+        a.counts = vec![1];
+        a.select_row(0);
+        assert_eq!(a.action, 0);
+        assert!(!a.batch_available(Direction::Writeoff));
+        assert!(a.batch_available(Direction::Replenish));
+        let mut t = Terminal::new(TestBackend::new(200, 40)).unwrap();
+        t.draw(|f| draw(f, &a, true)).unwrap();
+        let initial = t
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        for _ in 0..6 {
+            a.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+            t.draw(|f| draw(f, &a, true)).unwrap();
+            let current = t
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>();
+            assert_eq!(initial, current);
+        }
+        assert_eq!(a.action, 0);
     }
     #[test]
     fn persisted_request_cannot_be_overwritten() {
