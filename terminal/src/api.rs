@@ -263,7 +263,22 @@ pub struct Pending {
 }
 impl Pending {
     pub fn new(api: &Api, item: &Item, direction: Direction, quantity: i64) -> Result<Self, Error> {
-        item.validate(direction, quantity).map_err(Error::local)?;
+        Self::batch(api, direction, [(item, quantity)])
+    }
+    pub fn batch<'a>(
+        api: &Api,
+        direction: Direction,
+        rows: impl IntoIterator<Item = (&'a Item, i64)>,
+    ) -> Result<Self, Error> {
+        let mut payload = Vec::new();
+        for (item, quantity) in rows {
+            item.validate(direction, quantity)
+                .map_err(|why| Error::local(format!("{}: {why}", item.title)))?;
+            payload.push(json!({"code":item.code,"item_id":item.id,"quantity":quantity}));
+        }
+        if payload.is_empty() {
+            return Err(Error::local("Список пуст."));
+        }
         let mut bytes = [0u8; 16];
         getrandom::getrandom(&mut bytes)
             .map_err(|_| Error::local("Random generator unavailable"))?;
@@ -271,7 +286,7 @@ impl Pending {
         Ok(Self {
             server: api.base.clone(),
             actor: api.actor,
-            body: json!({"request_id":key,"type":direction.api(),"payload":[{"code":item.code,"item_id":item.id,"quantity":quantity}]}),
+            body: json!({"request_id":key,"type":direction.api(),"payload":payload}),
         })
     }
 }

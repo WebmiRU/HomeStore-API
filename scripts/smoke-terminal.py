@@ -46,8 +46,10 @@ def main():
                 assert api("setup",dict(locale="ru",single_user_mode=True,database="sqlite",storage="local"))["ok"]
                 code="0123456789012"
                 item=api("item",dict(title="Terminal smoke fixture",quantity=10,codes=[code]))["data"]["payload"]["id"]
-                def stock():
-                    return api(f"item/{item}")["data"]["payload"]["quantity"]
+                second_code="01a29a70-d802-77fb-b33a-6cbe4bc6fd1c"
+                second=api("item",dict(title="Screws smoke fixture",quantity=150,codes=[second_code]))["data"]["payload"]["id"]
+                def stock(id=item):
+                    return api(f"item/{id}")["data"]["payload"]["quantity"]
                 assert stock()==10
                 fd, slave=pty.openpty()
                 fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",35,140,0,0))
@@ -79,6 +81,31 @@ def main():
                 # A non-existent code does not change stock.
                 key(b"0000000000000\r");assert stock()==10
                 assert not (root/"terminal"/"pending.json").exists()
+                # Search page: multiple scans, repeat count, Russian layout,
+                # explicit quantity edit, then one batch request.
+                key(b"\x1bOP")  # F1 search, disable fast mode
+                key(code.encode()+b"\r")
+                key(b"\x1b[18~")  # Even with quantity edit open, a full scan is a code.
+                key("01ф29ф70-в802-77аи-и33ф-6сиу4ис6ав1с\r".encode())
+                key(code.encode()+b"\r")
+                key(b"\x1b[B")  # Select screws, not the last scanned first item
+                key(b"\x1b[18~") # F7 quantity edit
+                key(b"100\r")
+                assert stock()==10 and stock(second)==150, "Scan or quantity unexpectedly changed stock"
+                key(b"\x1b[19~") # F8 write off the whole list
+                wait_stock(8)
+                assert stock(second)==50, f"Wrong batch stock: {stock(second)}"
+                assert code.encode() not in transcript and second_code.encode() not in transcript, "Scan was displayed"
+                # Restore first stock and replenish second using the same batch UI.
+                key(code.encode()+b"\r")
+                key(code.encode()+b"\r")
+                key(second_code.encode()+b"\r")
+                key(b"\x1b[18~"); key(b"100\r")
+                key(b"\x1b[C")  # select replenishment, F8 applies its direction
+                key(b"\x1b[19~")
+                wait_stock(10)
+                assert stock(second)==150
+                assert not (root/"terminal"/"pending.json").exists()
                 key(b"\x1b[21~")
                 drain(.5)
                 assert client.wait(timeout=5)==0
@@ -105,7 +132,7 @@ def main():
                 key(b"\x1b[21~")
                 drain(.5)
                 assert client.wait(timeout=5)==0
-                print("Terminal PTY: arrow menu navigation, write-off, fast replenishment, invalid code, duplicate request after restart — OK")
+                print("Terminal PTY: menu, scan, Russian layout, quantities, two-item batch write-off/replenishment, fast mode, idempotency — OK")
             finally:
                 if client is not None and client.poll() is None: client.kill();client.wait()
                 if fd is not None: os.close(fd)
