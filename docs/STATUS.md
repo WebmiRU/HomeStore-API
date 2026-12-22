@@ -407,5 +407,10 @@ SQLite 29 и PostgreSQL 13 добавляют copies в связи списка 
 
 ### Personal favorites
 - SQLite 30 / PostgreSQL 14: personal item favorites, stable sort by signed integer order then insertion ID, visibility checked against current access grants; preferences default to showing favorites on the home page.
-- Favorite list uses the same searchable-result table (pagination, label lists, location chains, stock actions); active scans remain above it so ongoing stock operations are not displaced. The item Favorites tab persists independently of catalog edit or move permissions.
+- Favorite list uses the same searchable-result table (pagination, location chains, stock actions; label-list actions stay in search only); active scans remain above it so ongoing stock operations are not displaced. The item Favorites tab persists independently of catalog edit or move permissions.
 - Additive schema is compatible with older backups (new preference defaults to true, empty favorites on restore from older versions).
+
+### Terminal
+- Standalone Rust workspace member `terminal`, native TUI (Ratatui/Crossterm), default workspace member remains the server.
+- Search/scan, ordinary integer replenishment/write-off, collision selection, favorites and journal, explicit fast mode, adaptive 80×24 / wide layout. Stock requests retain the same request ID on uncertain outcomes and block new requests until resolved.
+- Independent CI builds for Windows/Linux x86-64 and Linux ARM64, separate release assets. See terminal/README.md for platform instructions and initial scope.

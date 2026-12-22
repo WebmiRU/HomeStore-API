@@ -155,3 +155,8 @@ CI ветки `master` запускает отдельный сквозной sm
 ### Команды сборки в IDE
 
 В корне проекта есть отдельный `package.json` без зависимостей: это только удобные команды для разработчика. В RustRover/PhpStorm с включённой поддержкой Node.js откройте этот файл и запускайте нужный скрипт стрелкой рядом с ним (или через окно npm). Из терминала те же команды доступны как `npm run build:frontend` (обновить `data/frontend` в корне), `npm run build:frontend:windows` (обновить фронтенд в `build/windows/data/frontend` без компиляции EXE), `npm run build:frontend:linux`, `npm run build:portable`, `npm run build:installer` и `npm run test:backend`. Команды используют имеющийся Python и инструменты сборки, не устанавливают дополнительные runtime-зависимости. Перед обновлением ресурсов переносимой сборки остановите соответствующую программу. Для `--frontend-only` можно также указать `--output` вручную; без него сохранено прежнее поведение (ресурсы в корне проекта).
+
+### HomeStore Terminal
+
+Отдельный терминальный клиент для складских операций, Windows и Linux,
+включая ARM64 (Orange Pi). Инструкция по сборке и работе: [terminal/README.md](terminal/README.md).
