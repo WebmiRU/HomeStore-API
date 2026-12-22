@@ -229,6 +229,10 @@
           <LabelMembership kind="item" :target="Number(id)" :readonly="itemEntity?.is_owner === false" :disabled="saving" />
         </section>
 
+        <section v-if="activeTab === 'favorites'" class="tab-section">
+          <ItemFavorite :key="Number(id)" :item-id="Number(id)" />
+        </section>
+
         <section v-if="activeTab === 'stats'" class="tab-section">
           <EntityAuditStats
             entity-type="item"
@@ -238,7 +242,7 @@
         </section>
 
         <div class="form-actions">
-          <button v-if="activeTab !== 'labels' && activeTab !== 'files'" type="submit" class="btn-save" :disabled="saving || (!canEdit && !canMove)">{{
+          <button v-if="activeTab !== 'labels' && activeTab !== 'files' && activeTab !== 'favorites'" type="submit" class="btn-save" :disabled="saving || (!canEdit && !canMove)">{{
             t('form.save')
           }}</button>
           <NuxtLink
@@ -341,6 +345,7 @@ const tabs = computed(() => [
   { key: 'images', label: t('items.images_tab') },
   { key: 'files', label: t('files.title') },
   { key: 'labels', label: t('label_lists.membership_tab') },
+  { key: 'favorites', label: t('favorites.title') },
   { key: 'balance', label: t('form.balance_tab') },
   { key: 'movements', label: t('form.movements_tab') },
   { key: 'stats', label: t('items.stats_tab') },

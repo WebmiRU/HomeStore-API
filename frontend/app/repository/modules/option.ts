@@ -51,6 +51,7 @@ export type OptionResponse = {
    * переключение живёт только до перезагрузки страницы.
    */
   remember_operation_mode: boolean
+  show_favorites: boolean
   /** Клик по ссылке на объект: переход на страницу или отбор в фильтре. */
   link_click: LinkClick
   /**

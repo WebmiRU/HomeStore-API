@@ -1,5 +1,15 @@
 // Generated translation keys; actual strings are external UTF-8 JSON files.
 export type TranslationKey =
+  | "favorites.title"
+  | "favorites.add"
+  | "favorites.sort_order"
+  | "favorites.sort_hint"
+  | "favorites.show_on_home"
+  | "favorites.empty"
+  | "favorites.load_failed"
+  | "favorites.saved"
+  | "favorites.retry"
+  | "audit_actions.item.favorite.updated"
   | "list_common.per_page"
   | "codes.copy_fresh_hint"
   | "codes.regenerate_all"

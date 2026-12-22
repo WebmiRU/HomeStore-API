@@ -196,6 +196,8 @@ export type FulltextSearchResult = {
   }
 }
 
+export type FavoriteState = { favorite: boolean; sort_order: number }
+
 class CodeModule extends FetchFactory<CodeSearchResponse> {
   private readonly baseUrl = '/code'
 
@@ -212,6 +214,21 @@ class CodeModule extends FetchFactory<CodeSearchResponse> {
       return (result as { data: CodeSearchResponse }).data
     }
     return result as CodeSearchResponse
+  }
+
+  async favorites(): Promise<FulltextSearchResult[]> {
+    const result = await this.call('GET', '/favorites')
+    return (result as unknown as { data: FulltextSearchResult[] }).data
+  }
+
+  async favorite(id: number): Promise<FavoriteState> {
+    const result = await this.call('GET', `/favorites/${id}`)
+    return (result as unknown as { data: FavoriteState }).data
+  }
+
+  async setFavorite(id: number, data: FavoriteState): Promise<FavoriteState> {
+    const result = await this.call('PUT', `/favorites/${id}`, data)
+    return (result as unknown as { data: FavoriteState }).data
   }
 
   async fulltextSearch(q: string): Promise<FulltextSearchResult[]> {

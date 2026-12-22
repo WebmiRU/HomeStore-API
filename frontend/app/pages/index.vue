@@ -403,6 +403,8 @@
       </div>
     </div>
 
+    <HomeFavorites v-if="favoritesOptions.show_favorites" :actions-disabled="submitting || scanBusy || !!currentAmbiguity || scanHold || (readOnly && !stockWrite)" :submitting="submitting" />
+
     <CodeAmbiguityDialog
       :request="currentAmbiguity"
       :pendingCount="ambiguityPending"
@@ -479,6 +481,8 @@ interface EntryPart {
 }
 
 const { $api, $notify } = useNuxtApp()
+const { options: favoritesOptions, load: loadFavoritesOptions } = useOptions()
+onMounted(loadFavoritesOptions)
 const { t, tp, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()

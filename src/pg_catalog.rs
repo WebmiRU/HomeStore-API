@@ -229,6 +229,42 @@ pub(super) async fn search(c:&impl GenericClient,o:i64,q:&str)->Result<Value>{
     Ok(json!({"data":out}))
 }
 
+pub(super) async fn favorites(c:&impl GenericClient,o:i64)->Result<Value>{
+    let sql=format!("{} SELECT i.id,i.user_id FROM public.item_favorite f JOIN public.item i ON i.id=f.item_id WHERE f.user_id=$1 AND ({}) ORDER BY f.sort_order,f.id",access_pg::TREE,access_pg::predicate("item","i"));
+    let rows=c.query(&sql,&[&o]).await.map_err(db_error)?;
+    let mut out=Vec::new();
+    for row in rows{
+        let id:i64=row.get(0);let owner:i64=row.get(1);
+        let mut p=payload(c,owner,"item",id).await?;
+        p["images"]=json!(images(c,owner,"item",id).await?);
+        p["code"]=json!(primary_code(c,"item",id).await?);
+        scan_rights(&mut p,"item");
+        if owner!=o{access_pg::capabilities(c,o,"item",id,&mut p).await?;}
+        out.push(json!({"type":"item","rank":1.0,"sim":1.0,"payload":p}));
+    }
+    Ok(json!({"data":out}))
+}
+pub(super) async fn favorite_get(c:&impl GenericClient,o:i64,id:i64)->Result<Value>{
+    access_pg::owner(c,o,"item",id).await?;
+    let order=c.query_opt("SELECT sort_order FROM public.item_favorite WHERE user_id=$1 AND item_id=$2",&[&o,&id]).await.map_err(db_error)?.map(|r|r.get::<_,i32>(0));
+    Ok(json!({"data":crate::favorites::state(order)}))
+}
+pub(super) async fn favorite_put(tx:&tokio_postgres::Transaction<'_>,o:i64,id:i64,v:crate::favorites::FavoriteUpdate,agent:&str)->Result<Value>{
+    tx.query_one("SELECT pg_advisory_xact_lock($1)",&[&o]).await.map_err(db_error)?;
+    let before=favorite_get(tx,o,id).await?;
+    let next=if v.favorite{Some(v.sort_order)}else{None};
+    let after=crate::favorites::state(next);
+    if before["data"]!=after{
+        if let Some(order)=next{
+            tx.execute("INSERT INTO public.item_favorite(user_id,item_id,sort_order) VALUES($1,$2,$3) ON CONFLICT(user_id,item_id) DO UPDATE SET sort_order=excluded.sort_order",&[&o,&id,&order]).await.map_err(db_error)?;
+        }else{
+            tx.execute("DELETE FROM public.item_favorite WHERE user_id=$1 AND item_id=$2",&[&o,&id]).await.map_err(db_error)?;
+        }
+        tx.execute("INSERT INTO public.audit_log(actor_id,owner_id,target_user_id,action,payload,client_ip,user_agent,created_at) VALUES($1,$1,$1,'item.favorite.updated',$2::text::jsonb,'127.0.0.1',$3,CURRENT_TIMESTAMP)",&[&o,&json!({"entity_type":"item","entity_id":id,"favorite":after["favorite"],"sort_order":after["sort_order"]}).to_string(),&agent]).await.map_err(db_error)?;
+    }
+    Ok(json!({"data":after}))
+}
+
 fn scan_rights(v:&mut Value,kind:&str){
     v["rights"]=json!(["view","modify","move","catalog","replenish","writeoff","correct","return","delete"]);v["is_owner"]=json!(true);v["can_edit"]=json!(true);v["can_move"]=json!(true);v["can_delete"]=json!(true);
     if kind=="item"{crate::access::stock_flags(v,[true;4]);}

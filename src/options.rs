@@ -22,10 +22,10 @@ fn keys(v:&Value,k:&str,strict:bool)->Result<Value,ApiError>{
     Ok(json!(out))
 }
 pub(crate) fn defaults()->Value{
-    json!({"menu_order":[],"menu_hidden":[],"operation_mode":"search","locale":"ru","link_click":"navigate","remember_operation_mode":true,"theme":"system","accent":"blue"})
+    json!({"menu_order":[],"menu_hidden":[],"operation_mode":"search","locale":"ru","link_click":"navigate","remember_operation_mode":true,"show_favorites":true,"theme":"system","accent":"blue"})
 }
 fn load(c:&Connection,o:i64)->ApiResult{
-    let raw=c.query_row("SELECT json_object('menu_order',json(menu_order),'menu_hidden',json(menu_hidden),'operation_mode',operation_mode,'locale',locale,'link_click',link_click,'theme',theme,'accent',accent,'remember_operation_mode',json(CASE WHEN remember_operation_mode THEN 'true' ELSE 'false' END)) FROM option WHERE user_id=?1",[o],|r|r.get::<_,String>(0)).optional()?;
+    let raw=c.query_row("SELECT json_object('menu_order',json(menu_order),'menu_hidden',json(menu_hidden),'operation_mode',operation_mode,'locale',locale,'link_click',link_click,'theme',theme,'accent',accent,'show_favorites',json(CASE WHEN show_favorites THEN 'true' ELSE 'false' END),'remember_operation_mode',json(CASE WHEN remember_operation_mode THEN 'true' ELSE 'false' END)) FROM option WHERE user_id=?1",[o],|r|r.get::<_,String>(0)).optional()?;
     let Some(raw)=raw else{return Ok(defaults())};
     let mut v=parse_json(raw)?;
     normalize(&mut v)?;Ok(v)
@@ -48,6 +48,7 @@ pub(crate) fn apply_patch(before:&Value,body:&Value)->ApiResult{
     }
     if let Some(v)=map.get("locale"){after["locale"]=json!(v.as_str().filter(|s|crate::web::valid_locale(s)).ok_or_else(||invalid("locale"))?);}
     for k in ["menu_order","menu_hidden"]{if let Some(v)=map.get(k){after[k]=keys(v,k,true)?;}}
+    if let Some(v)=map.get("show_favorites"){after["show_favorites"]=json!(v.as_bool().ok_or_else(||invalid("show_favorites"))?);}
     if let Some(v)=map.get("remember_operation_mode"){
         let b=match v{Value::Bool(b)=>*b,_ if v==&json!(0)||v==&json!("0")=>false,_ if v==&json!(1)||v==&json!("1")=>true,_=>return Err(invalid("remember_operation_mode"))};
         after["remember_operation_mode"]=json!(b);
@@ -56,7 +57,7 @@ pub(crate) fn apply_patch(before:&Value,body:&Value)->ApiResult{
 }
 fn save(c:&Connection,o:i64,body:Value,agent:&str)->ApiResult{
     let before=load(c,o)?;let after=apply_patch(&before,&body)?;
-    c.execute("INSERT INTO option(user_id,menu_order,menu_hidden,operation_mode,locale,link_click,remember_operation_mode,theme,accent,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET menu_order=excluded.menu_order,menu_hidden=excluded.menu_hidden,operation_mode=excluded.operation_mode,locale=excluded.locale,link_click=excluded.link_click,remember_operation_mode=excluded.remember_operation_mode,theme=excluded.theme,accent=excluded.accent,updated_at=CURRENT_TIMESTAMP",params![o,after["menu_order"].to_string(),after["menu_hidden"].to_string(),after["operation_mode"].as_str(),after["locale"].as_str(),after["link_click"].as_str(),after["remember_operation_mode"].as_bool(),after["theme"].as_str(),after["accent"].as_str()])?;
+    c.execute("INSERT INTO option(user_id,menu_order,menu_hidden,operation_mode,locale,link_click,remember_operation_mode,theme,accent,show_favorites,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET menu_order=excluded.menu_order,menu_hidden=excluded.menu_hidden,operation_mode=excluded.operation_mode,locale=excluded.locale,link_click=excluded.link_click,remember_operation_mode=excluded.remember_operation_mode,theme=excluded.theme,accent=excluded.accent,show_favorites=excluded.show_favorites,updated_at=CURRENT_TIMESTAMP",params![o,after["menu_order"].to_string(),after["menu_hidden"].to_string(),after["operation_mode"].as_str(),after["locale"].as_str(),after["link_click"].as_str(),after["remember_operation_mode"].as_bool(),after["theme"].as_str(),after["accent"].as_str(),after["show_favorites"].as_bool()])?;
     let changed=after.as_object().ok_or(ApiError::Internal)?.keys().filter(|k|before[*k]!=after[*k]).collect::<Vec<_>>();
     if !changed.is_empty(){
         c.execute("INSERT INTO audit_log(actor_id,owner_id,target_user_id,action,payload,client_ip,user_agent,created_at) VALUES(?1,?1,?1,'option.updated',?2,'127.0.0.1',?3,CURRENT_TIMESTAMP)",params![o,json!({"changed":changed,"entity_type":"user","entity_id":o}).to_string(),agent])?;

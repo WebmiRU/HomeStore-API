@@ -180,8 +180,8 @@ fn import_queue_and_catalog_mappings_survive_backup_and_old_archive_restore(){
     restore(&mut c,None,Cursor::new(out.get_ref()),1,false).unwrap();
     assert_eq!(c.query_row("SELECT target_id FROM import_catalog_match WHERE user_id=1",[],|r|r.get::<_,i64>(0)).unwrap(),100);
     assert_eq!(c.query_row("SELECT asset FROM import_pending_asset WHERE item_id=100",[],|r|r.get::<_,String>(0)).unwrap(),asset);
-    let mut old=new_db();
-    old.execute_batch("ALTER TABLE label_list_m2m_item DROP COLUMN copies; ALTER TABLE label_list_m2m_store DROP COLUMN copies; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DELETE FROM migrations WHERE version>=24; INSERT INTO item(id,user_id,title,quantity) VALUES(100,1,'Old archive',7);").unwrap();
+    let old=new_db();
+    old.execute_batch("DROP TABLE item_favorite; ALTER TABLE option DROP COLUMN show_favorites; ALTER TABLE label_list_m2m_item DROP COLUMN copies; ALTER TABLE label_list_m2m_store DROP COLUMN copies; DROP TABLE import_pending_asset; DROP TABLE import_catalog_match; DELETE FROM migrations WHERE version>=24; INSERT INTO item(id,user_id,title,quantity) VALUES(100,1,'Old archive',7);").unwrap();
     let mut older=Cursor::new(Vec::new());
     create(&old,None,serde_json::json!({}),archive_options(false),&mut older).unwrap();
     restore(&mut c,None,Cursor::new(older.get_ref()),1,false).unwrap();
@@ -195,4 +195,24 @@ fn old_label_backup_without_border_setting_is_compatible(){
     use std::collections::BTreeSet;
     assert!(compatible_columns("label_preset",BTreeSet::from(["id","title"]),BTreeSet::from(["id","title","show_borders"])));
     assert!(!compatible_columns("label_preset",BTreeSet::from(["id"]),BTreeSet::from(["id","title","show_borders"])));
+}
+
+#[test]
+fn favorites_backup_roundtrip_and_v29_restore(){
+    let mut c=new_db();
+    c.execute_batch("INSERT INTO item(id,user_id,title) VALUES(100,1,'First'),(101,1,'Second'); INSERT INTO item_favorite(user_id,item_id,sort_order) VALUES(1,101,0),(1,100,-1); INSERT INTO option(user_id,menu_order,menu_hidden,operation_mode,locale,link_click,remember_operation_mode,theme,accent,show_favorites) VALUES(1,'[]','[]','search','ru','navigate',1,'system','blue',0);").unwrap();
+    let mut out=Cursor::new(Vec::new());
+    create(&c,None,serde_json::json!({}),archive_options(false),&mut out).unwrap();
+    c.execute_batch("DELETE FROM item_favorite; UPDATE option SET show_favorites=1;").unwrap();
+    restore(&mut c,None,Cursor::new(out.get_ref()),1,false).unwrap();
+    let ids=c.prepare("SELECT item_id FROM item_favorite WHERE user_id=1 ORDER BY sort_order,id").unwrap().query_map([],|r|r.get::<_,i64>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+    assert_eq!(ids,[100,101]);
+    assert!(!c.query_row("SELECT show_favorites FROM option WHERE user_id=1",[],|r|r.get::<_,bool>(0)).unwrap());
+    c.execute_batch("DROP TABLE item_favorite; ALTER TABLE option DROP COLUMN show_favorites; DELETE FROM migrations WHERE version=30;").unwrap();
+    let mut old=Cursor::new(Vec::new());
+    create(&c,None,serde_json::json!({}),archive_options(false),&mut old).unwrap();
+    crate::migrations::apply(&mut c).unwrap();
+    restore(&mut c,None,Cursor::new(old.get_ref()),1,false).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM item_favorite",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert!(c.query_row("SELECT show_favorites FROM option WHERE user_id=1",[],|r|r.get::<_,bool>(0)).unwrap());
 }

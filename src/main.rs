@@ -84,6 +84,7 @@ mod codes;
 mod label_pdf;
 mod migrations;
 mod options;
+mod favorites;
 mod audit;
 mod backup;
 mod system;
@@ -581,6 +582,7 @@ fn router_network(app:App,lan:Option<std::net::Ipv4Addr>)->Router{
         .merge(labels::routes())
         .merge(codes::routes())
         .merge(options::routes())
+        .merge(favorites::routes())
         .merge(audit::routes())
         .merge(system::routes())
         .merge(users::routes())

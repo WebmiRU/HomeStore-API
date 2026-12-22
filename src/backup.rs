@@ -15,11 +15,11 @@ pub(crate) const MAX_TABLE:usize=64*1024*1024;
 const MAX_IMAGE:usize=20*1024*1024;
 #[path="backup_stream.rs"] mod stream;
 use stream::{write_table,scan_table};
-const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_preset_style","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file","inventory","inventory_entry","inventory_event","item_file","import_catalog_match","import_pending_asset"];
+const TABLES:&[&str]=&["image","user","unit","property_group","dictionary","dictionary_value","warehouse","category","vendor","store","property","item","font","label_preset","label_preset_style","label_list","code","option","access_grant","item_property","item_partial_property","item_partial_remaining","image_m2m_warehouse","image_m2m_category","image_m2m_store","image_m2m_item","image_m2m_label_preset","label_list_m2m_item","label_list_m2m_store","stock_operation","stock_operation_item","thumbnail","user_token","audit_log","file","inventory","inventory_entry","inventory_event","item_file","import_catalog_match","import_pending_asset","item_favorite"];
 pub(crate) const INVENTORY_TABLES:&[&str]=&["inventory","inventory_entry","inventory_event"];
 pub(crate) fn compatible_tables(source:&BTreeSet<&str>,dest:&BTreeSet<&str>)->bool{
     let mut dest=dest.clone();
-    for t in ["item_file","import_catalog_match","import_pending_asset","label_preset_style"]{if !source.contains(t){dest.remove(t);}}
+    for t in ["item_file","import_catalog_match","import_pending_asset","label_preset_style","item_favorite"]{if !source.contains(t){dest.remove(t);}}
     if source==&dest{return true}
     let added=INVENTORY_TABLES.iter().copied().collect::<BTreeSet<_>>();
     added.is_subset(&dest)&&added.is_disjoint(source)&&source==&dest.difference(&added).copied().collect::<BTreeSet<_>>()
@@ -390,7 +390,7 @@ pub(crate) fn archived_config<R:Read+Seek>(input:R)->Result<Option<Value>>{
 // known additive missing columns are accepted, with the destination default.
 pub(crate) fn compatible_columns(name:&str,source:BTreeSet<&str>,mut dest:BTreeSet<&str>)->bool{
     if source==dest{return true}
-    let nullable=match name{"user"=>"blocked_at","access_grant"=>"parent_grant_id","inventory"=>"deleted_at","label_preset"=>"show_borders","label_list_m2m_item"|"label_list_m2m_store"=>"copies",_=>return false};
+    let nullable=match name{"user"=>"blocked_at","access_grant"=>"parent_grant_id","inventory"=>"deleted_at","label_preset"=>"show_borders","option"=>"show_favorites","label_list_m2m_item"|"label_list_m2m_store"=>"copies",_=>return false};
     !source.contains(nullable)&&dest.remove(nullable)&&source==dest
 }
 pub(crate) fn pg_restore_tables<R:Read+Seek>(input:R,storage:Option<&media::ImageStore>,expected:&Value,admin:i64,require_password:bool)->Result<Vec<TransferTable>>{

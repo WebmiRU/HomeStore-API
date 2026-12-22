@@ -254,6 +254,11 @@
     <section v-else-if="activeTab === 'interface'" class="options-card">
       <h4 class="options-card__title">{{ t('options_page.interface_title') }}</h4>
 
+      <label class="mode-choice">
+        <input type="checkbox" v-model="showFavorites" />
+        <span>{{ t('favorites.show_on_home') }}</span>
+      </label>
+
       <h5 class="options-card__subtitle">{{ t('options_page.theme_title') }}</h5>
       <ThemePicker v-model="themeChoice" :accent="accentChoice" />
       <p class="options-card__hint">{{ t('options_page.theme_hint') }}</p>
@@ -539,6 +544,7 @@ const linkClickOptions = computed<{ value: LinkClick; labelKey: string }[]>(() =
 ])
 
 const rememberOperationMode = ref(true)
+const showFavorites = ref(true)
 /** Язык в форме: он же и то, что сейчас показано на экране. */
 const localeChoice = ref<Locale>('ru')
 const saving = ref(false)
@@ -647,6 +653,7 @@ function fillFromOptions(): void {
   hidden.value = new Set(options.value.menu_hidden)
   operationMode.value = options.value.operation_mode
   rememberOperationMode.value = options.value.remember_operation_mode
+  showFavorites.value = options.value.show_favorites
   linkClick.value = options.value.link_click
   localeChoice.value = options.value.locale
 }
@@ -657,6 +664,7 @@ function fillDefaults(): void {
   hidden.value = new Set()
   operationMode.value = 'search'
   rememberOperationMode.value = true
+  showFavorites.value = true
   linkClick.value = 'navigate'
   localeChoice.value = 'ru'
 }
@@ -703,6 +711,7 @@ const dirty = computed(
     [...hidden.value].sort().join() !== [...options.value.menu_hidden].sort().join() ||
     operationMode.value !== options.value.operation_mode ||
     rememberOperationMode.value !== options.value.remember_operation_mode ||
+    showFavorites.value !== options.value.show_favorites ||
     linkClick.value !== options.value.link_click ||
     localeChoice.value !== options.value.locale ||
     themeChoice.value !== options.value.theme ||
@@ -720,6 +729,7 @@ async function saveAll(): Promise<void> {
       menu_hidden: [...hidden.value],
       operation_mode: operationMode.value,
       remember_operation_mode: rememberOperationMode.value,
+      show_favorites: showFavorites.value,
       link_click: linkClick.value,
       locale: localeChoice.value,
       theme: themeChoice.value,

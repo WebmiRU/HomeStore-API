@@ -404,3 +404,8 @@ PT Sans Narrow Bold (ParaType, SIL OFL 1.1) доступен в выборе ш�
 SQLite 29 и PostgreSQL 13 добавляют copies в связи списка с предметами и хранилищами. По умолчанию одна копия. PUT списка принимает label_copies как массив объектов {kind, id, copies}. Вкладки «Предметы» и «Хранилища» сохраняют изменения количества вместе. Копии каждого печатаемого кода идут подряд, в том числе через границу листов. Свободные коды остаются одиночными. Лимит задания по-прежнему 10 000 этикеток и 500 страниц.
 
 - Release v1.1.2 preparation: align legacy SQLite migration smoke check with revision 29, explicitly qualify PostgreSQL label style table and references in migration 011, and separate archive internal duplicate help from ZIP upload help in RU/EN translations.
+
+### Personal favorites
+- SQLite 30 / PostgreSQL 14: personal item favorites, stable sort by signed integer order then insertion ID, visibility checked against current access grants; preferences default to showing favorites on the home page.
+- Favorite list uses the same searchable-result table (pagination, label lists, location chains, stock actions); active scans remain above it so ongoing stock operations are not displaced. The item Favorites tab persists independently of catalog edit or move permissions.
+- Additive schema is compatible with older backups (new preference defaults to true, empty favorites on restore from older versions).
