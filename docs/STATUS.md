@@ -411,6 +411,7 @@ SQLite 29 и PostgreSQL 13 добавляют copies в связи списка 
 - Additive schema is compatible with older backups (new preference defaults to true, empty favorites on restore from older versions).
 
 ### Terminal
+- Arrow navigation in section menu and result lists; Tab switches focus, Enter activates the selected section without changing stock.
 - Standalone Rust workspace member `terminal`, native TUI (Ratatui/Crossterm), default workspace member remains the server.
 - Search/scan, ordinary integer replenishment/write-off, collision selection, favorites and journal, explicit fast mode, adaptive 80×24 / wide layout. Stock requests retain the same request ID on uncertain outcomes and block new requests until resolved.
 - Independent CI builds for Windows/Linux x86-64 and Linux ARM64, separate release assets. See terminal/README.md for platform instructions and initial scope.

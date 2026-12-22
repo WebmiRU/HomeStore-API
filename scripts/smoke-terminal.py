@@ -68,8 +68,11 @@ def main():
                         if stock()==want:return
                     raise AssertionError(f"Expected {want}, actual {stock()}: {transcript[-3000:]!r}")
                 drain(1)
-                # F3 writeoff, scan, then explicit Enter. The scan alone must not write.
-                key(b"\x1bOR");key(code.encode()+b"\r");assert stock()==10
+                # Navigate the section menu using real arrow keys (no F3).
+                key(b"\x1b[B");key(b"\x1b[B");key(b"\x1b[A");key(b"\x1b[B")
+                key(b"\r");assert stock()==10
+                # Scan in write-off, then explicit Enter. The scan alone must not write.
+                key(code.encode()+b"\r");assert stock()==10
                 key(b"\r");wait_stock(9)
                 # F2 replenish, enable fast mode with F6, scan once.
                 key(b"\x1bOQ");key(b"\x1b[17~");key(code.encode()+b"\r");wait_stock(10)
@@ -102,7 +105,7 @@ def main():
                 key(b"\x1b[21~")
                 drain(.5)
                 assert client.wait(timeout=5)==0
-                print("Terminal PTY: write-off, fast replenishment, invalid code, duplicate request after restart — OK")
+                print("Terminal PTY: arrow menu navigation, write-off, fast replenishment, invalid code, duplicate request after restart — OK")
             finally:
                 if client is not None and client.poll() is None: client.kill();client.wait()
                 if fd is not None: os.close(fd)

@@ -89,6 +89,16 @@ enum Mode {
     History,
 }
 impl Mode {
+    const ALL: [Self; 5] = [
+        Self::Search,
+        Self::Replenish,
+        Self::Writeoff,
+        Self::Favorites,
+        Self::History,
+    ];
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|&mode| mode == self).unwrap()
+    }
     fn direction(self) -> Option<Direction> {
         match self {
             Self::Replenish => Some(Direction::Replenish),
@@ -112,6 +122,8 @@ struct App {
     pending: Option<Pending>,
     pending_corrupt: bool,
     mode: Mode,
+    menu_focused: bool,
+    menu_index: usize,
     input: String,
     quantity: String,
     quantity_fresh: bool,
@@ -144,6 +156,8 @@ impl App {
             pending,
             pending_corrupt,
             mode: Mode::Search,
+            menu_focused: false,
+            menu_index: 0,
             input: String::new(),
             quantity: "1".into(),
             quantity_fresh: true,
@@ -184,6 +198,8 @@ impl App {
     }
     fn switch(&mut self, mode: Mode) {
         self.mode = mode;
+        self.menu_focused = false;
+        self.menu_index = mode.index();
         self.clear();
         self.fast = false;
         self.confirm_discard = false;
@@ -438,6 +454,17 @@ impl App {
             Err(e)=>self.notice(format!("Итог неизвестен: {e}. F9 — повтор того же запроса. Новые операции заблокированы."),true)
         }
     }
+    fn focus_menu(&mut self) {
+        self.menu_focused = true;
+        self.menu_index = self.mode.index();
+    }
+    fn has_selectable_rows(&self) -> bool {
+        if self.mode == Mode::History {
+            !self.journal.is_empty()
+        } else {
+            !self.rows.is_empty()
+        }
+    }
     fn key(&mut self, k: KeyEvent) {
         if k.kind == KeyEventKind::Release
             || (k.kind == KeyEventKind::Repeat
@@ -459,6 +486,70 @@ impl App {
                 );
             }
             return;
+        }
+        // Arrow navigation on the empty working screen starts in the menu.
+        // On populated screens, arrows continue to select rows until the user
+        // explicitly moves focus with Tab or Left.
+        match k.code {
+            KeyCode::Tab | KeyCode::BackTab => {
+                if self.menu_focused {
+                    self.menu_focused = false;
+                } else {
+                    self.focus_menu();
+                }
+                return;
+            }
+            KeyCode::Left
+                if !self.menu_focused && self.input.is_empty() && self.chosen.is_none() =>
+            {
+                self.focus_menu();
+                return;
+            }
+            KeyCode::Right if self.menu_focused => {
+                self.menu_focused = false;
+                return;
+            }
+            KeyCode::Up | KeyCode::Down
+                if !self.menu_focused
+                    && self.chosen.is_none()
+                    && self.input.is_empty()
+                    && !self.has_selectable_rows() =>
+            {
+                self.focus_menu();
+            }
+            _ => {}
+        }
+        if self.menu_focused {
+            match k.code {
+                KeyCode::Up => {
+                    self.menu_index = (self.menu_index + Mode::ALL.len() - 1) % Mode::ALL.len();
+                    return;
+                }
+                KeyCode::Down => {
+                    self.menu_index = (self.menu_index + 1) % Mode::ALL.len();
+                    return;
+                }
+                KeyCode::Enter => {
+                    // Menu activation only opens the section; never confirm stock changes.
+                    self.switch(Mode::ALL[self.menu_index]);
+                    return;
+                }
+                KeyCode::Esc => {
+                    self.menu_focused = false;
+                    return;
+                }
+                KeyCode::F(_) => self.menu_focused = false,
+                KeyCode::Char(c)
+                    if !c.is_control()
+                        && !k
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    // A scanner may start typing while the menu is focused.
+                    self.menu_focused = false;
+                }
+                _ => return,
+            }
         }
         match k.code {
             KeyCode::F(1) => self.switch(Mode::Search),
@@ -595,7 +686,14 @@ fn draw(frame: &mut Frame, a: &App) {
             Constraint::Length(2),
         ],
     );
-    let head = format!("HomeStore Terminal  │  {}  │  {}", a.api.name, a.api.base);
+    let head = if a.menu_focused {
+        format!(
+            "Раздел: {}  •  ↑↓ выбор / Enter открыть",
+            Mode::ALL[a.menu_index].label()
+        )
+    } else {
+        format!("HomeStore Terminal  │  {}  │  {}", a.api.name, a.api.base)
+    };
     frame.render_widget(
         Paragraph::new(head)
             .block(block(" HomeStore "))
@@ -620,17 +718,23 @@ fn draw(frame: &mut Frame, a: &App) {
             "F4  Избранное",
             "F5  История",
         ];
-        let mut state = ListState::default().with_selected(Some(match a.mode {
-            Mode::Search => 0,
-            Mode::Replenish => 1,
-            Mode::Writeoff => 2,
-            Mode::Favorites => 3,
-            Mode::History => 4,
+        let mut state = ListState::default().with_selected(Some(if a.menu_focused {
+            a.menu_index
+        } else {
+            a.mode.index()
         }));
         frame.render_stateful_widget(
             List::new(nav)
-                .block(block(" Разделы "))
-                .highlight_style(Style::default().fg(Color::Black).bg(ACCENT))
+                .block(block(if a.menu_focused {
+                    " Разделы • ↑↓ "
+                } else {
+                    " Разделы • Tab "
+                }))
+                .highlight_style(if a.menu_focused {
+                    Style::default().fg(Color::Black).bg(ACCENT)
+                } else {
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                })
                 .highlight_symbol("› "),
             cols[0],
             &mut state,
@@ -663,7 +767,7 @@ fn draw(frame: &mut Frame, a: &App) {
             .wrap(Wrap { trim: false }),
         sections[2],
     );
-    frame.render_widget(Paragraph::new("F1 Поиск F2 + F3 − F4 Избр. F5 Ист. F6 Быстрый\nEnter Выбор  Esc Назад  F9 Повтор  F12 Сброс  F10 Выход").style(Style::default().fg(Color::Gray)),sections[3]);
+    frame.render_widget(Paragraph::new("F1 Поиск F2 + F3 − F4 Избр. F5 Ист. F6 Быстрый\nTab Меню ↑↓ Выбор Enter OK Esc Назад F9 Повтор F12 Сброс F10 Выход").style(Style::default().fg(Color::Gray)),sections[3]);
     if a.mode == Mode::History {
         let mut state = ListState::default().with_selected(Some(a.selected));
         frame.render_stateful_widget(
@@ -675,7 +779,11 @@ fn draw(frame: &mut Frame, a: &App) {
                     .collect::<Vec<_>>(),
             )
             .block(block(" История • PgUp/PgDn "))
-            .highlight_style(Style::default().add_modifier(Modifier::REVERSED)),
+            .highlight_style(if a.menu_focused {
+                Style::default()
+            } else {
+                Style::default().add_modifier(Modifier::REVERSED)
+            }),
             main,
             &mut state,
         );
@@ -784,7 +892,11 @@ fn draw(frame: &mut Frame, a: &App) {
                 .style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
         )
         .block(block(" Товары • ↑↓ PgUp/PgDn "))
-        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
+        .row_highlight_style(if a.menu_focused {
+            Style::default()
+        } else {
+            Style::default().add_modifier(Modifier::REVERSED)
+        })
         .highlight_symbol("› "),
         regions[1],
         &mut table,
@@ -886,6 +998,57 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn arrows_navigate_menu_on_empty_screen() {
+        let mut a = app();
+        let press = |a: &mut App, code| a.key(KeyEvent::new(code, KeyModifiers::NONE));
+        press(&mut a, KeyCode::Down);
+        assert!(a.menu_focused);
+        assert_eq!(a.menu_index, 1);
+        press(&mut a, KeyCode::Down);
+        press(&mut a, KeyCode::Up);
+        press(&mut a, KeyCode::Enter);
+        assert!(a.mode == Mode::Replenish);
+        assert!(!a.menu_focused);
+        assert!(a.chosen.is_none());
+        assert!(!a.blocked());
+        press(&mut a, KeyCode::Up);
+        press(&mut a, KeyCode::Enter);
+        assert!(a.mode == Mode::Search);
+    }
+    #[test]
+    fn arrows_select_rows_and_tab_switches_focus() {
+        let mut a = app();
+        a.rows = (1..=3)
+            .map(|id| Item {
+                id,
+                title: format!("Item {id}"),
+                code: None,
+                quantity: Some(5),
+                place: String::new(),
+                partial: false,
+                coded: false,
+                replenish: true,
+                writeoff: true,
+                store: false,
+            })
+            .collect();
+        let press = |a: &mut App, code| a.key(KeyEvent::new(code, KeyModifiers::NONE));
+        press(&mut a, KeyCode::Down);
+        assert_eq!(a.selected, 1);
+        press(&mut a, KeyCode::Tab);
+        press(&mut a, KeyCode::Down);
+        assert!(a.menu_focused);
+        assert_eq!(a.menu_index, 1);
+        assert_eq!(a.selected, 1);
+        press(&mut a, KeyCode::Right);
+        press(&mut a, KeyCode::Down);
+        assert_eq!(a.selected, 2);
+        press(&mut a, KeyCode::Left);
+        press(&mut a, KeyCode::Char('x'));
+        assert!(!a.menu_focused);
+        assert_eq!(a.input, "x");
     }
     #[test]
     fn quantity_first_digit_only_replaces_default() {
