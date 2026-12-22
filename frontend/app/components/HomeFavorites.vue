@@ -6,7 +6,7 @@
       :loading="loading"
       :error="error"
       :empty-message="t('favorites.empty')"
-      :actions-disabled="actionsDisabled" route-pagination
+      :actions-disabled="actionsDisabled" :label-actions="false" route-pagination
     />
     <button v-if="error" type="button" @click="load">{{ t('favorites.retry') }}</button>
   </section>

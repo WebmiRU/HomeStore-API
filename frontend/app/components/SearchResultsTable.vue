@@ -3,6 +3,7 @@
     <div class="page-header">
       <h3 class="page-title">{{ title }}</h3>
       <MassLabelListButton
+        v-if="labelActions"
         :item-ids="selectedItemIds"
         :store-ids="selectedStoreIds"
         @done="clearSelection"
@@ -22,7 +23,7 @@
       <table v-else class="results-table">
         <thead>
           <tr>
-            <th class="cb-col">
+            <th v-if="labelActions" class="cb-col">
               <input
                 type="checkbox"
                 :checked="allSelected"
@@ -53,7 +54,7 @@
                 )
               "
             >
-              <td class="cb-col">
+              <td v-if="labelActions" class="cb-col">
                 <input type="checkbox" :checked="isSelected(r)" @change="toggleOne(r)" />
               </td>
               <td class="img-col" :data-label="t('list_common.photo')">
@@ -79,13 +80,13 @@
               <td class="actions">
                 <div class="action-grid">
                   <LabelListToggler
-                    v-if="r.type === 'item'"
+                    v-if="labelActions && r.type === 'item'"
                     :item-id="r.payload.id"
                     :in-any-list="itemsInLists.has(r.payload.id)"
                     @changed="onTogglerChanged"
                   />
                   <LabelListToggler
-                    v-else
+                    v-else-if="labelActions"
                     :store-id="r.payload.id"
                     :in-any-list="storesInLists.has(r.payload.id)"
                     @changed="onTogglerChanged"
@@ -158,7 +159,7 @@
               </td>
             </tr>
             <tr v-if="resultChains[keyFor(r)]?.length" class="result-chain-row">
-              <td colspan="5">
+              <td :colspan="labelActions ? 5 : 4">
                 <LocationChain :chain="resultChains[keyFor(r)]" />
               </td>
             </tr>
@@ -192,7 +193,8 @@ const props = withDefaults(defineProps<{
   emptyMessage: string
   routePagination?: boolean
   actionsDisabled?: boolean
-}>(), { routePagination: false, actionsDisabled: false })
+  labelActions?: boolean
+}>(), { routePagination: false, actionsDisabled: false, labelActions: true })
 const results = computed(() => props.results)
 const selectedItems = ref<Set<number>>(new Set())
 const selectedStores = ref<Set<number>>(new Set())
@@ -332,6 +334,7 @@ async function loadChains() {
 }
 
 async function loadLabelListInfo() {
+  if (!props.labelActions) return
   try {
     const lists = await $api.labelList.all()
     const itemIds = new Set<number>()
@@ -435,8 +438,6 @@ watch(perPage, () => {
   font-size: 14px;
 }
 
-.results-table th:first-child,
-.results-table td:first-child,
 .results-table th:last-child,
 .results-table td:last-child {
   width: 1px;
