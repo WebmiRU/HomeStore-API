@@ -412,7 +412,7 @@ SQLite 29 и PostgreSQL 13 добавляют copies в связи списка 
 
 ### Terminal
 - Main-screen workflow: no favorites; accumulating scan list, per-row quantity (explicit edit), visible keyboard actions, single or atomic multi-item stock request. Buffered keyboard-wedge scans skip per-character rendering and normalize Russian-layout code letters; ambiguous terminal punctuation may differ from browser physical-key mapping.
-- Arrow navigation in section menu and result lists; Tab switches focus, Enter activates the selected section without changing stock.
+- Arrow navigation: ↑/↓ selects items, ←/→ selects actions independently (retained across rows); Tab switches focus to the section menu. Actions occupy the available width with adaptive one/two-row layout. Visible input cursor and explicit quantity draft with caret, deletion and Ctrl+A; Enter saves quantity without changing stock.
 - Standalone Rust workspace member `terminal`, native TUI (Ratatui/Crossterm), default workspace member remains the server.
 - Search/scan, ordinary integer replenishment/write-off, collision selection, accumulated scan list and journal, explicit fast mode, adaptive 80×24 / wide layout. Stock requests retain the same request ID on uncertain outcomes and block new requests until resolved.
 - Independent CI builds for Windows/Linux x86-64 and Linux ARM64, separate release assets. See terminal/README.md for platform instructions and initial scope.

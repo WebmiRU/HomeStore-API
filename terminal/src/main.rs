@@ -3,13 +3,14 @@ mod scan;
 use api::{Api, Direction, Item, Pending};
 use clap::Parser;
 use crossterm::{
+    cursor::SetCursorStyle,
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{
     backend::CrosstermBackend,
-    layout::{Constraint, Direction as Axis, Layout, Rect},
+    layout::{Alignment, Constraint, Direction as Axis, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap},
@@ -68,7 +69,11 @@ struct Guard;
 impl Guard {
     fn enter() -> io::Result<Self> {
         terminal::enable_raw_mode()?;
-        if let Err(e) = execute!(io::stdout(), EnterAlternateScreen) {
+        if let Err(e) = execute!(
+            io::stdout(),
+            EnterAlternateScreen,
+            SetCursorStyle::BlinkingBlock
+        ) {
             let _ = terminal::disable_raw_mode();
             return Err(e);
         }
@@ -77,7 +82,12 @@ impl Guard {
 }
 impl Drop for Guard {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), LeaveAlternateScreen, crossterm::cursor::Show);
+        let _ = execute!(
+            io::stdout(),
+            LeaveAlternateScreen,
+            SetCursorStyle::DefaultUserShape,
+            crossterm::cursor::Show
+        );
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -121,6 +131,9 @@ struct App {
     input: String,
     quantity: String,
     editing_qty: bool,
+    quantity_draft: String,
+    qty_cursor: usize,
+    qty_select_all: bool,
     counts: Vec<i64>,
     alternatives: Vec<Item>,
     alternative_selected: usize,
@@ -160,6 +173,9 @@ impl App {
             input: String::new(),
             quantity: "1".into(),
             editing_qty: false,
+            quantity_draft: String::new(),
+            qty_cursor: 0,
+            qty_select_all: false,
             counts: Vec::new(),
             alternatives: Vec::new(),
             alternative_selected: 0,
@@ -343,24 +359,28 @@ impl App {
         }
     }
     fn select_row(&mut self, index: usize) {
+        let had_selection = self.chosen.is_some();
         self.selected = index;
         self.chosen = self.rows.get(index).cloned();
         self.quantity = self.counts.get(index).copied().unwrap_or(1).to_string();
         self.editing_qty = false;
-        self.action = if self.mode == Mode::Replenish { 1 } else { 0 };
-        if let Some(item) = &self.chosen {
-            if self.mode == Mode::Search
-                && item.validate(Direction::Writeoff, 1).is_err()
-                && item.validate(Direction::Replenish, 1).is_ok()
-            {
-                self.action = 1;
-            }
+        // An existing action selection belongs to the operator, not the row.
+        // On the first scan choose the usual default, but never silently move
+        // from Remove/Batch/etc just because another row is selected.
+        if !had_selection || self.chosen.is_none() {
+            let replenish = self.mode == Mode::Replenish
+                || (self.mode == Mode::Search
+                    && self.chosen.as_ref().is_some_and(|item| {
+                        item.validate(Direction::Writeoff, 1).is_err()
+                            && item.validate(Direction::Replenish, 1).is_ok()
+                    }));
+            self.action = if replenish { 1 } else { 0 };
+            self.batch_direction = if replenish {
+                Direction::Replenish
+            } else {
+                Direction::Writeoff
+            };
         }
-        self.batch_direction = if self.action == 1 {
-            Direction::Replenish
-        } else {
-            Direction::Writeoff
-        };
     }
     fn add_item(&mut self, item: Item, increment: bool, auto: bool) {
         if let Some(i) = self
@@ -411,24 +431,8 @@ impl App {
             self.editing_qty = false;
             self.search(value, true);
         } else if self.editing_qty {
-            match value.trim().parse::<i64>() {
-                Ok(q) if q > 0 => {
-                    self.quantity = q.to_string();
-                    if let Some(count) = self.counts.get_mut(self.selected) {
-                        *count = q;
-                    }
-                    self.editing_qty = false;
-                    self.action = if self.batch_direction == Direction::Replenish {
-                        1
-                    } else {
-                        0
-                    };
-                    self.notice(
-                        "Количество сохранено. Выберите действие; Enter — выполнить.",
-                        false,
-                    );
-                }
-                _ => self.notice("Введите целое положительное количество.", true),
+            if self.insert_quantity(value) {
+                self.save_quantity();
             }
         } else {
             self.search(value, false);
@@ -442,10 +446,116 @@ impl App {
     }
     fn begin_quantity(&mut self) {
         self.editing_qty = true;
+        self.quantity_draft = self.quantity.clone();
+        self.qty_cursor = self.quantity_draft.len();
+        self.qty_select_all = false;
+        self.input.clear();
         self.notice(
-            "Введите количество, Enter — сохранить (без списания). Esc — отменить.",
+            "Количество: ←→, Home/End, Backspace/Del, Ctrl+A. Enter — сохранить, Esc — отменить.",
             false,
         );
+    }
+    fn insert_quantity(&mut self, value: &str) -> bool {
+        if !value.bytes().all(|c| c.is_ascii_digit()) {
+            self.notice("Введите целое положительное количество.", true);
+            return false;
+        }
+        if self.qty_select_all && !value.is_empty() {
+            self.quantity_draft.clear();
+            self.qty_cursor = 0;
+            self.qty_select_all = false;
+        }
+        if self.quantity_draft.len() + value.len() > 19 {
+            self.notice("Слишком большое количество.", true);
+            return false;
+        }
+        self.quantity_draft.insert_str(self.qty_cursor, value);
+        self.qty_cursor += value.len();
+        true
+    }
+    fn save_quantity(&mut self) {
+        self.input.clear();
+        match self.quantity_draft.parse::<i64>() {
+            Ok(q) if q > 0 => {
+                self.quantity = q.to_string();
+                if let Some(count) = self.counts.get_mut(self.selected) {
+                    *count = q;
+                }
+                self.editing_qty = false;
+                self.action = if self.batch_direction == Direction::Replenish {
+                    1
+                } else {
+                    0
+                };
+                self.notice(
+                    "Количество сохранено. Выберите действие; Enter — выполнить.",
+                    false,
+                );
+            }
+            _ => self.notice("Введите целое положительное количество.", true),
+        }
+    }
+    fn quantity_key(&mut self, k: KeyEvent) -> bool {
+        let selection = self.qty_select_all;
+        match k.code {
+            KeyCode::Char('a') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.qty_select_all = true;
+                self.qty_cursor = self.quantity_draft.len();
+                return true;
+            }
+            KeyCode::Backspace | KeyCode::Delete if selection => {
+                self.quantity_draft.clear();
+                self.qty_cursor = 0;
+            }
+            KeyCode::Backspace if self.qty_cursor > 0 => {
+                self.qty_cursor -= 1;
+                self.quantity_draft.remove(self.qty_cursor);
+            }
+            KeyCode::Delete if self.qty_cursor < self.quantity_draft.len() => {
+                self.quantity_draft.remove(self.qty_cursor);
+            }
+            KeyCode::Left => {
+                self.qty_cursor = if selection {
+                    0
+                } else {
+                    self.qty_cursor.saturating_sub(1)
+                }
+            }
+            KeyCode::Right => {
+                self.qty_cursor = if selection {
+                    self.quantity_draft.len()
+                } else {
+                    (self.qty_cursor + 1).min(self.quantity_draft.len())
+                }
+            }
+            KeyCode::Home => self.qty_cursor = 0,
+            KeyCode::End => self.qty_cursor = self.quantity_draft.len(),
+            KeyCode::Backspace | KeyCode::Delete => {}
+            KeyCode::Enter => {
+                self.save_quantity();
+                return true;
+            }
+            KeyCode::Esc => {
+                self.editing_qty = false;
+                self.input.clear();
+                return true;
+            }
+            // Do not navigate or activate another stock operation while editing.
+            KeyCode::F(10) => return false,
+            _ => return true,
+        }
+        self.qty_select_all = false;
+        true
+    }
+    fn select_action(&mut self, index: usize) {
+        self.action = index;
+        if index < 2 {
+            self.batch_direction = if index == 1 {
+                Direction::Replenish
+            } else {
+                Direction::Writeoff
+            };
+        }
     }
     fn persist_pending(path: &Path, p: &Pending) -> Result<(), Box<dyn Error>> {
         let bytes = serde_json::to_vec(p)?;
@@ -582,6 +692,9 @@ impl App {
                     false,
                 );
             }
+            return;
+        }
+        if self.editing_qty && self.quantity_key(k) {
             return;
         }
         // Arrow navigation on the empty working screen starts in the menu.
@@ -727,19 +840,12 @@ impl App {
                     && self.mode != Mode::History
                     && self.alternatives.is_empty() =>
             {
-                self.action = if k.code == KeyCode::Left {
+                let next = if k.code == KeyCode::Left {
                     (self.action + 4) % 5
                 } else {
                     (self.action + 1) % 5
                 };
-                if self.action < 2 {
-                    self.batch_direction = if self.action == 1 {
-                        Direction::Replenish
-                    } else {
-                        Direction::Writeoff
-                    };
-                }
-                self.editing_qty = false;
+                self.select_action(next);
             }
             KeyCode::Up | KeyCode::Down if !self.alternatives.is_empty() => {
                 self.alternative_selected = if k.code == KeyCode::Up {
@@ -944,27 +1050,72 @@ fn draw(frame: &mut Frame, a: &App) {
             Constraint::Length(3),
             Constraint::Min(4),
             Constraint::Length(if a.chosen.is_some() && a.alternatives.is_empty() {
-                6
+                if main.width >= 102 {
+                    5
+                } else {
+                    6
+                }
             } else {
                 0
             }),
         ],
     );
-    let prompt = if a.editing_qty {
-        format!(
-            "Количество (Enter — сохранить): {}",
-            if a.input.is_empty() {
-                &a.quantity
-            } else {
-                &a.input
-            }
-        )
-    } else if a.input.is_empty() {
-        "Отсканируйте код или введите название".into()
+    let mut field = String::new();
+    let mut cursor_prefix = String::new();
+    let mut selection = false;
+    let prefix = if a.editing_qty {
+        "Количество (Enter — сохранить): "
     } else {
-        format!("Поиск: {}", a.input)
+        "Код / название: "
     };
-    frame.render_widget(Paragraph::new(prompt).block(block(&title)), regions[0]);
+    if a.editing_qty {
+        field = a.quantity_draft.clone();
+        let cursor = if a.qty_select_all && !a.input.is_empty() {
+            field = a.input.clone();
+            field.len()
+        } else {
+            field.insert_str(a.qty_cursor, &a.input);
+            a.qty_cursor + a.input.len()
+        };
+        cursor_prefix.push_str(&field[..cursor]);
+        selection = a.qty_select_all && a.input.is_empty();
+    } else {
+        field.push_str(&a.input);
+        cursor_prefix.push_str(&field);
+    }
+    let field_width = Line::from(format!("{prefix}{cursor_prefix}")).width();
+    let inner_width = regions[0].width.saturating_sub(2) as usize;
+    let offset = field_width.saturating_sub(inner_width.saturating_sub(1));
+    let mut spans = vec![
+        Span::raw(prefix),
+        Span::styled(
+            field.clone(),
+            if selection {
+                Style::default().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default()
+            },
+        ),
+    ];
+    if !a.editing_qty && field.is_empty() {
+        spans.push(Span::styled(
+            "Отсканируйте или введите код",
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(spans))
+            .scroll((0, offset as u16))
+            .block(block(&title)),
+        regions[0],
+    );
+    if !a.menu_focused && a.alternatives.is_empty() && inner_width > 0 {
+        // Real hardware cursor: terminal performs the blink without our redraws.
+        frame.set_cursor_position((
+            regions[0].x + 1 + (field_width - offset) as u16,
+            regions[0].y + 1,
+        ));
+    }
     let alternatives = !a.alternatives.is_empty();
     let items = if alternatives {
         &a.alternatives
@@ -1057,18 +1208,24 @@ fn draw(frame: &mut Frame, a: &App) {
                 style
             }
         };
-        let buttons = Line::from(vec![
-            Span::styled(" [ Списать F3 ] ", action_style(0, Direction::Writeoff)),
-            Span::raw(" "),
-            Span::styled(" [ Пополнить F2 ] ", action_style(1, Direction::Replenish)),
-            Span::raw(" "),
-            Span::styled(" [ Кол-во F7 ] ", auxiliary_style(2)),
-        ]);
         let batch = if direction == Direction::Writeoff {
             "Списать всё"
         } else {
             "Пополнить всё"
         };
+        let buttons = [
+            (
+                "[ Списать F3 ]".to_owned(),
+                action_style(0, Direction::Writeoff),
+            ),
+            (
+                "[ Пополнить F2 ]".to_owned(),
+                action_style(1, Direction::Replenish),
+            ),
+            ("[ Кол-во F7 ]".to_owned(), auxiliary_style(2)),
+            (format!("[ {batch} F8 ]"), auxiliary_style(3)),
+            ("[ Убрать Del ]".to_owned(), auxiliary_style(4)),
+        ];
         let detail = Text::from(vec![
             Line::styled(&item.title, Style::default().add_modifier(Modifier::BOLD)),
             Line::from(format!(
@@ -1077,16 +1234,33 @@ fn draw(frame: &mut Frame, a: &App) {
                 item.quantity.map(|n| n.to_string()).unwrap_or("—".into()),
                 future.map(|n| n.to_string()).unwrap_or("—".into())
             )),
-            buttons,
-            Line::from(vec![
-                Span::styled(format!(" [ {batch} F8 ] "), auxiliary_style(3)),
-                Span::styled("  [ Убрать Del ]", auxiliary_style(4)),
-            ]),
         ]);
-        frame.render_widget(
-            Paragraph::new(detail).block(block(" Действия • ←→ Enter ")),
-            regions[2],
+        let outer = block(" Действия • ←→ Enter ");
+        let inner = outer.inner(regions[2]);
+        frame.render_widget(outer, regions[2]);
+        let lines = if inner.width >= 100 { 1 } else { 2 };
+        let parts = chunks(
+            inner,
+            Axis::Vertical,
+            vec![Constraint::Length(2), Constraint::Length(lines)],
         );
+        frame.render_widget(Paragraph::new(detail), parts[0]);
+        for (row, group) in buttons.chunks(if lines == 1 { 5 } else { 3 }).enumerate() {
+            let rect = Rect::new(parts[1].x, parts[1].y + row as u16, parts[1].width, 1);
+            let cells = chunks(
+                rect,
+                Axis::Horizontal,
+                vec![Constraint::Ratio(1, group.len() as u32); group.len()],
+            );
+            for ((label, style), cell) in group.iter().zip(cells) {
+                frame.render_widget(
+                    Paragraph::new(label.as_str())
+                        .alignment(Alignment::Center)
+                        .style(*style),
+                    cell,
+                );
+            }
+        }
     }
 }
 fn run() -> Result<(), Box<dyn Error>> {
@@ -1171,6 +1345,31 @@ fn run() -> Result<(), Box<dyn Error>> {
                     burst.push(c, Instant::now());
                     waiting = true;
                     continue;
+                }
+                if burst.pending()
+                    && app.editing_qty
+                    && (matches!(
+                        k.code,
+                        KeyCode::Backspace
+                            | KeyCode::Delete
+                            | KeyCode::Left
+                            | KeyCode::Right
+                            | KeyCode::Home
+                            | KeyCode::End
+                    ) || (k.code == KeyCode::Char('a')
+                        && k.modifiers.contains(KeyModifiers::CONTROL)))
+                {
+                    // Materialize a manual fragment before moving the caret;
+                    // a scanner frame is never inserted into the numeric draft.
+                    if !burst.looks_like_code() && !burst.overflow {
+                        let value = burst.take();
+                        app.insert_quantity(&value);
+                        app.input.clear();
+                        waiting = false;
+                        app.key(k);
+                        dirty = true;
+                        continue;
+                    }
                 }
                 if burst.pending() {
                     match k.code {
@@ -1266,18 +1465,49 @@ mod tests {
             writeoff: true,
             store: false,
         }];
-        for (w, h) in [(79, 23), (80, 24), (120, 35), (160, 50)] {
+        a.select_row(0);
+        for (w, h) in [(79, 23), (80, 24), (120, 35), (160, 50), (200, 50)] {
             let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
             t.draw(|f| draw(f, &a)).unwrap();
             if w >= 80 {
                 let b = t.backend().buffer();
                 let chars = b.content.iter().map(|c| c.symbol()).collect::<String>();
                 assert!(chars.contains("Транзистор BD140"));
+                assert!(chars.contains("[ Списать F3 ]"));
+                assert!(chars.contains("[ Убрать Del ]"));
+                let first = chars[..chars.find("[ Списать F3 ]").unwrap()]
+                    .chars()
+                    .count();
+                let last = chars[..chars.find("[ Убрать Del ]").unwrap()]
+                    .chars()
+                    .count();
+                if w == 200 {
+                    assert_eq!(first / w as usize, last / w as usize);
+                    assert!(last - first > 80);
+                }
                 if w >= 120 {
                     assert!(chars.contains("Последние операции"));
                 }
             }
         }
+    }
+    #[test]
+    fn input_cursor_tracks_quantity_caret() {
+        let mut a = app();
+        let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        t.draw(|f| draw(f, &a)).unwrap();
+        let start = t.get_cursor_position().unwrap();
+        a.input = "тест".into();
+        t.draw(|f| draw(f, &a)).unwrap();
+        let typed = t.get_cursor_position().unwrap();
+        assert_eq!(typed.x, start.x + 4);
+        assert_eq!(typed.y, start.y);
+        a.begin_quantity();
+        t.draw(|f| draw(f, &a)).unwrap();
+        let end = t.get_cursor_position().unwrap();
+        a.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        t.draw(|f| draw(f, &a)).unwrap();
+        assert_eq!(t.get_cursor_position().unwrap().x + 1, end.x);
     }
     #[test]
     fn arrows_navigate_menu_on_empty_screen() {
@@ -1345,9 +1575,63 @@ mod tests {
             writeoff: true,
             store: false,
         });
-        a.editing_qty = true;
+        a.begin_quantity();
+        a.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(a.quantity_draft, "");
         a.accept_input("12", false);
         assert_eq!(a.quantity, "12");
+        a.begin_quantity();
+        a.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        a.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(a.quantity_draft, "2");
+        assert_eq!(a.qty_cursor, 0);
+        a.insert_quantity("3");
+        assert_eq!(a.quantity_draft, "32");
+        a.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        a.insert_quantity("100");
+        assert_eq!(a.quantity_draft, "100");
+        a.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(a.quantity, "12");
+        a.begin_quantity();
+        a.accept_input("3", false);
+        assert_eq!(a.quantity, "123");
+    }
+    #[test]
+    fn row_navigation_retains_action_even_when_stock_changes() {
+        let mut a = app();
+        a.rows = (1..=3)
+            .map(|id| Item {
+                id,
+                title: format!("Item {id}"),
+                code: None,
+                quantity: Some(if id == 2 { 0 } else { 5 }),
+                place: String::new(),
+                partial: false,
+                coded: false,
+                replenish: true,
+                writeoff: true,
+                store: false,
+            })
+            .collect();
+        a.counts = vec![1, 2, 3];
+        a.select_row(0);
+        let press = |a: &mut App, code| a.key(KeyEvent::new(code, KeyModifiers::NONE));
+        press(&mut a, KeyCode::Left); // from write-off to Remove
+        assert_eq!(a.action, 4);
+        press(&mut a, KeyCode::Down);
+        assert_eq!((a.selected, a.action), (1, 4));
+        assert_eq!(a.quantity, "2");
+        press(&mut a, KeyCode::Down);
+        assert_eq!((a.selected, a.action), (2, 4));
+        press(&mut a, KeyCode::Up);
+        press(&mut a, KeyCode::Enter); // remove selected row, no stock operation
+        assert_eq!(a.rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1, 3]);
+        assert_eq!(a.action, 4);
+        press(&mut a, KeyCode::Right);
+        press(&mut a, KeyCode::Right);
+        press(&mut a, KeyCode::Left);
+        assert_eq!(a.action, 0);
+        assert!(a.batch_direction == Direction::Writeoff);
     }
     #[test]
     fn persisted_request_cannot_be_overwritten() {

@@ -90,7 +90,7 @@ def main():
                 key(code.encode()+b"\r")
                 key(b"\x1b[B")  # Select screws, not the last scanned first item
                 key(b"\x1b[18~") # F7 quantity edit
-                key(b"100\r")
+                key(b"\x7f100\r")
                 assert stock()==10 and stock(second)==150, "Scan or quantity unexpectedly changed stock"
                 key(b"\x1b[19~") # F8 write off the whole list
                 wait_stock(8)
@@ -100,7 +100,7 @@ def main():
                 key(code.encode()+b"\r")
                 key(code.encode()+b"\r")
                 key(second_code.encode()+b"\r")
-                key(b"\x1b[18~"); key(b"100\r")
+                key(b"\x1b[18~"); key(b"\x7f100\r")
                 key(b"\x1b[C")  # select replenishment, F8 applies its direction
                 key(b"\x1b[19~")
                 wait_stock(10)
