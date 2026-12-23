@@ -5,6 +5,7 @@
     :loading="loading"
     :error="error"
     :empty-message="t('search.empty')"
+    @refresh="search"
     route-pagination
   />
 </template>

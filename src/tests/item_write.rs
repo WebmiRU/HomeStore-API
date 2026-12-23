@@ -57,3 +57,25 @@ fn move_item_preserves_quantity_codes_and_stock_history(){
     assert_eq!(payload(&tx,1,"item",2).unwrap()["store_id"],2);
     tx.commit().unwrap();
 }
+
+#[test]
+fn placement_sets_absolute_quantity_and_preserves_unchecked_stock(){
+    let mut c=crate::tests::fixture();let tx=c.transaction().unwrap();
+    tx.execute("INSERT INTO store(id,user_id,title) VALUES(2,1,'Destination'),(3,2,'Private')",[]).unwrap();
+    let before=payload(&tx,1,"item",2).unwrap();
+    assert_eq!(before["quantity"],5);
+    let r=place(&tx,1,json!({"store_id":2,"items":[{"item_id":2,"expected_store_id":1,"expected_quantity":5,"quantity":3}]}),"test").unwrap();
+    assert_eq!(r["data"][0]["quantity"],3);
+    assert_eq!(payload(&tx,1,"item",2).unwrap()["store_id"],2);
+    assert_eq!(tx.query_row("SELECT quantity FROM item WHERE id=2",[],|r|r.get::<_,i64>(0)).unwrap(),3);
+    let movement:(i64,i64)=tx.query_row("SELECT before,after FROM stock_operation_item WHERE item_id=2 ORDER BY id DESC LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(movement,(5,3));
+    place(&tx,1,json!({"store_id":1,"items":[{"item_id":2,"expected_store_id":2,"expected_quantity":3}]}),"test").unwrap();
+    assert_eq!(payload(&tx,1,"item",2).unwrap()["quantity"],3);
+    assert!(place(&tx,1,json!({"store_id":3,"items":[{"item_id":2,"expected_store_id":1,"expected_quantity":3}]}),"test").is_err());
+    assert!(place(&tx,1,json!({"store_id":2,"items":[{"item_id":2,"expected_store_id":1,"expected_quantity":5,"quantity":1}]}),"test").is_err());
+    assert!(place(&tx,1,json!({"store_id":2,"items":[{"item_id":2,"expected_store_id":1,"expected_quantity":3},{"item_id":999,"expected_store_id":null,"expected_quantity":null}]}),"test").is_err());
+    assert_eq!(payload(&tx,1,"item",2).unwrap()["store_id"],1);
+    assert_eq!(tx.query_row("SELECT item_id FROM code WHERE id=4",[],|r|r.get::<_,Option<i64>>(0)).unwrap(),Some(2));
+    tx.commit().unwrap();
+}

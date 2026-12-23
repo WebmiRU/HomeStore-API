@@ -364,6 +364,7 @@
       </div>
 
       <div class="scan-controls">
+        <MassPlacementButton :items="placementItems" :disabled="submitting || scanBusy || !!currentAmbiguity || scanHold" @opened="placementOpen = $event" @done="placementDone" />
         <button
           type="button"
           class="scan-submit"
@@ -403,7 +404,7 @@
       </div>
     </div>
 
-    <HomeFavorites v-if="favoritesOptions.show_favorites" :actions-disabled="submitting || scanBusy || !!currentAmbiguity || scanHold || (readOnly && !stockWrite)" :submitting="submitting" />
+    <HomeFavorites :key="favoritesRevision" v-if="favoritesOptions.show_favorites" :actions-disabled="submitting || scanBusy || !!currentAmbiguity || scanHold || (readOnly && !stockWrite)" :submitting="submitting" />
 
     <CodeAmbiguityDialog
       :request="currentAmbiguity"
@@ -529,6 +530,15 @@ const chosenMatchByCode = ref<Record<string, number>>({})
 // между страницей и окном, и объявлять его второй раз здесь не нужно.
 import type { AmbiguityRequest } from '~/components/CodeAmbiguityDialog.vue'
 const scanList = ref<ScanEntry[]>([])
+const placementOpen = ref(false)
+const placementItems = computed(() => scanList.value.filter(e => !e.done).map(e => ({ item_id: e.item_id, count: e.count })))
+function placementDone(ids: number[]) {
+  const selected = new Set(ids)
+  for (const entry of [...scanList.value]) if (!entry.done && selected.has(entry.item_id)) removeFromScanList(entry)
+  if (!scanList.value.some(e => !e.done)) comment.value = ''
+  favoritesRevision.value++
+}
+const favoritesRevision = ref(0)
 const foundChain = ref<ChainCrumb[]>([])
 const scanChains = ref<Record<string, ChainCrumb[]>>({})
 const matchChains = ref<Record<number, ChainCrumb[]>>({})
@@ -1246,7 +1256,7 @@ function formatDate(iso: string): string {
 // Hardware and direct scan links use the same FIFO. Stop on network errors
 // and unresolved ambiguity, and never modify the pending batch during POST.
 async function drainScans() {
-  if (!import.meta.client || !alive || scanning.value || submitting.value || scanHold.value || currentAmbiguity.value) return
+  if (!import.meta.client || !alive || scanning.value || submitting.value || scanHold.value || placementOpen.value || currentAmbiguity.value) return
   const next = scanQueue.value[0]
   if (!next) return
   if (next.actor !== scanActor()) {
@@ -1275,7 +1285,7 @@ function discardQueuedScans() {
   scanHold.value = false
 }
 watch(
-  () => [scanQueue.value.length, submitting.value, scanning.value, scanHold.value, currentAmbiguity.value],
+  () => [scanQueue.value.length, submitting.value, scanning.value, scanHold.value, placementOpen.value, currentAmbiguity.value],
   () => { void drainScans() },
   { flush: 'post', immediate: true },
 )

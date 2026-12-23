@@ -4,6 +4,7 @@
       <h3 class="page-title">{{ t('items.list') }}</h3>
       <div class="page-header-actions">
         <MassLabelListButton :item-ids="selectedIds" :store-ids="[]" @done="clearSelection" />
+        <MassPlacementButton :items="selectedIds.map(id => ({ item_id: id, count: 1 }))" @done="clearSelection(); loadItems(Number(route.query.page) || 1)" />
         <NuxtLink to="/item-import" class="btn-add btn-exchange">{{ t('item_packs.import_short') }}</NuxtLink>
         <NuxtLink :to="{path:'/item-export',query:selectedIds.length?{ids:selectedIds.join(',')}:{}}" class="btn-add btn-exchange">{{ t('item_packs.export_short') }}</NuxtLink>
         <!--

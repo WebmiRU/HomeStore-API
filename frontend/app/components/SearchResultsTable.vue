@@ -2,6 +2,7 @@
   <div class="search-page">
     <div class="page-header">
       <h3 class="page-title">{{ title }}</h3>
+      <MassPlacementButton v-if="labelActions" :items="selectedItemIds.map(id => ({ item_id: id, count: 1 }))" :disabled="actionsDisabled" @done="clearSelection(); emit('refresh')" />
       <MassLabelListButton
         v-if="labelActions"
         :item-ids="selectedItemIds"
@@ -195,6 +196,7 @@ const props = withDefaults(defineProps<{
   actionsDisabled?: boolean
   labelActions?: boolean
 }>(), { routePagination: false, actionsDisabled: false, labelActions: true })
+const emit = defineEmits<{ refresh: [] }>()
 const results = computed(() => props.results)
 const selectedItems = ref<Set<number>>(new Set())
 const selectedStores = ref<Set<number>>(new Set())

@@ -222,3 +222,38 @@ pub(super) async fn delete(c:&Transaction<'_>,actor:i64,id:i64,agent:&str)->Resu
     if c.execute("UPDATE public.item SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",&[&id,&o]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
     write_pg::audit_as(c,"item",actor,o,id,"deleted",json!({"snapshot":before}),agent).await
 }
+
+pub(super) async fn place(c:&Transaction<'_>,actor:i64,body:Value,agent:&str)->Result<Value>{
+    let (dest,rows)=crate::item_write::placement_input(&body)?;
+    let owner=super::access_pg::owner(c,actor,"store",dest).await?;
+    write_pg::catalog_lock(c,owner,true).await?;
+    if super::access_pg::authorize(c,actor,"store",dest,"move").await?!=owner{return Err(ApiError::Forbidden)}
+    let mut planned=Vec::new();
+    for row in rows{
+        if super::access_pg::authorize(c,actor,"item",row.id,"move").await?!=owner{return Err(ApiError::Forbidden)}
+        c.query_opt("SELECT id FROM public.item WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE",&[&row.id,&owner]).await.map_err(err)?.ok_or(ApiError::Missing)?;
+        let before=catalog_pg::payload(c,owner,"item",row.id).await?;
+        if row.quantity.is_some() && c.query_one("SELECT EXISTS(SELECT 1 FROM public.item_partial_property WHERE item_id=$1)",&[&row.id]).await.map_err(err)?.get::<_,bool>(0){
+            return Err(bad("quantity","Количество расходуемого предмета нельзя изменить размещением"));
+        }
+        let quantity=crate::item_write::placement_quantity(&row,&before)?;
+        if row.quantity.is_some(){
+            super::access_pg::authorize(c,actor,"item",row.id,"correct").await?;
+            super::access_pg::authorize(c,actor,"store",dest,"correct").await?;
+        }
+        planned.push((row.id,before,quantity));
+    }
+    let mut result=Vec::new();
+    for (id,before,quantity) in planned{
+        if before["store_id"].as_i64()!=Some(dest)||before["quantity"].as_i64()!=quantity{
+            if c.execute("UPDATE public.item SET store_id=$1,quantity=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND user_id=$4 AND deleted_at IS NULL",&[&dest,&quantity,&id,&owner]).await.map_err(err)?!=1{return Err(ApiError::Missing)}
+            let after=catalog_pg::payload(c,owner,"item",id).await?;
+            write_pg::audit_as(c,"item",actor,owner,id,"updated",json!({"changes":writes::changes(&before,&after),"placement":true}),agent).await?;
+            if let (Some(b),Some(a))=(before["quantity"].as_i64(),quantity){
+                movement(c,actor,owner,id,before["title"].as_str().ok_or(ApiError::Internal)?,b,a,"Размещение в хранилище: установка количества").await?;
+            }
+        }
+        result.push(json!({"item_id":id,"store_id":dest,"quantity":quantity}));
+    }
+    Ok(json!({"data":result}))
+}

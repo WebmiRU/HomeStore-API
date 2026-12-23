@@ -419,3 +419,9 @@ SQLite 29 и PostgreSQL 13 добавляют copies в связи списка 
 
 - Terminal: software caret restricted to the input cell (hardware cursor hidden); F8 always writes off the batch, F4 always replenishes it. Both controls and both stock previews stay in fixed positions independently of action focus and available stock.
 - Fixed Windows-only unused File import in the terminal: the Unix directory fsync uses fs::File within its existing cfg(unix) block.
+
+### Массовое размещение предметов
+
+- В режимах сканирования, списке предметов и результатах поиска добавлено размещение в выбранном хранилище.
+- По умолчанию устанавливается абсолютное количество из списка, без увеличения/уменьшения относительно остатка. Без галочки количество сохраняется. Особый учёт (индивидуальные коды, частичный расход, единственный экземпляр) не меняется.
+- API `POST /item/place-batch` в SQLite и PostgreSQL проверяет исходное состояние, права перемещения и коррекции, принадлежность одному владельцу; выполняет всю пачку транзакционно, ведёт аудит и журнал изменений количества.

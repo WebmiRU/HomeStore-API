@@ -568,6 +568,7 @@ fn router_network(app:App,lan:Option<std::net::Ipv4Addr>)->Router{
         .route("/version", get(build_version))
         .route("/code/search", get(code_api))
         .route("/item", get(list_api).post(item_write::create))
+        .route("/item/place-batch", axum::routing::post(item_write::place_batch))
         .route("/item/{id}", get(detail_api).put(item_write::update).delete(item_write::remove))
         .route("/search", get(search_api))
         .route("/operation", axum::routing::post(operations::apply))

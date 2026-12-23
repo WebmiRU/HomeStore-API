@@ -202,3 +202,69 @@ pub(crate) async fn remove(Scoped(a):Scoped,Path(id):Path<i64>,h:HeaderMap)->Res
 #[cfg(test)]
 #[path = "tests/item_write.rs"]
 mod tests;
+
+// Absolute-count placement, distinct from replenish/writeoff increments.
+pub(crate) struct PlacementRow {
+    pub id:i64, pub expected_store:Option<i64>, pub expected_quantity:Option<i64>, pub quantity:Option<i64>,
+}
+pub(crate) fn placement_input(body:&Value)->Result<(i64,Vec<PlacementRow>),ApiError>{
+    let dest=number(&body["store_id"],"store_id",1)?.ok_or_else(||invalid("store_id","Выберите хранилище"))?;
+    let rows=body["items"].as_array().filter(|v|!v.is_empty()&&v.len()<=1000).ok_or_else(||invalid("items","Выберите от 1 до 1000 предметов"))?;
+    let mut seen=HashSet::new();let mut result=Vec::new();
+    for row in rows{
+        let id=number(&row["item_id"],"item_id",1)?.ok_or_else(||invalid("item_id","Invalid item id"))?;
+        if !seen.insert(id){return Err(invalid("items","Предмет указан дважды"))}
+        if row.get("expected_store_id").is_none()||row.get("expected_quantity").is_none(){return Err(invalid("items","Отсутствует исходное состояние предмета"))}
+        let expected_store=number(&row["expected_store_id"],"expected_store_id",1)?;
+        let expected_quantity=number(&row["expected_quantity"],"expected_quantity",0)?;
+        let quantity=if let Some(v)=row.get("quantity"){Some(number(v,"quantity",0)?.ok_or_else(||invalid("quantity","Укажите количество"))?)}else{None};
+        result.push(PlacementRow{id,expected_store,expected_quantity,quantity});
+    }
+    result.sort_by_key(|r|r.id);Ok((dest,result))
+}
+pub(crate) fn placement_quantity(row:&PlacementRow,before:&Value)->Result<Option<i64>,ApiError>{
+    let old=before["quantity"].as_i64();
+    if row.expected_store!=before["store_id"].as_i64()||row.expected_quantity!=old{
+        return Err(invalid("items","Хранилище или остаток изменились. Обновите список перед размещением."));
+    }
+    if let Some(q)=row.quantity{
+        if old.is_none()||before["release_code_on_writeoff"]==true||before["partial_writeoff"]==true{
+            return Err(invalid("quantity","Количество этого предмета задаётся индивидуальными кодами, расходуемыми свойствами или режимом единственного экземпляра"));
+        }
+        Ok(Some(q))
+    }else{Ok(old)}
+}
+pub(crate) fn place(c:&Connection,actor:i64,body:Value,agent:&str)->ApiResult{
+    let (dest,rows)=placement_input(&body)?;
+    let owner=crate::access::authorize(c,actor,"store",dest,"move")?;
+    let mut planned=Vec::new();
+    for row in rows{
+        if crate::access::authorize(c,actor,"item",row.id,"move")?!=owner{return Err(ApiError::Forbidden)}
+        let before=payload(c,owner,"item",row.id)?;
+        if row.quantity.is_some() && c.query_row("SELECT EXISTS(SELECT 1 FROM item_partial_property WHERE item_id=?1)",[row.id],|r|r.get::<_,bool>(0))?{
+            return Err(invalid("quantity","Количество расходуемого предмета нельзя изменить размещением"));
+        }
+        let quantity=placement_quantity(&row,&before)?;
+        if row.quantity.is_some(){
+            crate::access::authorize(c,actor,"item",row.id,"correct")?;
+            crate::access::authorize(c,actor,"store",dest,"correct")?;
+        }
+        planned.push((row.id,before,quantity));
+    }
+    let mut result=Vec::new();
+    for (id,before,quantity) in planned{
+        if before["store_id"].as_i64()!=Some(dest)||before["quantity"].as_i64()!=quantity{
+            if c.execute("UPDATE item SET store_id=?1,quantity=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3 AND user_id=?4 AND deleted_at IS NULL",params![dest,quantity,id,owner])?!=1{return Err(ApiError::Missing)}
+            let after=payload(c,owner,"item",id)?;
+            writes::audit_as(c,"item",actor,owner,id,"updated",json!({"changes":writes::changes(&before,&after),"placement":true}),agent)?;
+            if let (Some(b),Some(a))=(before["quantity"].as_i64(),quantity){
+                movement(c,actor,owner,id,before["title"].as_str().ok_or(ApiError::Internal)?,b,a,"Размещение в хранилище: установка количества")?;
+            }
+        }
+        result.push(json!({"item_id":id,"store_id":dest,"quantity":quantity}));
+    }
+    Ok(json!({"data":result}))
+}
+pub(crate) async fn place_batch(Scoped(a):Scoped,h:HeaderMap,Json(body):Json<Value>)->Result<Json<Value>,ApiError>{
+    let agent=auth::agent(&h);Ok(Json(writes::run(a,move|c,o|place(c,o,body,&agent)).await?))
+}

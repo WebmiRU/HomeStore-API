@@ -215,6 +215,10 @@ class ItemModule extends FetchFactory<any> {
     return ((result as any)?.data ?? result) as ItemResponse
   }
 
+  async placeBatch(store_id: number, items: { item_id: number; expected_store_id: number | null; expected_quantity: number | null; quantity?: number }[]): Promise<void> {
+    await this.call('POST', this.baseUrl + '/place-batch', { store_id, items })
+  }
+
   async delete(id: number): Promise<void> {
     await this.call('DELETE', `${this.baseUrl}/${id}`)
   }
