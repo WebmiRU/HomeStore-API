@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from release_version import resolve_version, require_binary_identity, windows_numeric_version
+from release_version import resolve_version, require_binary_identity, windows_numeric_version, cargo_build_env
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,7 +39,7 @@ def compiler_crash(message):
 def cargo_release_attempt(opt_level=None):
     icon = binary = None
     compiler_crashed = False
-    env = os.environ.copy()
+    env = cargo_build_env(*resolve_version(), HOMESTORE_DISTRIBUTION="windows")
     if opt_level is not None:
         env["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = opt_level
     with subprocess.Popen(
@@ -162,9 +162,11 @@ def main():
     if (args.binary or args.icon) and not args.skip_build:
         parser.error("--binary and --icon require --skip-build")
     nsis = find_makensis(args.makensis)
-    version, _ = resolve_version()
+    version, commit = resolve_version()
     print(f"Building HomeStore installer v{version} (Cargo package version 0.0.0 is a placeholder)", flush=True)
     binary, icon = existing_release(args.binary, args.icon) if args.skip_build else build_release()
+    # Reject stale builds before replacing portable executable or frontend assets.
+    require_binary_identity(binary, version, commit)
     output = args.output.resolve()
     cmd = [sys.executable, str(ROOT / "scripts/build-portable.py"),
            "--skip-build", "--binary", str(binary), "--output", str(output)]
