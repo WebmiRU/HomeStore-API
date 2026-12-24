@@ -404,7 +404,7 @@
       </div>
     </div>
 
-    <HomeFavorites :key="favoritesRevision" v-if="favoritesOptions.show_favorites" :actions-disabled="submitting || scanBusy || !!currentAmbiguity || scanHold || (readOnly && !stockWrite)" :submitting="submitting" />
+    <HomeFavorites :key="favoritesRevision" v-if="activeMode === 'search' && favoritesOptions.show_favorites" :actions-disabled="submitting || scanBusy || !!currentAmbiguity || scanHold || (readOnly && !stockWrite)" :submitting="submitting" />
 
     <CodeAmbiguityDialog
       :request="currentAmbiguity"
