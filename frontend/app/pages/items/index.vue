@@ -64,15 +64,8 @@
         Вложенности у него нет: у предмета ровно одно хранилище, и отбор «лежит
         здесь» — это и есть вопрос, который фильтр и задаёт.
       -->
-      <label class="filter">
-        <span class="filter-label">{{ t('items.store') }}</span>
-        <select :value="storeFilter" class="filter-select" @change="onStoreChange">
-          <option :value="null">{{ t('placeholders.all') }}</option>
-          <option v-for="option in storeOptions" :key="option.id" :value="option.id">
-            {{ '—'.repeat(option.depth) }}{{ option.depth > 0 ? ' ' : '' }}{{ option.title }}
-          </option>
-        </select>
-      </label>
+      <StorageSearchSelect class="storage-filter" :model-value="storeFilter" :label="t('items.store')"
+        :options="storeOptions" compact @update:model-value="onStoreChange" />
 
       <span class="filter-reset-wrap">
         <a
@@ -251,6 +244,7 @@
 </template>
 
 <script setup lang="ts">
+import { storagePaths, storageEmptyOption } from '~/utils/storageSearchOptions'
 import { itemLink } from '~/utils/itemReturn'
 import { ref, computed, onMounted, watch } from 'vue'
 import { formatAmount } from '~/utils/amount'
@@ -308,31 +302,12 @@ const storeFilter = computed<number | null>(() => {
   return Number.isFinite(value) && value > 0 ? value : null
 })
 
-/**
- * Хранилища плоским списком с отступом по глубине.
- *
- * Готовый useStoreSelectOptions отдаёт группы по складам — так устроен выбор
- * хранилища в карточке предмета, где сначала выбирают склад, потом ящик. В
- * фильтре складов нет, и группы превратились бы в лишний уровень вложенности.
- */
+/** Все доступные хранилища с полными путями; сброс фильтра — отдельная опция. */
 const storeOptions = computed(() => {
-  const byParent = new Map<number | null, StoreResponse[]>()
-  for (const store of stores.value) {
-    const list = byParent.get(store.parent_id) ?? []
-    list.push(store)
-    byParent.set(store.parent_id, list)
-  }
-
-  const rows: { id: number; title: string; depth: number }[] = []
-  const walk = (parentId: number | null, depth: number) => {
-    for (const store of (byParent.get(parentId) ?? []).sort((a, b) => a.id - b.id)) {
-      rows.push({ id: store.id, title: store.title, depth })
-      walk(store.id, depth + 1)
-    }
-  }
-  walk(null, 0)
-
-  return rows
+  const paths = storagePaths(stores.value)
+  return [storageEmptyOption(t('placeholders.all')), ...stores.value.map(s => ({
+    id: s.id, title: s.title, path: paths.get(s.id) ?? s.title,
+  }))]
 })
 
 /**
@@ -513,9 +488,8 @@ function onVendorChange(event: Event) {
   router.push({ query })
 }
 
-function onStoreChange(event: Event) {
-  const raw = Number((event.target as HTMLSelectElement).value)
-  const query = { ...route.query, page: undefined, store_id: raw > 0 ? raw : undefined }
+function onStoreChange(value: number | null) {
+  const query = { ...route.query, page: undefined, store_id: value ?? undefined }
 
   router.push({ query })
 }
@@ -623,6 +597,8 @@ watch(
   font-size: 13px;
   color: var(--text-muted);
 }
+
+.storage-filter { width: 260px; max-width: 100%; }
 
 .filter-select {
   /* Ширина держится у обоих селектов: в столбике иначе он схлопывается до
