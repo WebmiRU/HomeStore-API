@@ -5,13 +5,7 @@
       <p v-if="loading">{{ t('common.loading') }}</p>
       <div v-else-if="loadError" role="alert" class="placement-error">{{ loadError }}</div>
       <template v-else>
-        <label>{{ t('placement.destination') }}
-          <input v-model="filter" :placeholder="t('placement.filter')" :disabled="busy" />
-          <select v-model="destination" :disabled="busy">
-            <option :value="null" disabled>{{ t('placement.choose') }}</option>
-            <option v-for="store in visibleStores" :key="store.id" :value="store.id">{{ path(store) }}</option>
-          </select>
-        </label>
+        <StorageSearchSelect v-model="destination" :label="t('placement.destination')" :options="destinationOptions" :disabled="busy || lookingUp" />
         <label>{{ t('placement.scan') }}
           <span class="code-field">
             <input ref="codeInput" v-model="code" :disabled="busy || lookingUp" @keydown="codeKey" @keydown.enter.prevent.stop="lookup(code)" @keydown.tab="codeTab" />
@@ -59,7 +53,6 @@ const codeInput = ref<HTMLInputElement>()
 const rows = ref<Row[]>([])
 const stores = ref<StoreResponse[]>([])
 const destination = ref<number | null>(null)
-const filter = ref('')
 const code = ref('')
 const setQuantity = ref(true)
 const loading = ref(true)
@@ -74,7 +67,7 @@ function path(store: StoreResponse) {
   return [store.warehouse?.title, ...parents.map(p => p.title), store.title].filter(Boolean).join(' / ')
 }
 const destinations = computed(() => stores.value.filter(s => s.can_move !== false && rows.value.every(r => r.owner == null || s.user_id == null || r.owner === s.user_id)))
-const visibleStores = computed(() => destinations.value.filter(s => s.id === destination.value || path(s).toLowerCase().includes(filter.value.trim().toLowerCase())).sort((a,b) => path(a).localeCompare(path(b))))
+const destinationOptions = computed(() => destinations.value.map(s => ({ id: s.id, title: s.title, path: path(s) })))
 const changed = computed(() => rows.value.filter(r => !r.special && r.count !== r.quantity).length)
 const valid = computed(() => !loading.value && !loadError.value && !busy.value && !lookingUp.value && destination.value !== null && destinations.value.some(s => s.id === destination.value) && rows.value.length > 0 && (!setQuantity.value || rows.value.every(r => r.special || (r.canCorrect && Number.isSafeInteger(r.count) && r.count >= 0))))
 function close() { if (!busy.value) emit('close') }
@@ -85,7 +78,7 @@ async function lookup(value: string) {
     const result = await $api.code.search(value.trim())
     const id = 'type' in result && result.type === 'store' ? result.payload?.id : null
     if (!id || !destinations.value.some(s => s.id === id)) { error.value = t('placement.invalid_code'); return }
-    destination.value = id; filter.value = ''; code.value = ''
+    destination.value = id; code.value = ''
   } catch (e) { error.value = formatApiError(e, t('placement.invalid_code')) }
   finally { lookingUp.value = false }
 }
@@ -141,11 +134,11 @@ async function submit() {
 form, label { display:grid; gap:8px; }
 form { gap:14px; }
 h3,p { margin:0; }
-input,select,button { font:inherit; border:1px solid var(--border-strong); border-radius:5px; background:var(--bg-elevated); color:var(--text); padding:8px; min-width:0; }
-select { width:100%; }
+input:not([type='checkbox']),button { font:inherit; border:1px solid var(--border-strong); border-radius:5px; background:var(--bg-elevated); color:var(--text); padding:8px; min-width:0; }
 .code-field { display:flex; gap:8px; }
 .code-field input { flex:1; }
-.quantity-toggle { display:flex; align-items:center; }
+.quantity-toggle { display:flex; align-items:center; cursor:pointer; }
+.quantity-toggle input[type='checkbox'] { flex-shrink:0; }
 .rows { display:grid; gap:8px; }
 .placement-row { display:grid; grid-template-columns: minmax(0,1fr) 120px; align-items:center; gap:12px; border-bottom:1px solid var(--border-strong); padding:8px 0; }
 .placement-row small { display:block; color:var(--text-muted); overflow-wrap:anywhere; }
