@@ -51,3 +51,6 @@
 # Local Rust listener and temporary configuration
 /*.rust-listen
 /*.json.*.tmp
+
+# Downloaded build asset cache (regenerated locally)
+homestore-asset-cache/
