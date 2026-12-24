@@ -30,20 +30,11 @@
           <span class="field-hint">{{ t('items.vendor_hint') }}</span>
         </label>
 
-        <label class="field">
-          <span class="field-label">{{ t('form.store') }}</span>
-          <select v-model.number="form.store_id" class="field-select" @change="refreshCatalog">
-            <option :value="null">{{ t('placeholders.none') }}</option>
-            <optgroup v-for="group in storeGroups" :key="group.label" :label="group.label">
-              <option v-for="opt in group.options" :key="opt.id" :value="opt.id"
-                >{{ opt.own ? '●' : '○' }} {{ '\u2014'.repeat(opt.depth)
-                }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option
-              >
-            </optgroup>
-          </select>
+        <div class="field">
+          <StorageSearchSelect v-model="form.store_id" :label="t('form.store')" :options="storageOptions" compact @update:model-value="refreshCatalog" />
           <span class="field-hint">{{ t('items.own_storage_hint') }}</span>
           <span v-if="!catalogAllowed" class="field-hint">{{ t('access_rights.catalog_unavailable') }}</span>
-        </label>
+        </div>
 
         <label class="field">
           <span class="field-label">{{ t('form.category') }}</span>
@@ -173,6 +164,7 @@ import type { DictionaryResponse } from '~/repository/modules/dictionary'
 import type { PropertyResponse } from '~/repository/modules/property'
 import type { ItemPropertyInput, ItemPartialPropertyInput } from '~/repository/modules/item'
 import type { ImageResponse } from '~/repository/modules/image'
+import { storagePaths, storageEmptyOption, type StorageSearchOption } from '~/utils/storageSearchOptions'
 import { useStoreSelectOptions, type StoreSelectGroup } from '~/composables/storeSelectOptions'
 import { categorySelectOptions } from '~/composables/categorySelectOptions'
 import { vendorSelectOptions } from '~/composables/vendorSelectOptions'
@@ -363,6 +355,23 @@ watch(
 )
 
 const storeGroups = computed<StoreSelectGroup[]>(() => useStoreSelectOptions(stores.value))
+
+const storageOptions = computed<StorageSearchOption[]>(() => {
+  const paths = storagePaths(stores.value)
+  const options: StorageSearchOption[] = []
+  options.push(storageEmptyOption(t('placeholders.none')))
+  for (const group of storeGroups.value) {
+    for (const opt of group.options) {
+      options.push({
+        id: opt.id,
+        title: (opt.own ? '● ' : '○ ') + opt.title,
+        path: paths.get(opt.id) ?? group.label + ' / ' + opt.title,
+        display: (opt.own ? '● ' : '○ ') + (paths.get(opt.id) ?? group.label + ' / ' + opt.title),
+      })
+    }
+  }
+  return options
+})
 
 const stores = ref<StoreResponse[]>([])
 const categories = ref<CategoryResponse[]>([])
