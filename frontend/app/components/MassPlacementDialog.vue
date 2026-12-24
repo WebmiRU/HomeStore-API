@@ -41,6 +41,7 @@
   </dialog>
 </template>
 <script setup lang="ts">
+import { storagePaths } from '~/utils/storageSearchOptions'
 import type { StoreResponse } from '~/repository/modules/store'
 import { keyToLatin } from '~/utils/scanKey'
 const props = defineProps<{ items: { item_id: number; count: number }[] }>()
@@ -61,11 +62,8 @@ const error = ref('')
 const busy = ref(false)
 const lookingUp = ref(false)
 let alive = true
-function path(store: StoreResponse) {
-  const parents = [...(store.parents ?? [])]
-  if (parents.length > 1 && parents[0]?.parent_id != null && parents.at(-1)?.parent_id == null) parents.reverse()
-  return [store.warehouse?.title, ...parents.map(p => p.title), store.title].filter(Boolean).join(' / ')
-}
+const paths = computed(() => storagePaths(stores.value))
+function path(store: StoreResponse) { return paths.value.get(store.id) ?? store.title }
 const destinations = computed(() => stores.value.filter(s => s.can_move !== false && rows.value.every(r => r.owner == null || s.user_id == null || r.owner === s.user_id)))
 const destinationOptions = computed(() => destinations.value.map(s => ({ id: s.id, title: s.title, path: path(s) })))
 const changed = computed(() => rows.value.filter(r => !r.special && r.count !== r.quantity).length)
