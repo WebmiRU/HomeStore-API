@@ -71,15 +71,9 @@
           </select>
         </label>
 
-        <label class="field">
-          <span class="field-label">{{ t('form.parent') }}</span>
-          <select v-model.number="form.parent_id" class="field-select">
-            <option :value="null">{{ t('placeholders.none') }}</option>
-            <option v-for="opt in parentOptions" :key="opt.id" :value="opt.id"
-              >{{ '\u2014'.repeat(opt.depth) }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option
-            >
-          </select>
-        </label>
+        <div class="field">
+          <StorageSearchSelect v-model="form.parent_id" :label="t('form.parent')" :options="[storageEmptyOption(t('placeholders.none')), ...parentOptions]" compact />
+        </div>
 
         <label v-if="!seriesMode" class="field">
           <span class="field-label">{{ t('form.code') }}</span>
@@ -119,6 +113,7 @@
 </template>
 
 <script setup lang="ts">
+import { storagePaths, storageEmptyOption, type StorageSearchOption } from '~/utils/storageSearchOptions'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import type { StoreResponse } from '~/repository/modules/store'
 import type { LabelPresetResponse } from '~/repository/modules/labelPreset'
@@ -215,47 +210,7 @@ function imagesPayload(): { id: number; alt?: string | null }[] {
     .map((img) => ({ id: img.id, alt: img.alt ?? null }))
 }
 
-interface ParentOption {
-  id: number
-  title: string
-  depth: number
-}
-
-const parentOptions = ref<ParentOption[]>([])
-
-interface TreeNode {
-  store: StoreResponse
-  children: TreeNode[]
-}
-
-function buildTree(stores: StoreResponse[]): TreeNode[] {
-  const map = new Map<number, TreeNode>()
-  const roots: TreeNode[] = []
-
-  for (const store of stores) {
-    map.set(store.id, { store, children: [] })
-  }
-
-  for (const store of stores) {
-    const node = map.get(store.id)!
-    if (store.parent_id && map.has(store.parent_id)) {
-      map.get(store.parent_id)!.children.push(node)
-    } else {
-      roots.push(node)
-    }
-  }
-
-  return roots
-}
-
-function flattenTree(nodes: TreeNode[], depth: number = 0): ParentOption[] {
-  const result: ParentOption[] = []
-  for (const node of nodes) {
-    result.push({ id: node.store.id, title: node.store.title, depth })
-    result.push(...flattenTree(node.children, depth + 1))
-  }
-  return result
-}
+const parentOptions = ref<StorageSearchOption[]>([])
 
 async function load() {
   loading.value = true
@@ -276,8 +231,8 @@ async function load() {
       presets.value = pages.flat()
     }
     const canCreateIn = (s: StoreResponse): boolean => s.can_create === true
-    const tree = buildTree(stores.filter(canCreateIn))
-    parentOptions.value = flattenTree(tree)
+    const paths = storagePaths(stores)
+    parentOptions.value = stores.filter(canCreateIn).map(s => ({ id: s.id, title: s.title, path: paths.get(s.id) ?? s.title }))
   } catch (err: any) {
     loadError.value = err?.data?.error || err?.message || String(err)
   } finally {
