@@ -74,22 +74,10 @@
             <span class="field-hint">{{ t('items.vendor_hint') }}</span>
           </label>
 
-          <label class="field">
-            <span class="field-label">{{ t('form.store') }}</span>
-            <select v-model.number="form.store_id" class="field-select" :disabled="!canMove">
-              <option v-if="fullEdit" :value="null">{{ t('placeholders.none') }}</option>
-              <option v-if="deletedStore" :value="deletedStore.id" disabled>
-                {{ deletedStore.label }}
-              </option>
-              <optgroup v-for="group in storeGroups" :key="group.label" :label="group.label">
-                <option v-for="opt in group.options" :key="opt.id" :value="opt.id"
-                  >{{ opt.own ? '●' : '○' }} {{ '\u2014'.repeat(opt.depth)
-                  }}{{ opt.depth > 0 ? ' ' : '' }}{{ opt.title }}</option
-                >
-              </optgroup>
-            </select>
+          <div class="field">
+            <StorageSearchSelect v-model="form.store_id" :label="t('form.store')" :options="storageOptions" compact :disabled="!canMove" />
             <span class="field-hint">{{ t('items.own_storage_hint') }}</span>
-          </label>
+          </div>
 
           <label class="field">
             <span class="field-label">{{ t('form.category') }}</span>
@@ -290,6 +278,7 @@ import type { CategoryResponse } from '~/repository/modules/category'
 import type { VendorResponse } from '~/repository/modules/vendor'
 import type { DictionaryResponse } from '~/repository/modules/dictionary'
 import type { PropertyResponse } from '~/repository/modules/property'
+import { storagePaths, storageEmptyOption, type StorageSearchOption } from '~/utils/storageSearchOptions'
 import { useStoreSelectOptions, type StoreSelectGroup } from '~/composables/storeSelectOptions'
 import { categorySelectOptions } from '~/composables/categorySelectOptions'
 import { deletedOption } from '~/composables/deletedOption'
@@ -394,6 +383,24 @@ const deletedStore = computed(() => {
     form.store_id,
     chain[0],
   )
+})
+
+const storageOptions = computed<StorageSearchOption[]>(() => {
+  const paths = storagePaths(stores.value)
+  const options: StorageSearchOption[] = []
+  if (fullEdit.value) options.push(storageEmptyOption(t('placeholders.none')))
+  if (deletedStore.value) options.push({ id: deletedStore.value.id, title: deletedStore.value.label, path: deletedStore.value.label, disabled: true })
+  for (const group of storeGroups.value) {
+    for (const opt of group.options) {
+      options.push({
+        id: opt.id,
+        title: (opt.own ? '● ' : '○ ') + opt.title,
+        path: paths.get(opt.id) ?? group.label + ' / ' + opt.title,
+        display: (opt.own ? '● ' : '○ ') + (paths.get(opt.id) ?? group.label + ' / ' + opt.title),
+      })
+    }
+  }
+  return options
 })
 
 const form = reactive({
