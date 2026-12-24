@@ -14,11 +14,23 @@ fn version()->String{
             println!("cargo:rerun-if-changed={path}");
         }
     }
+    // A normal commit updates the branch ref, not the contents of HEAD.
+    if let Some(reference)=git(&["symbolic-ref","-q","HEAD"]){
+        if let Some(path)=git(&["rev-parse","--git-path",&reference]){
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+    // The packaging scripts supply the exact identity as an additional Cargo
+    // fingerprint, independent of filesystem timestamps and packed refs.
+    println!("cargo:rerun-if-env-changed=HOMESTORE_BUILD_IDENTITY");
     let commit=git(&["rev-parse","HEAD"]).unwrap_or_else(||"unknown".into());
     let tags=git(&["tag","--points-at","HEAD"]).unwrap_or_default();
     let tags:Vec<_>=tags.lines().filter(|t|stable_tag(t)).collect();
     assert!(tags.len()<=1,"Multiple release tags on HEAD");
     let version=tags.first().map(|t|t[1..].to_owned()).unwrap_or_else(||format!("0.0.0-dev+{}", &commit[..commit.len().min(12)]));
+    if let Ok(expected)=std::env::var("HOMESTORE_BUILD_IDENTITY"){
+        assert_eq!(expected,format!("{version}/{commit}"),"Git identity changed during the build; retry with a stable checkout");
+    }
     println!("cargo:rustc-env=HOMESTORE_VERSION={version}");
     println!("cargo:rustc-env=HOMESTORE_COMMIT={commit}");
     version
