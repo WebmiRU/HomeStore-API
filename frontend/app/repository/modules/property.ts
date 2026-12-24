@@ -53,7 +53,27 @@ export function propertyNeedsDictionary(type: PropertyType | '' | null | undefin
 /** Пометка мягкого удаления: сервер отдаёт её у связанных записей. */
 export type DeletedMark = { deleted?: boolean }
 
+export type PropertyUsage = {
+  id: number
+  item_id: number
+  title: string
+  deleted: boolean
+  raw: string | null
+  dictionary_value_id: number | null
+  dictionary_title: string | null
+  reason?: string
+}
+
+export type PropertyCorrection = {
+  id: number
+  old_raw: string | null
+  old_dictionary_value_id: number | null
+  old_dictionary_title: string | null
+  value: string
+}
+
 export type PropertyResponse = {
+  usage?: PropertyUsage[]
   id: number
   user_id: number
   user?: UserBrief | null
@@ -72,6 +92,7 @@ export type PropertyResponse = {
 }
 
 export type PropertyData = {
+  conversion_values?: PropertyCorrection[]
   title?: string
   type?: PropertyType
   group_id?: number | null
@@ -137,3 +158,4 @@ class PropertyModule extends FetchFactory<any> {
 }
 
 export default PropertyModule
+

@@ -147,7 +147,8 @@ async fn list(auth::Scoped(a):auth::Scoped,Path(kind):Path<String>,Query(q):Quer
 }
 async fn detail(auth::Scoped(a):auth::Scoped,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>,ApiError>{
     a.read(move|c,o|{
-        let v=visible_records(c,o,&kind)?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+        let mut v=visible_records(c,o,&kind)?.into_iter().find(|v|v["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+        if kind=="property" && v["user_id"].as_i64()==Some(o) { v["usage"]=json!(crate::properties::usage(c,o,id)?); }
         Ok(json!({"data":v}))
     }).await
 }

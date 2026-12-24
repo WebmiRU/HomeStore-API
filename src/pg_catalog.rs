@@ -68,6 +68,10 @@ fn chain(map:&HashMap<i64,Value>,start:Option<i64>)->Vec<Value>{
     }
     out
 }
+pub(super) async fn property_usage(c:&impl GenericClient,o:i64,id:i64)->Result<Vec<crate::properties::PropertyUsage>>{
+    let rows=c.query("SELECT ip.id,i.id,i.title,i.deleted_at IS NOT NULL,ip.value,ip.dictionary_value_id,v.title FROM public.item_property ip JOIN public.item i ON i.id=ip.item_id LEFT JOIN public.dictionary_value v ON v.id=ip.dictionary_value_id WHERE ip.property_id=$1 AND i.user_id=$2 ORDER BY i.title,i.id,ip.sort,ip.id",&[&id,&o]).await.map_err(|_|ApiError::Internal)?;
+    Ok(rows.into_iter().map(|r|crate::properties::PropertyUsage{id:r.get(0),item_id:r.get(1),title:r.get(2),deleted:r.get(3),raw:r.get(4),dictionary_value_id:r.get(5),dictionary_title:r.get(6)}).collect())
+}
 pub(super) async fn records(c:&impl GenericClient,o:i64,kind:&str)->Result<Vec<Value>>{
     let sql=match kind{"category"=>CATEGORIES,"vendor"=>VENDORS,"warehouse"=>WAREHOUSES,"store"=>STORES,"unit"=>UNITS,"property-group"=>GROUPS,"dictionary"=>DICTS,"property"=>PROPERTIES,_=>return Err(ApiError::NotImplemented)};
     let mut list=many(c,sql,&[&o]).await?;

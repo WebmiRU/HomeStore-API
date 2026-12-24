@@ -111,7 +111,7 @@ pub(super) async fn save_store(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Val
     }
     Ok(next)
 }
-async fn save_property(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Value,before:&Value)->Result<i64>{
+async fn save_property(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Value,before:&Value,agent:&str)->Result<i64>{
     let field=|k:&str|body.get(k).or_else(||before.get(k)).unwrap_or(&Value::Null);
     let title=text(field("title"),"title",true)?.ok_or(ApiError::Internal)?;
     let kind=field("type").as_str().filter(|k|matches!(*k,"string"|"int"|"float"|"bool"|"dictionary")).ok_or_else(||bad("type","Invalid property type"))?;
@@ -120,7 +120,23 @@ async fn save_property(c:&Transaction<'_>,o:i64,id:Option<i64>,body:&Value,befor
     reference(c,o,"property_group",group).await?;reference(c,o,"unit",unit).await?;reference(c,o,"dictionary",dictionary).await?;
     if c.query_one("SELECT EXISTS(SELECT 1 FROM public.property WHERE user_id=$1 AND title=$2 AND id<>$3 AND deleted_at IS NULL)",&[&o,&title,&id.unwrap_or(0)]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("title","Такое свойство уже существует"))}
     if let Some(id)=id{
-        if (before["type"]!=kind||before["unit_id"].as_i64()!=unit)&&c.query_one("SELECT EXISTS(SELECT 1 FROM public.item_partial_property WHERE property_id=$1)",&[&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("type","Свойство используется для частичного списания"))}
+        if (before["type"]!=kind||before["unit_id"].as_i64()!=unit||before["dictionary_id"].as_i64()!=dictionary||body.get("conversion_values").is_some())&&c.query_one("SELECT EXISTS(SELECT 1 FROM public.item_partial_property WHERE property_id=$1)",&[&id]).await.map_err(err)?.get::<_,bool>(0){return Err(bad("type","Свойство используется для частичного списания"))}
+        if before["type"]!=kind || before["dictionary_id"].as_i64()!=dictionary || body.get("conversion_values").is_some(){
+            if c.query_one("SELECT EXISTS(SELECT 1 FROM public.item_property ip JOIN public.item i ON i.id=ip.item_id WHERE ip.property_id=$1 AND i.user_id IS DISTINCT FROM $2)",&[&id,&o]).await.map_err(err)?.get::<_,bool>(0){return Err(ApiError::Forbidden)}
+            let rows=catalog_pg::property_usage(c,o,id).await?;
+            let dict=if let Some(d)=dictionary {
+                c.query("SELECT id,title FROM public.dictionary_value WHERE dictionary_id=$1 AND deleted_at IS NULL",&[&d]).await.map_err(err)?.into_iter().map(|r|(r.get::<_,i64>(0),r.get::<_,String>(1))).collect()
+            } else {Vec::new()};
+            let plan=crate::properties::plan_conversion(&rows,kind,&dict,body.get("conversion_values"))?;
+            let mut changes=Vec::new();
+            for (row,value,did) in plan{
+                let old=rows.iter().find(|r|r.id==row).ok_or(ApiError::Internal)?;
+                if old.raw==value && old.dictionary_value_id==did {continue;}
+                changes.push(json!({"old":old,"new_value":value,"new_dictionary_value_id":did}));
+                c.execute("UPDATE public.item_property SET value=$1,dictionary_value_id=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND property_id=$4",&[&value,&did,&row,&id]).await.map_err(err)?;
+            }
+            if !changes.is_empty(){audit(c,"property",o,id,"updated",json!({"converted_values":changes}),agent).await?;}
+        }
         c.execute("UPDATE public.property SET title=$1,type=$2,group_id=$3,unit_id=$4,dictionary_id=$5,updated_at=CURRENT_TIMESTAMP WHERE id=$6 AND user_id=$7",&[&title,&kind,&group,&unit,&dictionary,&id,&o]).await.map_err(err)?;Ok(id)
     }else{
         Ok(c.query_one("INSERT INTO public.property(user_id,title,type,group_id,unit_id,dictionary_id,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id",&[&o,&title,&kind,&group,&unit,&dictionary]).await.map_err(err)?.get(0))
@@ -173,7 +189,7 @@ pub(super) async fn save(c:&Transaction<'_>,actor:i64,kind:&str,id:Option<i64>,b
     }
     let o=if t=="store"&&id.is_none(){super::access_pg::new_store_owner(c,actor,&body).await?}else{catalog_lock(c,actor,true).await?;actor};
     let before=if let Some(id)=id{let x=snapshot(c,t,o,id).await?;if !x["deleted_at"].is_null(){return Err(ApiError::Missing)}x}else{Value::Null};
-    let next=match t{"store"=>save_store(c,o,id,&body,&before).await?,"property"=>save_property(c,o,id,&body,&before).await?,_=>save_simple(c,o,t,id,&body,&before).await?};
+    let next=match t{"store"=>save_store(c,o,id,&body,&before).await?,"property"=>save_property(c,o,id,&body,&before,agent).await?,_=>save_simple(c,o,t,id,&body,&before).await?};
     if let Some(v)=body.get("images"){attach_input_as(c,actor,o,t,next,v,agent).await?;}
     if let Some(v)=body.get("label_list_ids"){if t!="store"||id.is_some(){return Err(ApiError::Bad("Label list IDs require store creation"))}super::labels_pg::attach_created(c,actor,o,t,next,v).await?;}
     let after=snapshot(c,t,o,next).await?;
@@ -253,3 +269,4 @@ pub(super) async fn delete(c:&Transaction<'_>,actor:i64,kind:&str,id:i64,agent:&
     let after=if matches!(t,"property"|"store"){before}else{snapshot(c,t,o,id).await?};
     audit_as(c,t,actor,o,id,"deleted",json!({"snapshot":after}),agent).await
 }
+

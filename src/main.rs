@@ -223,6 +223,7 @@ enum ApiError {
     Forbidden,
     Validation(String, String),
     NormPrompt(Value),
+    PropertyConversion(Value),
     RateLimited,
     Missing,
     NotImplemented,
@@ -234,11 +235,14 @@ impl IntoResponse for ApiError {
         if let Self::NormPrompt(rows)=&self {
             return (StatusCode::UNPROCESSABLE_ENTITY,Json(json!({"message":"Выберите способ изменения нормы","errors":{"partial_norms":["Выберите способ изменения нормы"],"partial_norms_rows":rows}}))).into_response();
         }
+        if let Self::PropertyConversion(rows)=&self {
+            return (StatusCode::UNPROCESSABLE_ENTITY,Json(json!({"message":"Исправьте несовместимые значения свойства","errors":{"type":["Исправьте несовместимые значения свойства"],"property_conversion_rows":rows}}))).into_response();
+        }
         if let Self::Validation(field,message)=&self {
             return (StatusCode::UNPROCESSABLE_ENTITY,Json(json!({"message":message,"errors":{(field):[message]}}))).into_response();
         }
         let (status, error) = match self {
-            Self::Validation(_,_) | Self::NormPrompt(_) => unreachable!(),
+            Self::Validation(_,_) | Self::NormPrompt(_) | Self::PropertyConversion(_) => unreachable!(),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "Необходима авторизация"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "Forbidden"),
             Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "Too Many Attempts."),
@@ -839,3 +843,4 @@ async fn run(args:Args) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 mod tests;
+

@@ -115,7 +115,8 @@ async fn listing(State(s):State<PgState>,h:HeaderMap,Path(kind):Path<String>,Que
 }
 async fn detail(State(s):State<PgState>,h:HeaderMap,Path((kind,id)):Path<(String,i64)>)->Result<Json<Value>>{
     let(mut c,o,t)=s.scoped(&h).await?;let tx=read(&mut c.client,o,t.as_deref()).await?;
-    let v=catalog_pg::visible_records(&tx,o,&kind).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+    let mut v=catalog_pg::visible_records(&tx,o,&kind).await?.into_iter().find(|r|r["id"].as_i64()==Some(id)).ok_or(ApiError::Missing)?;
+    if kind=="property" && v["user_id"].as_i64()==Some(o) { v["usage"]=json!(catalog_pg::property_usage(&tx,o,id).await?); }
     tx.commit().await.map_err(|_|ApiError::Internal)?;Ok(Json(json!({"data":v})))
 }
 // Category packs share the same strict format and path planner with SQLite.

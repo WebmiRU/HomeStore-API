@@ -84,9 +84,13 @@ fn save_record(c:&Connection,actor:i64,o:i64,t:&str,id:Option<i64>,body:Value,ag
         if duplicate{return Err(invalid("title","Такое свойство уже существует"))}
         if let Some(id)=id{
             // A consumable definition cannot change its type/unit while referenced.
-            if before["type"]!=kind||before["unit_id"].as_i64()!=unit{
+            if before["type"]!=kind||before["unit_id"].as_i64()!=unit||before["dictionary_id"].as_i64()!=dictionary||map.contains_key("conversion_values"){
                 let used:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM item_partial_property WHERE property_id=?1)",[id],|r|r.get(0))?;
                 if used{return Err(invalid("type","Свойство используется для частичного списания"))}
+            }
+            if before["type"]!=kind || before["dictionary_id"].as_i64()!=dictionary || map.contains_key("conversion_values") {
+                let values=crate::properties::convert_usage(c,o,id,kind,dictionary,map.get("conversion_values"))?;
+                if values.as_array().is_some_and(|v|!v.is_empty()){writes::audit_as(c,t,actor,o,id,"updated",json!({"converted_values":values}),agent)?;}
             }
             c.execute("UPDATE property SET title=?1,type=?2,group_id=?3,unit_id=?4,dictionary_id=?5,updated_at=CURRENT_TIMESTAMP WHERE id=?6 AND user_id=?7",params![title,kind,group,unit,dictionary,id,o])?;id
         }else{
@@ -208,3 +212,4 @@ pub(crate) async fn remove_value(Scoped(a):Scoped,Path((dict,id)):Path<(i64,i64)
 #[cfg(test)]
 #[path = "tests/entities.rs"]
 mod tests;
+
