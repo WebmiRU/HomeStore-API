@@ -8,6 +8,7 @@
     "build:frontend:linux": "python scripts/build-portable.py --frontend-only --output build/linux",
     "build:portable": "python scripts/build-portable.py",
     "build:installer": "python scripts/build-installer.py",
-    "test:backend": "cargo test --locked"
+    "test:backend": "cargo test --locked",
+    "build:terminal": "cargo build --locked --release -p homestore-terminal"
   }
 }
