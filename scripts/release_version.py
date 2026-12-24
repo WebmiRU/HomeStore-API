@@ -1,6 +1,7 @@
 """Resolve a HomeStore build version from the exact Git commit, not Cargo metadata."""
 from pathlib import Path
 import re
+import os
 import json
 import tempfile
 import subprocess
@@ -24,6 +25,11 @@ def resolve_version():
     if len(tags) > 1:
         raise RuntimeError("Multiple release tags on HEAD")
     return (tags[0][1:] if tags else "0.0.0-dev+" + commit[:12], commit)
+
+
+def cargo_build_env(version, commit, **overrides):
+    """Invalidate Cargo build-script fingerprints when HEAD or its release tag changes."""
+    return dict(os.environ, **overrides, HOMESTORE_BUILD_IDENTITY=f"{version}/{commit}")
 
 
 def windows_numeric_version(version):
